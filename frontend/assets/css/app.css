@@ -68,3 +68,22 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:10;max-width:500px;margin:auto;padding:12px 14px;background:#172238;border:1px solid var(--ac3);border-radius:11px;color:var(--tx);font-size:11px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 @media(min-width:700px){.dashboard{padding-top:24px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.dashboard>.card{margin:0}.control-card,.capital-card{grid-column:span 1}.content-card{min-height:150px}.connectivity-card{grid-column:1/-1}.app-footer{grid-column:1/-1}.control-card{min-height:178px}.capital-card{min-height:178px}}
 @media(max-width:390px){.dashboard{width:calc(100% - 20px)}.content-card,.connectivity-card,.capital-card{padding:13px}.control-card{padding:15px 13px}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-label{font-size:7px}}
+
+
+/* Lambda parity: enforce readable foreground colors across every dashboard card. */
+.card,.card *{color:var(--tx)}
+.card .eyebrow,.card .metric-label,.card .section-meta,.card .unit-label,
+.card .empty-state,.card .empty-state span,.card .connection-status,
+.card .match-foot,.card .match-eligibility,.card .history-main span,
+.card .updated-at{color:var(--mu2)}
+.card h2{color:var(--mu2);font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:1px}
+.card .metric-value,.card .history-result{color:var(--ac)}
+.card .action-start,.card .action-start *{color:var(--ac)}
+.card .action-stop,.card .action-stop *{color:#ff8790}
+.card .status-pill{color:var(--mu2)}
+.card .status-pill.running{color:var(--ac)}
+.card .connection-status.online{color:var(--ac)}
+.card .connection-status.offline{color:var(--red)}
+.card .connection-status.warning{color:#e8bd70}
+.card .matchup span{color:var(--ac)}
+.card .versus{color:var(--mu)}
