@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS bot_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL DEFAULT 'stopped' CHECK (state IN ('stopped','running','stopping','error')),
+    message TEXT NOT NULL DEFAULT 'Motorul de tranzacționare nu este activat.',
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO bot_state (id, state, message, updated_at_utc)
+VALUES (1, 'stopped', 'Motorul de tranzacționare nu este activat.', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+
+CREATE TABLE IF NOT EXISTS capital_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    currency TEXT NOT NULL DEFAULT 'USDC',
+    available TEXT,
+    locked TEXT,
+    net_profit TEXT,
+    reconciled_at_utc TEXT
+);
+INSERT OR IGNORE INTO capital_state (id, currency) VALUES (1, 'USDC');
+
+CREATE TABLE IF NOT EXISTS positions (
+    id TEXT PRIMARY KEY,
+    source_match_id TEXT,
+    match_name TEXT NOT NULL,
+    market TEXT NOT NULL,
+    status TEXT NOT NULL,
+    average_entry_price TEXT,
+    filled_shares TEXT,
+    invested TEXT,
+    entry_minute INTEGER,
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL,
+    closed_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_positions_status ON positions(status, updated_at_utc);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    position_id TEXT REFERENCES positions(id),
+    match_id TEXT,
+    market TEXT NOT NULL,
+    side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
+    status TEXT NOT NULL,
+    requested_shares TEXT,
+    filled_shares TEXT,
+    average_price TEXT,
+    fees TEXT,
+    exchange_order_id TEXT UNIQUE,
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, updated_at_utc);
+
+CREATE TABLE IF NOT EXISTS operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_name TEXT,
+    description TEXT NOT NULL,
+    type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    amount TEXT,
+    net_profit TEXT,
+    timestamp_utc TEXT NOT NULL,
+    external_id TEXT UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_operations_time ON operations(timestamp_utc DESC);
+
+CREATE TABLE IF NOT EXISTS service_checks (
+    service TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'unknown',
+    checked_at_utc TEXT,
+    detail TEXT
+);
+
+CREATE TABLE IF NOT EXISTS match_feed_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    source_match_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    source_updated_at_utc TEXT,
+    received_at_utc TEXT NOT NULL,
+    UNIQUE(source, source_match_id, source_updated_at_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_match_feed_received ON match_feed_snapshots(received_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL
+);
+"""
+
+class Database:
+    def __init__(self, path: Path = DEFAULT_DB_PATH) -> None:
+        self.path = path
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connection() as conn:
+            conn.executescript(SCHEMA)
+            conn.execute("PRAGMA user_version = 1")
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level="DEFERRED")
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 10000")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def health(self) -> dict[str, Any]:
+        with self.connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+        return {"status": "connected", "schema_version": version}
+
+    def dashboard(self) -> dict[str, Any]:
+        with self.connection() as conn:
+            bot = conn.execute("SELECT state, message, updated_at_utc FROM bot_state WHERE id=1").fetchone()
+            capital = conn.execute(
+                "SELECT currency, available, locked, net_profit FROM capital_state WHERE id=1"
+            ).fetchone()
+            position = conn.execute(
+                """SELECT status, match_name, market, average_entry_price, filled_shares,
+                          invested, entry_minute
+                   FROM positions WHERE status IN ('open','partially_filled','closing')
+                   ORDER BY updated_at_utc DESC LIMIT 1"""
+            ).fetchone()
+            operations = conn.execute(
+                """SELECT match_name, description, type, status, amount, net_profit, timestamp_utc
+                   FROM operations ORDER BY timestamp_utc DESC LIMIT 20"""
+            ).fetchall()
+            checks = {row["service"]: row for row in conn.execute(
+                "SELECT service, status, checked_at_utc FROM service_checks"
+            ).fetchall()}
+
+        services = {}
+        for name in ("polymarket", "aloha_api", "telegram"):
+            row = checks.get(name)
+            services[name] = {
+                "status": row["status"] if row else "unknown",
+                "checked_at_utc": row["checked_at_utc"] if row else None,
+            }
+        services["sqlite"] = {"status": "connected", "checked_at_utc": None}
+
+        active_position = dict(position) if position else None
+        return {
+            "bot": {
+                "state": bot["state"],
+                "can_start": False,
+                "can_stop": bot["state"] in ("running", "stopping"),
+                "message": bot["message"],
+            },
+            "capital": {
+                "currency": capital["currency"],
+                "available": capital["available"],
+                "locked": capital["locked"],
+                "net_profit": capital["net_profit"],
+            },
+            "active_position": active_position,
+            "next_match": None,
+            "operations": [
+                {
+                    "match_name": row["match_name"],
+                    "description": row["description"],
+                    "type": row["type"],
+                    "status": row["status"],
+                    "amount": row["amount"],
+                    "net_profit": row["net_profit"],
+                    "timestamp_utc": row["timestamp_utc"],
+                }
+                for row in operations
+            ],
+            "connectivity": services,
+        }
