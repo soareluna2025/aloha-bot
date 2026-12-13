@@ -85,24 +85,13 @@
     <section class="card content-card" aria-labelledby="nextMatchTitle">
       <div class="section-top compact">
         <h2 id="nextMatchTitle">Următorul meci</h2>
-        <span class="section-meta">LISTĂ ALOHA</span>
+        <span class="section-meta" id="selectedMatchCount">0 SELECTATE</span>
       </div>
       <div class="empty-state" id="nextMatchEmpty">
         <span class="empty-mark" aria-hidden="true">—</span>
         <span>Așteaptă meciurile selectate manual în Aloha.</span>
       </div>
-      <div class="next-match" id="nextMatchDetails" hidden>
-        <div class="match-teams">
-          <strong id="nextMatchHome">—</strong>
-          <span class="versus">VS</span>
-          <strong id="nextMatchAway">—</strong>
-        </div>
-        <div class="match-foot">
-          <span id="nextMatchCompetition">—</span>
-          <span id="nextMatchKickoff">—</span>
-        </div>
-        <p class="match-eligibility" id="nextMatchStatus">—</p>
-      </div>
+      <div class="next-match-list" id="nextMatchDetails" hidden></div>
     </section>
 
     <section class="card content-card" aria-labelledby="historyTitle">
