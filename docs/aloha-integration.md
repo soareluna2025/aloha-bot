@@ -24,7 +24,7 @@ Aloha is the source of truth for the matches manually selected by the user. Aloh
 {
   "schema_version": "1.0",
   "batch_id": "aloha-selection-20261214-001",
-  "generated_at_utc": "2026-12-14T12:00:00Z",
+  "generated_at_utc": "2026-12-14T23:33:00Z",
   "matches": [
     {
       "source_match_id": "aloha-match-12345",
