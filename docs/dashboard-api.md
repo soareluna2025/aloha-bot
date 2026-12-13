@@ -4,7 +4,9 @@ This contract is the backend target for the interface. It does not imply that th
 
 ## HTTP endpoints
 
-- `GET /api/v1/dashboard` — return a complete, internally consistent dashboard snapshot.
+- `GET /api/v1/dashboard` — return a complete, internally consistent dashboard snapshot, including the manually selected Aloha match queue (`selected_matches`) and its first non-finished item (`next_match`).
+- `POST /api/v1/integration/aloha/matches` — receive an authenticated batch of user-selected Aloha matches; persist before acknowledging.
+- `DELETE /api/v1/integration/aloha/matches/{source_match_id}` — explicitly remove one queued Aloha match; never clears the rest of the queue.
 - `POST /api/v1/bot/start` — request START. Return success only after the backend has accepted the state transition.
 - `POST /api/v1/bot/stop` — request STOP. STOP prevents new entries; it must not abandon safe management of an already-open position.
 - `WS /ws/dashboard` — push `{ "type": "dashboard", "data": <snapshot> }` after meaningful state changes.
@@ -30,7 +32,7 @@ All timestamps should include an explicit timezone or be provided in both UTC an
     "net_profit": null
   },
   "active_position": null,
-  "next_match": null,
+  "next_match": null,\n  "selected_matches": [],
   "operations": [],
   "connectivity": {
     "polymarket": { "status": "unknown", "checked_at_utc": null },
