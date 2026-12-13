@@ -123,7 +123,17 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
     require_aloha_token(authorization)
     require_aware_timestamps(batch)
     received_at = iso_utc(utc_now())
-    normalized = [match.model_dump(mode="json") for match in batch.matches]
+    normalized = []
+    for match in batch.matches:
+        item = match.model_dump(mode="json")
+        item["kickoff_utc"] = iso_utc(match.kickoff_utc.astimezone(timezone.utc))
+        item["updated_at_utc"] = iso_utc(match.updated_at_utc.astimezone(timezone.utc))
+        for index, event in enumerate(match.goal_events):
+            if event.occurred_at_utc:
+                item["goal_events"][index]["occurred_at_utc"] = iso_utc(
+                    event.occurred_at_utc.astimezone(timezone.utc)
+                )
+        normalized.append(item)
     try:
         counts = DB.ingest_aloha_matches(normalized, received_at)
         await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
