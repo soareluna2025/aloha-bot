@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -17,111 +18,62 @@ CREATE TABLE IF NOT EXISTS bot_state (
 );
 INSERT OR IGNORE INTO bot_state (id, state, message, updated_at_utc)
 VALUES (1, 'stopped', 'Motorul de tranzacționare nu este activat.', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
-
 CREATE TABLE IF NOT EXISTS capital_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    currency TEXT NOT NULL DEFAULT 'USDC',
-    available TEXT,
-    locked TEXT,
-    net_profit TEXT,
-    reconciled_at_utc TEXT
+    id INTEGER PRIMARY KEY CHECK (id = 1), currency TEXT NOT NULL DEFAULT 'USDC',
+    available TEXT, locked TEXT, net_profit TEXT, reconciled_at_utc TEXT
 );
 INSERT OR IGNORE INTO capital_state (id, currency) VALUES (1, 'USDC');
-
 CREATE TABLE IF NOT EXISTS positions (
-    id TEXT PRIMARY KEY,
-    source_match_id TEXT,
-    match_name TEXT NOT NULL,
-    market TEXT NOT NULL,
-    status TEXT NOT NULL,
-    average_entry_price TEXT,
-    filled_shares TEXT,
-    invested TEXT,
-    entry_minute INTEGER,
-    created_at_utc TEXT NOT NULL,
-    updated_at_utc TEXT NOT NULL,
-    closed_at_utc TEXT
+    id TEXT PRIMARY KEY, source_match_id TEXT, match_name TEXT NOT NULL, market TEXT NOT NULL,
+    status TEXT NOT NULL, average_entry_price TEXT, filled_shares TEXT, invested TEXT,
+    entry_minute INTEGER, created_at_utc TEXT NOT NULL, updated_at_utc TEXT NOT NULL, closed_at_utc TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_positions_status ON positions(status, updated_at_utc);
-
 CREATE TABLE IF NOT EXISTS orders (
-    id TEXT PRIMARY KEY,
-    idempotency_key TEXT NOT NULL UNIQUE,
-    position_id TEXT REFERENCES positions(id),
-    match_id TEXT,
-    market TEXT NOT NULL,
-    side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
-    status TEXT NOT NULL,
-    requested_shares TEXT,
-    filled_shares TEXT,
-    average_price TEXT,
-    fees TEXT,
-    exchange_order_id TEXT UNIQUE,
-    created_at_utc TEXT NOT NULL,
-    updated_at_utc TEXT NOT NULL
+    id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, position_id TEXT REFERENCES positions(id),
+    match_id TEXT, market TEXT NOT NULL, side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
+    status TEXT NOT NULL, requested_shares TEXT, filled_shares TEXT, average_price TEXT, fees TEXT,
+    exchange_order_id TEXT UNIQUE, created_at_utc TEXT NOT NULL, updated_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, updated_at_utc);
-
-
 CREATE TABLE IF NOT EXISTS order_fills (
-    id TEXT PRIMARY KEY,
-    order_id TEXT NOT NULL REFERENCES orders(id),
-    exchange_fill_id TEXT NOT NULL UNIQUE,
-    side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
-    shares TEXT NOT NULL,
-    price TEXT NOT NULL,
-    fee TEXT NOT NULL DEFAULT '0',
-    filled_at_utc TEXT NOT NULL
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), exchange_fill_id TEXT NOT NULL UNIQUE,
+    side TEXT NOT NULL CHECK (side IN ('BUY','SELL')), shares TEXT NOT NULL, price TEXT NOT NULL,
+    fee TEXT NOT NULL DEFAULT '0', filled_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_order_fills_order ON order_fills(order_id, filled_at_utc);
-
 CREATE TABLE IF NOT EXISTS capital_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_type TEXT NOT NULL CHECK (event_type IN ('deposit','withdrawal','buy_fill','sell_proceeds','fee','settlement','adjustment')),
-    amount TEXT NOT NULL,
-    currency TEXT NOT NULL DEFAULT 'USDC',
-    balance_after TEXT,
-    order_id TEXT REFERENCES orders(id),
-    external_ref TEXT UNIQUE,
-    created_at_utc TEXT NOT NULL
+    amount TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'USDC', balance_after TEXT,
+    order_id TEXT REFERENCES orders(id), external_ref TEXT UNIQUE, created_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_capital_ledger_time ON capital_ledger(created_at_utc DESC);
-
 CREATE TABLE IF NOT EXISTS operations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    match_name TEXT,
-    description TEXT NOT NULL,
-    type TEXT NOT NULL,
-    status TEXT NOT NULL,
-    amount TEXT,
-    net_profit TEXT,
-    timestamp_utc TEXT NOT NULL,
-    external_id TEXT UNIQUE
+    id INTEGER PRIMARY KEY AUTOINCREMENT, match_name TEXT, description TEXT NOT NULL,
+    type TEXT NOT NULL, status TEXT NOT NULL, amount TEXT, net_profit TEXT,
+    timestamp_utc TEXT NOT NULL, external_id TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS idx_operations_time ON operations(timestamp_utc DESC);
-
 CREATE TABLE IF NOT EXISTS service_checks (
-    service TEXT PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'unknown',
-    checked_at_utc TEXT,
-    detail TEXT
+    service TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unknown', checked_at_utc TEXT, detail TEXT
 );
-
 CREATE TABLE IF NOT EXISTS match_feed_snapshots (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source TEXT NOT NULL,
-    source_match_id TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    source_updated_at_utc TEXT,
-    received_at_utc TEXT NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, source_match_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL, source_updated_at_utc TEXT, received_at_utc TEXT NOT NULL,
     UNIQUE(source, source_match_id, source_updated_at_utc)
 );
 CREATE INDEX IF NOT EXISTS idx_match_feed_received ON match_feed_snapshots(received_at_utc DESC);
-
+CREATE TABLE IF NOT EXISTS selected_matches (
+    source_match_id TEXT PRIMARY KEY,
+    selection_order INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    source_updated_at_utc TEXT NOT NULL,
+    received_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_selected_matches_order ON selected_matches(selection_order, received_at_utc);
 CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_type TEXT NOT NULL,
-    detail TEXT NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, detail TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
 );
 """
@@ -134,7 +86,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as conn:
             conn.executescript(SCHEMA)
-            conn.execute("PRAGMA user_version = 1")
+            conn.execute("PRAGMA user_version = 2")
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
@@ -157,9 +109,71 @@ class Database:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
         return {"status": "connected", "schema_version": version}
 
+    def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
+        inserted = updated = duplicates = stale = 0
+        with self.connection() as conn:
+            for match in matches:
+                match_id = match["source_match_id"]
+                source_updated = match["updated_at_utc"]
+                payload = json.dumps(match, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+                previous = conn.execute(
+                    "SELECT payload_json, source_updated_at_utc FROM selected_matches WHERE source_match_id=?",
+                    (match_id,),
+                ).fetchone()
+                if previous and source_updated < previous["source_updated_at_utc"]:
+                    stale += 1
+                    continue
+                if previous and source_updated == previous["source_updated_at_utc"] and payload == previous["payload_json"]:
+                    duplicates += 1
+                    continue
+                if previous:
+                    conn.execute(
+                        """UPDATE selected_matches SET selection_order=?, payload_json=?,
+                           source_updated_at_utc=?, received_at_utc=? WHERE source_match_id=?""",
+                        (match["selection_order"], payload, source_updated, received_at, match_id),
+                    )
+                    updated += 1
+                else:
+                    conn.execute(
+                        """INSERT INTO selected_matches
+                           (source_match_id, selection_order, payload_json, source_updated_at_utc, received_at_utc)
+                           VALUES (?,?,?,?,?)""",
+                        (match_id, match["selection_order"], payload, source_updated, received_at),
+                    )
+                    inserted += 1
+                conn.execute(
+                    """INSERT OR IGNORE INTO match_feed_snapshots
+                       (source, source_match_id, payload_json, source_updated_at_utc, received_at_utc)
+                       VALUES ('aloha',?,?,?,?)""",
+                    (match_id, payload, source_updated, received_at),
+                )
+            conn.execute(
+                "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
+                ("aloha_matches_received", json.dumps({"inserted": inserted, "updated": updated,
+                 "duplicates": duplicates, "stale": stale}, separators=(",", ":")), received_at),
+            )
+        return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
+
+    def selected_matches(self) -> list[dict[str, Any]]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM selected_matches ORDER BY selection_order ASC, received_at_utc ASC"
+            ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
+
+    def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
+        with self.connection() as conn:
+            cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
+            if cursor.rowcount:
+                conn.execute(
+                    "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
+                    ("aloha_match_removed", source_match_id, removed_at),
+                )
+            return cursor.rowcount > 0
+
     def dashboard(self) -> dict[str, Any]:
         with self.connection() as conn:
-            bot = conn.execute("SELECT state, message, updated_at_utc FROM bot_state WHERE id=1").fetchone()
+            bot = conn.execute("SELECT state, message FROM bot_state WHERE id=1").fetchone()
             capital = conn.execute(
                 "SELECT currency, available, locked, net_profit FROM capital_state WHERE id=1"
             ).fetchone()
@@ -176,6 +190,9 @@ class Database:
             checks = {row["service"]: row for row in conn.execute(
                 "SELECT service, status, checked_at_utc FROM service_checks"
             ).fetchall()}
+            match_rows = conn.execute(
+                "SELECT payload_json FROM selected_matches ORDER BY selection_order ASC, received_at_utc ASC"
+            ).fetchall()
 
         services = {}
         for name in ("polymarket", "aloha_api", "telegram"):
@@ -185,34 +202,38 @@ class Database:
                 "checked_at_utc": row["checked_at_utc"] if row else None,
             }
         services["sqlite"] = {"status": "connected", "checked_at_utc": None}
-
-        active_position = dict(position) if position else None
+        selected = [json.loads(row["payload_json"]) for row in match_rows]
+        visible = [m for m in selected if str(m.get("status", "")).lower() not in
+                   ("full_time", "finished", "cancelled", "abandoned")]
+        next_match = None
+        if visible:
+            m = visible[0]
+            next_match = {
+                "source_match_id": m["source_match_id"],
+                "home": m["home"]["name"],
+                "away": m["away"]["name"],
+                "competition": m["competition"],
+                "kickoff_utc": m["kickoff_utc"],
+                "status": m["status"],
+                "status_label": str(m["status"]).replace("_", " ").upper(),
+                "elapsed_minute": m.get("elapsed_minute"),
+                "score": m.get("score"),
+                "red_cards": m.get("red_cards"),
+                "selection_order": m["selection_order"],
+            }
         return {
-            "bot": {
-                "state": bot["state"],
-                "can_start": False,
-                "can_stop": bot["state"] in ("running", "stopping"),
-                "message": bot["message"],
-            },
-            "capital": {
-                "currency": capital["currency"],
-                "available": capital["available"],
-                "locked": capital["locked"],
-                "net_profit": capital["net_profit"],
-            },
-            "active_position": active_position,
-            "next_match": None,
+            "bot": {"state": bot["state"], "can_start": False,
+                    "can_stop": bot["state"] in ("running", "stopping"), "message": bot["message"]},
+            "capital": {"currency": capital["currency"], "available": capital["available"],
+                        "locked": capital["locked"], "net_profit": capital["net_profit"]},
+            "active_position": dict(position) if position else None,
+            "next_match": next_match,
+            "selected_matches": selected,
             "operations": [
-                {
-                    "match_name": row["match_name"],
-                    "description": row["description"],
-                    "type": row["type"],
-                    "status": row["status"],
-                    "amount": row["amount"],
-                    "net_profit": row["net_profit"],
-                    "timestamp_utc": row["timestamp_utc"],
-                }
-                for row in operations
+                {"match_name": row["match_name"], "description": row["description"], "type": row["type"],
+                 "status": row["status"], "amount": row["amount"], "net_profit": row["net_profit"],
+                 "timestamp_utc": row["timestamp_utc"]} for row in operations
             ],
             "connectivity": services,
         }
+"""
