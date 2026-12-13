@@ -62,6 +62,31 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, updated_at_utc);
 
+
+CREATE TABLE IF NOT EXISTS order_fills (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES orders(id),
+    exchange_fill_id TEXT NOT NULL UNIQUE,
+    side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
+    shares TEXT NOT NULL,
+    price TEXT NOT NULL,
+    fee TEXT NOT NULL DEFAULT '0',
+    filled_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_order_fills_order ON order_fills(order_id, filled_at_utc);
+
+CREATE TABLE IF NOT EXISTS capital_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL CHECK (event_type IN ('deposit','withdrawal','buy_fill','sell_proceeds','fee','settlement','adjustment')),
+    amount TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USDC',
+    balance_after TEXT,
+    order_id TEXT REFERENCES orders(id),
+    external_ref TEXT UNIQUE,
+    created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_capital_ledger_time ON capital_ledger(created_at_utc DESC);
+
 CREATE TABLE IF NOT EXISTS operations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     match_name TEXT,
