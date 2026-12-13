@@ -203,8 +203,8 @@ class Database:
             }
         services["sqlite"] = {"status": "connected", "checked_at_utc": None}
         selected = [json.loads(row["payload_json"]) for row in match_rows]
-        visible = [m for m in selected if str(m.get("status", "")).lower().replace("-", "_") not in
-                   ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned") ]
+        finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
+        visible = [m for m in selected if str(m.get("status", "")).lower().replace("-", "_") not in finished_statuses]
         next_match = None
         if visible:
             m = visible[0]
@@ -228,7 +228,7 @@ class Database:
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
             "active_position": dict(position) if position else None,
             "next_match": next_match,
-            "selected_matches": selected,
+            "selected_matches": visible,
             "operations": [
                 {"match_name": row["match_name"], "description": row["description"], "type": row["type"],
                  "status": row["status"], "amount": row["amount"], "net_profit": row["net_profit"],
