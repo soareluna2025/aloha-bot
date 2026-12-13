@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .aloha import AlohaMatchBatch
 from .db import Database
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +37,24 @@ def local_timestamp(value: datetime) -> str:
     return value.astimezone(zone).isoformat(timespec="seconds")
 
 
+def require_aloha_token(authorization: str | None) -> None:
+    expected = os.getenv("ALOHABOT_ALOHA_INGEST_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Aloha ingestion is not configured.")
+    supplied = authorization or ""
+    if not supplied.startswith("Bearer ") or not hmac.compare_digest(supplied[7:], expected):
+        raise HTTPException(status_code=401, detail="Invalid integration credentials.")
+
+
+def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
+    values = [batch.generated_at_utc]
+    for match in batch.matches:
+        values.extend([match.kickoff_utc, match.updated_at_utc])
+        values.extend(event.occurred_at_utc for event in match.goal_events if event.occurred_at_utc)
+    if any(value.tzinfo is None or value.utcoffset() is None for value in values):
+        raise HTTPException(status_code=422, detail="All timestamps must include an explicit timezone (UTC recommended).")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
@@ -43,8 +63,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Aloha-Bot API",
-    version="0.1.0",
-    description="Backend foundation. Trading execution is intentionally disabled.",
+    version="0.2.0",
+    description="Aloha selected-match ingestion and dashboard. Trading execution remains disabled.",
     lifespan=lifespan,
 )
 
@@ -85,8 +105,7 @@ def dashboard_snapshot() -> dict:
 @app.get("/health")
 def health() -> dict:
     try:
-        database = DB.health()
-        return {"status": "ok", "database": database}
+        return {"status": "ok", "database": DB.health()}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
@@ -99,9 +118,38 @@ def get_dashboard() -> dict:
         raise HTTPException(status_code=503, detail="Dashboard data unavailable") from exc
 
 
+@app.post("/api/v1/integration/aloha/matches")
+async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | None = Header(default=None)) -> dict:
+    require_aloha_token(authorization)
+    require_aware_timestamps(batch)
+    received_at = iso_utc(utc_now())
+    normalized = [match.model_dump(mode="json") for match in batch.matches]
+    try:
+        counts = DB.ingest_aloha_matches(normalized, received_at)
+        await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        return {
+            "status": "accepted",
+            "batch_id": batch.batch_id,
+            "received_at_utc": received_at,
+            "matches_received": len(normalized),
+            **counts,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not persist Aloha matches.") from exc
+
+
+@app.delete("/api/v1/integration/aloha/matches/{source_match_id}")
+async def remove_aloha_match(source_match_id: str, authorization: str | None = Header(default=None)) -> dict:
+    require_aloha_token(authorization)
+    removed = DB.remove_selected_match(source_match_id, iso_utc(utc_now()))
+    if not removed:
+        raise HTTPException(status_code=404, detail="Selected match not found.")
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return {"status": "removed", "source_match_id": source_match_id}
+
+
 @app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
-    # Deliberately disabled until paper-trading safeguards and integrations are validated.
     raise HTTPException(
         status_code=409,
         detail="START este dezactivat. Motorul de tranzacționare nu este încă validat.",
@@ -110,7 +158,6 @@ async def start_bot() -> dict:
 
 @app.post("/api/v1/bot/stop")
 async def stop_bot() -> dict:
-    # No execution worker exists in this milestone; there is nothing to stop.
     raise HTTPException(status_code=409, detail="Botul nu rulează; nu există o execuție activă.")
 
 
@@ -120,7 +167,6 @@ async def dashboard_websocket(socket: WebSocket) -> None:
     try:
         await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
         while True:
-            # Keep the connection alive and refresh snapshots for the current read-only milestone.
             await asyncio.sleep(15)
             await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
     except WebSocketDisconnect:
