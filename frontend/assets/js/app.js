@@ -71,16 +71,44 @@
     text("positionMinute", position.entry_minute == null ? "—" : position.entry_minute + "'");
   }
 
-  function renderNextMatch(match) {
-    const empty = !match;
+  function renderNextMatch(match, selectedMatches) {
+    const matches = safeArray(selectedMatches);
+    const queue = matches.length ? matches : (match ? [match] : []);
+    const empty = queue.length === 0;
     $("nextMatchEmpty").hidden = !empty;
     $("nextMatchDetails").hidden = empty;
-    if (empty) return;
-    text("nextMatchHome", match.home);
-    text("nextMatchAway", match.away);
-    text("nextMatchCompetition", match.competition || "—");
-    text("nextMatchKickoff", match.kickoff_local || match.kickoff_utc || "—");
-    text("nextMatchStatus", match.status_label || match.eligibility_status || "În așteptarea verificării");
+    text("selectedMatchCount", queue.length + (queue.length === 1 ? " SELECTAT" : " SELECTATE"));
+    const root = $("nextMatchDetails");
+    root.replaceChildren();
+    for (const item of queue) {
+      const card = document.createElement("div");
+      card.className = "next-match";
+      const teams = document.createElement("div");
+      teams.className = "match-teams";
+      const home = document.createElement("strong");
+      home.textContent = item.home && item.home.name ? item.home.name : item.home || "—";
+      const versus = document.createElement("span");
+      versus.className = "versus";
+      versus.textContent = "VS";
+      const away = document.createElement("strong");
+      away.textContent = item.away && item.away.name ? item.away.name : item.away || "—";
+      teams.append(home, versus, away);
+      const foot = document.createElement("div");
+      foot.className = "match-foot";
+      const competition = document.createElement("span");
+      competition.textContent = item.competition || "Competiție necunoscută";
+      const state = document.createElement("span");
+      const score = item.score && item.score.home != null && item.score.away != null
+        ? " · " + item.score.home + "-" + item.score.away : "";
+      const minute = item.elapsed_minute == null ? "" : " · " + item.elapsed_minute + "'";
+      state.textContent = (item.status_label || item.status || "NECUNOSCUT").toString().replaceAll("_", " ").toUpperCase() + minute + score;
+      foot.append(competition, state);
+      const note = document.createElement("p");
+      note.className = "match-eligibility";
+      note.textContent = "Primit din Aloha · eligibilitatea nu este încă evaluată";
+      card.append(teams, foot, note);
+      root.append(card);
+    }
   }
 
   function renderHistory(operations) {
@@ -116,7 +144,7 @@
     $("stopButton").disabled = !(state.connected && bot.can_stop === true);
     text("controlNote", bot.message || "Comenzile sunt controlate exclusiv de backend.");
     renderPosition(snapshot.active_position || null, currency);
-    renderNextMatch(snapshot.next_match || null);
+    renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
