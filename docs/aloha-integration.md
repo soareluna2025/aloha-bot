@@ -8,7 +8,7 @@ Aloha is the source of truth for the matches manually selected by the user. Aloh
 
 `POST /api/v1/integration/aloha/matches`
 
-- HTTPS only in production.
+- HTTPS only in production. The current temporary listener on port 8080 is plain HTTP and must not be exposed to Aloha over the public internet with the Bearer token. Configure a TLS reverse proxy/domain or another authenticated encrypted transport before enabling the Aloha sender.
 - Header: `Authorization: Bearer <dedicated-secret>`.
 - Secret is configured on the Stockholm host as `ALOHABOT_ALOHA_INGEST_TOKEN`; it must never be embedded in browser JavaScript, committed to GitHub, or logged.
 - Request body is JSON, schema version `1.0`.
@@ -72,6 +72,7 @@ The Aloha-side work is only a sender:
 1. Read the user's currently selected matches from the existing Aloha selection/favorites state.
 2. On the user's explicit Send action, map those records to the JSON contract above.
 3. POST the batch to the Stockholm endpoint with the Bearer token held server-side (never expose it in the browser).
-4. Surface accepted/error response to the user.
+4. Surface accepted/error response to the user. Keep the token in Aloha's server-side environment; the browser must call Aloha's own backend, never Stockholm directly with the secret.
+5. Track the source match IDs already sent. If the user removes a match from the Aloha selection, call the authenticated Stockholm DELETE endpoint for that ID; a new POST is additive and does not clear older queued matches.
 
 Before building that sender, inspect the existing Aloha architecture and decide where a server-side request can be made securely. Do not modify Elefant schema/data and do not add trading logic to Aloha.
