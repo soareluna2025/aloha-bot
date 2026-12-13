@@ -1,38 +1,43 @@
 # Aloha-Bot
 
-Private project for the Aloha-Bot control dashboard and its backend.
+Private project for the Aloha-Bot dashboard and backend.
 
-## Current milestone: interface first
+## Current milestone: backend foundation
 
-The first implementation milestone is the dashboard interface, using the visual language of the Lambda match-detail screen in `soareluna2025/cartelinho` as a read-only design reference.
+The mobile-first dashboard remains unchanged. The backend foundation is implemented on branch `feat/backend-sqlite-foundation` and provides a read-only FastAPI service backed by SQLite.
 
-### Design rules
+### Current capabilities
+
+- `GET /health` — application and SQLite health.
+- `GET /api/v1/dashboard` — persisted dashboard snapshot.
+- `WS /ws/dashboard` — dashboard snapshots every 15 seconds.
+- Frontend served by the same FastAPI process at `/`.
+- SQLite schema for bot state, capital state, positions, orders, operations, service checks, future match-feed snapshots, and audit events.
+- Database health is reported from a real SQLite query; no sample trading or capital data is fabricated.
+
+### Deliberately disabled
+
+- START always returns HTTP 409 until paper-trading safeguards and integrations are validated.
+- STOP returns HTTP 409 while no execution worker exists.
+- No Polymarket order placement, Aloha connection, Telegram delivery, or real-money trading is implemented in this milestone.
+
+## Design rules
 
 - Near-black background, dark navy surfaces, restrained teal accent.
 - Compact typography, tabular figures, subtle borders, rounded cards and consistent spacing.
-- Mobile-first layout for Safari on iPhone, with a wider desktop layout.
+- Mobile-first layout for Safari on iPhone.
 - No decorative charts, animations, invented statistics or placeholder trading activity.
-- Only the agreed dashboard sections: START/STOP, capital, active position, next manually selected Aloha match, operations history, and four connection states.
-
-### Truthful initial state
-
-Until the backend and integrations are implemented, the interface displays unavailable/unchecked values. It must not fabricate capital, positions, matches, executions, profit or connection health. START and STOP remain unavailable unless the backend explicitly reports that the action is allowed.
-
-## Proposed frontend/backend contract
-
-The frontend expects:
-
-- `GET /api/v1/dashboard` — complete dashboard snapshot.
-- `POST /api/v1/bot/start` — request bot start.
-- `POST /api/v1/bot/stop` — request bot stop.
-- `WS /ws/dashboard` — push dashboard updates.
-
-The exact response schema and trading-state transitions will be defined and tested before real trading is enabled.
+- No private API keys or signing secrets in the browser.
 
 ## Project layout
 
-- `frontend/index.html` — dashboard structure.
-- `frontend/assets/css/app.css` — responsive visual system.
-- `frontend/assets/js/app.js` — API-driven rendering and controls.
+- `frontend/` — dashboard interface.
+- `backend/app/main.py` — FastAPI application and dashboard endpoints.
+- `backend/app/db.py` — SQLite schema and persistence access.
+- `backend/tests/` — database foundation tests.
+- `deploy/aloha-bot.service` — Stockholm systemd service template.
+- `docs/` — API and integration contracts.
 
-No connection to the Frankfurt AlohaScan/Elefant server is configured by this initial interface milestone.
+## Safety boundary
+
+The bot will consume Aloha data through a separate read-only API when that integration is implemented. It will not connect directly to or write to AlohaScan/Elefant. Trading execution remains disabled until paper tests, reconciliation, and recovery behavior are validated.
