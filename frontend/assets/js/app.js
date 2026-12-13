@@ -157,17 +157,38 @@
 
   function connectSocket() {
     if (!("WebSocket" in window)) return;
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    try {
-      const socket = new WebSocket(protocol + "//" + location.host + "/ws/dashboard");
-      state.socket = socket;
-      socket.addEventListener("message", (event) => {
-        try { const payload = JSON.parse(event.data); if (payload.type === "dashboard" && payload.data) render(payload.data); else if (payload.data) render(payload.data); }
-        catch (_) { /* Ignore malformed push; REST refresh remains available. */ }
-      });
-      socket.addEventListener("close", () => { if (state.socket === socket) state.socket = null; });
-      socket.addEventListener("error", () => { try { socket.close(); } catch (_) {} });
-    } catch (_) { /* REST refresh remains available. */ }
+    let retryDelay = 1000;
+    let retryTimer = null;
+    const open = () => {
+      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      let socket;
+      try {
+        socket = new WebSocket(protocol + "//" + location.host + "/ws/dashboard");
+        state.socket = socket;
+        socket.addEventListener("open", () => {
+          retryDelay = 1000;
+          setConnection(true, "API CONECTAT");
+          refresh();
+        });
+        socket.addEventListener("message", (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            if (payload.type === "dashboard" && payload.data) render(payload.data);
+            else if (payload.data) render(payload.data);
+          } catch (_) { /* Ignore malformed push; REST refresh remains available. */ }
+        });
+        socket.addEventListener("close", () => {
+          if (state.socket === socket) state.socket = null;
+          retryTimer = window.setTimeout(open, retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 30000);
+        });
+        socket.addEventListener("error", () => { try { socket.close(); } catch (_) {} });
+      } catch (_) {
+        retryTimer = window.setTimeout(open, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 30000);
+      }
+    };
+    open();
   }
 
   $("startButton").addEventListener("click", () => command("start"));
