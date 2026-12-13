@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from backend.app.main import app
 PAYLOAD = {
     "schema_version": "1.0",
     "batch_id": "batch-test-001",
-    "generated_at_utc": "2026-12-14T12:00:00Z",
+    "generated_at_utc": "2026-12-14T23:33:00Z",
     "matches": [{
         "source_match_id": "match-123",
         "selection_order": 1,
@@ -55,6 +56,13 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(len(dashboard["selected_matches"]), 1)
         self.assertEqual(dashboard["next_match"]["source_match_id"], "match-123")
         self.assertEqual(dashboard["next_match"]["home"], "Inter Miami")
+        older = json.loads(json.dumps(PAYLOAD))
+        older["matches"][0]["home"]["name"] = "Outdated Team Name"
+        older["matches"][0]["updated_at_utc"] = "2026-12-14T23:31:00Z"
+        stale = self.client.post("/api/v1/integration/aloha/matches", json=older, headers=headers)
+        self.assertEqual(stale.status_code, 200, stale.text)
+        self.assertEqual(stale.json()["stale"], 1)
+        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["home"], "Inter Miami")
         removed = self.client.delete("/api/v1/integration/aloha/matches/match-123", headers=headers)
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(self.client.get("/api/v1/dashboard").json()["selected_matches"], [])
