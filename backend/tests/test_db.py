@@ -28,6 +28,12 @@ class DatabaseFoundationTests(unittest.TestCase):
             db.initialize()
             db.initialize()
             self.assertEqual(db.health()["schema_version"], 1)
+            with db.connection() as conn:
+                tables = {row["name"] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+            self.assertIn("order_fills", tables)
+            self.assertIn("capital_ledger", tables)
 
 
 if __name__ == "__main__":
