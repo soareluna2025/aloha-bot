@@ -74,6 +74,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["competition"], "Czech First League")
         self.assertEqual(match["lambda_total"], 2.37)
         self.assertEqual(match["lambda_v2_total"], 3.42)
+        stored = DB.selected_matches()[0]
+        self.assertEqual(stored["lambda_v2_total"], 3.42)
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
