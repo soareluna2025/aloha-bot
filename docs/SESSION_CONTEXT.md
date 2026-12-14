@@ -394,3 +394,16 @@ A valid end-to-end test must include a match selected after it has already start
 - No edits, configuration changes, restarts or other mutations on AlohaScan/Frankfurt are authorized unless the user separately approves that specific change.
 - Aloha-Bot/Stockholm implementation work remains authorized. Preserve existing local work and backups.
 - Cartelinho/Lambda remains explicitly out of scope and must not be accessed.
+
+
+## 19. Match transmission trigger confirmed by user — 2026-12-14
+
+The user selected option B for the AlohaScan → Aloha-Bot workflow:
+
+- The user manually selects one or more matches in AlohaScan.
+- The user presses the existing send/forward button in AlohaScan.
+- That button action initiates transmission of the selected matches to Aloha-Bot.
+- After the initial transmission, subsequent live match updates are sent automatically without further user action.
+- This applies whether the selected match is pre-match or already live at the time the user presses the send button.
+- Do not change this into immediate transmission on selection; the existing explicit send button is the required trigger.
+- No manual fixture-ID entry or separate selection inside Aloha-Bot.
