@@ -47,6 +47,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.client = self.client_context.__enter__()
         with DB.connection() as conn:
             conn.execute("DELETE FROM selected_matches")
+            conn.execute("DELETE FROM match_eligibility")
             conn.execute("DELETE FROM match_feed_snapshots")
             conn.execute("DELETE FROM audit_log")
 
