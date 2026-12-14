@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -13,8 +14,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .aloha import AlohaMatchBatch
+from .aloha_lambda import fetch_lambda_components
 from .db import Database
 from .polymarket import PolymarketService
+
+LOGGER = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -163,12 +167,25 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
         normalized.append(item)
     try:
         counts = DB.ingest_aloha_matches(normalized, received_at)
+        lambda_enrichment = {"status": "disabled", "matches_updated": 0}
+        if os.getenv("ALOHASCAN_API_BASE_URL", "").strip():
+            try:
+                components = await fetch_lambda_components([match.source.fixture_id for match in batch.matches])
+                enriched = DB.fill_missing_lambda_components(components, iso_utc(utc_now()))
+                lambda_enrichment = {
+                    "status": "updated" if enriched else "no_missing_values",
+                    "matches_updated": enriched,
+                }
+            except Exception as enrichment_error:
+                LOGGER.warning("AlohaScan Lambda enrichment unavailable: %s", enrichment_error)
+                lambda_enrichment = {"status": "unavailable", "matches_updated": 0}
         await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
         return {
             "status": "accepted",
             "batch_id": batch.batch_id,
             "received_at_utc": received_at,
             "matches_received": len(normalized),
+            "lambda_enrichment": lambda_enrichment,
             **counts,
         }
     except Exception as exc:
