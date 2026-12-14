@@ -197,6 +197,21 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Decimal(estimate["estimated_spend_usdc"]), Decimal("10"))
         self.assertEqual(estimate["mode"], "read_only_estimate_not_an_order")
 
+    def test_non_matching_market_state_never_exposes_old_yes_quote(self):
+        self.store.save("fixture-1", {
+            "source_match_id": "fixture-1",
+            "status": "not_found",
+            "reason": "No Over 0.5 market",
+            "book": {"best_ask": "0.42"},
+            "yes_asset_id": "old-asset",
+            "over_05_yes_best_ask_cents": 42,
+        })
+        result = self.service.get_match_state("fixture-1")
+        self.assertEqual(result["status"], "not_found")
+        self.assertNotIn("book", result)
+        self.assertNotIn("yes_asset_id", result)
+        self.assertNotIn("over_05_yes_best_ask_cents", result)
+
     def test_store_persists_market_state(self):
         state = {"source_match_id": "123", "status": "matched", "protocol_version": "v1", "yes_asset_id": "yes"}
         self.store.save("123", state)
