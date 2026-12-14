@@ -28,7 +28,7 @@ class TeamRef(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     logo: Optional[str] = Field(default=None, max_length=2048)
     country: Optional[str] = Field(default=None, max_length=120)
-    country_code: Optional[str] = Field(default=None, min_length=2, max_length=3)
+    country_code: Optional[str] = Field(default=None, min_length=2, max_length=2)
 
 
 class Pick(BaseModel):
