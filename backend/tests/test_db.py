@@ -23,6 +23,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(snapshot["selected_matches"], [])
             self.assertEqual(snapshot["operations"], [])
             self.assertEqual(snapshot["connectivity"]["sqlite"]["status"], "connected")
+            self.assertIsNotNone(snapshot["connectivity"]["sqlite"]["checked_at_utc"])
 
     def test_initialization_is_idempotent_and_adds_aloha_queue(self):
         with tempfile.TemporaryDirectory() as tmp:
