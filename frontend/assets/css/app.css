@@ -173,3 +173,8 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-date-time{font-size:clamp(11px,2.9vw,13px);font-weight:900;color:var(--tx)}
 .match-date-day{font-size:clamp(10px,2.6vw,12px);font-weight:750;color:var(--mu2)}
 .match-lambda{transform:none}
+
+
+/* Match queue: add the same separator above the first selected fixture. */
+.content-card[aria-labelledby="nextMatchTitle"] .next-match-content{padding-top:0}
+.content-card[aria-labelledby="nextMatchTitle"] .next-match-list{border-top:1px solid var(--bor);padding-top:12px}
