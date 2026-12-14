@@ -33,7 +33,8 @@ class Pick(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     market: Optional[str] = Field(default=None, max_length=120)
-    probability: Optional[float] = Field(default=None, ge=0, le=1)
+    # AlohaScan's p_cal scale is passed through unchanged; do not assume 0..1 or percent.
+    probability: Optional[float] = None
 
 
 class Score(BaseModel):
