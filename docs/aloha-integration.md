@@ -29,8 +29,9 @@ The receiver accepts the fields sent by AlohaScan's `fromPick()` and `applyFixtu
   "source_match_id": "12345",
   "source": { "provider": "api-football", "fixture_id": 12345 },
   "competition": { "id": 253, "name": "MLS", "country": "USA" },
-  "home_team": { "id": 9568, "name": "Inter Miami", "logo": "https://example.test/home.png" },
-  "away_team": { "id": 193, "name": "Orlando City", "logo": "https://example.test/away.png" },
+  "home_team": { "id": 9568, "name": "Inter Miami", "logo": "https://example.test/home.png", "country": "USA", "country_code": "US" },
+  "away_team": { "id": 193, "name": "Orlando City", "logo": "https://example.test/away.png", "country": "USA", "country_code": "US" },
+  "lambda_total": 2.37,
   "kickoff_utc": "2026-12-14T23:00:00Z",
   "pick": { "market": "over_0_5", "probability": 0.91 },
   "status": "live",
@@ -53,6 +54,8 @@ This is a structural example, not live match data. Optional values can be null. 
 The original AlohaScan payload is retained in SQLite. The dashboard gets a derived view:
 
 - `home_team.name` / `away_team.name` → `home.name` / `away.name`
+- `home_team.country` / `away_team.country` and optional ISO `country_code` → per-team country metadata used for match-card flags. For domestic fixtures only, if team country is absent, the receiver may use `competition.country`; international fixtures require actual per-team country metadata.
+- Top-level `lambda_total` → `lambda_total`; it is the original pre-match Lambda, never `pick.probability`/`p_cal`.
 - `competition.name` → `competition`
 - `minute` → `elapsed_minute`
 - `cards.home_red` / `cards.away_red` → `red_cards.home` / `red_cards.away`
