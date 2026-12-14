@@ -1,0 +1,229 @@
+# Aloha-Bot — Persistent Session Context
+
+Last reviewed: 2026-12-14
+
+This document is the handoff record for future work. Read it before changing code or asking the user to repeat project context.
+
+## 1. User's objective and system boundary
+
+The immediate objective is a reliable, automatic AlohaScan → Aloha-Bot match feed:
+
+1. The user manually selects matches in AlohaScan (the "Ponturi" area).
+2. The user presses the existing send/forward action.
+3. AlohaScan sends the selected matches to Aloha-Bot.
+4. Aloha-Bot receives, stores, correlates, and displays those matches.
+5. Subsequent sender updates refresh live match fields automatically. The user must not manually enter fixture IDs or re-add matches in Aloha-Bot.
+
+AlohaScan is the source of truth for which matches are selected. Correlation key is the stable football `fixture_id`, represented in the receiver as `source_match_id = str(source.fixture_id)`. This must work for every future manually selected fixture, not a hardcoded list of IDs.
+
+**Current user instruction:** do not access, inspect, change, restart, or otherwise work on the AlohaScan/Frankfurt server until the user explicitly authorizes it. Finish and validate the Aloha-Bot side first. Do not change Lambda/xG calculation, AlohaScan selection behavior, or unrelated AlohaScan code.
+
+Aloha-Bot must not independently discover or add matches. The integration API is a messenger/receiver, not a match-selection engine.
+
+## 2. Infrastructure and working locations
+
+- Aloha-Bot host: Stockholm, Sweden.
+- Aloha-Bot checkout on host: `/home/alohabot/aloha-bot`.
+- systemd service: `aloha-bot-api.service`.
+- API process: Uvicorn, `backend.app.main:app`, port 8080 internally.
+- Persistent SQLite DB: `/var/lib/aloha-bot/aloha-bot.sqlite3`.
+- Environment file: `/etc/aloha-bot/aloha-bot.env`.
+- Stockholm Tailscale address: `100.119.133.60`.
+- AlohaScan/Frankfurt Tailscale address (reference only; do not connect without permission): `100.125.147.73`.
+- Stockholm NGINX exposes the API through port 8080 on the private network; the AlohaScan sender is expected to use the configured private Tailscale URL.
+- Auth setting: `ALOHABOT_ALOHA_INGEST_TOKEN` on Stockholm. Never print, commit, or expose its value.
+
+For any future Termius instruction: label it **STOCKHOLM (Suedia)** or **FRANKFURT (Germania)**, use one physical command line only, and give one command per message. Do not give Frankfurt commands until authorized.
+
+## 3. Repository and exact source reviewed
+
+GitHub repository: `soareluna2025/aloha-bot`.
+
+The default `main` branch is not the active backend integration branch; its tree is only the initial dashboard/docs subset. The relevant branch is:
+
+- Branch: `fix/aloha-scan-payload-adapter`
+- Commit reviewed: `19ef6045c470687b6f22b8c5bbb55cc0af5fb568`
+- The server was previously observed detached at this same commit, with modified tracked files and backup files present. Do not run reset, checkout, pull, or destructive Git commands on the server.
+- Other branches seen: `feat/aloha-match-ingestion`, `feat/backend-sqlite-foundation`, `main`.
+
+Source files reread on the integration branch before writing this context:
+
+- `backend/app/aloha.py`
+- `backend/app/db.py`
+- `backend/app/main.py`
+- `backend/tests/test_aloha_api.py`
+- `backend/tests/test_db.py`
+- `frontend/assets/js/app.js`
+- `frontend/index.html`
+- `docs/aloha-integration.md`
+- `docs/dashboard-api.md`
+- `README.md`, `backend/README.md`, `.env.example`, `deploy/aloha-bot.service`
+
+Important: the GitHub branch source and the previously inspected live server working tree are not fully identical. The live server was previously observed to contain a `lambda_total` dashboard mapping and a frontend `λ` display, but those changes are not present in the GitHub branch files fetched at commit `19ef604...`. Treat this as a source/deployment divergence to reconcile, not as proof that the committed repository already contains those changes. Preserve live modifications; inspect diffs before any deployment.
+
+## 4. Receiver contract and current implementation
+
+### Endpoint and authentication
+
+- `POST /api/v1/integration/aloha/matches`
+- Header: `Authorization: Bearer <ALOHABOT_ALOHA_INGEST_TOKEN>`
+- Body: schema version `1.0`, `generated_at_utc`, and `matches`.
+- `batch_id` is optional; the current sender may omit it.
+- Maximum 100 matches per batch.
+- Timestamps must include timezone information.
+- Receiver validates `source_match_id == str(source.fixture_id)`.
+- `DELETE /api/v1/integration/aloha/matches/{source_match_id}` removes one explicitly removed selection.
+- `GET /api/v1/dashboard` returns the dashboard snapshot.
+- `WS /ws/dashboard` pushes a fresh snapshot after ingestion and every 15 seconds.
+
+`backend/app/main.py` validates the Bearer token using constant-time `hmac.compare_digest`, validates timestamps and fixture identity, normalizes timestamps to UTC, persists through `DB.ingest_aloha_matches()`, then broadcasts the dashboard snapshot.
+
+### Payload schema
+
+`backend/app/aloha.py` defines Pydantic models for source, competition, teams, pick, score, cards, goals, match and batch. Models use `extra="allow"`, so additional sender fields are accepted and retained in the serialized match payload. The current model explicitly defines `pick.probability` as AlohaScan's `p_cal` scale; it is **not Lambda**.
+
+Expected match fields include:
+- `source_match_id`
+- `source.provider`, `source.fixture_id`
+- `competition.id/name/country`
+- `home_team`, `away_team`
+- `kickoff_utc`
+- `pick`
+- `status`, `status_short`
+- `score.home/away`
+- `minute`, `added_time`
+- `cards.home_yellow/away_yellow/home_red/away_red`
+- `goals[]`
+- `updated_at_utc`
+- `lambda_total` is expected as a top-level AlohaScan field; it is currently accepted as an extra field, not explicitly declared in the Pydantic model on the reviewed branch.
+
+### Persistence and update semantics
+
+SQLite schema version is 2. The key table is `selected_matches`, keyed by `source_match_id`, with local `selection_order`, original `payload_json`, source update timestamp and receive timestamp. `match_feed_snapshots` stores historical incoming snapshots; `audit_log` records ingest/removal events.
+
+`Database.ingest_aloha_matches()`:
+- inserts previously unseen fixture IDs;
+- updates an existing fixture while retaining its local selection order;
+- counts an identical payload with identical source timestamp as duplicate;
+- rejects an older source timestamp as stale;
+- stores the complete incoming JSON payload;
+- does not clear unrelated selected matches when a new batch arrives.
+
+`remove_selected_match()` deletes only the selected match and writes an audit event. It does not delete trading history or positions.
+
+The dashboard maps the selected payload into a display shape. In the reviewed GitHub source, `_dashboard_match()` maps teams, competition, minute, score, cards, goals, pick and timestamps, but **does not map `lambda_total`**. The previously inspected live server version reportedly did map it. Reconcile this divergence.
+
+### Frontend
+
+The dashboard is mobile-first and served by the same FastAPI process. It polls `/api/v1/dashboard` every 15 seconds and also listens to `/ws/dashboard`. The match cards show team names, competition, status, minute and score.
+
+In the reviewed GitHub branch, `frontend/assets/js/app.js` does not render `lambda_total`; the earlier live server inspection found a `.match-lambda` element and a renderer for `item.lambda_total`. This is another repository-vs-live divergence to resolve before claiming the committed source is complete.
+
+## 5. What has been confirmed operationally in prior work
+
+The following observations were made from the Stockholm host in the previous session:
+
+- API service was running as `aloha-bot-api.service`.
+- SQLite database path was `/var/lib/aloha-bot/aloha-bot.sqlite3`.
+- The Aloha ingestion endpoint accepted an authenticated empty test batch with HTTP 200. This confirms endpoint/auth/envelope connectivity only; it does not prove a real match payload was correctly ingested.
+- Six selected fixture records were present in the Stockholm DB:
+  - 1585868 Vanspor FK – Esenler Erokspor
+  - 1584498 Gaziantep FK – Beşiktaş
+  - 1548579 NK Lokomotiva Zagreb – Dinamo Zagreb
+  - 1550227 Atalanta – Genoa
+  - 1560103 Teplice – Sparta Praha
+  - 1612300 Pyramids FC – National Bank of Egypt
+- All six stored records had `lambda_total: null`.
+- Earlier live UI inspection showed a Lambda display expression equivalent to `item.lambda_total == null ? "λ —" : "λ " + Number(item.lambda_total).toFixed(2)`.
+- Do not infer successful end-to-end synchronization from the empty-batch test or from the presence of the six DB rows.
+
+## 6. AlohaScan sender findings already established (reference only; no further Frankfurt access)
+
+These details were inspected earlier from the AlohaScan code before the user prohibited further AlohaScan work:
+
+- Sender code: `api/utils/transmit-core.js`.
+- `fromPick(p)` builds the outgoing match and includes `lambda_total: p.lambda_total ?? null`.
+- `applyFixture(prev, m)` merges live fixture data over the previous record, preserving fields such as the original Lambda unless explicitly overwritten.
+- Sender pushes batches using `schema_version: '1.0'`, `generated_at_utc`, and `matches`.
+- The transmitter sync loop was observed to run immediately and then every 10 seconds.
+- Sender HTTP endpoint is `POST {TRANSMIT_BASE_URL}/api/v1/integration/aloha/matches`.
+- The sender's selection list is driven by the user's manual picks; do not hardcode fixture IDs.
+- A prior bug was identified in sender `add(picks)`: an existing active fixture did not refresh its stored payload when a later pick contained a non-null `lambda_total`; its upsert only handled the removing state. A local patch was applied on Frankfurt to update an active stored row's Lambda when it was previously missing. The patch passed `node --check` and PM2 `alohascan` restarted successfully. Backup created: `api/utils/transmit-core.js.pre-lambda-refresh.bak`.
+- The user subsequently prohibited any further AlohaScan access. Do not test, change, restart or inspect Frankfurt without explicit permission.
+- That sender patch is not proof of end-to-end success. It must not be described as fully validated.
+
+## 7. Critical Lambda rules
+
+- Lambda is a pre-match metric calculated by AlohaScan and transmitted to Aloha-Bot.
+- It is informational in Aloha-Bot; it must not influence the trading entry decision or market filters.
+- Do not substitute `pick.probability`, `p_cal`, `p_poisson`, or any other probability for `lambda_total`.
+- Preserve the original non-null Lambda received for a fixture across subsequent live updates. If the first payload has Lambda null and a later legitimate sender update supplies a non-null Lambda, fill it once; after a non-null value has been stored, subsequent live snapshots must not replace it.
+- Keep Lambda as a top-level match field, not nested under `pick`.
+- Dashboard should display it consistently for every selected match.
+
+## 8. Required Aloha-Bot work, in priority order
+
+1. **Reconcile source vs deployed tree.** On Stockholm only, compare `git status`, current HEAD, and diffs for the files already changed locally. Do not reset or discard any working-tree modifications. Ensure the intended integration branch and live server code are understood before deployment.
+2. **Make Lambda mapping explicit and durable.** Add an optional numeric `lambda_total` field to the Aloha match model (or validate it deliberately as an allowed top-level field); map it from stored payload to each dashboard match; render it in each match card. Never use `pick.probability` as a fallback.
+3. **Preserve Lambda across live updates.** When updating a stored fixture payload, merge the prior non-null `lambda_total` into the new payload. If previous Lambda is null and incoming Lambda becomes non-null, accept the new value. Once non-null, preserve it. This rule must be covered by tests.
+4. **Test receiver behavior.** Extend API/database tests with a real-shaped payload that includes top-level `lambda_total`. Test insert, duplicate, newer live update (minute/score/cards/goals/status), stale rejection, stable selection order, Lambda persistence, and explicit deletion. Confirm extra sender fields remain safe.
+5. **Validate actual automatic feed.** After Bot code is correct, perform one real user-selected fixture send and verify the POST response, SQLite payload, dashboard JSON and visible card. Then verify a subsequent live update changes live fields while Lambda stays fixed. Test a newly selected fixture too, proving there are no hardcoded IDs.
+6. **Check operational reliability.** Verify service health, token configuration without printing the secret, network reachability, API response/error logging, and WebSocket/poll refresh. A successful empty POST alone is insufficient.
+7. Keep trade execution disabled until its own safeguards and integrations are implemented and separately validated.
+
+## 9. Trading product requirements — planned, not implemented by the reviewed backend
+
+These are the user's stated target rules for the later execution milestone. They are **not implemented** by the code reviewed here:
+
+- One active position at a time; sequential processing of the manually selected Aloha match queue.
+- Market: Over 0.5 YES.
+- Use 100% of available capital for each sequential entry (compounding), subject to later verified execution safeguards.
+- Maximum effective entry price: 85 cents; 85¢ is a hard ceiling, not a target requiring a minimum price.
+- Stop the sequence after a losing trade.
+- Before entry, skip a match if a goal has already been scored, any red card exists, or match minute is beyond 50.
+- Matches are selected manually in AlohaScan; Bot must not discover markets/events independently.
+- Lambda is display-only and is not an entry signal.
+- Real-money execution must not be enabled until paper tests, order reconciliation, idempotency, recovery and capital accounting are validated.
+
+## 10. Dashboard product requirements
+
+Keep the admin interface simple and functional. The agreed dashboard sections are:
+- Bot START/STOP controls only.
+- Available capital, capital locked in position, net profit.
+- Active position.
+- Next manually selected Aloha match / selected match queue.
+- Operations history.
+- Connectivity status for Polymarket, Aloha API, Telegram and SQLite.
+
+No decorative charts, animations, unnecessary statistics, or invented values. Unknown data must display as unknown/em dash, never fabricated. Backend remains authoritative for control availability.
+
+## 11. Current implementation status and definition of done
+
+Implemented in the reviewed receiver:
+- Authenticated batch endpoint.
+- Stable fixture ID validation.
+- Pydantic payload parsing with forward-compatible extra fields.
+- SQLite persistence and idempotent duplicate/stale handling.
+- Stable local selection order on updates.
+- Explicit match removal.
+- Dashboard REST and WebSocket refresh.
+- Trading START/STOP endpoints intentionally disabled (HTTP 409).
+
+Not yet proven end-to-end:
+- Every manual send from AlohaScan reaches the Bot automatically for arbitrary future fixtures.
+- Subsequent sender refreshes reliably reach the Bot and update live fields.
+- Top-level Lambda is carried through, mapped, preserved, and displayed in the committed branch.
+- Runtime working tree and GitHub branch contain the same intended code.
+- A real fixture has been followed through sender → network → API → SQLite → dashboard.
+
+The integration is complete only when a newly selected real fixture appears in Aloha-Bot with the correct fixture identity and original Lambda, then a later live update changes minute/score/cards/status while preserving that Lambda, without any manual Bot action.
+
+## 12. Working rules for future sessions
+
+- Read this file first, then reread the actual current branch and relevant source before editing.
+- Do not assume the previous chat's claimed changes are committed or deployed; verify current Git state and source.
+- Never say a test passed unless it was actually run and its result was observed.
+- Never claim the integration is fixed based only on an empty test batch, a DB row, or a code path.
+- Do not ask the user to repeat facts already recorded here.
+- Do not touch AlohaScan/Frankfurt unless the user explicitly authorizes it.
+- Do not change trading rules, Polymarket filters, capital rules, or unrelated services while completing the ingestion/display integration.
