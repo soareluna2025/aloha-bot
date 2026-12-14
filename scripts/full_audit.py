@@ -7,6 +7,7 @@ Writes only its own report files under audit-output (or --output-dir).
 from __future__ import annotations
 
 import argparse
+import asyncio
 import ast
 import json
 import os
@@ -23,7 +24,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.getenv("ALOHABOT_AUDIT_ROOT", str(Path(__file__).resolve().parents[1]))).resolve()
 REQUIRED = [
     ".env.example", "backend/app/main.py", "backend/app/aloha.py",
     "backend/app/db.py", "backend/app/polymarket.py",
@@ -356,7 +357,10 @@ def systemd_audit() -> None:
 
 def live_audit(base_url: str) -> None:
     import httpx
+    import websockets
+
     base = base_url.rstrip("/")
+    payloads: dict[str, Any] = {}
     for route in ("/health", "/api/v1/dashboard", "/api/v1/polymarket/status"):
         try:
             response = httpx.get(base + route, timeout=8.0, follow_redirects=False)
@@ -365,10 +369,67 @@ def live_audit(base_url: str) -> None:
             if response.status_code != 200:
                 finding("HIGH", "producție/API", f"Endpoint {route} nu răspunde cu HTTP 200",
                         f"HTTP {response.status_code}", "Verifică serviciul, bind-ul, proxy-ul și logurile.")
+            else:
+                payloads[route] = response.json()
         except Exception as exc:
             add_check("HTTP " + route, "FAIL", f"{type(exc).__name__}: {exc}")
             finding("CRITICAL", "producție/API", f"Endpoint {route} inaccesibil",
                     str(exc), "Verifică serviciul și adresa API din rețeaua privată.")
+
+    health = payloads.get("/health", {})
+    health_ok = health.get("status") == "ok" and (health.get("database") or {}).get("status") == "connected"
+    add_check("Live health payload", "PASS" if health_ok else "FAIL", json.dumps(health, ensure_ascii=False)[:500])
+    if not health_ok:
+        finding("CRITICAL", "producție/health", "Health endpoint nu confirmă baza de date conectată",
+                json.dumps(health, ensure_ascii=False), "Verifică SQLite și starea aplicației.")
+
+    dashboard = payloads.get("/api/v1/dashboard", {})
+    expected = {"bot", "capital", "active_position", "next_match", "selected_matches", "operations", "connectivity"}
+    missing = sorted(expected - set(dashboard))
+    add_check("Live dashboard schema", "PASS" if not missing else "FAIL", f"Missing keys: {missing}")
+    if missing:
+        finding("HIGH", "producție/dashboard", "Snapshot-ul dashboard nu respectă contractul",
+                f"Lipsesc câmpurile: {missing}", "Corectează DB.dashboard() și contractul API.")
+
+    poly = payloads.get("/api/v1/polymarket/status", {})
+    safety_ok = poly.get("mode") == "read_only" and poly.get("order_execution_enabled") is False
+    bad_records = []
+    forbidden = {"no_asset_id", "no_token_id", "outcomes", "metadata", "book"}
+    for item in poly.get("markets", []) if isinstance(poly.get("markets"), list) else []:
+        if not isinstance(item, dict):
+            bad_records.append("invalid_record")
+            continue
+        if item.get("status") == "matched" and item.get("market_scope") != "over_0_5_goals_yes":
+            bad_records.append(str(item.get("source_match_id", "unknown")) + ":scope")
+        if forbidden.intersection(item):
+            bad_records.append(str(item.get("source_match_id", "unknown")) + ":forbidden_fields")
+        if item.get("status") != "matched" and any(
+            key in item for key in ("yes_asset_id", "book", "over_05_yes_best_ask_cents",
+                                    "over_05_yes_best_ask_cents_exact")
+        ):
+            bad_records.append(str(item.get("source_match_id", "unknown")) + ":stale_quote")
+    add_check("Live Polymarket scope", "PASS" if safety_ok and not bad_records else "FAIL",
+              f"read_only={poly.get('mode')}; execution_disabled={poly.get('order_execution_enabled')}; invalid_records={bad_records}")
+    if not safety_ok or bad_records:
+        finding("CRITICAL", "producție/Polymarket", "Starea live Polymarket încalcă restricția de acces",
+                f"safe_mode={safety_ok}; invalid_records={bad_records}",
+                "Oprește expunerea cotațiilor neconforme și repară filtrarea/sanitizarea înainte de orice utilizare.")
+
+    ws_url = ("wss://" if base.startswith("https://") else "ws://") + base.split("://", 1)[1] + "/ws/dashboard"
+    async def probe_ws() -> str:
+        async with websockets.connect(ws_url, open_timeout=8, close_timeout=2, max_size=2**20) as ws:
+            message = await asyncio.wait_for(ws.recv(), timeout=8)
+            data = json.loads(message)
+            if data.get("type") != "dashboard" or not isinstance(data.get("data"), dict):
+                raise ValueError("WebSocket did not send a dashboard snapshot.")
+            return "initial dashboard snapshot received"
+    try:
+        detail = asyncio.run(probe_ws())
+        add_check("Live dashboard WebSocket", "PASS", detail)
+    except Exception as exc:
+        add_check("Live dashboard WebSocket", "FAIL", f"{type(exc).__name__}: {exc}")
+        finding("HIGH", "producție/WebSocket", "WebSocket dashboard nu livrează snapshot",
+                str(exc), "Verifică ruta WS, proxy-ul și bucla de broadcast.");
 
 
 def main() -> int:
