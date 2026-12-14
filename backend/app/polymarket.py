@@ -240,6 +240,10 @@ class PolymarketService:
         self._stop = asyncio.Event()
         self._ws_task: asyncio.Task | None = None
         self._last_error: str | None = None
+        self._ws_connected = False
+        self._ws_last_pong_at: str | None = None
+        self._update_callback = None
+        self._books: dict[str, dict[str, Any]] = {}
 
     def initialize(self) -> None:
         self.store.initialize()
@@ -444,20 +448,31 @@ class PolymarketService:
         while not self._stop.is_set():
             asset_ids = sorted(self.store.asset_ids())
             if not asset_ids:
-                await asyncio.sleep(5)
+                await asyncio.sleep(2)
                 continue
             try:
                 async with websockets.connect(MARKET_WS, ping_interval=None, close_timeout=5, max_size=2**20) as ws:
                     await ws.send(json.dumps({"assets_ids": asset_ids, "type": "market", "custom_feature_enabled": True}))
+                    self._ws_connected = True
+                    missed_pong = False
+                    await self._resync_assets(asset_ids)
                     while not self._stop.is_set():
                         if sorted(self.store.asset_ids()) != asset_ids:
                             break
                         try:
                             message = await asyncio.wait_for(ws.recv(), timeout=10)
                         except asyncio.TimeoutError:
+                            if missed_pong:
+                                raise ConnectionError("Polymarket WebSocket heartbeat timed out.")
                             await ws.send("PING")
+                            missed_pong = True
                             continue
-                        if message in ("PONG", "PING"):
+                        if message == "PONG":
+                            missed_pong = False
+                            self._ws_last_pong_at = utc_now()
+                            continue
+                        if message == "PING":
+                            await ws.send("PONG")
                             continue
                         try:
                             events = json.loads(message)
@@ -470,37 +485,107 @@ class PolymarketService:
                 raise
             except Exception as exc:
                 LOGGER.warning("Polymarket market WebSocket disconnected: %s", exc)
-                await asyncio.sleep(5)
+                self._invalidate_quotes("WebSocket disconnected")
+                await asyncio.sleep(2)
+            else:
+                self._invalidate_quotes("WebSocket subscription changed")
+                await asyncio.sleep(0.1)
+
+    async def _resync_assets(self, asset_ids: list[str]) -> None:
+        states = {
+            str(item.get("yes_asset_id")): item
+            for item in self.store.all().values()
+            if item.get("status") == "matched" and str(item.get("yes_asset_id") or "") in asset_ids
+        }
+        semaphore = asyncio.Semaphore(8)
+
+        async def sync(asset_id: str, state: dict[str, Any]) -> None:
+            async with semaphore:
+                try:
+                    book = await self.fetch_book(state)
+                    best = _decimal(book.get("best_ask"))
+                    state["book"] = book
+                    state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
+                    state["over_05_yes_best_ask_cents"] = int((best * 100).quantize(Decimal("1"))) if best is not None else None
+                    state["quote_valid"] = best is not None
+                    state["quote_connection"] = "websocket"
+                    state["quote_confirmed_at_utc"] = utc_now()
+                    state["last_market_update_at_utc"] = utc_now()
+                    self._books[asset_id] = book
+                    self.store.save(str(state["source_match_id"]), state)
+                except Exception as exc:
+                    LOGGER.warning("CLOB resync failed for asset %s: %s", asset_id, exc)
+                    state["quote_valid"] = False
+                    state["over_05_yes_best_ask_cents"] = None
+                    state["over_05_yes_best_ask_cents_exact"] = None
+                    state["book"] = None
+                    self.store.save(str(state["source_match_id"]), state)
+
+    def _invalidate_quotes(self, reason: str) -> None:
+        self._ws_connected = False
+        for source_id, state in self.store.all().items():
+            if state.get("status") != "matched":
+                continue
+            state["quote_valid"] = False
+            state["quote_connection"] = "disconnected"
+            state["over_05_yes_best_ask_cents"] = None
+            state["over_05_yes_best_ask_cents_exact"] = None
+            state["book"] = None
+            state["quote_invalid_reason"] = reason
+            self.store.save(source_id, state)
+        self._books.clear()
 
     def _apply_market_event(self, event: dict[str, Any]) -> None:
+        event_type = str(event.get("event_type") or event.get("type") or "")
+        changes = event.get("price_changes") if event_type == "price_change" else None
+        if isinstance(changes, list):
+            for change in changes:
+                if isinstance(change, dict):
+                    self._apply_asset_change(str(change.get("asset_id") or ""), "price_change", change)
+            return
         asset_id = str(event.get("asset_id") or "")
-        event_type = event.get("event_type") or event.get("type")
+        if asset_id:
+            self._apply_asset_change(asset_id, event_type, event)
+
+    def _apply_asset_change(self, asset_id: str, event_type: str, event: dict[str, Any]) -> None:
         for source_id, state in self.store.all().items():
             if state.get("yes_asset_id") != asset_id or state.get("status") != "matched":
                 continue
+            book = dict(self._books.get(asset_id) or state.get("book") or {})
             if event_type == "book":
-                state["book"] = normalise_book(event)
+                book = normalise_book(event)
             elif event_type == "best_bid_ask":
-                book = state.get("book") or {}
-                book.update({
-                    "best_bid": event.get("best_bid"),
-                    "best_ask": event.get("best_ask"),
-                    "spread": event.get("spread"),
-                    "received_at_utc": utc_now(),
-                })
-                state["book"] = book
-            elif event_type == "last_trade_price":
-                book = state.get("book") or {}
-                book["last_trade_price"] = event.get("price")
-                book["last_trade_side"] = event.get("side")
-                book["received_at_utc"] = utc_now()
-                state["book"] = book
+                book.update({"best_bid": event.get("best_bid"), "best_ask": event.get("best_ask"), "spread": event.get("spread")})
+            elif event_type == "price_change":
+                side = str(event.get("side") or "").casefold()
+                price, size = _decimal(event.get("price")), _decimal(event.get("size"))
+                if side in ("buy", "sell") and price is not None and size is not None:
+                    key = "bids" if side == "buy" else "asks"
+                    levels = {str(x.get("price")): (_decimal(x.get("size")) or Decimal(0)) for x in book.get(key, [])}
+                    if size <= 0:
+                        levels.pop(str(price), None)
+                    else:
+                        levels[str(price)] = size
+                    book[key] = [{"price": p, "size": str(q)} for p, q in levels.items() if q > 0]
+                    book[key].sort(key=lambda x: Decimal(x["price"]), reverse=(key == "bids"))
+                    book["best_bid"] = book["bids"][0]["price"] if book.get("bids") else None
+                    book["best_ask"] = book["asks"][0]["price"] if book.get("asks") else None
+                if event.get("best_bid") is not None:
+                    book["best_bid"] = str(event["best_bid"])
+                if event.get("best_ask") is not None:
+                    book["best_ask"] = str(event["best_ask"])
+            elif event_type == "tick_size_change":
+                book["tick_size"] = event.get("new_tick_size") or event.get("tick_size")
             else:
                 continue
-            best_ask = _decimal((state.get("book") or {}).get("best_ask"))
-            state["over_05_yes_best_ask_cents"] = (
-                int((best_ask * 100).quantize(Decimal("1"))) if best_ask is not None else None
-            )
+            best = _decimal(book.get("best_ask"))
+            state["book"] = book
+            state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
+            state["over_05_yes_best_ask_cents"] = int((best * 100).quantize(Decimal("1"))) if best is not None else None
+            state["quote_valid"] = self._ws_connected and best is not None
+            state["quote_connection"] = "websocket" if self._ws_connected else "disconnected"
+            state["quote_confirmed_at_utc"] = utc_now()
             state["last_market_update_at_utc"] = utc_now()
             state["updated_at_utc"] = utc_now()
+            self._books[asset_id] = book
             self.store.save(source_id, state)
