@@ -115,6 +115,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
                     {"id": "m1", "question": "Will Arsenal win?", "outcomes": ["Yes", "No"], "clobTokenIds": ["a1", "a2"]},
                     {"id": "m2", "question": "Will Arsenal vs Chelsea end in a draw?", "outcomes": ["Yes", "No"], "clobTokenIds": ["d1", "d2"]},
                     {"id": "m3", "question": "Over 2.5 Goals", "outcomes": ["Yes", "No"], "clobTokenIds": ["o1", "o2"]},
+                    {"id": "m4", "question": "Arsenal Over 0.5 Goals", "outcomes": ["Yes", "No"], "clobTokenIds": ["team-y", "team-n"]},
                 ],
             }
 
