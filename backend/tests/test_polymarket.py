@@ -171,6 +171,36 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service._books["yes-asset"]["best_ask"], "0.52")
         callback.assert_awaited_once()
 
+    def test_finished_fixture_is_not_overwritten_as_not_selected(self):
+        finished = {
+            "source_match_id": "fixture-finished",
+            "status": "finished",
+            "quote_valid": False,
+            "over_05_yes_best_ask_cents": None,
+            "book": None,
+            "reason": "Fixture finished; removed from monitoring.",
+        }
+        self.store.save("fixture-finished", finished)
+
+        changed = self.service._mark_not_selected("fixture-finished")
+
+        self.assertFalse(changed)
+        self.assertEqual(self.store.get("fixture-finished"), finished)
+
+    def test_unselected_non_finished_fixture_is_marked_not_selected(self):
+        self.store.save("fixture-unselected", {
+            "source_match_id": "fixture-unselected",
+            "status": "not_found",
+            "over_05_yes_best_ask_cents": 52,
+        })
+
+        changed = self.service._mark_not_selected("fixture-unselected")
+
+        self.assertTrue(changed)
+        saved = self.store.get("fixture-unselected")
+        self.assertEqual(saved["status"], "not_selected")
+        self.assertNotIn("over_05_yes_best_ask_cents", saved)
+
     def test_store_persists_market_state(self):
         state = {"source_match_id": "123", "status": "matched", "protocol_version": "v1", "yes_asset_id": "yes"}
         self.store.save("123", state)
