@@ -283,3 +283,30 @@ Implement the strategy in section 9 only after A–C provide reliable match, mar
 At the beginning of **every new chat about Aloha-Bot**, first open and read this exact file from the active GitHub branch:
 `docs/SESSION_CONTEXT.md` on `fix/aloha-scan-payload-adapter`.
 Then inspect the relevant current repository source before proposing edits. Start by stating the full project scope (Aloha feed, Polymarket API integration, Telegram bot, trading engine/safety, dashboard) and the exact current milestone. Conversation memory is not a substitute for reading this file. Do not make the user remind you that Polymarket APIs and Telegram are part of the project.
+
+
+## 14. Newly confirmed match-card UI requirements — flags and real Lambda
+
+The user has explicitly added two acceptance requirements for the Aloha-Bot match interface. These are part of the AlohaScan → Aloha-Bot integration milestone, not cosmetic follow-up work.
+
+### Team country flags — every side, every fixture
+- Every selected match card must show the correct country flag for both home and away teams, for every future fixture/competition represented in the feed.
+- The user specifically reported that flags are missing for Czech Republic teams while flags appear for teams/competitions associated with Italy, Egypt, Turkey and Croatia. Czech Republic is a required regression case.
+- Do not hardcode a short list of team names or leagues. Resolve flags from actual per-team country metadata, preferably a stable ISO 3166-1 alpha-2 code; support country names/aliases only through an explicit, tested normalization layer.
+- Preserve the original team identity and any country metadata from the incoming Aloha payload through Pydantic parsing, SQLite storage, dashboard serialization and frontend rendering. The current reviewed dashboard mapper only returns team name and logo, so additional team country fields would currently be dropped from the dashboard response.
+- Do not infer a club's nationality from a competition country when that can be wrong (for example, international competitions). If the sender does not provide enough reliable team-country metadata, document that exact upstream contract gap and do not display a knowingly incorrect flag. The user must not be shown placeholder flags that falsely imply correct country data.
+- Verify with real payloads covering Czech Republic, Italy, Egypt, Turkey and Croatia, plus a cross-border competition case where home and away teams have different countries.
+
+### Real Lambda value on each match card
+- The match card must display the actual pre-match lambda_total received from AlohaScan, not a decorative or calculated UI placeholder.
+- Trace the same fixture's value end-to-end: Lambda source value in AlohaScan payload → authenticated receiver → SQLite stored JSON → dashboard JSON → frontend card.
+- The reviewed GitHub branch currently does not map lambda_total in the dashboard mapper and its frontend app.js does not render a Lambda field. The model accepts extra fields, but acceptance in the request alone is not sufficient.
+- Implement explicit validation/mapping and render a numeric value only when a real numeric value exists. Never substitute pick.probability, p_cal, p_poisson, a team-average, or a fabricated number.
+- Preserve a previously stored non-null lambda_total across later live snapshots. If an initial snapshot is null and a later valid update contains a number, accept it once; after that, keep the original value.
+- A card showing λ — is a data-path failure to investigate, not an acceptable final result when the source has a real Lambda value.
+
+### Acceptance evidence
+- Use a real selected fixture, not only mocked UI data or an empty test batch.
+- Verify raw authenticated ingestion result, stored SQLite payload, /api/v1/dashboard response and rendered browser card for both teams' flags and the exact Lambda number.
+- Send/observe a later live update: score, minute, cards, goals and status may change; team identities, correct flags and original non-null Lambda must remain correct.
+- Test a Czech fixture specifically and at least one match where team countries differ from the competition's country.
