@@ -403,6 +403,7 @@ class PolymarketService:
             self._set_connectivity("connected", "Gamma discovery responding; no unique supported market match.")
         state["updated_at_utc"] = utc_now()
         self.store.save(match_id, state)
+        self._emit_update()
         return state
 
     def get_match_state(self, source_match_id: str, budget_usdc: str | None = None) -> dict[str, Any] | None:
@@ -437,6 +438,28 @@ class PolymarketService:
         while not self._stop.is_set():
             try:
                 selected = self.database.selected_matches()
+                finished_statuses = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
+                finished_shorts = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
+                active_selected = []
+                for match in selected:
+                    status = str(match.get("status") or "").casefold().replace("-", "_")
+                    status_short = str(match.get("status_short") or "").upper()
+                    if status in finished_statuses or status_short in finished_shorts:
+                        source_id = str(match.get("source_match_id") or "")
+                        if source_id:
+                            self.database.remove_selected_match(source_id, utc_now())
+                            state = self.store.get(source_id) or {"source_match_id": source_id}
+                            state.update({
+                                "status": "finished", "quote_valid": False,
+                                "over_05_yes_best_ask_cents": None,
+                                "over_05_yes_best_ask_cents_exact": None,
+                                "book": None, "reason": "Fixture finished; removed from monitoring.",
+                                "updated_at_utc": utc_now(),
+                            })
+                            self.store.save(source_id, state)
+                    else:
+                        active_selected.append(match)
+                selected = active_selected
                 semaphore = asyncio.Semaphore(8)
 
                 async def refresh_limited(match: dict[str, Any]) -> None:
