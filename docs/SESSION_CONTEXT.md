@@ -360,3 +360,37 @@ Resume from the existing evidence, not from scratch:
 4. Implement the correction only in Aloha-Bot unless the user explicitly authorizes a sender-side change.
 5. Validate with the smallest meaningful real-shaped fixture flow; do not repeat empty-batch/auth checks as proof of end-to-end success.
 6. Only after the feed is working, continue in the agreed order: Polymarket API read-only integration, Telegram bot, paper trading and safety, then explicit authorization before real-money execution.
+
+
+## 18. Confirmed operating model — user clarification, 2026-12-14 (authoritative)
+
+This section records the user's explicit answers and overrides any earlier wording in this document that conflicts with these rules.
+
+### Source of truth and responsibilities
+- **AlohaScan is the sole source of the Lambda value.** AlohaScan calculates/provides the match's Lambda and sends it in the payload. Aloha-Bot does not calculate, estimate, derive, recalculate or substitute any Lambda value.
+- Aloha-Bot receives the supplied Lambda as data and may display/store it. The Bot must not create a different Lambda or infer one from other received fields.
+- **AlohaScan is the source of live football data.** Match status, minute, score, cards, goals and other live fields are supplied and automatically updated by AlohaScan. Aloha-Bot consumes those updates; it is not a second live-data calculation or enrichment engine.
+- The Bot's role is transport reception, persistence, presentation and later use of the received information by the trading engine. It does not independently calculate match data from the incoming payload.
+
+### Selection and automatic transmission
+- The user selects matches in AlohaScan. AlohaScan remains authoritative for the selected-match list.
+- Every match selected in AlohaScan must be transmitted to Aloha-Bot automatically, including matches selected after kickoff and matches already live at the time of selection.
+- No manual fixture-ID entry, copy/paste, or separate match selection is required inside Aloha-Bot.
+- The stable match identity/correlation key is fixture_id.
+- Newly selected matches and subsequent automatic live updates must flow through the same integration. The feed must support a fixture whose first transmission already contains a live status, elapsed minute, score, cards or goals; it must not assume every match enters the Bot before kickoff or in NS state.
+
+### API and data contract
+- The API is the data courier between AlohaScan and Aloha-Bot. It must transport the complete match payload needed by the Bot, not merely the two team names.
+- At minimum, the payload contract covers fixture identity; competition identity/name/country; home and away team identity/name/logo and available team-country metadata; kickoff; AlohaScan-supplied top-level lambda_total; match status; minute and added time; score; yellow/red cards; goal events; and source update/batch timestamps and schema version.
+- Preserve the distinction between lambda_total and pick.probability/p_cal. They are different fields and must never be substituted for one another.
+- Aloha-Bot uses the received data for the dashboard and, in a later milestone, as input to its trading engine. Trading decisions must use the explicitly agreed strategy rules; they must not invent or recalculate missing football metrics.
+- If a required field is absent from an incoming payload, represent it as unknown/unavailable and surface the exact contract gap. Do not fabricate a value.
+
+### Live-selection acceptance test
+A valid end-to-end test must include a match selected after it has already started, with its live state included in the initial payload. Verify that it is automatically received under the correct fixture_id, stored, and shown on the dashboard without manual Bot action. Then verify a later AlohaScan update refreshes the live fields. A pre-match-only test is not sufficient.
+
+### Access boundaries clarified
+- Read-only inspection of the AlohaScan/Scanner V2 repository and, when needed, read-only inspection of the Frankfurt sender configuration/logs is authorized.
+- No edits, configuration changes, restarts or other mutations on AlohaScan/Frankfurt are authorized unless the user separately approves that specific change.
+- Aloha-Bot/Stockholm implementation work remains authorized. Preserve existing local work and backups.
+- Cartelinho/Lambda remains explicitly out of scope and must not be accessed.
