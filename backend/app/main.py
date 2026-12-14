@@ -110,6 +110,13 @@ class DashboardSockets:
 sockets = DashboardSockets()
 
 
+async def broadcast_market_update() -> None:
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+
+
+POLYMARKET._update_callback = broadcast_market_update
+
+
 def dashboard_snapshot() -> dict:
     now = utc_now()
     data = DB.dashboard()
