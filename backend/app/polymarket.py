@@ -359,6 +359,7 @@ class PolymarketService:
             except Exception as exc:
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 state.update({"status": "error", "reason": "Polymarket discovery request failed."})
+                state["last_discovery_at_utc"] = utc_now()
                 state["last_error_at_utc"] = utc_now()
                 self._set_connectivity("degraded", self._last_error)
                 self.store.save(match_id, state)
