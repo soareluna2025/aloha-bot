@@ -70,3 +70,22 @@ The full audit intentionally exits non-zero while unresolved CRITICAL/HIGH findi
 The production Aloha-Bot service runs on STOCKHOLM (Sweden). The live service is bound to the private Tailscale address on port 8081; Nginx serves the dashboard on port 8080. Repository changes are not production changes: do not deploy without explicit approval and a backup/status check.
 
 Aloha-Bot consumes AlohaScan data through the authenticated integration endpoint. It does not write to AlohaScan or Elefant. No real-money order execution is enabled.
+
+## Project records and handoff rules
+
+**Start here when resuming work:** [`docs/STATUS_PROIECT.md`](docs/STATUS_PROIECT.md) is the authoritative live status register and defines the production-first GREEN/YELLOW/RED rules. A GitHub/CI pass alone never means a feature is deployed.
+
+Keep project records synchronized:
+- Every code/configuration change, test, audit, deployment, production check, and status change must be recorded in `docs/STATUS_PROIECT.md` with commit, environment, evidence, and deployment state.
+- Update the relevant technical document and this README/plan when a change affects architecture, API contracts, deployment, safety boundaries, or the way work is resumed.
+- Cross-link related records so a reader entering through code, the plan, audit output, or README can find the same decision and current status.
+- Before starting work, read the status register and the relevant plan/technical record. Do not rely on conversation memory alone.
+- GREEN means installed and confirmed working on STOCKHOLM. YELLOW means tested in GitHub/CI and ready for explicit user-approved production installation. Never deploy without approval.
+- AlohaScan/Frankfurt remains out of scope unless separately authorized.
+
+Document roles:
+- `docs/STATUS_PROIECT.md`: authoritative component status, evidence, deployment state, and next action.
+- `PLANUL_PROIECTULUI.md`: scope, requirements, architecture, sequence, and acceptance criteria.
+- `README.md`: project entry point, current architecture, safety boundaries, and links to the records above.
+- `docs/` technical documents and `audit-output/`: detailed contracts, audit findings, and supporting evidence.
+
