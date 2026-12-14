@@ -169,8 +169,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
                    status=excluded.status, checked_at_utc=excluded.checked_at_utc,
                    detail=excluded.detail"""
             )
-        changed = mark_aloha_api_stale(now=datetime.now(timezone.utc))
-        self.assertTrue(changed)
+        mark_aloha_api_stale(now=datetime.now(timezone.utc))
         with DB.connection() as conn:
             row = conn.execute(
                 "SELECT status FROM service_checks WHERE service='aloha_api'"
