@@ -140,6 +140,31 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["over_05_yes_best_ask_cents_exact"], "53.00")
         self.assertTrue(second["quote_valid"])
 
+    async def test_rest_poll_does_not_restore_quote_while_websocket_disconnected(self):
+        self.store.save("fixture-disconnected", {
+            "source_match_id": "fixture-disconnected",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-disconnected",
+            "last_discovery_at_utc": "2026-12-14T10:00:00Z",
+            "quote_valid": False,
+            "quote_connection": "disconnected",
+        })
+        self.service._ws_connected = False
+        self.service.fetch_book = AsyncMock(return_value={
+            "best_ask": "0.62", "asks": [{"price": "0.62", "size": "4"}]
+        })
+        result = await self.service.refresh_match({
+            "source_match_id": "fixture-disconnected",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+        })
+        self.assertFalse(result["quote_valid"])
+        self.assertNotIn("book", result)
+        self.assertIsNone(result["over_05_yes_best_ask_cents"])
+        self.assertIsNone(result["over_05_yes_best_ask_cents_exact"])
+
     async def test_reconnect_resync_fetches_and_persists_yes_book(self):
         self.store.save("fixture-resync", {
             "source_match_id": "fixture-resync",
