@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 """
 
+
 class Database:
     def __init__(self, path: Path = DEFAULT_DB_PATH) -> None:
         self.path = path
@@ -117,7 +118,7 @@ class Database:
                 source_updated = match["updated_at_utc"]
                 payload = json.dumps(match, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
                 previous = conn.execute(
-                    "SELECT payload_json, source_updated_at_utc FROM selected_matches WHERE source_match_id=?",
+                    "SELECT selection_order, payload_json, source_updated_at_utc FROM selected_matches WHERE source_match_id=?",
                     (match_id,),
                 ).fetchone()
                 if previous and source_updated < previous["source_updated_at_utc"]:
@@ -127,18 +128,22 @@ class Database:
                     duplicates += 1
                     continue
                 if previous:
+                    # Updates retain the original local order; AlohaScan does not send selection_order.
                     conn.execute(
-                        """UPDATE selected_matches SET selection_order=?, payload_json=?,
-                           source_updated_at_utc=?, received_at_utc=? WHERE source_match_id=?""",
-                        (match["selection_order"], payload, source_updated, received_at, match_id),
+                        """UPDATE selected_matches SET payload_json=?, source_updated_at_utc=?,
+                           received_at_utc=? WHERE source_match_id=?""",
+                        (payload, source_updated, received_at, match_id),
                     )
                     updated += 1
                 else:
+                    next_order = conn.execute(
+                        "SELECT COALESCE(MAX(selection_order), 0) + 1 FROM selected_matches"
+                    ).fetchone()[0]
                     conn.execute(
                         """INSERT INTO selected_matches
                            (source_match_id, selection_order, payload_json, source_updated_at_utc, received_at_utc)
                            VALUES (?,?,?,?,?)""",
-                        (match_id, match["selection_order"], payload, source_updated, received_at),
+                        (match_id, next_order, payload, source_updated, received_at),
                     )
                     inserted += 1
                 conn.execute(
@@ -171,6 +176,35 @@ class Database:
                 )
             return cursor.rowcount > 0
 
+    @staticmethod
+    def _dashboard_match(payload: dict[str, Any], selection_order: int) -> dict[str, Any]:
+        competition = payload.get("competition") or {}
+        home = payload.get("home_team") or {}
+        away = payload.get("away_team") or {}
+        cards = payload.get("cards") or {}
+        status = payload.get("status") or "unknown"
+        return {
+            "source_match_id": payload["source_match_id"],
+            "source": payload.get("source"),
+            "home": {"name": home.get("name"), "logo": home.get("logo")},
+            "away": {"name": away.get("name"), "logo": away.get("logo")},
+            "competition": competition.get("name") or competition.get("country") or "Competiție necunoscută",
+            "competition_id": competition.get("id"),
+            "kickoff_utc": payload.get("kickoff_utc"),
+            "status": status,
+            "status_label": str(status).replace("_", " ").upper(),
+            "status_short": payload.get("status_short"),
+            "elapsed_minute": payload.get("minute"),
+            "added_time": payload.get("added_time"),
+            "score": payload.get("score"),
+            "red_cards": {"home": cards.get("home_red", 0), "away": cards.get("away_red", 0)},
+            "yellow_cards": {"home": cards.get("home_yellow", 0), "away": cards.get("away_yellow", 0)},
+            "goals": payload.get("goals", []),
+            "pick": payload.get("pick"),
+            "selection_order": selection_order,
+            "updated_at_utc": payload.get("updated_at_utc"),
+        }
+
     def dashboard(self) -> dict[str, Any]:
         with self.connection() as conn:
             bot = conn.execute("SELECT state, message FROM bot_state WHERE id=1").fetchone()
@@ -191,7 +225,7 @@ class Database:
                 "SELECT service, status, checked_at_utc FROM service_checks"
             ).fetchall()}
             match_rows = conn.execute(
-                "SELECT payload_json FROM selected_matches ORDER BY selection_order ASC, received_at_utc ASC"
+                "SELECT selection_order, payload_json FROM selected_matches"
             ).fetchall()
 
         services = {}
@@ -202,25 +236,14 @@ class Database:
                 "checked_at_utc": row["checked_at_utc"] if row else None,
             }
         services["sqlite"] = {"status": "connected", "checked_at_utc": None}
-        selected = [json.loads(row["payload_json"]) for row in match_rows]
+        selected = [
+            self._dashboard_match(json.loads(row["payload_json"]), row["selection_order"])
+            for row in match_rows
+        ]
         finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
         visible = [m for m in selected if str(m.get("status", "")).lower().replace("-", "_") not in finished_statuses]
-        next_match = None
-        if visible:
-            m = visible[0]
-            next_match = {
-                "source_match_id": m["source_match_id"],
-                "home": m["home"]["name"],
-                "away": m["away"]["name"],
-                "competition": m["competition"],
-                "kickoff_utc": m["kickoff_utc"],
-                "status": m["status"],
-                "status_label": str(m["status"]).replace("_", " ").upper(),
-                "elapsed_minute": m.get("elapsed_minute"),
-                "score": m.get("score"),
-                "red_cards": m.get("red_cards"),
-                "selection_order": m["selection_order"],
-            }
+        visible.sort(key=lambda m: (m.get("kickoff_utc") or "", m["selection_order"]))
+        next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
                     "can_stop": bot["state"] in ("running", "stopping"), "message": bot["message"]},
