@@ -138,3 +138,21 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .next-match-toggle.is-expanded .next-match-chevron{transform:rotate(180deg)}
 .next-match-content{padding-top:12px}
 .next-match-toggle:focus-visible{outline:2px solid var(--ac);outline-offset:4px;border-radius:6px}
+
+
+/* Visual polish aligned with the Cartelinho / Lambda interface. */
+:root{--bor:rgba(255,255,255,.06)}
+.app-header{background:rgba(8,13,24,.92)}
+.card{border-radius:18px;box-shadow:0 8px 24px rgba(0,0,0,.34)}
+.next-match-toggle{min-height:40px;padding:2px 0;border-radius:10px;transition:background .16s ease}
+.next-match-toggle:active{background:rgba(0,212,168,.06)}
+.next-match-chevron{width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border:0;border-radius:0;background:transparent;font-size:22px;font-weight:800;line-height:1;transform:rotate(0deg);transition:transform .18s ease,color .18s ease}
+.next-match-toggle.is-expanded .next-match-chevron{transform:rotate(180deg)}
+.card .next-match-chevron,.card .match-lambda{color:var(--ac)}
+.card .match-date{color:var(--mu2)}
+.card .match-countdown{color:var(--ac)}
+.card .match-countdown.is-urgent{color:var(--red)}
+.card .red-card-count{color:#111}
+.card .team-logo-fallback{color:var(--mu2)}
+.action:focus-visible,.next-match-toggle:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+@media(hover:hover){.action:not(:disabled):hover{filter:brightness(1.1)}.next-match-toggle:hover .next-match-chevron{color:var(--tx)}}
