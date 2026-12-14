@@ -656,7 +656,7 @@ Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuț
 
 **Test de acceptanță:** simulare disconnect → invalidare cotație → reconnect → cerere REST `/book` → cotație YES validă și actualizată. Test separat pentru V1 și V2.
 
-**Stare:** DESCHIS — nu există dovadă de remediere.
+**Stare:** REMEDIAT ÎN COD — testele de reconnect sunt incluse; validarea live pe STOCKHOLM rămâne necesară.
 
 ### A-02 — CRITICAL — Lipsește polling-ul REST repetat al order book-ului
 
@@ -672,7 +672,7 @@ Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuț
 
 **Test de acceptanță:** order book se modifică fără eveniment WebSocket; polling-ul detectează noul Best Ask. Test și pentru timeout/eroare REST.
 
-**Stare:** DESCHIS — trebuie verificat și reparat în cod.
+**Stare:** REMEDIAT ÎN COD — polling CLOB la fiecare ciclu de 10 secunde și test dedicat; validarea live rămâne necesară.
 
 ### A-03 — CRITICAL — Sanitizarea poate expune prețul exact vechi
 
@@ -687,7 +687,7 @@ Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuț
 
 **Test de acceptanță:** după trecerea matched → not_found/error, niciun endpoint și niciun payload dashboard nu expune preț rotunjit, exact sau book vechi.
 
-**Stare:** DESCHIS — nu există dovadă de remediere.
+**Stare:** REMEDIAT ÎN COD — prețul exact, book-ul și estimarea sunt ascunse când piața/cotația nu este validă; test dedicat inclus.
 
 ### A-04 — HIGH — Discovery retry interval este declarat, dar neaplicat
 
@@ -731,7 +731,7 @@ Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuț
 
 **Test de acceptanță:** `quote_valid=true` afișează prețul; false, null, lipsă sau valoare numerică invalidă afișează `—`.
 
-**Stare:** DESCHIS.
+**Stare:** REMEDIAT ÎN COD — frontend-ul cere `quote_valid === true`; verificarea în Safari/production rămâne necesară.
 
 ### A-07 — HIGH — Template-ul systemd are bind pe toate interfețele
 
@@ -869,3 +869,19 @@ Pentru fiecare constatare se păstrează:
 Nu se șterg constatările istorice după remediere. Se marchează starea și se păstrează dovada, pentru a putea urmări ce s-a întâmplat și când.
 
 **Starea registrului la 14 decembrie 2026: 12 constatări de audit deschise/în așteptare și Telegram neimplementat. Nicio remediere din acest registru nu este presupusă efectuată prin simpla documentare.**
+
+
+## 40.7 Progres remedieri — PR #1 (14 decembrie 2026)
+
+- Branch de remediere: \`fix/audit-critical-polymarket\`.
+- Pull request draft: https://github.com/soareluna2025/aloha-bot/pull/1
+- Ultimul commit verificat în această actualizare: \`c1b57f879b539b52de339b78e4369adac8ea9b21\`.
+- A-01: rutina de reconnect apelează efectiv sincronizarea pentru asset-urile YES și persistă snapshot-ul REST.
+- A-02: fiecare ciclu \`POLL_SECONDS=10\` cere din nou CLOB order book pentru piața matched; răspunsul REST nu suprascrie un update WebSocket mai nou.
+- A-03: API-ul nu mai expune book/preț exact/rotunjit sau estimare dacă piața nu este matched ori \`quote_valid\` nu este true.
+- A-06: cardul frontend afișează preț numai dacă \`quote_valid === true\`.
+- Au fost adăugate teste pentru polling repetat, reconnect resync, sanitizarea cotației vechi și comportamentul când WebSocket este deconectat.
+- Scriptul de audit CI nu mai raportează A-01/A-02/A-03 ca findings. Rămân alte constatări deschise, astfel încât workflow-ul complet se încheie cu exit code 1 în mod intenționat până la remedierea lor.
+- Nu s-a făcut merge și nu s-a făcut deploy. STOCKHOLM (Suedia) și baza SQLite de producție nu au fost modificate.
+- Statusurile REMEDIAT ÎN COD nu înseamnă VALIDAT LIVE. Pentru închidere completă sunt necesare verificări pe server după aprobarea și instalarea modificărilor.
+
