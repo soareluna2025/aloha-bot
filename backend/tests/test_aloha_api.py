@@ -22,6 +22,8 @@ PAYLOAD = {
         "away_team": {"id": 1002, "name": "Sparta Prague", "logo": "https://example.test/sparta.png", "country": "Czech Republic", "country_code": "CZ"},
         "kickoff_utc": "2026-12-14T23:00:00Z",
         "pick": {"market": "over_0_5", "probability": 0.91},
+        "lambda_home": 1.31,
+        "lambda_away": 1.06,
         "lambda_total": 2.37,
         "lambda_v2_total": 3.42,
         "status": "live",
@@ -72,6 +74,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["home"]["name"], "Slavia Prague")
         self.assertEqual(match["away"]["name"], "Sparta Prague")
         self.assertEqual(match["competition"], "Czech First League")
+        self.assertEqual(match["lambda_home"], 1.31)
+        self.assertEqual(match["lambda_away"], 1.06)
         self.assertEqual(match["lambda_total"], 2.37)
         self.assertEqual(match["lambda_v2_total"], 3.42)
         stored = DB.selected_matches()[0]
@@ -86,6 +90,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         newer = json.loads(json.dumps(PAYLOAD))
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
         newer["matches"][0]["minute"] = 34
+        newer["matches"][0]["lambda_home"] = 9.91
+        newer["matches"][0]["lambda_away"] = 9.92
         newer["matches"][0]["lambda_total"] = 9.99
         newer["matches"][0]["lambda_v2_total"] = 8.88
         newer["matches"][0]["cards"]["away_red"] = 0
@@ -94,6 +100,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(updated.json()["updated"], 1)
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["next_match"]["elapsed_minute"], 34)
+        self.assertEqual(dashboard["next_match"]["lambda_home"], 1.31)
+        self.assertEqual(dashboard["next_match"]["lambda_away"], 1.06)
         self.assertEqual(dashboard["next_match"]["lambda_total"], 2.37)
         self.assertEqual(dashboard["next_match"]["lambda_v2_total"], 3.42)
         self.assertEqual(dashboard["next_match"]["red_cards"], {"home": 0, "away": 0})
