@@ -78,7 +78,7 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 - Pentru a evita instalarea celor 50 de commituri din branch-ul larg, corecția a fost izolată pe baza exactă a commitului STOCKHOLM confirmat `be0462cb76ddd48049ed8d01e623aa1435234082`.
 - Hotfix izolat: branch `hotfix/preserve-finished-fixtures`; cod `7a5448263a475f5d2bb46b35b2be89546495e803`; teste `09f6edde41c8253b7d2145c795f55147b788db16`; PR #2 către `production/stockholm`.
 - GitHub Actions pe hotfix-ul izolat: run `49407095171`, job `backend-tests` — SUCCESS; compilarea și toate testele backend au trecut.
-- Corecția este 🟡 PREGĂTITĂ PENTRU INSTALARE pe STOCKHOLM. PR #2 trebuie integrat în branch-ul de livrare înainte de instalare.
+- PR #2 a fost integrat prin squash în `production/stockholm`, commit `bd4787e304edfeb778a439a4d3e16ebb442e4607`. Codul livrabil este 🟡 PREGĂTIT PENTRU INSTALARE pe STOCKHOLM.
 - Instalarea și restartul nu au fost încă executate; verificarea live după corecție este în așteptare.
 
 ## 3. Modul obligatoriu de lucru și livrare
