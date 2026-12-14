@@ -101,6 +101,18 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "unsupported_protocol")
         self.assertEqual(result["yes_asset_id"], "yes-position")
 
+    async def test_history_uses_public_data_api_and_validates_interval(self):
+        self.service._get_json = AsyncMock(return_value={"data": [{"price": 0.72}]})
+        state = {"status": "matched", "protocol_version": "v1", "yes_asset_id": "yes-asset"}
+        result = await self.service.fetch_history(state, "1d")
+        self.assertEqual(result["data"][0]["price"], 0.72)
+        self.service._get_json.assert_awaited_once_with(
+            "https://data-api.polymarket.com/v2/prices-history",
+            {"token_id": "yes-asset", "interval": "1d", "bucket_seconds": 3600},
+        )
+        with self.assertRaises(ValueError):
+            await self.service.fetch_history(state, "unsupported")
+
     def test_order_book_uses_executable_best_prices_and_sorts_levels(self):
         book = normalise_book({
             "bids": [{"price": "0.40", "size": "10"}, {"price": "0.45", "size": "2"}],
