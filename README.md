@@ -19,7 +19,7 @@ The mobile-first dashboard remains unchanged. The backend foundation is implemen
 
 - START always returns HTTP 409 until paper-trading safeguards and integrations are validated.
 - STOP returns HTTP 409 while no execution worker exists.
-- No Polymarket order placement, Aloha connection, Telegram delivery, or real-money trading is implemented in this milestone.
+- Public Polymarket read-only integration: Gamma event/market discovery, CLOB YES order books, public Data API price history, and market WebSocket updates for Aloha-selected fixtures.\n- No authenticated Polymarket account access, order placement/cancellation, Telegram delivery, or real-money trading is implemented.
 
 ## Design rules
 
@@ -40,4 +40,4 @@ The mobile-first dashboard remains unchanged. The backend foundation is implemen
 
 ## Safety boundary
 
-The bot will consume Aloha data through a separate read-only API when that integration is implemented. It will not connect directly to or write to AlohaScan/Elefant. Trading execution remains disabled until paper tests, reconciliation, and recovery behavior are validated.
+The bot consumes Aloha-selected match data through the authenticated AlohaScan feed. Polymarket integration is public read-only market data only. It will not connect directly to or write to AlohaScan/Elefant. Trading execution remains disabled until paper tests, reconciliation, and recovery behavior are validated.
