@@ -178,3 +178,10 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 /* Match queue: add the same separator above the first selected fixture. */
 .content-card[aria-labelledby="nextMatchTitle"] .next-match-content{padding-top:0}
 .content-card[aria-labelledby="nextMatchTitle"] .next-match-list{border-top:1px solid var(--bor);padding-top:12px}
+
+
+/* Match-card emphasis: lift countdown and enlarge the score. */
+.match-center{align-self:start;justify-content:flex-start;gap:4px;padding-top:0}
+.match-countdown{font-size:clamp(12px,3.4vw,16px);line-height:1.15}
+.match-score{font-size:clamp(36px,9vw,44px);line-height:1;font-weight:950}
+@media(max-width:390px){.match-countdown{font-size:12px}.match-score{font-size:36px}}
