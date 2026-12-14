@@ -350,6 +350,7 @@ async def discover_soccer_market(service: Any, match: dict[str, Any]) -> dict[st
     if not fixture_id:
         return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
     fixtures = service.database.selected_matches() if service.database is not None else [match]
+    fixtures = [item for item in fixtures if item.get("eligibility_state") != "disqualified"]
     events = await _soccer_events(service)
     matched, ambiguous = _match_events(events, fixtures)
     event = matched.get(fixture_id)
