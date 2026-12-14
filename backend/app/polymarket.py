@@ -216,6 +216,13 @@ class PolymarketService:
 
     def initialize(self) -> None:
         self.store.initialize()
+        if self.client.is_closed:
+            self.client = httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0), headers={
+                "User-Agent": "Aloha-Bot/1.0 read-only market-data",
+                "Accept": "application/json",
+            })
+        self._stop = asyncio.Event()
+        self._ws_task = None
 
     async def close(self) -> None:
         self._stop.set()
