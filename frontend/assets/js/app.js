@@ -71,6 +71,44 @@
     text("positionMinute", position.entry_minute == null ? "—" : position.entry_minute + "'");
   }
 
+  const countryCodes = {
+    indonesia:"ID", indonezia:"ID", usa:"US", "united states":"US", "statele unite":"US", sua:"US",
+    england:"GB", "united kingdom":"GB", "great britain":"GB", scotland:"GB", wales:"GB",
+    germany:"DE", germania:"DE", france:"FR", franta:"FR", italy:"IT", italia:"IT",
+    spain:"ES", spania:"ES", portugal:"PT", portugalia:"PT", netherlands:"NL", olanda:"NL",
+    belgium:"BE", belgia:"BE", austria:"AT", switzerland:"CH", elvetia:"CH",
+    czechia:"CZ", "czech republic":"CZ", cehia:"CZ", croatia:"HR", croatiaa:"HR",
+    turkey:"TR", turkiye:"TR", turcia:"TR", greece:"GR", grecia:"GR", poland:"PL", polonia:"PL",
+    sweden:"SE", suedia:"SE", norway:"NO", norvegia:"NO", denmark:"DK", danemarca:"DK",
+    finland:"FI", finlanda:"FI", romania:"RO", canada:"CA", mexico:"MX", brazil:"BR", brazilia:"BR",
+    argentina:"AR", japan:"JP", india:"IN", egypt:"EG", nigeria:"NG", "south korea":"KR",
+    "saudi arabia":"SA", "united arab emirates":"AE", australia:"AU", ireland:"IE",
+    ukraine:"UA", russia:"RU", serbia:"RS", slovenia:"SI", slovakia:"SK", hungary:"HU",
+    bulgaria:"BG", cyprus:"CY", israel:"IL", qatar:"QA", morocco:"MA", tunisia:"TN",
+    "south africa":"ZA", chile:"CL", colombia:"CO", peru:"PE", paraguay:"PY", uruguay:"UY"
+  };
+
+  function countryFlag(country, countryCode) {
+    const direct = String(countryCode || "").trim().toUpperCase();
+    const normalized = String(country || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const code = /^[A-Z]{2}$/.test(direct) ? direct : countryCodes[normalized];
+    return code ? String.fromCodePoint(...[...code].map(char => 127397 + char.charCodeAt(0))) : "";
+  }
+
+  function updateMatchCountdown(node) {
+    const kickoff = Number(node.dataset.kickoff);
+    if (!Number.isFinite(kickoff)) { node.textContent = "—"; return; }
+    if (node.dataset.live === "true") { node.textContent = "LIVE"; return; }
+    if (node.dataset.paused === "true") { node.textContent = "PAUZĂ"; return; }
+    const remaining = Math.max(0, kickoff - Date.now());
+    const total = Math.floor(remaining / 1000);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    node.textContent = [hours, minutes, seconds].map(value => String(value).padStart(2, "0")).join(":");
+    node.classList.toggle("is-urgent", remaining > 0 && remaining <= 1800000);
+  }
+
   function renderNextMatch(match, selectedMatches) {
     const matches = safeArray(selectedMatches);
     const queue = matches.length ? matches : (match ? [match] : []);
@@ -81,92 +119,111 @@
     const root = $("nextMatchDetails");
     root.replaceChildren();
 
-    const addTeam = (parent, team, fallbackLabel) => {
-      const node = document.createElement("div");
-      node.className = "match-team";
-      const logoUrl = team && (team.logo || team.logo_url);
+    const make = (tag, className) => {
+      const node = document.createElement(tag);
+      node.className = className;
+      return node;
+    };
+
+    const formatKickoff = (date) => {
+      if (!date || Number.isNaN(date.getTime())) return "DATĂ NESTABILITĂ";
+      const parts = new Intl.DateTimeFormat("ro-RO", {
+        day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"
+      }).formatToParts(date);
+      const get = type => (parts.find(part => part.type === type) || {}).value || "";
+      return get("day") + " " + get("month").replace(".", "").toUpperCase() + " · " + get("hour") + ":" + get("minute");
+    };
+
+    const addTeam = (card, teamValue, sideName, redCount) => {
+      const team = teamValue && typeof teamValue === "object" ? teamValue : { name: teamValue };
+      const side = make("div", "match-side " + sideName);
+      const crestRow = make("div", "match-crest-row");
+      const addRedCard = () => {
+        if (redCount <= 0) return;
+        const marker = make("span", "red-card-marker");
+        marker.setAttribute("role", "img");
+        marker.setAttribute("aria-label", redCount + (redCount === 1 ? " cartonaș roșu" : " cartonașe roșii"));
+        if (redCount > 1) {
+          const count = make("span", "red-card-count");
+          count.textContent = String(redCount);
+          marker.append(count);
+        }
+        crestRow.append(marker);
+      };
+      const logo = make("img", "match-team-logo");
+      const logoUrl = team.logo || team.logo_url || "";
       if (logoUrl) {
-        const logo = document.createElement("img");
-        logo.className = "match-team-logo";
         logo.src = logoUrl;
-        logo.alt = (team.name || fallbackLabel) + " logo";
+        logo.alt = "";
         logo.loading = "lazy";
         logo.referrerPolicy = "no-referrer";
         logo.addEventListener("error", () => {
-          const fallback = document.createElement("span");
-          fallback.className = "team-logo-fallback";
-          fallback.textContent = String(team.name || fallbackLabel).trim().slice(0, 3).toUpperCase();
+          const fallback = make("span", "team-logo-fallback");
+          fallback.textContent = String(team.name || "—").trim().slice(0, 3).toUpperCase();
           logo.replaceWith(fallback);
         }, { once: true });
-        node.append(logo);
       } else {
-        const fallback = document.createElement("span");
-        fallback.className = "team-logo-fallback";
-        fallback.textContent = String(team && team.name || fallbackLabel).trim().slice(0, 3).toUpperCase();
-        node.append(fallback);
+        const fallback = make("span", "team-logo-fallback");
+        fallback.textContent = String(team.name || "—").trim().slice(0, 3).toUpperCase();
+        crestRow.append(fallback);
       }
-      const name = document.createElement("strong");
-      name.textContent = team && team.name ? team.name : team || "—";
-      node.append(name);
-      parent.append(node);
+      if (sideName === "home") {
+        if (logoUrl) crestRow.append(logo);
+        addRedCard();
+      } else {
+        addRedCard();
+        if (logoUrl) crestRow.append(logo);
+      }
+      const name = make("strong", "match-team-name");
+      name.textContent = team.name || "—";
+      side.append(crestRow, name);
+      card.append(side);
     };
 
+    const liveCodes = new Set(["1H", "2H", "LIVE", "ET", "P"]);
+    const pausedCodes = new Set(["HT", "BT"]);
     for (const item of queue) {
-      const card = document.createElement("div");
-      card.className = "next-match";
-      const teams = document.createElement("div");
-      teams.className = "match-teams";
-      addTeam(teams, item.home, "Gazde");
-      const versus = document.createElement("span");
-      versus.className = "versus";
-      versus.textContent = "VS";
-      teams.append(versus);
-      addTeam(teams, item.away, "Oaspeți");
-
-      const foot = document.createElement("div");
-      foot.className = "match-foot";
-      const competition = document.createElement("span");
-      competition.textContent = item.competition || "Competiție necunoscută";
-      const stateLabel = document.createElement("span");
-      const score = item.score && item.score.home != null && item.score.away != null
-        ? " · " + item.score.home + "-" + item.score.away : "";
-      const minute = item.elapsed_minute == null ? "" : " · " + item.elapsed_minute + "'";
-      stateLabel.textContent = (item.status_label || item.status || "NECUNOSCUT").toString().replaceAll("_", " ").toUpperCase() + minute + score;
-      foot.append(competition, stateLabel);
-
-      const matchCards = document.createElement("div");
-      matchCards.className = "match-card-counts";
-      const yellow = item.yellow_cards || {};
-      const red = item.red_cards || {};
-      const count = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
-      const homeCards = document.createElement("span");
-      homeCards.className = "team-card-count";
-      homeCards.innerHTML = '<i class="card-symbol yellow" aria-hidden="true"></i><b>' + count(yellow.home) + '</b><i class="card-symbol red" aria-hidden="true"></i><b>' + count(red.home) + '</b>';
-      const cardCaption = document.createElement("span");
-      cardCaption.className = "cards-caption";
-      cardCaption.textContent = "CARTONAȘE";
-      const awayCards = document.createElement("span");
-      awayCards.className = "team-card-count";
-      awayCards.innerHTML = '<i class="card-symbol yellow" aria-hidden="true"></i><b>' + count(yellow.away) + '</b><i class="card-symbol red" aria-hidden="true"></i><b>' + count(red.away) + '</b>';
-      matchCards.append(homeCards, cardCaption, awayCards);
-
-      const lambda = document.createElement("div");
-      lambda.className = "match-lambda";
-      const lambdaValue = item.lambda_total;
+      const card = make("article", "next-match");
+      const meta = make("div", "match-meta");
+      const competition = make("strong", "match-competition");
+      const country = String(item.competition_country || "").trim();
+      const flag = countryFlag(country, item.competition_country_code);
+      competition.textContent = [flag, country.toUpperCase(), item.competition].filter(Boolean).join(" ").replace(country && item.competition ? country.toUpperCase() + " " + item.competition : "", country.toUpperCase() + " · " + item.competition) || "COMPETIȚIE NECUNOSCUTĂ";
+      const lambda = make("strong", "match-lambda");
+      const lambdaValue = item.lambda_v2_total;
       lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
-        ? "Lambda Total: " + Number(lambdaValue).toFixed(2)
-        : "Lambda Total: —";
-      const lambdaV2 = document.createElement("div");
-      lambdaV2.className = "match-lambda match-lambda-v2";
-      const lambdaV2Value = item.lambda_v2_total;
-      lambdaV2.textContent = lambdaV2Value !== null && lambdaV2Value !== undefined && Number.isFinite(Number(lambdaV2Value))
-        ? "Lambda V2 Total: " + Number(lambdaV2Value).toFixed(2)
-        : "Lambda V2 Total: —";
-      card.append(teams, foot, matchCards, lambda, lambdaV2);
+        ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
+      const date = make("span", "match-date");
+      const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
+      date.textContent = formatKickoff(kickoff);
+      meta.append(competition, lambda, date);
+
+      const teams = make("div", "match-teams");
+      const red = item.red_cards || {};
+      addTeam(teams, item.home, "home", Number(red.home) || 0);
+      const center = make("div", "match-center");
+      const countdown = make("span", "match-countdown");
+      const short = String(item.status_short || "").toUpperCase();
+      countdown.dataset.kickoff = kickoff && !Number.isNaN(kickoff.getTime()) ? String(kickoff.getTime()) : "";
+      countdown.dataset.live = liveCodes.has(short) ? "true" : "false";
+      countdown.dataset.paused = pausedCodes.has(short) ? "true" : "false";
+      updateMatchCountdown(countdown);
+      const score = make("strong", "match-score");
+      score.textContent = item.score && item.score.home != null && item.score.away != null
+        ? item.score.home + " – " + item.score.away : "VS";
+      center.append(countdown, score);
+      teams.append(center);
+      addTeam(teams, item.away, "away", Number(red.away) || 0);
+      card.append(meta, teams);
       root.append(card);
     }
-  }
 
+    if (!window.__alohaMatchCountdownTimer) {
+      window.__alohaMatchCountdownTimer = window.setInterval(() => {
+        document.querySelectorAll(".match-countdown[data-kickoff]").forEach(updateMatchCountdown);
+      }, 1000);
+    }
+  }
   function renderHistory(operations) {
     const list = safeArray(operations);
     $("historyEmpty").hidden = list.length > 0;
