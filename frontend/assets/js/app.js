@@ -225,10 +225,13 @@
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
       const marketState = state.polymarketByMatch.get(key);
-      const bestAskCents = marketState && marketState.status === "matched"
-        ? marketState.over_05_yes_best_ask_cents : null;
+      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid !== false
+        ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
       els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
-        ? Math.round(Number(bestAskCents)) + "¢" : "—";
+        ? String(bestAskCents).replace(".", ",") + "¢" : "—";
+      els.price.title = marketState && marketState.quote_confirmed_at_utc
+        ? "Ultima confirmare Order Book: " + marketState.quote_confirmed_at_utc
+        : "Preț indisponibil sau neconfirmat";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
