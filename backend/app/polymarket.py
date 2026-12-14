@@ -519,14 +519,27 @@ class PolymarketService:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
         while not self._stop.is_set():
             try:
-                selected = self.database.selected_matches()
+                all_selected = self.database.selected_matches()
+                selected = all_selected
                 finished_statuses = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
                 finished_shorts = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
                 active_selected = []
                 for match in selected:
                     status = str(match.get("status") or "").casefold().replace("-", "_")
                     status_short = str(match.get("status_short") or "").upper()
-                    if status in finished_statuses or status_short in finished_shorts:
+                    if match.get("eligibility_state") == "disqualified" and status not in finished_statuses and status_short not in finished_shorts:
+                        source_id = str(match.get("source_match_id") or "")
+                        if source_id:
+                            state = self.store.get(source_id) or {"source_match_id": source_id}
+                            state.update({
+                                "status": "disqualified", "quote_valid": False,
+                                "over_05_yes_best_ask_cents": None,
+                                "over_05_yes_best_ask_cents_exact": None,
+                                "book": None, "reason": match.get("eligibility_reason") or "Fixture is no longer eligible.",
+                                "updated_at_utc": utc_now(),
+                            })
+                            self.store.save(source_id, state)
+                    elif status in finished_statuses or status_short in finished_shorts:
                         source_id = str(match.get("source_match_id") or "")
                         if source_id:
                             self.database.remove_selected_match(source_id, utc_now())
@@ -563,7 +576,7 @@ class PolymarketService:
                     )
                     for failure in (item for item in quote_results if isinstance(item, Exception)):
                         LOGGER.error("Polymarket quote reconciliation failed: %s", failure)
-                selected_ids = {str(m.get("source_match_id")) for m in selected}
+                selected_ids = {str(m.get("source_match_id")) for m in all_selected}
                 for source_id in set(self.store.all()) - selected_ids:
                     self._mark_not_selected(source_id)
             except asyncio.CancelledError:
