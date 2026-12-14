@@ -397,7 +397,15 @@ class PolymarketService:
             try:
                 book = await self.fetch_book(state)
                 if version_before_request == self._book_versions.get(asset_id, 0):
-                    self._set_book_snapshot(state, book, "rest")
+                    if self._ws_connected:
+                        self._set_book_snapshot(state, book, "rest")
+                    else:
+                        state.pop("book", None)
+                        state["over_05_yes_best_ask_cents"] = None
+                        state["over_05_yes_best_ask_cents_exact"] = None
+                        state["quote_valid"] = False
+                        state["quote_connection"] = "disconnected"
+                        state["initial_book_loaded"] = False
                     state.pop("market_data_error", None)
                     self._set_connectivity("connected", "Public Gamma/CLOB request confirmed.")
                 else:
