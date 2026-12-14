@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Full Aloha-Bot repository and optional production audit.
+
+Read-only with respect to the application database and running services.
+Writes only its own report files under audit-output (or --output-dir).
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED = [
+    ".env.example", "backend/app/main.py", "backend/app/aloha.py",
+    "backend/app/db.py", "backend/app/polymarket.py",
+    "backend/app/polymarket_discovery.py", "frontend/index.html",
+    "frontend/assets/js/app.js", "frontend/assets/css/app.css",
+    "deploy/aloha-bot.service",
+]
+FINDINGS: list[dict[str, Any]] = []
+CHECKS: list[dict[str, Any]] = []
+
+
+def add_check(name: str, status: str, detail: str) -> None:
+    CHECKS.append({"name": name, "status": status, "detail": detail})
+
+
+def finding(severity: str, area: str, title: str, detail: str, fix: str, evidence: str = "") -> None:
+    FINDINGS.append({
+        "severity": severity, "area": area, "title": title,
+        "detail": detail, "recommended_fix": fix, "evidence": evidence,
+    })
+
+
+def read(rel: str) -> str:
+    path = ROOT / rel
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def run_command(name: str, args: list[str], timeout: int = 180) -> None:
+    if not shutil.which(args[0]):
+        add_check(name, "NOT_RUN", f"Comandă indisponibilă: {args[0]}")
+        return
+    try:
+        proc = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=timeout)
+        output = (proc.stdout + "\n" + proc.stderr).strip()
+        add_check(name, "PASS" if proc.returncode == 0 else "FAIL",
+                  f"exit={proc.returncode}; " + output[-5000:])
+        if proc.returncode:
+            finding("HIGH", "tests", name + " a eșuat", output[-3000:],
+                    "Corectează erorile indicate și rulează din nou auditul.")
+    except subprocess.TimeoutExpired:
+        add_check(name, "FAIL", f"Timeout după {timeout}s")
+        finding("HIGH", "tests", name + " a depășit timpul",
+                f"Comanda nu s-a terminat în {timeout}s.",
+                "Identifică testul/blocajul și corectează-l.")
+
+
+class MarkupInspector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ids: list[str] = []
+        self.refs: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        data = dict(attrs)
+        if data.get("id"):
+            self.ids.append(str(data["id"]))
+        for key in ("src", "href"):
+            value = data.get(key)
+            if value and str(value).startswith("/assets/"):
+                self.refs.append((key, str(value).split("?", 1)[0]))
+
+
+def static_audit() -> None:
+    missing = [p for p in REQUIRED if not (ROOT / p).is_file()]
+    add_check("Fișiere esențiale", "PASS" if not missing else "FAIL",
+              "Toate prezente." if not missing else "Lipsesc: " + ", ".join(missing))
+    if missing:
+        finding("CRITICAL", "repository", "Fișiere esențiale lipsă",
+                ", ".join(missing), "Restabilește fișierele lipsă înainte de orice deploy.")
+
+    main = read("backend/app/main.py")
+    poly = read("backend/app/polymarket.py")
+    discovery = read("backend/app/polymarket_discovery.py")
+    db = read("backend/app/db.py")
+    service = read("deploy/aloha-bot.service")
+    readme = read("README.md")
+    api_doc = read("docs/dashboard-api.md")
+
+    required_routes = [
+        "/health", "/api/v1/dashboard", "/api/v1/integration/aloha/matches",
+        "/api/v1/polymarket/status", "/api/v1/polymarket/matches/{source_match_id}",
+        "/api/v1/bot/start", "/api/v1/bot/stop", "/ws/dashboard",
+    ]
+    absent = [route for route in required_routes if route not in main]
+    add_check("Rute API", "PASS" if not absent else "FAIL",
+              "Rutele cerute sunt declarate." if not absent else "Lipsesc: " + ", ".join(absent))
+    if absent:
+        finding("HIGH", "API", "Rute API lipsă", ", ".join(absent),
+                "Implementează rutele sau actualizează contractul dacă au fost retrase.")
+
+    scope_ok = "ALLOWED_MARKET_SCOPE = \"over_0_5_goals_yes\"" in poly
+    execution_off = '"order_execution_enabled": False' in main
+    add_check("Restricție piață și execuție", "PASS" if scope_ok and execution_off else "FAIL",
+              f"Over 0.5 YES only={scope_ok}; order execution disabled={execution_off}")
+    if not scope_ok or not execution_off:
+        finding("CRITICAL", "siguranță", "Restricția Over 0.5 YES / execuția nu este confirmată",
+                f"scope={scope_ok}; execution_disabled={execution_off}",
+                "Păstrează blocarea backend pentru orice piață în afară de Over 0.5 Goals YES și execuția dezactivată.")
+
+    try:
+        tree = ast.parse(poly)
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PolymarketService")
+        methods = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        resync = methods.get("_resync_assets")
+        resync_calls = [n for n in ast.walk(resync) if isinstance(n, ast.Call)
+                        and isinstance(n.func, ast.Name) and n.func.id == "sync"] if resync else []
+        add_check("WebSocket reconnect resync", "PASS" if resync_calls else "FAIL",
+                  f"Apeluri către rutina internă sync(): {len(resync_calls)}")
+        if not resync_calls:
+            finding("CRITICAL", "Polymarket/WebSocket",
+                    "Resincronizarea cărții după reconectarea WebSocket nu rulează",
+                    "_resync_assets() definește funcția internă sync(), dar nu o apelează. După deconectare, _invalidate_quotes() invalidează cotațiile; reconnect-ul nu reîncarcă order book-ul.",
+                    "Execută sync pentru fiecare asset_id (de ex. asyncio.gather cu semaphore), persistă cartea și confirmă cotația înainte de a o marca validă.",
+                    "backend/app/polymarket.py:537-566")
+
+        refresh = methods.get("refresh_match")
+        refresh_text = ast.get_source_segment(poly, refresh) if refresh else ""
+        if refresh and "initial_book_loaded" in refresh_text and refresh_text.count("fetch_book") == 1:
+            finding("CRITICAL", "Polymarket/REST",
+                    "Nu există actualizare REST periodică a order book-ului pentru piețele deja încărcate",
+                    "refresh_match() descarcă order book numai când initial_book_loaded este fals. run() îl apelează la fiecare 10 secunde, dar după prima încărcare nu mai există cerere CLOB pentru piețele matched.",
+                    "Separă descoperirea de actualizarea cotației: citește CLOB la fiecare 10 secunde pentru V2 și ca fallback/recovery pentru V1; actualizează quote_confirmed_at_utc doar după răspuns reușit.",
+                    "backend/app/polymarket.py:343-405")
+        else:
+            add_check("REST quote refresh", "PASS", "Nu a fost detectat modelul cunoscut de încărcare unică.")
+
+        sync_retry = len(re.findall(r"DISCOVERY_RETRY_SECONDS", poly + discovery))
+        if sync_retry <= 1:
+            finding("HIGH", "Polymarket/discovery",
+                    "Intervalul de retry pentru descoperire nu este aplicat",
+                    "DISCOVERY_RETRY_SECONDS este declarat, dar nu este folosit în logica de refresh. Pentru fixture-urile not_found/error, ciclul de 10 secunde poate repeta cererile de descoperire și interogările evenimentului secundar.",
+                    "Persistă last_discovery_at_utc și nu repeta discovery înainte de 60 secunde; separă retry-ul discovery de polling-ul order book.",
+                    "backend/app/polymarket.py:22,327-375; run():437-488")
+        else:
+            add_check("Discovery retry", "PASS", "Constanta de retry este folosită în cod.")
+
+    except SyntaxError as exc:
+        finding("CRITICAL", "cod", "AST parse error", str(exc), "Corectează sintaxa Python.")
+
+    # Connectivity checks: only Polymarket currently writes its own status.
+    writes_aloha = bool(re.search(r"service_checks[\s\S]{0,180}aloha_api|aloha_api[\s\S]{0,100}service_checks", main + poly + db))
+    writes_telegram = bool(re.search(r"service_checks[\s\S]{0,180}telegram|telegram[\s\S]{0,100}service_checks", main + poly + db))
+    add_check("Aloha API connectivity writer", "PASS" if writes_aloha else "FAIL",
+              "Writer găsit." if writes_aloha else "Nu există actualizare de stare pentru aloha_api.")
+    if not writes_aloha:
+        finding("HIGH", "monitorizare", "Conectivitatea Aloha API rămâne permanent unknown",
+                "Dashboard citește service_checks. Codul inspectat nu scrie status pentru aloha_api, nici la ingestie reușită.",
+                "Înregistrează connected la ingestie reușită și degraded/disconnected pe baza unui heartbeat cu prag de expirare.")
+    add_check("Telegram connectivity writer", "PASS" if writes_telegram else "NOT_IMPLEMENTED",
+              "Writer găsit." if writes_telegram else "Telegram nu are integrare implementată; starea rămâne unknown.")
+    if not writes_telegram:
+        finding("INFO", "Telegram", "Integrarea Telegram nu este implementată",
+                "Nu există writer de conectivitate Telegram în backend; documentația declară explicit că livrarea Telegram nu este implementată.",
+                "Este o funcționalitate restantă, nu o eroare a funcționalității actuale. Implementarea trebuie planificată separat.")
+
+    if re.search(r"DISCOVERY_RETRY_SECONDS\s*=", poly) and poly.count("DISCOVERY_RETRY_SECONDS") == 1:
+        add_check("Discovery retry constant", "FAIL", "Constanta este declarată, dar nefolosită.")
+
+    # Deployment template should not expose an admin dashboard on every interface.
+    wildcard = bool(re.search(r"--host\s+(?:0\.0\.0\.0|\*)", service))
+    add_check("Bind systemd", "FAIL" if wildcard else "PASS",
+              "Service-ul ascultă pe toate interfețele." if wildcard else "Nu a fost găsit bind wildcard.")
+    if wildcard:
+        finding("CRITICAL", "securitate/deploy",
+                "Template-ul systemd expune serviciul pe 0.0.0.0",
+                "deploy/aloha-bot.service pornește Uvicorn cu --host 0.0.0.0. Endpoint-urile dashboard, Polymarket status și refresh nu cer autentificare; siguranța depinde astfel de firewall/proxy.",
+                "Leagă Uvicorn exclusiv de IP-ul Tailscale sau de localhost în spatele unui proxy privat; verifică firewall-ul și autentificarea rutelor administrative.",
+                "deploy/aloha-bot.service: ExecStart")
+
+    if "feat/backend-sqlite-foundation" in readme or "backend foundation is implemented" in readme:
+        finding("MEDIUM", "documentație", "README este rămas în urmă față de aplicația curentă",
+                "README descrie milestone-ul inițial și branch-ul feat/backend-sqlite-foundation, nu implementarea curentă cu discovery și cotații Polymarket.",
+                "Actualizează README cu branch-ul, funcțiile implementate, limitele reale și pașii curenți de pornire.")
+    if "does not imply that these endpoints or integrations are already implemented" in api_doc:
+        finding("MEDIUM", "documentație", "Contractul Dashboard API conține avertisment depășit",
+                "Documentul spune că rutele descrise nu implică implementarea lor, deși main.py implementează deja mai multe dintre ele.",
+                "Marchează fiecare rută implemented / partial / planned și sincronizează contractul cu codul.")
+
+    html = read("frontend/index.html")
+    inspector = MarkupInspector()
+    try:
+        inspector.feed(html)
+        duplicates = sorted({x for x in inspector.ids if inspector.ids.count(x) > 1})
+        missing_assets = [url for _, url in inspector.refs if not (ROOT / url.lstrip("/")).is_file()]
+        add_check("Frontend HTML IDs/assets", "PASS" if not duplicates and not missing_assets else "FAIL",
+                  f"ID-uri duplicate={duplicates}; assets lipsă={missing_assets}")
+        if duplicates or missing_assets:
+            finding("HIGH", "frontend", "Structură HTML invalidă",
+                    f"ID-uri duplicate={duplicates}; assets lipsă={missing_assets}",
+                    "Corectează ID-urile și referințele către resurse.")
+    except Exception as exc:
+        finding("HIGH", "frontend", "HTML parser error", str(exc), "Corectează index.html.")
+
+    js = ROOT / "frontend/assets/js/app.js"
+    if js.is_file() and shutil.which("node"):
+        run_command("JavaScript syntax", ["node", "--check", str(js)])
+    else:
+        add_check("JavaScript syntax", "NOT_RUN", "Node.js sau fișierul frontend lipsește.")
+
+    # Secret scan reports locations only, never matched secret contents.
+    secret_patterns = [
+        re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._-]{24,}"),
+        re.compile(r"\bsk-[A-Za-z0-9]{24,}"),
+        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    ]
+    secret_hits = []
+    for folder in ("backend", "frontend", "deploy", ".github"):
+        for path in (ROOT / folder).rglob("*"):
+            if not path.is_file() or path.suffix.lower() not in {".py", ".js", ".html", ".yml", ".yaml", ".service", ".json"}:
+                continue
+            try:
+                for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if any(pattern.search(line) for pattern in secret_patterns):
+                        secret_hits.append(f"{path.relative_to(ROOT)}:{number}")
+            except (UnicodeDecodeError, OSError):
+                continue
+    add_check("Hardcoded secret scan", "FAIL" if secret_hits else "PASS",
+              "Locații: " + ", ".join(secret_hits) if secret_hits else "Nu au fost detectate secrete după tiparele incluse.")
+    if secret_hits:
+        finding("CRITICAL", "securitate", "Posibile secrete hardcodate",
+                ", ".join(secret_hits), "Revocă/rotește secretele afectate și mută-le în environment secrets.")
+
+
+def database_audit(db_path: Path) -> None:
+    if not db_path.is_file():
+        add_check("SQLite production integrity", "NOT_RUN", f"Baza de date nu există la {db_path}.")
+        return
+    try:
+        uri = "file:" + str(db_path.resolve()) + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5)
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        expected = {"bot_state", "capital_state", "positions", "orders", "order_fills",
+                    "capital_ledger", "operations", "service_checks", "selected_matches",
+                    "match_feed_snapshots", "audit_log", "polymarket_market_state"}
+        missing = sorted(expected - tables)
+        add_check("SQLite integrity", "PASS" if integrity == "ok" and not fk and not missing else "FAIL",
+                  f"integrity={integrity}; foreign_key_errors={len(fk)}; schema_version={version}; missing_tables={missing}")
+        if integrity != "ok" or fk or missing:
+            finding("CRITICAL", "database", "SQLite integrity/schema problem",
+                    f"integrity={integrity}; FK errors={len(fk)}; missing tables={missing}",
+                    "Oprește orice modificare de date, fă backup și repară schema/integritatea controlat.")
+        if "service_checks" in tables:
+            states = {r[0]: r[1] for r in conn.execute("SELECT service,status FROM service_checks")}
+            for name in ("polymarket", "aloha_api", "telegram", "sqlite"):
+                add_check("Service state " + name, "INFO", str(states.get(name, "unknown")))
+        if "polymarket_market_state" in tables:
+            rows = conn.execute("SELECT source_match_id,state_json FROM polymarket_market_state").fetchall()
+            bad_scope, forbidden, stale_invalid = [], [], []
+            for source_id, raw in rows:
+                try:
+                    state = json.loads(raw)
+                except Exception:
+                    bad_scope.append(str(source_id))
+                    continue
+                if state.get("status") == "matched" and state.get("market_scope") != "over_0_5_goals_yes":
+                    bad_scope.append(str(source_id))
+                if any(k in state for k in ("no_asset_id", "no_token_id", "outcomes", "metadata")):
+                    forbidden.append(str(source_id))
+                if state.get("quote_valid") is False and (state.get("over_05_yes_best_ask_cents") is not None or state.get("book")):
+                    stale_invalid.append(str(source_id))
+            add_check("Polymarket stored-state safety", "PASS" if not (bad_scope or forbidden or stale_invalid) else "FAIL",
+                      f"tracked={len(rows)}; invalid_scope={len(bad_scope)}; forbidden_fields={len(forbidden)}; invalid_quote_payload={len(stale_invalid)}")
+            if bad_scope or forbidden or stale_invalid:
+                finding("CRITICAL", "database/Polymarket", "Date Polymarket neconforme în SQLite",
+                        f"scope={bad_scope}; forbidden={forbidden}; invalid_quote={stale_invalid}",
+                        "Blochează expunerea cotațiilor neconforme și curăță datele după backup.")
+        conn.close()
+    except Exception as exc:
+        add_check("SQLite production integrity", "FAIL", f"{type(exc).__name__}: {exc}")
+        finding("CRITICAL", "database", "Auditul SQLite nu a putut citi baza de date",
+                str(exc), "Verifică permisiunile și starea bazei; nu modifica fișierul în timpul auditului.")
+
+
+def live_audit(base_url: str) -> None:
+    import httpx
+    base = base_url.rstrip("/")
+    for route in ("/health", "/api/v1/dashboard", "/api/v1/polymarket/status"):
+        try:
+            response = httpx.get(base + route, timeout=8.0, follow_redirects=False)
+            add_check("HTTP " + route, "PASS" if response.status_code == 200 else "FAIL",
+                      f"HTTP {response.status_code}; {response.text[:400]}")
+            if response.status_code != 200:
+                finding("HIGH", "producție/API", f"Endpoint {route} nu răspunde cu HTTP 200",
+                        f"HTTP {response.status_code}", "Verifică serviciul, bind-ul, proxy-ul și logurile.")
+        except Exception as exc:
+            add_check("HTTP " + route, "FAIL", f"{type(exc).__name__}: {exc}")
+            finding("CRITICAL", "producție/API", f"Endpoint {route} inaccesibil",
+                    str(exc), "Verifică serviciul și adresa API din rețeaua privată.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Audit complet Aloha-Bot (read-only).")
+    parser.add_argument("--live", action="store_true", help="Testează API-ul live.")
+    parser.add_argument("--base-url", default=os.getenv("ALOHABOT_AUDIT_BASE_URL", ""))
+    parser.add_argument("--db-path", default=os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
+    parser.add_argument("--ci", action="store_true", help="Rulează compile, unit tests și verificările locale.")
+    parser.add_argument("--output-dir", default=str(ROOT / "audit-output"))
+    args = parser.parse_args()
+
+    static_audit()
+    if args.ci:
+        run_command("Python compileall", [sys.executable, "-m", "compileall", "-q", "backend"])
+        run_command("Backend unit tests", [sys.executable, "-m", "unittest", "discover", "-s", "backend/tests", "-v"])
+    if args.live:
+        database_audit(Path(args.db_path))
+        if args.base_url:
+            live_audit(args.base_url)
+        else:
+            add_check("Live HTTP", "NOT_RUN", "Lipsește --base-url sau ALOHABOT_AUDIT_BASE_URL.")
+
+    counts = {level: sum(1 for item in FINDINGS if item["severity"] == level)
+              for level in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
+    report = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "repository": str(ROOT),
+        "mode": {"ci": args.ci, "live": args.live},
+        "summary": {"checks": len(CHECKS), "findings": len(FINDINGS), "severity": counts},
+        "checks": CHECKS,
+        "findings": FINDINGS,
+        "limitations": [
+            "Un script nu poate demonstra absența tuturor bugurilor.",
+            "Testele automate nu înlocuiesc testarea Polymarket live, AlohaScan live, Safari/iPhone și Telegram.",
+            "Nu se execută ordine și nu se modifică datele aplicației.",
+        ],
+    }
+    out = Path(args.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "audit_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    lines = ["# Aloha-Bot — raport audit", "", f"Generat UTC: {report['generated_at_utc']}", "",
+             f"Verificări: {len(CHECKS)} | Probleme: {len(FINDINGS)}", "",
+             "## Rezumat pe severitate"]
+    lines += [f"- {key}: {value}" for key, value in counts.items()]
+    lines += ["", "## Verificări"]
+    lines += [f"- [{x['status']}] **{x['name']}** — {x['detail']}" for x in CHECKS]
+    lines += ["", "## Probleme și corecții"]
+    for item in FINDINGS:
+        lines += ["", f"### [{item['severity']}] {item['area']} — {item['title']}",
+                  item["detail"], "", "**Corecție:** " + item["recommended_fix"]]
+        if item.get("evidence"):
+            lines += ["", "**Dovadă:** " + item["evidence"]]
+    lines += ["", "## Limite", *[f"- {x}" for x in report["limitations"]], ""]
+    (out / "audit_report.md").write_text("\n".join(lines), encoding="utf-8")
+
+    print("ALOHA-BOT FULL AUDIT")
+    print(f"Checks: {len(CHECKS)} | Findings: {len(FINDINGS)}")
+    print(" | ".join(f"{key}: {value}" for key, value in counts.items()))
+    for item in FINDINGS:
+        print(f"[{item['severity']}] {item['area']}: {item['title']}")
+        print(f"  FIX: {item['recommended_fix']}")
+    print(f"Reports: {out / 'audit_report.md'} ; {out / 'audit_report.json'}")
+    return 1 if counts["CRITICAL"] or counts["HIGH"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
