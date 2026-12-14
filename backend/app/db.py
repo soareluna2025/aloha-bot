@@ -318,7 +318,7 @@ class Database:
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
-                    "can_stop": bot["state"] in ("running", "stopping"), "message": bot["message"]},
+                    "can_stop": False, "message": bot["message"]},
             "capital": {"currency": capital["currency"], "available": capital["available"],
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
             "active_position": dict(position) if position else None,
