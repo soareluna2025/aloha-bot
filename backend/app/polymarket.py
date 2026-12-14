@@ -293,6 +293,11 @@ class PolymarketService:
                 question = market.get("question") or ""
                 if not _is_over_half_goals(question):
                     continue
+                # A single-team goals line is not the match total-goals market.
+                home_in_question = _contains_team(question, home)
+                away_in_question = _contains_team(question, away)
+                if home_in_question != away_in_question:
+                    continue
                 if market.get("closed") is True or market.get("active") is False:
                     continue
                 candidate_events.append((event, market))
