@@ -39,19 +39,21 @@ The service does not choose a fixture. It correlates the Aloha fixture to a mark
 - Exactly one matching active market is required.
 - Zero matches become `not_found`; multiple matches become `ambiguous` and require manual review.
 - Missing identifiers or ambiguous outcomes are rejected.
-- Protocol V2 is recognized separately. Its `positionIds` are never passed to the legacy CTF `token_id` REST endpoint. The current adapter marks these as `unsupported_protocol` pending a verified V2-compatible public client path.
+- Protocol V1 uses the YES `clobTokenIds` entry; Protocol V2 uses only the YES `positionIds` entry. Both are read through the public CLOB book endpoint, with the V2 position-ID path verified against live HTTP 200 responses.
+- The adapter stores and polls only the Over 0.5 Goals YES asset. It does not retain the NO asset ID, subscribe to NO, fetch another market's order book, or expose other market outcomes.
+- Gamma event metadata may contain multiple markets in its event response; the adapter filters this response in memory and persists only the single qualifying Over 0.5 Goals market. No other market's order book or quote is requested.
 
 ## Read-only market data
 
 For a supported market the stored book includes:
-- full visible bid and ask levels;
+- full visible bid and ask levels for the Over 0.5 Goals YES asset only;
 - best bid and best ask (derived from sorted price levels, not assumed response order);
 - spread and midpoint (only when both sides exist);
 - visible bid/ask depth in shares;
 - last trade price, book hash/timestamp, minimum order size and tick size when supplied;
 - Gamma volume, 24-hour volume, liquidity, fee flags and maker/taker fee metadata.
 
-Best ask is the lowest visible ask and is the relevant public quote for a hypothetical buy. Midpoint and last trade are reference values, not executable buy prices. Empty asks mean no visible buy quote.
+Best ask is the lowest visible ask and is the only quote eligible for the Aloha-Bot Over 0.5 YES price field. The adapter also returns its rounded cents value as `over_05_yes_best_ask_cents`. Midpoint and last trade are reference values and must not be substituted. Empty asks mean no visible buy quote; the UI must show `—`. No price from another market may ever be used as a fallback.
 
 The optional `budget_usdc` query on the match endpoint walks visible asks and estimates shares, spend, average price and any unfilled budget. It is explicitly marked `read_only_estimate_not_an_order`; it does not reserve funds, account for private account state, or create an order. It only estimates against the visible snapshot, excludes fees and private account balance, and can change immediately.
 
@@ -71,7 +73,6 @@ Discovery retries every 60 seconds when there is no supported unique match. Supp
 - `matched`: one verified supported market and YES/NO asset IDs.
 - `not_found`: no qualifying event/market found.
 - `ambiguous`: more than one candidate; manual review required.
-- `unsupported_protocol`: matching market found but its protocol cannot be safely read by this adapter.
 - `unmatched`: missing or ambiguous required market metadata.
 - `error`: Gamma/CLOB request failed; retried after the discovery backoff.
 - `not_selected`: fixture no longer exists in Aloha's selection queue.
@@ -79,3 +80,8 @@ Discovery retries every 60 seconds when there is no supported unique match. Supp
 ## Later account integration
 
 The read-only public market-data service is separate from the future account adapter. When the user authorizes account connection, a separate module can add authenticated balance, positions, orders and fills. No user account credentials are needed or stored for this milestone. Paper capital remains a separate simulation ledger and must not be presented as a real Polymarket balance.
+
+
+## Explicit market-access restriction
+
+Aloha-Bot is restricted to the Over 0.5 Goals YES outcome for each fixture already selected by AlohaScan. This is a backend connector restriction, not a frontend visibility rule. Only the qualifying market's YES asset ID is persisted and polled. No NO asset ID is retained, no other market order book is requested, and no other market price can be returned as a fallback. Order execution remains disabled.
