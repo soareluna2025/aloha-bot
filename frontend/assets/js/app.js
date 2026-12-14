@@ -241,8 +241,11 @@
       if (!card) card = createCard();
       card.dataset.matchId = key;
       const els = card._matchElements;
-      const country = String(item.competition_country || "").trim();
-      const flag = countryFlag(country, item.competition_country_code);
+      const homeTeam = item.home && typeof item.home === "object" ? item.home : {};
+      const awayTeam = item.away && typeof item.away === "object" ? item.away : {};
+      const country = String(item.competition_country || homeTeam.country || awayTeam.country || "").trim();
+      const countryCode = item.competition_country_code || homeTeam.country_code || awayTeam.country_code;
+      const flag = countryFlag(country, countryCode);
       const competitionName = String(item.competition || "").trim();
       els.competition.textContent = (flag ? flag + " " : "") +
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
