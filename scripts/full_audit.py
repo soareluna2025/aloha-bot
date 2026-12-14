@@ -139,6 +139,21 @@ def static_audit() -> None:
                     "Execută sync pentru fiecare asset_id (de ex. asyncio.gather cu semaphore), persistă cartea și confirmă cotația înainte de a o marca validă.",
                     "backend/app/polymarket.py:537-566")
 
+        sanitizer = methods.get("get_match_state")
+        sanitizer_text = ast.get_source_segment(poly, sanitizer) if sanitizer else ""
+        if sanitizer and "over_05_yes_best_ask_cents_exact" not in sanitizer_text:
+            finding("CRITICAL", "Polymarket/API",
+                    "Sanitizarea API nu elimină prețul exact din stările neconforme",
+                    "get_match_state() elimină prețul rotunjit și cartea pentru status diferit de matched, dar nu elimină over_05_yes_best_ask_cents_exact. La meciuri finished/not_found sau market_access_blocked poate rămâne expusă o cotație veche.",
+                    "Elimină toate câmpurile de cotație (book, best_ask rounded/exact, quote_valid, quote_connection și confirm timestamp) pentru orice stare diferită de matched; adaugă teste pentru finished, not_found și market_access_blocked.",
+                    "backend/app/polymarket.py:410-435")
+
+        if "self._set_connectivity(\"connected\"" in refresh_text and "initial_book_loaded" in refresh_text:
+            finding("MEDIUM", "monitorizare",
+                    "Polymarket poate apărea connected fără o verificare de rețea în ciclul curent",
+                    "Ramura else din refresh_match() marchează serviciul connected și când piața este deja încărcată, deși în acel ciclu nu s-a făcut o cerere Gamma/CLOB. Starea poate rămâne verde fără confirmare nouă.",
+                    "Actualizează connected numai după un răspuns reușit; păstrează timestamp-ul ultimei confirmări și marchează degraded când verificarea expiră.")
+
         refresh = methods.get("refresh_match")
         refresh_text = ast.get_source_segment(poly, refresh) if refresh else ""
         if refresh and "initial_book_loaded" in refresh_text and refresh_text.count("fetch_book") == 1:
@@ -216,6 +231,20 @@ def static_audit() -> None:
                     "Corectează ID-urile și referințele către resurse.")
     except Exception as exc:
         finding("HIGH", "frontend", "HTML parser error", str(exc), "Corectează index.html.")
+
+    if 'marketState.quote_valid !== false' in read("frontend/assets/js/app.js"):
+        finding("HIGH", "frontend/Polymarket",
+                "Frontend-ul acceptă o cotație fără confirmare explicită",
+                "Condiția quote_valid !== false permite afișarea prețului și când quote_valid lipsește. Pentru o cotație executabilă trebuie cerut quote_valid === true.",
+                "Schimbă condiția în quote_valid === true și afișează — pentru stări vechi sau neconfirmate.")
+
+    stop_method = next((n for n in ast.walk(ast.parse(main)) if isinstance(n, ast.AsyncFunctionDef) and n.name == "stop_bot"), None)
+    db_can_stop = '"can_stop": bot["state"] in ("running", "stopping")' in db
+    if stop_method and db_can_stop:
+        finding("MEDIUM", "dashboard/START-STOP",
+                "Dashboard-ul poate activa STOP, dar endpoint-ul STOP răspunde întotdeauna 409",
+                "DB.dashboard() setează can_stop=true pentru state running/stopping, în timp ce stop_bot() respinge orice cerere cu HTTP 409. În starea normală stopped butonul rămâne dezactivat; este o contradicție latentă dacă starea devine running.",
+                "Păstrează can_stop=false cât timp nu există worker de execuție sau implementează tranziția STOP înainte de a permite butonul.")
 
     js = ROOT / "frontend/assets/js/app.js"
     if js.is_file() and shutil.which("node"):
