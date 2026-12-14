@@ -245,7 +245,6 @@ class PolymarketService:
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
         self._book_versions: dict[str, int] = {}
-        self._book_versions: dict[str, int] = {}
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -564,8 +563,8 @@ class PolymarketService:
 
         async def sync(asset_id: str, state: dict[str, Any]) -> None:
             async with semaphore:
+                version_before_request = self._book_versions.get(asset_id, 0)
                 try:
-                    version_before_request = self._book_versions.get(asset_id, 0)
                     book = await self.fetch_book(state)
                     if version_before_request != self._book_versions.get(asset_id, 0):
                         return
@@ -574,11 +573,13 @@ class PolymarketService:
                     self._emit_update()
                 except Exception as exc:
                     LOGGER.warning("CLOB resync failed for asset %s: %s", asset_id, exc)
-                    state["quote_valid"] = False
-                    state["over_05_yes_best_ask_cents"] = None
-                    state["over_05_yes_best_ask_cents_exact"] = None
-                    state["book"] = None
-                    self.store.save(str(state["source_match_id"]), state)
+                    if version_before_request == self._book_versions.get(asset_id, 0):
+                        state["quote_valid"] = False
+                        state["over_05_yes_best_ask_cents"] = None
+                        state["over_05_yes_best_ask_cents_exact"] = None
+                        state["book"] = None
+                        state["quote_connection"] = "error"
+                        self.store.save(str(state["source_match_id"]), state)
 
         await asyncio.gather(
             *(sync(asset_id, state) for asset_id, state in states.items()),
