@@ -29,7 +29,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 2)
+            self.assertEqual(db.health()["schema_version"], 3)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -37,6 +37,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("order_fills", tables)
             self.assertIn("capital_ledger", tables)
             self.assertIn("selected_matches", tables)
+            self.assertIn("match_eligibility", tables)
 
     def test_lambda_enrichment_only_fills_missing_components(self):
         with tempfile.TemporaryDirectory() as tmp:
