@@ -758,7 +758,7 @@ Prin urmare, constatarea privește template-ul din repository, nu demonstrează 
 
 **Test de acceptanță:** request reușit actualizează connected și timestamp; request eșuat sau heartbeat expirat schimbă starea; ciclu fără request nu reînnoiește starea.
 
-**Stare:** DESCHIS.
+**Stare:** REMEDIAT ÎN COD — starea connected este actualizată numai după un răspuns Gamma/CLOB reușit; auditul static nu mai raportează această problemă. Validarea live rămâne necesară.
 
 ### A-09 — MEDIUM — SQLite apare unknown în dashboard, deși Health API confirmă connected
 
