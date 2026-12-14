@@ -2,13 +2,14 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 TEST_HOME = tempfile.TemporaryDirectory()
 os.environ["ALOHABOT_DB_PATH"] = os.path.join(TEST_HOME.name, "aloha-test.sqlite3")
 os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "test-only-secret"
 
 from fastapi.testclient import TestClient
-from backend.app.main import DB, app
+from backend.app.main import DB, app, mark_aloha_api_stale
 
 
 PAYLOAD = {
@@ -60,6 +61,12 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(first.json()["inserted"], 1)
         self.assertIsNone(first.json()["batch_id"])
+        with DB.connection() as conn:
+            aloha_check = conn.execute(
+                "SELECT status, checked_at_utc FROM service_checks WHERE service='aloha_api'"
+            ).fetchone()
+        self.assertEqual(aloha_check["status"], "connected")
+        self.assertIsNotNone(aloha_check["checked_at_utc"])
 
         repeated = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD, headers=headers)
         self.assertEqual(repeated.status_code, 200, repeated.text)
@@ -152,6 +159,24 @@ class AlohaIngestionApiTests(unittest.TestCase):
         final_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(final_dashboard["lambda_total"], 1.84)
         self.assertEqual(final_dashboard["lambda_v2_total"], 2.76)
+
+    def test_aloha_api_heartbeat_expires_to_disconnected(self):
+        with DB.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected','2020-01-01T00:00:00Z','test heartbeat')
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail"""
+            )
+        changed = mark_aloha_api_stale(now=datetime.now(timezone.utc))
+        self.assertTrue(changed)
+        with DB.connection() as conn:
+            row = conn.execute(
+                "SELECT status FROM service_checks WHERE service='aloha_api'"
+            ).fetchone()
+        self.assertEqual(row["status"], "disconnected")
+
 
     def test_rejects_mismatched_match_identifier(self):
         headers = {"Authorization": "Bearer test-only-secret"}
