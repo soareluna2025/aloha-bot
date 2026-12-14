@@ -87,6 +87,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["red_cards"], {"home": 0, "away": 0})
         self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
         self.assertEqual(match["goals"][0]["player"], "Jan Kuchta")
+        self.assertTrue(match["purchase_suspended"])
+        self.assertEqual(match["eligibility_state"], "goal_pending")
 
         newer = json.loads(json.dumps(PAYLOAD))
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
@@ -146,6 +148,34 @@ class AlohaIngestionApiTests(unittest.TestCase):
         match = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(match["lambda_home"], 1.31)
         self.assertEqual(match["lambda_away"], 1.06)
+
+    def test_goal_confirmation_window_keeps_match_then_removes_it_after_five_minutes(self):
+        match = json.loads(json.dumps(PAYLOAD["matches"][0]))
+        DB.ingest_aloha_matches([match], "2026-12-15T10:00:00Z")
+        pending = DB.dashboard()["next_match"]
+        self.assertIsNotNone(pending)
+        self.assertTrue(pending["purchase_suspended"])
+
+        later = json.loads(json.dumps(match))
+        later["updated_at_utc"] = "2026-12-15T10:05:00Z"
+        DB.ingest_aloha_matches([later], "2026-12-15T10:05:00Z")
+        dashboard = DB.dashboard()
+        self.assertIsNone(dashboard["next_match"])
+        self.assertEqual(dashboard["selected_matches"], [])
+        self.assertEqual(DB.selected_matches()[0]["eligibility_state"], "disqualified")
+
+    def test_annulled_goal_restores_match_to_eligible_queue(self):
+        match = json.loads(json.dumps(PAYLOAD["matches"][0]))
+        DB.ingest_aloha_matches([match], "2026-12-15T10:00:00Z")
+        annulled = json.loads(json.dumps(match))
+        annulled["updated_at_utc"] = "2026-12-15T10:02:00Z"
+        annulled["score"] = {"home": 0, "away": 0}
+        annulled["goal_confirmation_status"] = "annulled"
+        DB.ingest_aloha_matches([annulled], "2026-12-15T10:02:00Z")
+        dashboard = DB.dashboard()
+        self.assertIsNotNone(dashboard["next_match"])
+        self.assertFalse(dashboard["next_match"]["purchase_suspended"])
+        self.assertEqual(DB.selected_matches()[0]["eligibility_state"], "eligible")
 
     def test_domestic_competition_country_fallback_is_exposed_for_both_teams(self):
         headers = {"Authorization": "Bearer test-only-secret"}
