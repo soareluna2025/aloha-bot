@@ -150,8 +150,10 @@ def estimate_buy(book: dict[str, Any] | None, budget_usdc: Decimal) -> dict[str,
         "estimated_average_price": str(cost / shares) if shares else None,
         "unfilled_budget_usdc": str(remaining),
         "fully_fillable_from_visible_asks": remaining == 0,
+        "fees_included": False,
         "levels_used": levels_used,
         "mode": "read_only_estimate_not_an_order",
+        "note": "Estimate uses the visible YES asks only; excludes fees, private account balance and any later book changes.",
     }
 
 
