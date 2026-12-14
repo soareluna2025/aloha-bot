@@ -50,6 +50,23 @@ def _contains_team(text: str, team: str) -> bool:
     return bool(needle and re.search(r"(?<![a-z0-9])" + re.escape(needle) + r"(?![a-z0-9])", haystack))
 
 
+def _event_matches_kickoff(match: dict[str, Any], event: dict[str, Any]) -> bool:
+    expected = match.get("kickoff_utc")
+    observed = event.get("gameStartTime") or event.get("game_start_time") or event.get("startTime")
+    if not expected or not observed:
+        return True
+    try:
+        expected_dt = datetime.fromisoformat(str(expected).replace("Z", "+00:00"))
+        observed_dt = datetime.fromisoformat(str(observed).replace("Z", "+00:00"))
+        if expected_dt.tzinfo is None:
+            expected_dt = expected_dt.replace(tzinfo=timezone.utc)
+        if observed_dt.tzinfo is None:
+            observed_dt = observed_dt.replace(tzinfo=timezone.utc)
+        return abs((expected_dt - observed_dt).total_seconds()) <= 36 * 60 * 60
+    except (TypeError, ValueError):
+        return True
+
+
 def _is_over_half_goals(question: str) -> bool:
     value = _normalise(question)
     return bool(re.search(r"\bover\s+0\s+5\b", value) and re.search(r"\bgoals?\b", value))
@@ -231,9 +248,11 @@ class PolymarketService:
         if not home or not away:
             return {"status": "unmatched", "reason": "Aloha match is missing a home or away team name."}
 
-        query = f"{home} {away}"
-        search = await self._get_json(f"{GAMMA_BASE}/public-search", {"q": query})
-        events = search.get("events", []) if isinstance(search, dict) else []
+        events = []
+        for query in (f"{home} {away}", f"{away} {home}"):
+            search = await self._get_json(f"{GAMMA_BASE}/public-search", {"q": query})
+            if isinstance(search, dict):
+                events.extend(search.get("events", []))
         candidate_events = []
         seen = set()
         for event_stub in events:
@@ -245,6 +264,8 @@ class PolymarketService:
             title = event.get("title") or event_stub.get("title") or ""
             event_slug = event.get("slug") or event_stub.get("slug") or ""
             if event.get("closed") is True or event.get("active") is False:
+                continue
+            if not _event_matches_kickoff(match, event):
                 continue
             searchable = f"{title} {event_slug}"
             if not (_contains_team(searchable, home) and _contains_team(searchable, away)):
