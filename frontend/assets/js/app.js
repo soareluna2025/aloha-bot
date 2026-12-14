@@ -225,7 +225,7 @@
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
       const marketState = state.polymarketByMatch.get(key);
-      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid !== false
+      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid === true
         ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
       els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
         ? Number(bestAskCents).toFixed(1).replace(".", ",") + "¢" : "—";
