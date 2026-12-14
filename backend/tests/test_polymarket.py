@@ -127,6 +127,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             "last_discovery_at_utc": "2026-12-14T10:00:00Z",
         }
         self.store.save("fixture-poll", state)
+        self.service._ws_connected = True
         self.service.fetch_book = AsyncMock(side_effect=[
             {"best_ask": "0.51", "asks": [{"price": "0.51", "size": "5"}]},
             {"best_ask": "0.53", "asks": [{"price": "0.53", "size": "5"}]},
@@ -149,6 +150,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             "initial_book_loaded": True,
             "quote_valid": False,
         })
+        self.service._ws_connected = True
         self.service.fetch_book = AsyncMock(return_value={
             "best_ask": "0.61", "asks": [{"price": "0.61", "size": "3"}]
         })
