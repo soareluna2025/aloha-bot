@@ -36,9 +36,28 @@ Baza acestei confirmări: auditul live executat pe STOCKHOLM (Suedia), la 14 dec
 
 ## 2. Integrarea Polymarket
 
-⚪ **NEEVALUATĂ ÎN ACEASTĂ REVIZUIRE PE PUNCTE**
+🟡 **ÎN LUCRU — verificare și remediere pe puncte**
 
-Se verifică separat, împreună cu utilizatorul, fiecare cerință: restricția exclusivă Over 0.5 Goals YES, discovery, V1/V2, CLOB Best Ask, WebSocket, polling, reconectare, validitatea cotației, precizie și timestamp, test comparativ și scalare. Nu se marchează verde până când fiecare cerință este bifată cu dovadă.
+Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YES, discovery, V1/V2, CLOB Best Ask, WebSocket, polling, reconectare, validitatea cotației, precizie și timestamp, test comparativ și scalare. Nu se marchează verde până când fiecare cerință este bifată cu dovadă.
+
+### 2.1 Actualizarea prețului — 🟡 GALBEN
+
+**Comportamentul implementat în GitHub:**
+- Polling REST CLOB la fiecare ciclu de 10 secunde pentru cartea YES și Best Ask.
+- WebSocket actualizează cartea și prețul imediat la evenimentele primite.
+- La conectarea/reconectarea WebSocket se face resynchronizare prin GET /book.
+- Versiunile cărților împiedică răspunsurile REST întârziate să suprascrie actualizările WebSocket.
+- Prețul nu este invalidat doar pentru că piața nu a emis schimbări; conexiunea este verificată separat prin heartbeat.
+- Dacă un ciclu REST eșuează temporar, o cotație validă existentă este păstrată cât timp WebSocket rămâne conectat. Dacă nu există o cotație validă sau WebSocket este deconectat, prețul rămâne invalid/—.
+
+**Remediere GitHub:**
+- Commit cod: `3a5bfc149db378154e55198e1c26b8391c0fc54c` — nu mai șterge cotația validă la o eroare REST izolată cât timp WebSocket este activ.
+- Commit test: `2516ffa6564c17028ba2005fd367213aae0d4f92` — test pentru păstrarea cotației valide la eșec REST temporar.
+- Testul nou este adăugat, dar rezultatul CI pentru aceste commituri nu este încă consemnat aici.
+- Aceste modificări sunt în branch-ul `fix/audit-critical-polymarket`; nu sunt confirmate ca instalate pe STOCKHOLM.
+- Verificarea live a actualizării continue, a reconectării și a comportamentului în producție rămâne deschisă.
+
+**Limită importantă:** polling-ul REST este la 10 secunde; actualizările dintre cicluri trebuie să vină prin WebSocket. Nu înseamnă că REST interoghează CLOB în fiecare secundă.
 
 ## 3. Regula de actualizare
 
