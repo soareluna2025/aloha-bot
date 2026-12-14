@@ -703,7 +703,7 @@ Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuț
 
 **Test de acceptanță:** un meci fără piață nu este redescoperit înainte de expirarea intervalului; după interval, retry-ul se execută. Piața deja matched nu este redescoperită inutil.
 
-**Stare:** DESCHIS.
+**Stare:** REMEDIAT ÎN COD — retry-ul este limitat la 60 de secunde pentru stările fără piață/eroare; schimbarea identității fixture-ului permite discovery imediat. Teste dedicate incluse; CI/live încă necesare.
 
 ### A-05 — HIGH — Starea Aloha API nu are writer/heartbeat verificabil
 
