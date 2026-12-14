@@ -112,6 +112,50 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("yes_asset_id", result)
         self.assertNotIn("over_05_yes_best_ask_cents", result)
 
+    def test_store_subscribes_to_v1_and_v2_yes_assets(self):
+        self.store.save("v1", {"source_match_id": "v1", "status": "matched", "protocol_version": "v1", "yes_asset_id": "asset-v1"})
+        self.store.save("v2", {"source_match_id": "v2", "status": "matched", "protocol_version": "v2", "yes_asset_id": "position-v2"})
+        self.assertEqual(self.store.asset_ids(), {"asset-v1", "position-v2"})
+
+    def test_price_change_updates_book_and_preserves_decimal_precision(self):
+        self.store.save("fixture-1", {
+            "source_match_id": "fixture-1", "status": "matched",
+            "yes_asset_id": "yes-asset", "book": {
+                "bids": [{"price": "0.80", "size": "5"}],
+                "asks": [{"price": "0.875", "size": "8"}],
+                "best_bid": "0.80", "best_ask": "0.875",
+            },
+        })
+        self.service._ws_connected = True
+        self.service._apply_market_event({
+            "event_type": "price_change",
+            "price_changes": [{
+                "asset_id": "yes-asset", "side": "SELL",
+                "price": "0.875", "size": "0",
+            }],
+        })
+        state = self.store.get("fixture-1")
+        self.assertIsNone(state["book"]["best_ask"])
+        self.assertIsNone(state["over_05_yes_best_ask_cents_exact"])
+        self.assertFalse(state["quote_valid"])
+
+    def test_tick_size_change_updates_book_metadata(self):
+        self.store.save("fixture-1", {
+            "source_match_id": "fixture-1", "status": "matched",
+            "yes_asset_id": "yes-asset", "book": {
+                "bids": [], "asks": [{"price": "0.875", "size": "8"}],
+                "best_ask": "0.875",
+            },
+        })
+        self.service._ws_connected = True
+        self.service._apply_market_event({
+            "event_type": "tick_size_change",
+            "asset_id": "yes-asset", "new_tick_size": "0.001",
+        })
+        state = self.store.get("fixture-1")
+        self.assertEqual(state["book"]["tick_size"], "0.001")
+        self.assertEqual(state["over_05_yes_best_ask_cents_exact"], "87.500")
+
     def test_store_persists_market_state(self):
         state = {"source_match_id": "123", "status": "matched", "protocol_version": "v1", "yes_asset_id": "yes"}
         self.store.save("123", state)
