@@ -125,6 +125,22 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(result["status"], "not_found")
 
+    async def test_v2_book_fetch_uses_only_the_yes_position_id(self):
+        self.service._get_json = AsyncMock(return_value={
+            "bids": [{"price": "0.40", "size": "10"}],
+            "asks": [{"price": "0.52", "size": "8"}],
+        })
+        result = await self.service.fetch_book({
+            "status": "matched",
+            "protocol_version": "v2",
+            "yes_asset_id": "yes-position-only",
+        })
+        self.service._get_json.assert_awaited_once_with(
+            "https://clob.polymarket.com/book",
+            {"token_id": "yes-position-only"},
+        )
+        self.assertEqual(result["best_ask"], "0.52")
+
     async def test_service_reopens_http_client_after_lifespan_shutdown(self):
         await self.service.client.aclose()
         self.assertTrue(self.service.client.is_closed)
