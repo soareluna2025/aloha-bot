@@ -891,7 +891,7 @@ Nu se șterg constatările istorice după remediere. Se marchează starea și se
 
 - Branch: \`fix/audit-critical-polymarket\`.
 - Commit verificat: \`8c4649b55f2e3f427a44c5fd3eed54aec19903c6\`.
-- GitHub Actions run: https://github.com/soareluna2025/aloha-bot/actions/runs/49377578437
+- GitHub Actions run: https://github.com/soareluna2025/aloha-bot/actions/runs/49377672630
 - Rezultat: SUCCESS.
 - Audit CI: 14 verificări, 1 constatare INFO, 0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW.
 - Singura constatare rămasă: Telegram nu este implementat; este funcționalitate planificată, nu bug al unei funcții existente.
