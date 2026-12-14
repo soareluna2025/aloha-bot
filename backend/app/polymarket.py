@@ -409,8 +409,9 @@ class PolymarketService:
                 ):
                     for key in (
                         "event_id", "event_title", "event_slug", "market_id", "condition_id",
-                        "question", "market_slug", "yes_asset_id",
+                        "question", "market_slug", "market_scope", "yes_asset_id",
                         "protocol_version", "market_active", "market_closed", "accepting_orders",
+                        "over_05_yes_best_ask_cents",
                         "volume", "volume_24h", "liquidity", "maker_base_fee", "taker_base_fee",
                         "fees_enabled", "fee_type", "book", "last_market_update_at_utc",
                     ):
@@ -436,6 +437,9 @@ class PolymarketService:
                 state.pop("market_data_error", None)
                 self._set_connectivity("connected", "Public Gamma and CLOB market data responding.")
             except Exception as exc:
+                # A failed refresh must never leave a stale executable quote available.
+                state.pop("book", None)
+                state["over_05_yes_best_ask_cents"] = None
                 state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
                 self._set_connectivity("degraded", state["market_data_error"])
         else:
@@ -456,6 +460,10 @@ class PolymarketService:
             result.update({"status": "market_access_blocked", "reason": "Only Over 0.5 Goals YES is authorized."})
             for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents"):
                 result.pop(forbidden_key, None)
+        if result.get("status") != "matched":
+            result.pop("book", None)
+            result.pop("over_05_yes_best_ask_cents", None)
+            result.pop("yes_asset_id", None)
         result.pop("metadata", None)
         result.pop("no_asset_id", None)
         result.pop("no_token_id", None)
