@@ -407,3 +407,14 @@ The user selected option B for the AlohaScan → Aloha-Bot workflow:
 - This applies whether the selected match is pre-match or already live at the time the user presses the send button.
 - Do not change this into immediate transmission on selection; the existing explicit send button is the required trigger.
 - No manual fixture-ID entry or separate selection inside Aloha-Bot.
+
+## 20. Lambda V2 Total receiver implementation — 2026-12-14
+
+- On branch `fix/aloha-scan-payload-adapter`, the Bot receiver now explicitly accepts optional numeric top-level `lambda_v2_total` (range 0–20).
+- SQLite keeps the complete original AlohaScan payload. Dashboard mapping exposes both `lambda_total` and `lambda_v2_total) independently.
+- Existing non-null `lambda_v2_total` is preserved across later live snapshots. If initially null, the first later non-null value is accepted and then preserved. It is never calculated from `lambda_total` or `pick.probability`.
+- Match cards now display `Lambda Total` and `Lambda V2 Total` separately. The V2 label/value is sourced only from `lambda_v2_total`.
+- API tests now cover receipt, SQLite persistence, dashboard mapping, live-update immutability, and late arrival from null to a real value.
+- These are GitHub source changes only. They are not yet deployed to Stockholm and no live AlohaScan payload containing `lambda_v2_total` has yet been verified.
+- Frankfurt remains read-only. The sender must be specifically authorized before changing `api/utils/transmit-core.js) to populate `lambda_v2_total`; no token/key rotation or endpoint change is required.
+- Current immediate milestone remains Workstream A: finish the sender contract, deploy the receiver safely, and prove the 24/7 authenticated feed using a real user-selected fixture and subsequent live updates. Polymarket API read-only integration, Telegram delivery, and paper trading follow in the order already specified; real-money execution remains disabled pending explicit authorization.
