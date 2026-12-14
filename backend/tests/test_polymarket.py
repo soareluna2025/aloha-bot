@@ -53,7 +53,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["yes_asset_id"], "yes-asset")
-        self.assertEqual(result["no_asset_id"], "no-asset")
+        self.assertNotIn("no_asset_id", result)
         self.assertEqual(result["condition_id"], "0xabc")
 
     async def test_ambiguous_market_requires_manual_review(self):
