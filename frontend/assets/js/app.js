@@ -135,12 +135,15 @@
     };
 
     const formatKickoff = (date) => {
-      if (!date || Number.isNaN(date.getTime())) return "DATĂ NESTABILITĂ";
+      if (!date || Number.isNaN(date.getTime())) return { date: "DATĂ NESTABILITĂ", time: "" };
       const parts = new Intl.DateTimeFormat("ro-RO", {
         day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"
       }).formatToParts(date);
       const get = type => (parts.find(part => part.type === type) || {}).value || "";
-      return get("day") + " " + get("month").replace(".", "").toUpperCase() + " · " + get("hour") + ":" + get("minute");
+      return {
+        date: get("day") + " " + get("month").replace(".", "").toUpperCase(),
+        time: get("hour") + ":" + get("minute")
+      };
     };
 
     const createTeam = (sideName) => {
@@ -209,7 +212,10 @@
       const meta = make("div", "match-meta");
       const competition = make("strong", "match-competition");
       const lambda = make("strong", "match-lambda");
-      const date = make("span", "match-date");
+      const date = make("div", "match-date");
+      const dateTime = make("span", "match-date-time");
+      const dateDay = make("span", "match-date-day");
+      date.append(dateTime, dateDay);
       meta.append(competition, lambda, date);
       const teams = make("div", "match-teams");
       const home = createTeam("home");
@@ -220,7 +226,7 @@
       const away = createTeam("away");
       teams.append(home, center, away);
       card.append(meta, teams);
-      card._matchElements = { competition, lambda, date, home, away, countdown, score };
+      card._matchElements = { competition, lambda, dateTime, dateDay, home, away, countdown, score };
       return card;
     };
 
@@ -244,7 +250,9 @@
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
       const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
-      els.date.textContent = formatKickoff(kickoff);
+      const kickoffLabel = formatKickoff(kickoff);
+      els.dateTime.textContent = kickoffLabel.time;
+      els.dateDay.textContent = kickoffLabel.date;
       els.countdown.dataset.kickoff = kickoff && !Number.isNaN(kickoff.getTime()) ? String(kickoff.getTime()) : "";
       const short = String(item.status_short || "").toUpperCase();
       els.countdown.dataset.live = liveCodes.has(short) ? "true" : "false";
