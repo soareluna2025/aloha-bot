@@ -203,6 +203,39 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["over_05_yes_best_ask_cents_exact"], "53.00")
         self.assertTrue(second["quote_valid"])
 
+    async def test_rest_poll_failure_preserves_valid_quote_while_websocket_connected(self):
+        self.store.save("fixture-rest-error", {
+            "source_match_id": "fixture-rest-error",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-rest-error",
+            "last_discovery_at_utc": "2026-12-14T10:00:00Z",
+            "book": {
+                "bids": [{"price": "0.51", "size": "5"}],
+                "asks": [{"price": "0.54", "size": "7"}],
+                "best_bid": "0.51",
+                "best_ask": "0.54",
+            },
+            "over_05_yes_best_ask_cents": 54,
+            "over_05_yes_best_ask_cents_exact": "54.00",
+            "quote_valid": True,
+            "quote_connection": "websocket",
+            "quote_confirmed_at_utc": "2026-12-14T12:00:00Z",
+        })
+        self.service._ws_connected = True
+        self.service.fetch_book = AsyncMock(side_effect=RuntimeError("temporary CLOB REST failure"))
+        result = await self.service.refresh_match({
+            "source_match_id": "fixture-rest-error",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+        })
+        self.assertTrue(result["quote_valid"])
+        self.assertEqual(result["book"]["best_ask"], "0.54")
+        self.assertEqual(result["over_05_yes_best_ask_cents_exact"], "54.00")
+        self.assertEqual(result["quote_connection"], "websocket")
+        self.assertIn("temporary CLOB REST failure", result["market_data_error"])
+
     async def test_rest_poll_does_not_restore_quote_while_websocket_disconnected(self):
         self.store.save("fixture-disconnected", {
             "source_match_id": "fixture-disconnected",
