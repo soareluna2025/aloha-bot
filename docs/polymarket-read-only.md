@@ -53,7 +53,7 @@ For a supported market the stored book includes:
 
 Best ask is the lowest visible ask and is the relevant public quote for a hypothetical buy. Midpoint and last trade are reference values, not executable buy prices. Empty asks mean no visible buy quote.
 
-The optional `budget_usdc` query on the match endpoint walks visible asks and estimates shares, spend, average price and any unfilled budget. It is explicitly marked `read_only_estimate_not_an_order`; it does not reserve funds, account for private account state, or create an order. It only estimates against the visible snapshot and can change immediately.
+The optional `budget_usdc` query on the match endpoint walks visible asks and estimates shares, spend, average price and any unfilled budget. It is explicitly marked `read_only_estimate_not_an_order`; it does not reserve funds, account for private account state, or create an order. It only estimates against the visible snapshot, excludes fees and private account balance, and can change immediately.
 
 ## API endpoints
 
