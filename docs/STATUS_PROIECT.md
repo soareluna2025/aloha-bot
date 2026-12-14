@@ -28,7 +28,7 @@
 
 ## Arhitectură și progres
 - Contractele și criteriile de acceptare pentru M1–M5 sunt documentate în [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
-- M1 Integrare AlohaScan: schema Bot modelează și expune acum lambda_home/lambda_away; testele de ingestie și păstrare imuabilă sunt SUCCESS. Senderul AlohaScan nu trimite încă aceste două valori, iar cererea suplimentară către /api/pre-lambda rămâne de implementat.
+- M1 Integrare AlohaScan: schema Bot modelează și expune acum lambda_home/lambda_away; testele de ingestie și păstrare imuabilă sunt SUCCESS. Senderul AlohaScan nu trimite încă aceste două valori. Clientul suplimentar read-only către `/api/pre-lambda?ids=...` este implementat opțional în Bot (`ALOHASCAN_API_BASE_URL`, HTTPS obligatoriu, `ALOHASCAN_API_TOKEN` opțional); completează numai valorile home/away lipsă și nu le suprascrie. Conectarea reală rămâne blocată până există un endpoint public HTTPS accesibil din Render și configurarea lui. Testele dedicate au fost adăugate; rezultatul CI pentru ultimul commit este în așteptare.
 - M2 Identificare piețe: logică existentă; trebuie demonstrată asocierea exclusivă pe meciurile primite și testate cazurile ambigue.
 - M3 Preț/order book: WebSocket și polling există; reconectarea, resynchronizarea și prospețimea quote necesită audit/teste complete.
 - M4 Tranzacționare/poziții: motorul de execuție nu este implementat/validat; START/STOP sunt intenționat blocate.
@@ -43,4 +43,4 @@
 5. Nicio promovare în STOCKHOLM fără aprobarea explicită a utilizatorului.
 
 ## Ultima actualizare
-15 decembrie 2026. Serviciul de test a devenit LIVE; schema Lambda home/away a fost adăugată și testele backend au trecut. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
+15 decembrie 2026. Clientul opțional de îmbogățire Lambda M1 și persistența imuabilă au fost adăugate pe ramura de test; verificarea CI pentru aceste modificări este în curs. Deploy-ul Render live curent include commitul documentației `ae1b7c62`; modificările ulterioare așteaptă CI și deploy. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
