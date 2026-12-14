@@ -379,9 +379,14 @@ class PolymarketService:
             try:
                 state["book"] = await self.fetch_book(state)
                 best_ask = _decimal((state.get("book") or {}).get("best_ask"))
+                state["over_05_yes_best_ask_cents_exact"] = str(best_ask * 100) if best_ask is not None else None
                 state["over_05_yes_best_ask_cents"] = (
                     int((best_ask * 100).quantize(Decimal("1"))) if best_ask is not None else None
                 )
+                state["quote_valid"] = best_ask is not None
+                state["quote_connection"] = "rest"
+                state["quote_confirmed_at_utc"] = utc_now()
+                self._books[str(state.get("yes_asset_id"))] = state["book"]
                 state["last_market_update_at_utc"] = utc_now()
                 state.pop("market_data_error", None)
                 self._set_connectivity("connected", "Public Gamma and CLOB market data responding.")
@@ -389,6 +394,9 @@ class PolymarketService:
                 # A failed refresh must never leave a stale executable quote available.
                 state.pop("book", None)
                 state["over_05_yes_best_ask_cents"] = None
+                state["over_05_yes_best_ask_cents_exact"] = None
+                state["quote_valid"] = False
+                state["quote_connection"] = "error"
                 state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
                 self._set_connectivity("degraded", state["market_data_error"])
         else:
