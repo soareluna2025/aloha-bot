@@ -124,23 +124,25 @@ class AlohaIngestionApiTests(unittest.TestCase):
         payload = json.loads(json.dumps(PAYLOAD))
         payload["matches"][0]["lambda_home"] = None
         payload["matches"][0]["lambda_away"] = None
-        with patch("backend.app.main.fetch_lambda_components", new=AsyncMock(return_value={
-            "12345": (1.31, 1.06)
-        })):
-            response = self.client.post(
-                "/api/v1/integration/aloha/matches", json=payload, headers=headers
-            )
+        with patch.dict(os.environ, {"ALOHASCAN_API_BASE_URL": "https://scan.example"}):
+            with patch("backend.app.main.fetch_lambda_components", new=AsyncMock(return_value={
+                "12345": (1.31, 1.06)
+            })):
+                response = self.client.post(
+                    "/api/v1/integration/aloha/matches", json=payload, headers=headers
+                )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["lambda_enrichment"]["matches_updated"], 1)
         match = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(match["lambda_home"], 1.31)
         self.assertEqual(match["lambda_away"], 1.06)
 
-        with patch("backend.app.main.fetch_lambda_components", new=AsyncMock(return_value={
-            "12345": (9.91, 9.92)
-        })):
-            payload["matches"][0]["updated_at_utc"] = "2026-12-14T23:35:10Z"
-            self.client.post("/api/v1/integration/aloha/matches", json=payload, headers=headers)
+        with patch.dict(os.environ, {"ALOHASCAN_API_BASE_URL": "https://scan.example"}):
+            with patch("backend.app.main.fetch_lambda_components", new=AsyncMock(return_value={
+                "12345": (9.91, 9.92)
+            })):
+                payload["matches"][0]["updated_at_utc"] = "2026-12-14T23:35:10Z"
+                self.client.post("/api/v1/integration/aloha/matches", json=payload, headers=headers)
         match = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(match["lambda_home"], 1.31)
         self.assertEqual(match["lambda_away"], 1.06)
