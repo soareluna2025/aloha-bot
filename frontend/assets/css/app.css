@@ -47,6 +47,9 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .detail-grid strong{display:block;margin-top:5px;font-size:12px;overflow-wrap:anywhere}
 .match-teams{display:grid;grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr);align-items:center;gap:8px;padding:13px 10px;background:var(--sur2);border-radius:10px;text-align:center}
 .match-teams strong{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.match-team{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.team-flag{font-size:25px;line-height:1;display:block;min-height:27px}
+.match-lambda{margin-top:8px;text-align:center;color:var(--ac);font-size:13px;font-weight:900;letter-spacing:.3px}
 .versus{font-size:8px;color:var(--mu);font-weight:900}
 .match-foot{display:flex;justify-content:space-between;gap:8px;margin-top:10px;color:var(--mu2);font-size:10px}
 .match-eligibility{font-size:10px;color:var(--mu2);margin-top:9px}
