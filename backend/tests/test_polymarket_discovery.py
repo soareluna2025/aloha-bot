@@ -96,6 +96,8 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             if url.endswith("/events") and params.get("slug"):
                 return [{"id": "event-more", "markets": [
                     self.market("FC Zlín: O/U 0.5"),
+                    self.market("FC Zlín vs. FC Viktoria Plzeň: FC Zlín O/U 0.5"),
+                    self.market("FC Zlín vs. FC Viktoria Plzeň: FC Viktoria Plzeň O/U 0.5"),
                     self.market("1st Half O/U 0.5"),
                     self.market("FC Zlín vs. FC Viktoria Plzeň: O/U 2.5"),
                 ]}]
