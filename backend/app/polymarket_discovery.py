@@ -308,7 +308,7 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
         if len(over_indexes) != 1:
             continue
         index = over_indexes[0]
-        if market.get("version") == "v2" or market.get("positionIds"):
+        if str(market.get("version") or "").casefold() == "v2" or market.get("positionIds"):
             assets, protocol = _json_array(market.get("positionIds")), "v2"
         else:
             assets, protocol = _json_array(market.get("clobTokenIds")), "v1"
