@@ -21,6 +21,7 @@ DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
+ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
 def utc_now() -> str:
@@ -343,6 +344,7 @@ class PolymarketService:
             "condition_id": market.get("conditionId"),
             "question": market.get("question"),
             "market_slug": market.get("slug"),
+            "market_scope": ALLOWED_MARKET_SCOPE,
             "yes_asset_id": yes_asset_id,
             "market_active": market.get("active"),
             "market_closed": market.get("closed"),
@@ -351,14 +353,18 @@ class PolymarketService:
         }
 
     async def fetch_book(self, state: dict[str, Any]) -> dict[str, Any]:
+        if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
+            raise ValueError("Market access denied: only Over 0.5 Goals YES is authorized.")
         asset_id = state.get("yes_asset_id")
         if not asset_id:
-            raise ValueError("Matched market has no YES outcome asset ID.")
+            raise ValueError("Authorized Over 0.5 YES market has no YES asset ID.")
         raw = await self._get_json(f"{CLOB_BASE}/book", {"token_id": asset_id})
         return normalise_book(raw)
 
     async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
-        if state.get("status") != "matched" or state.get("protocol_version") != "v1":
+        if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
+            raise ValueError("Market access denied: only Over 0.5 Goals YES is authorized.")
+        if state.get("protocol_version") != "v1":
             raise ValueError("Price history is currently supported only for Protocol V1 Over 0.5 YES markets.")
         if interval not in ("1h", "1d", "1w", "max"):
             raise ValueError("interval must be one of: 1h, 1d, 1w, max.")
@@ -388,6 +394,8 @@ class PolymarketService:
         }
         should_discover = (
             state.get("status") != "matched"
+            or state.get("market_scope") != ALLOWED_MARKET_SCOPE
+            or not _is_over_half_goals(state.get("question"))
             or not state.get("last_discovery_at_utc")
             or (datetime.now(timezone.utc) - datetime.fromisoformat(state["last_discovery_at_utc"].replace("Z", "+00:00"))).total_seconds() >= DISCOVERY_RETRY_SECONDS
         )
@@ -441,6 +449,13 @@ class PolymarketService:
         if not state:
             return None
         result = dict(state)
+        if result.get("status") == "matched" and (
+            result.get("market_scope") != ALLOWED_MARKET_SCOPE
+            or not _is_over_half_goals(result.get("question"))
+        ):
+            result.update({"status": "market_access_blocked", "reason": "Only Over 0.5 Goals YES is authorized."})
+            for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents"):
+                result.pop(forbidden_key, None)
         result.pop("metadata", None)
         result.pop("no_asset_id", None)
         result.pop("no_token_id", None)
