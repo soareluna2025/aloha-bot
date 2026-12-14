@@ -334,8 +334,8 @@ class PolymarketService:
         state["over_05_yes_best_ask_cents"] = (
             int((best * 100).quantize(Decimal("1"))) if best is not None else None
         )
-        state["quote_valid"] = best is not None
-        state["quote_connection"] = source if best is not None else "empty"
+        state["quote_valid"] = best is not None and self._ws_connected
+        state["quote_connection"] = source if state["quote_valid"] else ("disconnected" if best is not None else "empty")
         state["quote_confirmed_at_utc"] = utc_now()
         state["last_market_update_at_utc"] = utc_now()
         if asset_id:
@@ -435,7 +435,7 @@ class PolymarketService:
             result.update({"status": "market_access_blocked", "reason": "Only Over 0.5 Goals YES is authorized."})
             for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents", "over_05_yes_best_ask_cents_exact"):
                 result.pop(forbidden_key, None)
-        if result.get("status") != "matched":
+        if result.get("status") != "matched" or result.get("quote_valid") is not True:
             result.pop("book", None)
             result.pop("over_05_yes_best_ask_cents", None)
             result.pop("over_05_yes_best_ask_cents_exact", None)
