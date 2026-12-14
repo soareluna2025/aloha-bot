@@ -101,6 +101,12 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "unsupported_protocol")
         self.assertEqual(result["yes_asset_id"], "yes-position")
 
+    async def test_service_reopens_http_client_after_lifespan_shutdown(self):
+        await self.service.client.aclose()
+        self.assertTrue(self.service.client.is_closed)
+        self.service.initialize()
+        self.assertFalse(self.service.client.is_closed)
+
     async def test_history_uses_public_data_api_and_validates_interval(self):
         self.service._get_json = AsyncMock(return_value={"data": [{"price": 0.72}]})
         state = {"status": "matched", "protocol_version": "v1", "yes_asset_id": "yes-asset"}
