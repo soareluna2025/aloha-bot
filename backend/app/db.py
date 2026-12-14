@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -88,6 +89,15 @@ class Database:
         with self.connection() as conn:
             conn.executescript(SCHEMA)
             conn.execute("PRAGMA user_version = 2")
+            checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('sqlite','connected',?,'SQLite initialized and responsive.')
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (checked_at,),
+            )
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
@@ -108,6 +118,15 @@ class Database:
         with self.connection() as conn:
             conn.execute("SELECT 1").fetchone()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('sqlite','connected',?,'SQLite health check succeeded.')
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (checked_at,),
+            )
         return {"status": "connected", "schema_version": version}
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
@@ -279,7 +298,11 @@ class Database:
                 "status": row["status"] if row else "unknown",
                 "checked_at_utc": row["checked_at_utc"] if row else None,
             }
-        services["sqlite"] = {"status": "connected", "checked_at_utc": None}
+        sqlite_row = checks.get("sqlite")
+        services["sqlite"] = {
+            "status": sqlite_row["status"] if sqlite_row else "unknown",
+            "checked_at_utc": sqlite_row["checked_at_utc"] if sqlite_row else None,
+        }
         selected = [
             self._dashboard_match(json.loads(row["payload_json"]), row["selection_order"])
             for row in match_rows
