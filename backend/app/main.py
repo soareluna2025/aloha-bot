@@ -50,7 +50,11 @@ def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
     values = [batch.generated_at_utc]
     for match in batch.matches:
         values.extend([match.kickoff_utc, match.updated_at_utc])
-        values.extend(event.occurred_at_utc for event in match.goal_events if event.occurred_at_utc)
+        if match.source_match_id != str(match.source.fixture_id):
+            raise HTTPException(
+                status_code=422,
+                detail="source_match_id must match source.fixture_id from AlohaScan.",
+            )
     if any(value.tzinfo is None or value.utcoffset() is None for value in values):
         raise HTTPException(status_code=422, detail="All timestamps must include an explicit timezone (UTC recommended).")
 
@@ -128,11 +132,6 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
         item = match.model_dump(mode="json")
         item["kickoff_utc"] = iso_utc(match.kickoff_utc.astimezone(timezone.utc))
         item["updated_at_utc"] = iso_utc(match.updated_at_utc.astimezone(timezone.utc))
-        for index, event in enumerate(match.goal_events):
-            if event.occurred_at_utc:
-                item["goal_events"][index]["occurred_at_utc"] = iso_utc(
-                    event.occurred_at_utc.astimezone(timezone.utc)
-                )
         normalized.append(item)
     try:
         counts = DB.ingest_aloha_matches(normalized, received_at)
