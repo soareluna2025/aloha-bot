@@ -53,7 +53,7 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 **Remediere GitHub:**
 - Commit cod: `3a5bfc149db378154e55198e1c26b8391c0fc54c` — nu mai șterge cotația validă la o eroare REST izolată cât timp WebSocket este activ.
 - Commit test: `2516ffa6564c17028ba2005fd367213aae0d4f92` — test pentru păstrarea cotației valide la eșec REST temporar.
-- Testul nou este adăugat, dar rezultatul CI pentru aceste commituri nu este încă consemnat aici.
+- Testul nou este adăugat. GitHub Actions pentru commitul de testare a trecut: workflow run `49404468084`, job `backend-tests`, toate etapele raportate cu succes (inclusiv auditul complet al aplicației).
 - Aceste modificări sunt în branch-ul `fix/audit-critical-polymarket`; nu sunt confirmate ca instalate pe STOCKHOLM.
 - Verificarea live a actualizării continue, a reconectării și a comportamentului în producție rămâne deschisă.
 
