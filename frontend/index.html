@@ -83,15 +83,20 @@
     </section>
 
     <section class="card content-card" aria-labelledby="nextMatchTitle">
-      <div class="section-top compact">
-        <h2 id="nextMatchTitle">Următorul meci</h2>
-        <span class="section-meta" id="selectedMatchCount">0 SELECTATE</span>
-      </div>
+      <button class="next-match-toggle" id="nextMatchToggle" type="button" aria-expanded="false" aria-controls="nextMatchContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="nextMatchTitle">Următorul meci</span>
+          <span class="section-meta" id="selectedMatchCount">0 SELECTATE</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="next-match-content" id="nextMatchContent">
       <div class="empty-state" id="nextMatchEmpty">
         <span class="empty-mark" aria-hidden="true">—</span>
         <span>Așteaptă meciurile selectate manual în Aloha.</span>
       </div>
       <div class="next-match-list" id="nextMatchDetails" hidden></div>
+      </div>
     </section>
 
     <section class="card content-card" aria-labelledby="historyTitle">
