@@ -3,16 +3,44 @@
 ## Medii
 | Mediu | Stare | Observații |
 |---|---|---|
-| PRODUCȚIE — STOCKHOLM | Stabilă, separată | Nu se modifică în timpul dezvoltării. |
-| MEDIUL DE TEST — Render | Configurație pregătită; serviciu necreat | Ramura `test-environment/render`; URL-ul nu este încă disponibil. |
+| PRODUCȚIE — STOCKHOLM | Stabilă, neatinsă | Nicio modificare în timpul acestei etape de dezvoltare. |
+| MEDIUL DE TEST — Render | LIVE, verificare funcțională în curs | Serviciu `aloha-bot-test-n2hj`, Frankfurt, ramura `test-environment/render`. |
 
 ## Reguli obligatorii
-- Dezvoltarea și verificările vizuale se fac în MEDIUL DE TEST.
-- Producția nu se modifică până când aplicația completă nu trece verificările tehnice și vizuale și utilizatorul nu aprobă explicit promovarea.
+- Dezvoltarea și verificările tehnice/vizuale se fac exclusiv în MEDIUL DE TEST.
+- Producția nu se modifică până când aplicația completă nu trece verificările tehnice și vizuale, inclusiv Safari pe iPhone, iar utilizatorul nu aprobă explicit promovarea.
 - Nu se folosesc secrete, tokenuri, baze de date sau chei de producție în test.
 - Nu se execută ordine reale; modul rămâne read-only.
-- Modificările din MEDIUL DE TEST se publică automat prin ramura dedicată.
-- Starea GREEN înseamnă instalat și verificat live; configurația pregătită, fără URL funcțional, nu este GREEN.
+- Modificările din MEDIUL DE TEST se publică automat prin ramura dedicată după verificările CI.
+- GREEN înseamnă instalat și verificat live pentru funcția respectivă; simpla compilare sau existența codului nu este suficientă.
+
+## Verificări confirmate
+- Conexiune Render ↔ GitHub: confirmată.
+- GitHub Actions pentru commitul inițial al mediului de test `8cf6dcfb90c24e24594b49830536d705cbb9b8fb`: SUCCESS (run `49419530671`).
+- Render build: SUCCESS.
+- Render deploy: LIVE (deploy `dep-dcg7s3o473hc739a8630`).
+- Uvicorn: pornit; aplicația a raportat `Application startup complete`.
+- Ruta `/health`: configurată ca health check Render; verificarea HTTP independentă și verificarea browserului rămân de făcut.
+- URL generat de Render: https://aloha-bot-test-n2hj.onrender.com
+- SQLite: izolată în `/tmp/aloha-bot-test.sqlite3`; datele se pot pierde la restart.
+- AlohaScan: nu este conectat la test; nu există token de producție copiat.
+- Polymarket: numai citire; ordine reale dezactivate.
+
+## Arhitectură și progres
+- Contractele și criteriile de acceptare pentru M1–M5 sunt documentate în [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
+- M1 Integrare AlohaScan: parțial existentă; schema actuală nu modelează separat Lambda home/away; integrarea test trebuie completată și testată.
+- M2 Identificare piețe: logică existentă; trebuie demonstrată asocierea exclusivă pe meciurile primite și testate cazurile ambigue.
+- M3 Preț/order book: WebSocket și polling există; reconectarea, resynchronizarea și prospețimea quote necesită audit/teste complete.
+- M4 Tranzacționare/poziții: motorul de execuție nu este implementat/validat; START/STOP sunt intenționat blocate.
+- M5 Control/siguranță: există bază de persistență și health checks; watchdog/recovery/audit end-to-end rămân de completat.
+- Interfața: servită de aplicație; validarea vizuală reală pe iPhone nu a fost încă făcută.
+
+## Următoarele acțiuni
+1. Verificare HTTP externă pentru `/`, `/health`, `/api/v1/dashboard` și WebSocket.
+2. Audit complet al modulelor și testelor existente.
+3. Implementare incrementală în MEDIUL DE TEST, cu teste tehnice și actualizarea documentației.
+4. Validare vizuală pe iPhone după ce aplicația este stabilă și populată cu fixture-uri de test.
+5. Nicio promovare în STOCKHOLM fără aprobarea explicită a utilizatorului.
 
 ## Ultima actualizare
-Pregătită configurația inițială Render și documentată izolarea mediului. Serviciul extern încă necesită conectarea contului Render la repository-ul GitHub. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md).
+15 decembrie 2026. Serviciul de test a fost creat și primul deploy a devenit LIVE. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
