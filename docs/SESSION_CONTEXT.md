@@ -327,3 +327,12 @@ Important source-contract limitation: the currently documented AlohaScan payload
 The separate Lambda application repository inspected was soareluna2025/cartelinho, branch feat/lambda-stage2-isolated-db. Its current branch tree contains no SESSION_CONTEXT.md. Relevant docs read: lambda-experimental/docs/API_CONTRACT.md and lambda-experimental/docs/MLS_DASHBOARD_MAPPING.md, plus the frontend and MLS screens source. That app is an MLS-only Lambda dashboard; its API contract explicitly distinguishes historical-goals compatibility fields from scheduled-fixture forecast_lambda_30d. Do not substitute any Lambda app overview/historical field for the exact AlohaScan match-level lambda_total in Aloha-Bot.
 
 Not yet verified: Python tests have not been executed in this session; JavaScript browser rendering has not been observed; no changes have been deployed to Stockholm; no real fixture has been traced through the live feed. GitHub commits are repository changes only. Next steps: inspect the latest branch source for consistency, run backend and browser tests in CI or on Stockholm without destructive Git operations, inspect the live Stockholm working-tree diff before deployment, then validate one real Czech domestic fixture and one cross-border fixture if the sender supplies team-country metadata. Only after the Aloha feed, flags and original Lambda are verified end-to-end should work proceed to Polymarket API integration and Telegram.
+
+
+## 16. Verification update — 2026-12-14
+
+- GitHub Actions workflow `Aloha-Bot backend tests` ran for commit `0a22f14b6ad6a550968000dd1b7dcfc7752a47a3` and completed with conclusion `success`.
+- The workflow's backend compile step passed and its backend test step passed, including the newly added Czech fixture, country fallback and Lambda persistence tests.
+- This workflow does not establish that the browser JavaScript rendered correctly on an iPhone or that the code is installed on Stockholm. Frontend/browser rendering remains unverified.
+- No production deployment was performed. No Frankfurt/AlohaScan access was performed.
+- The next operational milestone is to inspect the existing Stockholm working tree and compare it safely with the updated GitHub branch; only then plan a non-destructive deployment and perform real-feed verification. Do not run git reset/checkout/pull or overwrite local changes without first reviewing them.
