@@ -110,7 +110,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .next-match{padding:12px 0;border-bottom:1px solid var(--bor)}
 .next-match:last-child{border-bottom:0;padding-bottom:0}
 .next-match:first-child{padding-top:0}
-.match-meta{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:6px;margin:0 0 12px}
+.match-meta{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;justify-content:space-between;column-gap:clamp(8px,2.5vw,14px);margin:0 0 12px}
 .match-competition{min-width:0;font-size:clamp(11px,3vw,14px);line-height:1.3;font-weight:900;color:var(--tx);overflow-wrap:anywhere}
 .match-lambda{margin:0;padding:0;text-align:center;white-space:nowrap;color:var(--ac);font-size:clamp(15px,4vw,18px);font-weight:900}
 .match-date{font-size:clamp(11px,2.9vw,13px);text-align:right;white-space:nowrap;color:var(--mu2);font-weight:800}
@@ -172,4 +172,4 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-date{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:2px;line-height:1.15}
 .match-date-time{font-size:clamp(11px,2.9vw,13px);font-weight:900;color:var(--tx)}
 .match-date-day{font-size:clamp(10px,2.6vw,12px);font-weight:750;color:var(--mu2)}
-.match-lambda{transform:translateX(10px)}
+.match-lambda{transform:none}
