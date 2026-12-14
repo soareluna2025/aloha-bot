@@ -280,106 +280,11 @@ class PolymarketService:
         return response.json()
 
     async def discover(self, match: dict[str, Any]) -> dict[str, Any]:
-        home = ((match.get("home_team") or match.get("home") or {}).get("name") or "")
-        away = ((match.get("away_team") or match.get("away") or {}).get("name") or "")
-        if not home or not away:
-            return {"status": "unmatched", "reason": "Aloha match is missing a home or away team name."}
+        # Discovery follows AlohaScan's Soccer series/tag -> fixture matcher ->
+        # secondary "-more-markets" event flow. No public-search fallback.
+        from .polymarket_discovery import discover_soccer_market
 
-        events = []
-        for query in (f"{home} {away}", f"{away} {home}"):
-            search = await self._get_json(f"{GAMMA_BASE}/public-search", {"q": query})
-            if isinstance(search, dict):
-                events.extend(search.get("events", []))
-        candidate_events = []
-        seen = set()
-        for event_stub in events:
-            event_id = str(event_stub.get("id") or "")
-            if not event_id or event_id in seen:
-                continue
-            seen.add(event_id)
-            event = await self._get_json(f"{GAMMA_BASE}/events/{event_id}")
-            title = event.get("title") or event_stub.get("title") or ""
-            event_slug = event.get("slug") or event_stub.get("slug") or ""
-            if event.get("closed") is True or event.get("active") is False:
-                continue
-            if not _event_matches_kickoff(match, event):
-                continue
-            searchable = f"{title} {event_slug}"
-            if not (_contains_team(searchable, home) and _contains_team(searchable, away)):
-                continue
-            markets = event.get("markets") or []
-            for market in markets:
-                question = market.get("question") or market.get("groupItemTitle") or ""
-                if not _is_over_half_goals(question):
-                    continue
-                # A single-team goals line is not the match total-goals market.
-                home_in_question = _contains_team(question, home)
-                away_in_question = _contains_team(question, away)
-                if home_in_question != away_in_question:
-                    continue
-                if market.get("closed") is True or market.get("active") is False:
-                    continue
-                candidate_events.append((event, market))
-
-        if not candidate_events:
-            return {"status": "not_found", "reason": "No active event with both Aloha teams and an explicit Over 0.5 Goals market was found."}
-        unique = {}
-        for event, market in candidate_events:
-            unique[str(market.get("id") or market.get("conditionId") or market.get("slug"))] = (event, market)
-        candidates = list(unique.values())
-        if len(candidates) != 1:
-            return {
-                "status": "ambiguous",
-                "reason": "More than one active Over 0.5 Goals market matches this fixture; manual verification is required.",
-                "candidate_count": len(candidates),
-                "candidates": [
-                    {"event_id": str(event.get("id")), "event_title": event.get("title"),
-                     "market_id": str(market.get("id")), "question": market.get("question"),
-                     "slug": market.get("slug")}
-                    for event, market in candidates[:10]
-                ],
-            }
-
-        event, market = candidates[0]
-        version = str(market.get("version") or "v1").lower()
-        outcomes = _json_array(market.get("outcomes"))
-        yes_index = _yes_outcome_index(outcomes)
-        if yes_index is None:
-            return {"status": "unmatched", "reason": "The market does not expose an unambiguous YES outcome."}
-
-        if version == "v2" or market.get("positionIds"):
-            assets = _json_array(market.get("positionIds"))
-            if len(assets) <= yes_index:
-                return {"status": "unmatched", "reason": "Protocol V2 market is missing its YES position ID."}
-            protocol_version = "v2"
-            yes_asset_id = str(assets[yes_index])
-        else:
-            tokens = _json_array(market.get("clobTokenIds"))
-            if len(tokens) <= yes_index:
-                return {"status": "unmatched", "reason": "The CTF market is missing its YES token ID."}
-            protocol_version = "v1"
-            yes_asset_id = str(tokens[yes_index])
-
-        # Store only the authorized YES outcome. Never retain the NO asset ID,
-        # other market outcomes, or the full Gamma market object.
-        return {
-            "status": "matched",
-            "reason": None,
-            "protocol_version": protocol_version,
-            "event_id": str(event.get("id")),
-            "event_title": event.get("title"),
-            "event_slug": event.get("slug"),
-            "market_id": str(market.get("id")),
-            "condition_id": market.get("conditionId"),
-            "question": market.get("question"),
-            "market_slug": market.get("slug"),
-            "market_scope": ALLOWED_MARKET_SCOPE,
-            "yes_asset_id": yes_asset_id,
-            "market_active": market.get("active"),
-            "market_closed": market.get("closed"),
-            "accepting_orders": market.get("acceptingOrders"),
-            "liquidity": market.get("liquidityNum", market.get("liquidity")),
-        }
+        return await discover_soccer_market(self, match)
 
     async def fetch_book(self, state: dict[str, Any]) -> dict[str, Any]:
         if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
