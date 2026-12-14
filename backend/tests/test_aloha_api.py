@@ -8,25 +8,29 @@ os.environ["ALOHABOT_DB_PATH"] = os.path.join(TEST_HOME.name, "aloha-test.sqlite
 os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "test-only-secret"
 
 from fastapi.testclient import TestClient
-from backend.app.main import app
+from backend.app.main import DB, app
 
 
 PAYLOAD = {
     "schema_version": "1.0",
-    "batch_id": "batch-test-001",
     "generated_at_utc": "2026-12-14T23:33:00Z",
     "matches": [{
-        "source_match_id": "match-123",
-        "selection_order": 1,
-        "competition": "MLS",
-        "competition_id": "253",
-        "home": {"name": "Inter Miami", "source_team_id": "home-1"},
-        "away": {"name": "Orlando City", "source_team_id": "away-1"},
+        "source_match_id": "12345",
+        "source": {"provider": "api-football", "fixture_id": 12345},
+        "competition": {"id": 253, "name": "MLS", "country": "USA"},
+        "home_team": {"id":  MiamiId := 9568, "name": "Inter Miami", "logo": "https://example.test/miami.png"},
+        "away_team": {"id": 193, "name": "Orlando City", "logo": "https://example.test/orlando.png"},
         "kickoff_utc": "2026-12-14T23:00:00Z",
+        "pick": {"market": "over_0_5", "probability": 0.91},
         "status": "live",
-        "elapsed_minute": 32,
-        "score": {"home": 0, "away": 0},
-        "red_cards": {"home": 0, "away": 0},
+        "status_short": "1H",
+        "score": {"home": 1, "away": 0},
+        "minute": 32,
+        "added_time": 2,
+        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 1},
+        "goals": [
+            {"team": "home", "player": "Lionel Messi", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
+        ],
         "updated_at_utc": "2026-12-14T23:32:10Z"
     }]
 }
@@ -34,6 +38,10 @@ PAYLOAD = {
 
 class AlohaIngestionApiTests(unittest.TestCase):
     def setUp(self):
+        with DB.connection() as conn:
+            conn.execute("DELETE FROM selected_matches")
+            conn.execute("DELETE FROM match_feed_snapshots")
+            conn.execute("DELETE FROM audit_log")
         self.client_context = TestClient(app)
         self.client = self.client_context.__enter__()
 
@@ -44,28 +52,58 @@ class AlohaIngestionApiTests(unittest.TestCase):
         response = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD)
         self.assertEqual(response.status_code, 401)
 
-    def test_ingests_and_deduplicates_selected_matches(self):
+    def test_ingests_and_deduplicates_actual_aloha_scan_payload(self):
         headers = {"Authorization": "Bearer test-only-secret"}
         first = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD, headers=headers)
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(first.json()["inserted"], 1)
+        self.assertIsNone(first.json()["batch_id"])
+
         repeated = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD, headers=headers)
         self.assertEqual(repeated.status_code, 200, repeated.text)
         self.assertEqual(repeated.json()["duplicates"], 1)
+
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(len(dashboard["selected_matches"]), 1)
-        self.assertEqual(dashboard["next_match"]["source_match_id"], "match-123")
-        self.assertEqual(dashboard["next_match"]["home"], "Inter Miami")
+        match = dashboard["next_match"]
+        self.assertEqual(match["source_match_id"], "12345")
+        self.assertEqual(match["home"]["name"], "Inter Miami")
+        self.assertEqual(match["away"]["name"], "Orlando City")
+        self.assertEqual(match["competition"], "MLS")
+        self.assertEqual(match["elapsed_minute"], 32)
+        self.assertEqual(match["red_cards"], {"home": 0, "away": 1})
+        self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
+        self.assertEqual(match["goals"][0]["player"], "Lionel Messi")
+
+        newer = json.loads(json.dumps(PAYLOAD))
+        newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
+        newer["matches"][0]["minute"] = 34
+        newer["matches"][0]["cards"]["away_red"] = 0
+        updated = self.client.post("/api/v1/integration/aloha/matches", json=newer, headers=headers)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["updated"], 1)
+        dashboard = self.client.get("/api/v1/dashboard").json()
+        self.assertEqual(dashboard["next_match"]["elapsed_minute"], 34)
+        self.assertEqual(dashboard["next_match"]["red_cards"], {"home": 0, "away": 0})
+
         older = json.loads(json.dumps(PAYLOAD))
-        older["matches"][0]["home"]["name"] = "Outdated Team Name"
+        older["matches"][0]["home_team"]["name"] = "Outdated Team Name"
         older["matches"][0]["updated_at_utc"] = "2026-12-14T23:31:00Z"
         stale = self.client.post("/api/v1/integration/aloha/matches", json=older, headers=headers)
         self.assertEqual(stale.status_code, 200, stale.text)
         self.assertEqual(stale.json()["stale"], 1)
-        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["home"], "Inter Miami")
-        removed = self.client.delete("/api/v1/integration/aloha/matches/match-123", headers=headers)
+        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["home"]["name"], "Inter Miami")
+
+        removed = self.client.delete("/api/v1/integration/aloha/matches/12345", headers=headers)
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(self.client.get("/api/v1/dashboard").json()["selected_matches"], [])
+
+    def test_rejects_mismatched_match_identifier(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        invalid = json.loads(json.dumps(PAYLOAD))
+        invalid["matches"][0]["source_match_id"] = "different-id"
+        response = self.client.post("/api/v1/integration/aloha/matches", json=invalid, headers=headers)
+        self.assertEqual(response.status_code, 422)
 
 
 if __name__ == "__main__":
