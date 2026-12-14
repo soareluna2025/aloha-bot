@@ -770,7 +770,7 @@ Prin urmare, constatarea privește template-ul din repository, nu demonstrează 
 
 **Test de acceptanță:** aceeași stare și același timestamp logic sunt reflectate în health și dashboard; la eroare DB, ambele raportează indisponibilitatea.
 
-**Stare:** DESCHIS.
+**Stare:** REMEDIAT ÎN COD — `Database.initialize()` și `health()` scriu starea SQLite și timestamp-ul în `service_checks`; dashboard-ul citește aceeași înregistrare. Test inclus; validarea live rămâne necesară.
 
 ### A-10 — MEDIUM — Contradicție latentă între starea STOP și endpoint
 
