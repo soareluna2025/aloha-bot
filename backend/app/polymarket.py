@@ -21,6 +21,7 @@ DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
+CONNECTIVITY_STALE_SECONDS = 30
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
@@ -289,6 +290,38 @@ class PolymarketService:
         except Exception:
             LOGGER.exception("Could not update Polymarket connectivity state")
 
+    def _mark_connectivity_stale(self, now: datetime | None = None) -> bool:
+        if self.database is None:
+            return False
+        current = now or datetime.now(timezone.utc)
+        try:
+            with self.database.connection() as conn:
+                row = conn.execute(
+                    "SELECT status,checked_at_utc FROM service_checks WHERE service='polymarket'"
+                ).fetchone()
+                if not row or row["status"] != "connected" or not row["checked_at_utc"]:
+                    return False
+                checked_at = row["checked_at_utc"]
+                try:
+                    last = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+                    if last.tzinfo is None:
+                        last = last.replace(tzinfo=timezone.utc)
+                    expired = (current - last).total_seconds() >= CONNECTIVITY_STALE_SECONDS
+                except (TypeError, ValueError):
+                    expired = True
+                if not expired:
+                    return False
+                cursor = conn.execute(
+                    """UPDATE service_checks SET status='degraded',
+                       detail='No successful Polymarket network confirmation within stale timeout.'
+                       WHERE service='polymarket' AND status='connected' AND checked_at_utc=?""",
+                    (checked_at,),
+                )
+                return cursor.rowcount == 1
+        except Exception:
+            LOGGER.exception("Could not evaluate Polymarket connectivity freshness")
+            return False
+
     async def _get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
         response = await self.client.get(url, params=params)
         response.raise_for_status()
@@ -390,6 +423,7 @@ class PolymarketService:
         if should_discover:
             try:
                 discovered = await self.discover(match)
+                self._set_connectivity("connected", "Gamma discovery request confirmed.")
                 if (
                     discovered.get("status") not in ("matched", "unsupported_protocol")
                     or discovered.get("market_id") != state.get("market_id")
@@ -528,6 +562,7 @@ class PolymarketService:
                 selected_ids = {str(m.get("source_match_id")) for m in selected}
                 for source_id in set(self.store.all()) - selected_ids:
                     self.store.save(source_id, {"source_match_id": source_id, "status": "not_selected", "reason": "Fixture is no longer in the Aloha selection queue.", "updated_at_utc": utc_now()})
+                self._mark_connectivity_stale()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -564,6 +599,7 @@ class PolymarketService:
                         if message == "PONG":
                             missed_pong = False
                             self._ws_last_pong_at = utc_now()
+                            self._set_connectivity("connected", "Polymarket WebSocket heartbeat confirmed.")
                             continue
                         if message == "PING":
                             await ws.send("PONG")
@@ -602,6 +638,7 @@ class PolymarketService:
                         return
                     self._set_book_snapshot(state, book, "rest")
                     self.store.save(str(state["source_match_id"]), state)
+                    self._set_connectivity("connected", "CLOB YES order book resync confirmed.")
                     self._emit_update()
                 except Exception as exc:
                     LOGGER.warning("CLOB resync failed for asset %s: %s", asset_id, exc)
