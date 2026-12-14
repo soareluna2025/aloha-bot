@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -69,7 +70,7 @@ class AlohaMatch(BaseModel):
     competition: Competition
     home_team: TeamRef
     away_team: TeamRef
-    kickoff_utc: str = Field(min_length=1, max_length=64)
+    kickoff_utc: datetime
     pick: Pick = Field(default_factory=Pick)
     status: str = Field(min_length=1, max_length=40)
     status_short: str = Field(default="NS", max_length=20)
@@ -78,7 +79,7 @@ class AlohaMatch(BaseModel):
     added_time: Optional[int] = Field(default=None, ge=0, le=30)
     cards: CardCounts = Field(default_factory=CardCounts)
     goals: list[GoalEvent] = Field(default_factory=list)
-    updated_at_utc: str = Field(min_length=1, max_length=64)
+    updated_at_utc: datetime
 
 
 class AlohaMatchBatch(BaseModel):
@@ -86,5 +87,5 @@ class AlohaMatchBatch(BaseModel):
 
     schema_version: str = Field(pattern=r"^1\.0$")
     batch_id: Optional[str] = Field(default=None, min_length=1, max_length=160)
-    generated_at_utc: str = Field(min_length=1, max_length=64)
+    generated_at_utc: datetime
     matches: list[AlohaMatch] = Field(max_length=100)
