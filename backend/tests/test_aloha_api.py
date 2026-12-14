@@ -17,9 +17,9 @@ PAYLOAD = {
     "matches": [{
         "source_match_id": "12345",
         "source": {"provider": "api-football", "fixture_id": 12345},
-        "competition": {"id": 253, "name": "MLS", "country": "Czech Republic"},
-        "home_team": {"id": 9568, "name": "Inter Miami", "logo": "https://example.test/miami.png", "country": "Czech Republic", "country_code": "CZ"},
-        "away_team": {"id": 193, "name": "Orlando City", "logo": "https://example.test/orlando.png", "country": "Czech Republic", "country_code": "CZ"},
+        "competition": {"id": 345, "name": "Czech First League", "country": "Czech Republic"},
+        "home_team": {"id": 1001, "name": "Slavia Prague", "logo": "https://example.test/slavia.png", "country": "Czech Republic", "country_code": "CZ"},
+        "away_team": {"id": 1002, "name": "Sparta Prague", "logo": "https://example.test/sparta.png", "country": "Czech Republic", "country_code": "CZ"},
         "kickoff_utc": "2026-12-14T23:00:00Z",
         "pick": {"market": "over_0_5", "probability": 0.91},
         "lambda_total": 2.37,
@@ -30,7 +30,7 @@ PAYLOAD = {
         "added_time": 2,
         "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 1},
         "goals": [
-            {"team": "home", "player": "Lionel Messi", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
+            {"team": "home", "player": "Jan Kuchta", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
         ],
         "updated_at_utc": "2026-12-14T23:32:10Z"
     }]
@@ -68,16 +68,16 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(len(dashboard["selected_matches"]), 1)
         match = dashboard["next_match"]
         self.assertEqual(match["source_match_id"], "12345")
-        self.assertEqual(match["home"]["name"], "Inter Miami")
-        self.assertEqual(match["away"]["name"], "Orlando City")
-        self.assertEqual(match["competition"], "MLS")
+        self.assertEqual(match["home"]["name"], "Slavia Prague")
+        self.assertEqual(match["away"]["name"], "Sparta Prague")
+        self.assertEqual(match["competition"], "Czech First League")
         self.assertEqual(match["lambda_total"], 2.37)
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
         self.assertEqual(match["red_cards"], {"home": 0, "away": 1})
         self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
-        self.assertEqual(match["goals"][0]["player"], "Lionel Messi")
+        self.assertEqual(match["goals"][0]["player"], "Jan Kuchta")
 
         newer = json.loads(json.dumps(PAYLOAD))
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
@@ -98,7 +98,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         stale = self.client.post("/api/v1/integration/aloha/matches", json=older, headers=headers)
         self.assertEqual(stale.status_code, 200, stale.text)
         self.assertEqual(stale.json()["stale"], 1)
-        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["home"]["name"], "Inter Miami")
+        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["home"]["name"], "Slavia Prague")
 
         removed = self.client.delete("/api/v1/integration/aloha/matches/12345", headers=headers)
         self.assertEqual(removed.status_code, 200)
