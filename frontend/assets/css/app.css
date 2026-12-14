@@ -190,3 +190,8 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 /* Next-match score: slightly larger than the Lambda value in the same card. */
 .next-match .match-teams .match-center .match-score{font-size:22px!important;line-height:1;font-weight:950;margin-top:16px}
 @media(max-width:390px){.next-match .match-teams .match-center .match-score{font-size:22px!important;margin-top:16px}}
+
+
+/* Dashboard section titles: match the selected-match heading size and use the expand-arrow green. */
+.card h2,.card .next-match-title{font-size:13px!important;font-weight:900;color:var(--ac)!important}
+.capital-card .unit-label{font-size:13px!important}
