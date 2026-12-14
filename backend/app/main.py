@@ -202,6 +202,20 @@ def get_polymarket_match(source_match_id: str, budget_usdc: str | None = Query(d
     return state
 
 
+@app.get("/api/v1/polymarket/matches/{source_match_id}/history")
+async def get_polymarket_price_history(source_match_id: str, interval: str = Query(default="1d")) -> dict:
+    state = POLYMARKET.store.get(source_match_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
+    try:
+        history = await POLYMARKET.fetch_history(state, interval)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Polymarket price history is temporarily unavailable.") from exc
+    return {"source_match_id": source_match_id, "interval": interval, "history": history}
+
+
 @app.post("/api/v1/polymarket/matches/{source_match_id}/refresh")
 async def refresh_polymarket_match(source_match_id: str) -> dict:
     matches = {str(item.get("source_match_id")): item for item in DB.selected_matches()}
