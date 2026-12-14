@@ -130,8 +130,14 @@ class Database:
                 if previous:
                     # Keep the first real pre-match Lambda immutable across later live snapshots.
                     previous_payload = json.loads(previous["payload_json"])
+                    previous_lambda_home = previous_payload.get("lambda_home")
+                    previous_lambda_away = previous_payload.get("lambda_away")
                     previous_lambda = previous_payload.get("lambda_total")
                     previous_lambda_v2 = previous_payload.get("lambda_v2_total")
+                    if previous_lambda_home is not None:
+                        match["lambda_home"] = previous_lambda_home
+                    if previous_lambda_away is not None:
+                        match["lambda_away"] = previous_lambda_away
                     if previous_lambda is not None:
                         match["lambda_total"] = previous_lambda
                     if previous_lambda_v2 is not None:
@@ -218,6 +224,8 @@ class Database:
                 "country": away.get("country") or away.get("country_name") or competition.get("country"),
                 "country_code": away.get("country_code") or away.get("iso2") or competition.get("country_code"),
             },
+            "lambda_home": payload.get("lambda_home"),
+            "lambda_away": payload.get("lambda_away"),
             "lambda_total": payload.get("lambda_total"),
             "lambda_v2_total": payload.get("lambda_v2_total"),
             "competition": competition.get("name") or competition.get("country") or (
