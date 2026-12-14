@@ -75,6 +75,8 @@ class AlohaMatch(BaseModel):
     away_team: TeamRef
     kickoff_utc: datetime
     pick: Pick = Field(default_factory=Pick)
+    lambda_home: Optional[float] = Field(default=None, ge=0, le=20)
+    lambda_away: Optional[float] = Field(default=None, ge=0, le=20)
     lambda_total: Optional[float] = Field(default=None, ge=0, le=20)
     lambda_v2_total: Optional[float] = Field(default=None, ge=0, le=20)
     status: str = Field(min_length=1, max_length=40)
