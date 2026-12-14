@@ -375,9 +375,10 @@ class PolymarketService:
                 self._set_connectivity("degraded", self._last_error)
                 self.store.save(match_id, state)
                 return state
-        if state.get("status") == "matched":
+        if state.get("status") == "matched" and not state.get("initial_book_loaded"):
             try:
                 state["book"] = await self.fetch_book(state)
+                state["initial_book_loaded"] = True
                 best_ask = _decimal((state.get("book") or {}).get("best_ask"))
                 state["over_05_yes_best_ask_cents_exact"] = str(best_ask * 100) if best_ask is not None else None
                 state["over_05_yes_best_ask_cents"] = (
@@ -393,6 +394,7 @@ class PolymarketService:
             except Exception as exc:
                 # A failed refresh must never leave a stale executable quote available.
                 state.pop("book", None)
+                state["initial_book_loaded"] = False
                 state["over_05_yes_best_ask_cents"] = None
                 state["over_05_yes_best_ask_cents_exact"] = None
                 state["quote_valid"] = False
@@ -573,6 +575,7 @@ class PolymarketService:
             state["over_05_yes_best_ask_cents"] = None
             state["over_05_yes_best_ask_cents_exact"] = None
             state["book"] = None
+            state["initial_book_loaded"] = True
             state["quote_invalid_reason"] = reason
             self.store.save(source_id, state)
         self._books.clear()
