@@ -106,6 +106,31 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "not_found")
         self.assertNotIn("yes_asset_id", result)
 
+    async def test_protocol_v2_uses_over_position_id_from_secondary_event(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                return [self.event()]
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                market = self.market()
+                market.update({
+                    "version": "V2",
+                    "outcomes": ["Over", "Under"],
+                    "positionIds": ["over-position", "under-position"],
+                })
+                market.pop("clobTokenIds")
+                return [{"id": "event-more", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v2")
+        self.assertEqual(result["yes_asset_id"], "over-position")
+
     async def test_rejects_ambiguous_multiple_over05_markets(self):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
