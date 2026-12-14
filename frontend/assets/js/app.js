@@ -99,56 +99,76 @@
     text("selectedMatchCount", queue.length + (queue.length === 1 ? " SELECTAT" : " SELECTATE"));
     const root = $("nextMatchDetails");
     root.replaceChildren();
+
+    const addTeam = (parent, team, fallbackLabel) => {
+      const node = document.createElement("div");
+      node.className = "match-team";
+      const logoUrl = team && (team.logo || team.logo_url);
+      if (logoUrl) {
+        const logo = document.createElement("img");
+        logo.className = "match-team-logo";
+        logo.src = logoUrl;
+        logo.alt = (team.name || fallbackLabel) + " logo";
+        logo.loading = "lazy";
+        logo.referrerPolicy = "no-referrer";
+        logo.addEventListener("error", () => {
+          const fallback = document.createElement("span");
+          fallback.className = "team-logo-fallback";
+          fallback.textContent = String(team.name || fallbackLabel).trim().slice(0, 3).toUpperCase();
+          logo.replaceWith(fallback);
+        }, { once: true });
+        node.append(logo);
+      } else {
+        const fallback = document.createElement("span");
+        fallback.className = "team-logo-fallback";
+        fallback.textContent = String(team && team.name || fallbackLabel).trim().slice(0, 3).toUpperCase();
+        node.append(fallback);
+      }
+      const name = document.createElement("strong");
+      name.textContent = team && team.name ? team.name : team || "—";
+      node.append(name);
+      parent.append(node);
+    };
+
     for (const item of queue) {
       const card = document.createElement("div");
       card.className = "next-match";
       const teams = document.createElement("div");
       teams.className = "match-teams";
-      const home = document.createElement("div");
-      home.className = "match-team";
-      const homeFlag = flagEmoji(flagCode(item.home));
-      if (homeFlag) {
-        const flag = document.createElement("span");
-        flag.className = "team-flag";
-        flag.textContent = homeFlag;
-        flag.setAttribute("role", "img");
-        flag.setAttribute("aria-label", item.home.country || "Țara echipei gazdă");
-        home.append(flag);
-      }
-      const homeName = document.createElement("strong");
-      homeName.textContent = item.home && item.home.name ? item.home.name : item.home || "—";
-      home.append(homeName);
+      addTeam(teams, item.home, "Gazde");
       const versus = document.createElement("span");
       versus.className = "versus";
       versus.textContent = "VS";
-      const away = document.createElement("div");
-      away.className = "match-team";
-      const awayFlag = flagEmoji(flagCode(item.away));
-      if (awayFlag) {
-        const flag = document.createElement("span");
-        flag.className = "team-flag";
-        flag.textContent = awayFlag;
-        flag.setAttribute("role", "img");
-        flag.setAttribute("aria-label", item.away.country || "Țara echipei oaspete");
-        away.append(flag);
-      }
-      const awayName = document.createElement("strong");
-      awayName.textContent = item.away && item.away.name ? item.away.name : item.away || "—";
-      away.append(awayName);
-      teams.append(home, versus, away);
+      teams.append(versus);
+      addTeam(teams, item.away, "Oaspeți");
+
       const foot = document.createElement("div");
       foot.className = "match-foot";
       const competition = document.createElement("span");
       competition.textContent = item.competition || "Competiție necunoscută";
-      const state = document.createElement("span");
+      const stateLabel = document.createElement("span");
       const score = item.score && item.score.home != null && item.score.away != null
         ? " · " + item.score.home + "-" + item.score.away : "";
       const minute = item.elapsed_minute == null ? "" : " · " + item.elapsed_minute + "'";
-      state.textContent = (item.status_label || item.status || "NECUNOSCUT").toString().replaceAll("_", " ").toUpperCase() + minute + score;
-      foot.append(competition, state);
-      const note = document.createElement("p");
-      note.className = "match-eligibility";
-      note.textContent = "Primit din Aloha · eligibilitatea nu este încă evaluată";
+      stateLabel.textContent = (item.status_label || item.status || "NECUNOSCUT").toString().replaceAll("_", " ").toUpperCase() + minute + score;
+      foot.append(competition, stateLabel);
+
+      const matchCards = document.createElement("div");
+      matchCards.className = "match-card-counts";
+      const yellow = item.yellow_cards || {};
+      const red = item.red_cards || {};
+      const count = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
+      const homeCards = document.createElement("span");
+      homeCards.className = "team-card-count";
+      homeCards.innerHTML = '<i class="card-symbol yellow" aria-hidden="true"></i><b>' + count(yellow.home) + '</b><i class="card-symbol red" aria-hidden="true"></i><b>' + count(red.home) + '</b>';
+      const cardCaption = document.createElement("span");
+      cardCaption.className = "cards-caption";
+      cardCaption.textContent = "CARTONAȘE";
+      const awayCards = document.createElement("span");
+      awayCards.className = "team-card-count";
+      awayCards.innerHTML = '<i class="card-symbol yellow" aria-hidden="true"></i><b>' + count(yellow.away) + '</b><i class="card-symbol red" aria-hidden="true"></i><b>' + count(red.away) + '</b>';
+      matchCards.append(homeCards, cardCaption, awayCards);
+
       const lambda = document.createElement("div");
       lambda.className = "match-lambda";
       const lambdaValue = item.lambda_total;
@@ -156,12 +176,12 @@
         ? "Lambda Total: " + Number(lambdaValue).toFixed(2)
         : "Lambda Total: —";
       const lambdaV2 = document.createElement("div");
-      lambdaV2.className = "match-lambda";
+      lambdaV2.className = "match-lambda match-lambda-v2";
       const lambdaV2Value = item.lambda_v2_total;
       lambdaV2.textContent = lambdaV2Value !== null && lambdaV2Value !== undefined && Number.isFinite(Number(lambdaV2Value))
         ? "Lambda V2 Total: " + Number(lambdaV2Value).toFixed(2)
         : "Lambda V2 Total: —";
-      card.append(teams, foot, lambda, lambdaV2, note);
+      card.append(teams, foot, matchCards, lambda, lambdaV2);
       root.append(card);
     }
   }
