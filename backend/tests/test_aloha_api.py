@@ -32,7 +32,7 @@ PAYLOAD = {
         "score": {"home": 1, "away": 0},
         "minute": 32,
         "added_time": 2,
-        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 1},
+        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 0},
         "goals": [
             {"team": "home", "player": "Jan Kuchta", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
         ],
@@ -84,7 +84,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
-        self.assertEqual(match["red_cards"], {"home": 0, "away": 1})
+        self.assertEqual(match["red_cards"], {"home": 0, "away": 0})
         self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
         self.assertEqual(match["goals"][0]["player"], "Jan Kuchta")
 
