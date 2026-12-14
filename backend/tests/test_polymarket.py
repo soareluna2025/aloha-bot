@@ -2,10 +2,12 @@ import asyncio
 import json
 import tempfile
 from decimal import Decimal
+from datetime import datetime, timezone
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+from backend.app.db import Database
 from backend.app.polymarket import (
     PolymarketService,
     PolymarketStore,
@@ -26,6 +28,24 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.service.client.aclose()
         self.tmp.cleanup()
+
+    def test_polymarket_connectivity_expires_after_thirty_seconds(self):
+        database = Database(self.path)
+        database.initialize()
+        self.service.database = database
+        self.service._set_connectivity("connected", "test connection")
+        with database.connection() as conn:
+            conn.execute(
+                "UPDATE service_checks SET checked_at_utc=? WHERE service='polymarket'",
+                ("2020-01-01T00:00:00Z",),
+            )
+        changed = self.service._mark_connectivity_stale(now=datetime.now(timezone.utc))
+        self.assertTrue(changed)
+        with database.connection() as conn:
+            row = conn.execute(
+                "SELECT status FROM service_checks WHERE service='polymarket'"
+            ).fetchone()
+        self.assertEqual(row["status"], "degraded")
 
     async def test_v2_book_fetch_uses_only_the_yes_position_id(self):
         self.service._get_json = AsyncMock(return_value={
