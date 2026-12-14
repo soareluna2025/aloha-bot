@@ -157,6 +157,67 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["book"]["tick_size"], "0.001")
         self.assertEqual(state["over_05_yes_best_ask_cents_exact"], "87.500")
 
+    async def test_periodic_rest_reconciliation_refreshes_quote_while_ws_is_connected(self):
+        from datetime import datetime, timezone
+
+        self.store.save("fixture-quote", {
+            "source_match_id": "fixture-quote", "status": "matched",
+            "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-asset", "last_market_update_at_utc": "2026-12-14T20:00:00Z",
+            "book": {"bids": [], "asks": [{"price": "0.70", "size": "5"}]},
+        })
+        self.service._ws_connected = True
+        self.service.fetch_book = AsyncMock(return_value={
+            "bids": [{"price": "0.68", "size": "4"}],
+            "asks": [{"price": "0.71", "size": "6"}],
+            "best_bid": "0.68", "best_ask": "0.71",
+            "received_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        })
+        await self.service._reconcile_quote_snapshot("fixture-quote")
+        saved = self.store.get("fixture-quote")
+        self.assertEqual(saved["book"]["best_ask"], "0.71")
+        self.assertTrue(saved["quote_valid"])
+        self.assertEqual(saved["quote_source"], "rest_reconciliation")
+
+    async def test_newer_websocket_event_wins_over_inflight_rest_snapshot(self):
+        from datetime import datetime, timezone
+
+        self.store.save("fixture-race", {
+            "source_match_id": "fixture-race", "status": "matched",
+            "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-asset", "last_market_update_at_utc": "2026-12-14T20:00:00Z",
+        })
+        self.service._ws_connected = True
+
+        async def fetch_then_apply_ws(_state):
+            latest = self.store.get("fixture-race")
+            latest["book"] = {"bids": [], "asks": [{"price": "0.82", "size": "3"}], "best_ask": "0.82"}
+            latest["last_market_update_at_utc"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            self.store.save("fixture-race", latest)
+            return {
+                "bids": [], "asks": [{"price": "0.61", "size": "9"}],
+                "best_ask": "0.61", "received_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            }
+
+        self.service.fetch_book = AsyncMock(side_effect=fetch_then_apply_ws)
+        await self.service._reconcile_quote_snapshot("fixture-race")
+        self.assertEqual(self.store.get("fixture-race")["book"]["best_ask"], "0.82")
+
+    def test_stale_quote_is_hidden_from_api_state(self):
+        self.store.save("fixture-stale", {
+            "source_match_id": "fixture-stale", "status": "matched",
+            "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-asset", "quote_valid": True,
+            "quote_confirmed_at_utc": "2020-01-01T00:00:00Z",
+            "over_05_yes_best_ask_cents": 72,
+            "over_05_yes_best_ask_cents_exact": "72.0",
+            "book": {"asks": [{"price": "0.72", "size": "5"}], "best_ask": "0.72"},
+        })
+        state = self.service.get_match_state("fixture-stale")
+        self.assertFalse(state["quote_valid"])
+        self.assertIsNone(state["over_05_yes_best_ask_cents"])
+        self.assertNotIn("book", state)
+
     async def test_dashboard_update_does_not_reset_websocket_state(self):
         callback = AsyncMock()
         self.service.set_update_callback(callback)
