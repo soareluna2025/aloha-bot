@@ -11,6 +11,22 @@
     return Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + currency;
   };
   const safeArray = (value) => Array.isArray(value) ? value : [];
+  const COUNTRY_CODES = {
+    "albania":"AL","algeria":"DZ","andorra":"AD","angola":"AO","argentina":"AR","armenia":"AM","australia":"AU","austria":"AT","azerbaijan":"AZ",
+    "bahrain":"BH","bangladesh":"BD","belarus":"BY","belgium":"BE","benin":"BJ","bolivia":"BO","bosnia and herzegovina":"BA","bosnia":"BA","botswana":"BW","brazil":"BR","bulgaria":"BG","burkina faso":"BF","cameroon":"CM","canada":"CA","chile":"CL","china":"CN","colombia":"CO","costa rica":"CR","croatia":"HR","cuba":"CU","cyprus":"CY","czech republic":"CZ","czechia":"CZ",
+    "denmark":"DK","dominican republic":"DO","ecuador":"EC","egypt":"EG","el salvador":"SV","england":"GB","estonia":"EE","ethiopia":"ET","faroe islands":"FO","finland":"FI","france":"FR","georgia":"GE","germany":"DE","ghana":"GH","gibraltar":"GI","greece":"GR","guatemala":"GT","hong kong":"HK","hungary":"HU","iceland":"IS","india":"IN","indonesia":"ID","iran":"IR","iraq":"IQ","ireland":"IE","israel":"IL","italy":"IT","ivory coast":"CI","jamaica":"JM","japan":"JP","jordan":"JO","kazakhstan":"KZ","kenya":"KE","kosovo":"XK","kuwait":"KW","latvia":"LV","lebanon":"LB","libya":"LY","liechtenstein":"LI","lithuania":"LT","luxembourg":"LU",
+    "malaysia":"MY","mali":"ML","malta":"MT","mexico":"MX","moldova":"MD","monaco":"MC","montenegro":"ME","morocco":"MA","mozambique":"MZ","netherlands":"NL","new zealand":"NZ","nigeria":"NG","north korea":"KP","north macedonia":"MK","northern ireland":"GB","norway":"NO","oman":"OM","pakistan":"PK","palestine":"PS","panama":"PA","paraguay":"PY","peru":"PE","philippines":"PH","poland":"PL","portugal":"PT","puerto rico":"PR","qatar":"QA","romania":"RO","russia":"RU","saudi arabia":"SA","scotland":"GB","senegal":"SN","serbia":"RS","singapore":"SG","slovakia":"SK","slovenia":"SI","south africa":"ZA","south korea":"KR","spain":"ES","sudan":"SD","suriname":"SR","sweden":"SE","switzerland":"CH","syria":"SY","taiwan":"TW","thailand":"TH","tunisia":"TN","turkey":"TR","türkiye":"TR","ukraine":"UA","united arab emirates":"AE","united kingdom":"GB","united states":"US","usa":"US","uruguay":"UY","uzbekistan":"UZ","venezuela":"VE","vietnam":"VN","wales":"GB","zambia":"ZM","zimbabwe":"ZW"
+  };
+  function flagCode(team) {
+    const direct = String(team && team.country_code || "").trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(direct)) return direct;
+    const country = String(team && team.country || "").trim().toLocaleLowerCase("en").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+    return COUNTRY_CODES[country] || "";
+  }
+  function flagEmoji(code) {
+    if (!/^[A-Z]{2}$/.test(code)) return "";
+    return String.fromCodePoint(...[...code].map(char => 0x1F1E6 + char.charCodeAt(0) - 65));
+  }
 
   function toast(message) {
     const node = $("toast");
@@ -85,13 +101,37 @@
       card.className = "next-match";
       const teams = document.createElement("div");
       teams.className = "match-teams";
-      const home = document.createElement("strong");
-      home.textContent = item.home && item.home.name ? item.home.name : item.home || "—";
+      const home = document.createElement("div");
+      home.className = "match-team";
+      const homeFlag = flagEmoji(flagCode(item.home));
+      if (homeFlag) {
+        const flag = document.createElement("span");
+        flag.className = "team-flag";
+        flag.textContent = homeFlag;
+        flag.setAttribute("role", "img");
+        flag.setAttribute("aria-label", item.home.country || "Țara echipei gazdă");
+        home.append(flag);
+      }
+      const homeName = document.createElement("strong");
+      homeName.textContent = item.home && item.home.name ? item.home.name : item.home || "—";
+      home.append(homeName);
       const versus = document.createElement("span");
       versus.className = "versus";
       versus.textContent = "VS";
-      const away = document.createElement("strong");
-      away.textContent = item.away && item.away.name ? item.away.name : item.away || "—";
+      const away = document.createElement("div");
+      away.className = "match-team";
+      const awayFlag = flagEmoji(flagCode(item.away));
+      if (awayFlag) {
+        const flag = document.createElement("span");
+        flag.className = "team-flag";
+        flag.textContent = awayFlag;
+        flag.setAttribute("role", "img");
+        flag.setAttribute("aria-label", item.away.country || "Țara echipei oaspete");
+        away.append(flag);
+      }
+      const awayName = document.createElement("strong");
+      awayName.textContent = item.away && item.away.name ? item.away.name : item.away || "—";
+      away.append(awayName);
       teams.append(home, versus, away);
       const foot = document.createElement("div");
       foot.className = "match-foot";
@@ -106,7 +146,13 @@
       const note = document.createElement("p");
       note.className = "match-eligibility";
       note.textContent = "Primit din Aloha · eligibilitatea nu este încă evaluată";
-      card.append(teams, foot, note);
+      const lambda = document.createElement("div");
+      lambda.className = "match-lambda";
+      const lambdaValue = item.lambda_total;
+      lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
+        ? "λ " + Number(lambdaValue).toFixed(2)
+        : "λ —";
+      card.append(teams, foot, lambda, note);
       root.append(card);
     }
   }
