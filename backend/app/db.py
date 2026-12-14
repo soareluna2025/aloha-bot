@@ -174,6 +174,43 @@ class Database:
             )
         return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
 
+    def fill_missing_lambda_components(
+        self, values: dict[str, tuple[float, float]], updated_at: str
+    ) -> int:
+        """Fill absent pre-match Lambda components once; never overwrite received values."""
+        updated = 0
+        with self.connection() as conn:
+            for source_match_id, pair in values.items():
+                row = conn.execute(
+                    "SELECT payload_json FROM selected_matches WHERE source_match_id=?",
+                    (str(source_match_id),),
+                ).fetchone()
+                if row is None:
+                    continue
+                payload = json.loads(row["payload_json"])
+                home, away = pair
+                changed = False
+                if payload.get("lambda_home") is None:
+                    payload["lambda_home"] = home
+                    changed = True
+                if payload.get("lambda_away") is None:
+                    payload["lambda_away"] = away
+                    changed = True
+                if not changed:
+                    continue
+                conn.execute(
+                    "UPDATE selected_matches SET payload_json=? WHERE source_match_id=?",
+                    (json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                     str(source_match_id)),
+                )
+                updated += 1
+            if updated:
+                conn.execute(
+                    "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
+                    ("aloha_lambda_enriched", json.dumps({"matches_updated": updated}, separators=(",", ":")), updated_at),
+                )
+        return updated
+
     def selected_matches(self) -> list[dict[str, Any]]:
         with self.connection() as conn:
             rows = conn.execute(
