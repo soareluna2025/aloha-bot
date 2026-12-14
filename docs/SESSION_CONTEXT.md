@@ -439,3 +439,34 @@ Corrections committed to `fix/aloha-scan-payload-adapter`:
 A safety branch `backup/ui-before-fix-20261214` was created at the pre-correction commit `42e8c547fe0ac1c8985ff73a7014d67be74abba5`. Do not delete it.
 
 Latest UI code commit before this context update: `dbb998d19479afd53407d76b7030c80cf4ca4569`. GitHub Actions backend test workflow completed successfully for that code commit. The corrections are not yet deployed to Stockholm; the live service still runs the previously deployed commit until a controlled deployment is performed. Lambda V2 remains null in current dashboard records because the AlohaScan sender-side field transport has not yet been completed and verified. Do not claim end-to-end feed completion.
+
+
+## 21. Approved unified match-card design — 2026-12-14
+
+The user approved a single-piece match card. This is now the authoritative visual specification and supersedes previous multi-row/card-count designs:
+
+- Keep the existing overall dashboard shell and all non-match sections unchanged.
+- Each match is one unified card; do not divide it into separate sub-cards or three independent sections.
+- Header is one row:
+  - Left: competition-country flag, country name, and competition name.
+  - Center: the Lambda symbol `λ` and the numeric value from `lambda_v2_total` only. Do not display labels such as “Lambda”, “Lambda V2”, or “Lambda Total”; do not display `lambda_total`.
+  - Right: kickoff date and time.
+- Match row:
+  - Home side at left: original club crest above the team name.
+  - Center: live countdown/status directly above the score.
+  - Away side at right: original club crest above the team name.
+- Use one universal crest frame size and object-fit treatment for every club throughout the application. Load the original logo URL supplied by AlohaScan; do not substitute country flags for club crests. If no logo is available or it fails, use a neutral text fallback in the same frame.
+- Show red cards only. A red-card symbol sits immediately before the affected club crest, always on the side toward the center/score:
+  - Home team: crest then red card (red card is to the right of crest).
+  - Away team: red card then crest (red card is to the left of crest).
+  - Show a count badge only when more than one red card is supplied.
+- Do not display yellow-card symbols/counts or separate Lambda Total values.
+- The displayed Lambda V2 value is passed through exactly from AlohaScan's `lambda_v2_total`; no calculation, fallback or substitution. Missing value displays `λ —`.
+- Preserve automatic dashboard refresh and a one-second countdown update. Countdown must show an unavailable marker if kickoff is missing, LIVE for live status, PAUZĂ for halftime/break, otherwise time remaining to kickoff.
+- The implementation is committed on `fix/aloha-scan-payload-adapter` through:
+  - `b50e4099436b98d8ee4ba0c81beea9095affe945` renderer
+  - `3bfb3cd8683e59290a40896c90a3e46ce091b8ca` styles
+  - `67418b60805358c9ef1334f7f1f58e899c545db6` competition country mapping
+  - `76399cbab0191305a252c54611226fdc210d02c7` missing-kickoff countdown guard
+- JavaScript syntax was checked against commit `76399cbab0191305a252c54611226fdc210d02c7`; check passed. GitHub Actions backend test workflow run #38 for that commit completed successfully.
+- These changes are in GitHub only. They have not yet been installed or browser-verified on Stockholm. Preserve the existing stash and backups; deployment must be a controlled update after inspecting the current Stockholm HEAD and working tree.
