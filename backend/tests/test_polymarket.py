@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 from decimal import Decimal
@@ -155,6 +156,20 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         state = self.store.get("fixture-1")
         self.assertEqual(state["book"]["tick_size"], "0.001")
         self.assertEqual(state["over_05_yes_best_ask_cents_exact"], "87.500")
+
+    async def test_dashboard_update_does_not_reset_websocket_state(self):
+        callback = AsyncMock()
+        self.service.set_update_callback(callback)
+        self.service._ws_connected = True
+        self.service._books["yes-asset"] = {"best_ask": "0.52"}
+
+        self.service._emit_update()
+        await asyncio.sleep(0)
+
+        self.assertTrue(self.service._ws_connected)
+        self.assertIs(self.service._update_callback, callback)
+        self.assertEqual(self.service._books["yes-asset"]["best_ask"], "0.52")
+        callback.assert_awaited_once()
 
     def test_store_persists_market_state(self):
         state = {"source_match_id": "123", "status": "matched", "protocol_version": "v1", "yes_asset_id": "yes"}
