@@ -74,30 +74,6 @@
     text("positionMinute", position.entry_minute == null ? "—" : position.entry_minute + "'");
   }
 
-  const countryCodes = {
-    indonesia:"ID", indonezia:"ID", usa:"US", "united states":"US", "statele unite":"US", sua:"US",
-    england:"GB", "united kingdom":"GB", "great britain":"GB", scotland:"GB", wales:"GB",
-    germany:"DE", germania:"DE", france:"FR", franta:"FR", italy:"IT", italia:"IT",
-    spain:"ES", spania:"ES", portugal:"PT", portugalia:"PT", netherlands:"NL", olanda:"NL",
-    belgium:"BE", belgia:"BE", austria:"AT", switzerland:"CH", elvetia:"CH",
-    czechia:"CZ", "czech republic":"CZ", cehia:"CZ", croatia:"HR", croatiaa:"HR",
-    turkey:"TR", turkiye:"TR", turcia:"TR", greece:"GR", grecia:"GR", poland:"PL", polonia:"PL",
-    sweden:"SE", suedia:"SE", norway:"NO", norvegia:"NO", denmark:"DK", danemarca:"DK",
-    finland:"FI", finlanda:"FI", romania:"RO", canada:"CA", mexico:"MX", brazil:"BR", brazilia:"BR",
-    argentina:"AR", japan:"JP", india:"IN", egypt:"EG", nigeria:"NG", "south korea":"KR",
-    "saudi arabia":"SA", "united arab emirates":"AE", australia:"AU", ireland:"IE",
-    ukraine:"UA", russia:"RU", serbia:"RS", slovenia:"SI", slovakia:"SK", hungary:"HU",
-    bulgaria:"BG", cyprus:"CY", israel:"IL", qatar:"QA", morocco:"MA", tunisia:"TN",
-    "south africa":"ZA", chile:"CL", colombia:"CO", peru:"PE", paraguay:"PY", uruguay:"UY"
-  };
-
-  function countryFlag(country, countryCode) {
-    const direct = String(countryCode || "").trim().toUpperCase();
-    const normalized = String(country || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-    const code = /^[A-Z]{2}$/.test(direct) ? direct : countryCodes[normalized];
-    return code ? String.fromCodePoint(...[...code].map(char => 127397 + char.charCodeAt(0))) : "";
-  }
-
   function updateMatchCountdown(node) {
     node.classList.remove("is-urgent");
     if (!node.dataset.kickoff) { node.textContent = "—"; return; }
@@ -244,10 +220,8 @@
       const homeTeam = item.home && typeof item.home === "object" ? item.home : {};
       const awayTeam = item.away && typeof item.away === "object" ? item.away : {};
       const country = String(item.competition_country || homeTeam.country || awayTeam.country || "").trim();
-      const countryCode = item.competition_country_code || homeTeam.country_code || awayTeam.country_code;
-      const flag = countryFlag(country, countryCode);
       const competitionName = String(item.competition || "").trim();
-      els.competition.textContent = (flag ? flag + " " : "") +
+      els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
