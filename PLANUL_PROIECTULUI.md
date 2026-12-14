@@ -782,7 +782,7 @@ Prin urmare, constatarea privește template-ul din repository, nu demonstrează 
 
 **Test de acceptanță:** matrice de stări START/STOP și verificarea codurilor HTTP, a stării persistate și a comportamentului worker-ului.
 
-**Stare:** DESCHIS — risc latent, execuția rămâne dezactivată.
+**Stare:** REMEDIAT ÎN COD — `can_stop` rămâne false în dashboard până la implementarea worker-ului; endpoint-ul STOP rămâne dezactivat. Test inclus.
 
 ### A-11 — MEDIUM — Documentație README învechită
 
