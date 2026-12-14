@@ -325,6 +325,18 @@ class PolymarketService:
             params["bucket_seconds"] = 3600
         return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
 
+    def _discovery_retry_due(self, state: dict[str, Any]) -> bool:
+        raw = state.get("last_discovery_at_utc")
+        if not raw:
+            return True
+        try:
+            last = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - last).total_seconds() >= DISCOVERY_RETRY_SECONDS
+        except (TypeError, ValueError):
+            return True
+
     def _set_book_snapshot(self, state: dict[str, Any], book: dict[str, Any], source: str) -> None:
         best = _decimal(book.get("best_ask"))
         asset_id = str(state.get("yes_asset_id") or "")
@@ -351,17 +363,29 @@ class PolymarketService:
         for forbidden_key in ("no_asset_id", "no_token_id", "metadata", "outcomes"):
             state.pop(forbidden_key, None)
         state["source_match_id"] = match_id
-        state["aloha_match"] = {
+        previous_aloha_match = state.get("aloha_match") or {}
+        current_aloha_match = {
             "home": ((match.get("home_team") or match.get("home") or {}).get("name")),
             "away": ((match.get("away_team") or match.get("away") or {}).get("name")),
             "kickoff_utc": match.get("kickoff_utc"),
             "fixture_id": (match.get("source") or {}).get("fixture_id"),
         }
+        fixture_changed = bool(previous_aloha_match) and previous_aloha_match != current_aloha_match
+        state["aloha_match"] = current_aloha_match
+        matched_but_invalid = (
+            state.get("status") == "matched"
+            and (
+                state.get("market_scope") != ALLOWED_MARKET_SCOPE
+                or not _is_over_half_goals(state.get("question"))
+            )
+        )
         should_discover = (
-            state.get("status") != "matched"
-            or state.get("market_scope") != ALLOWED_MARKET_SCOPE
-            or not _is_over_half_goals(state.get("question"))
+            matched_but_invalid
             or not state.get("last_discovery_at_utc")
+            or (
+                state.get("status") != "matched"
+                and (fixture_changed or self._discovery_retry_due(state))
+            )
         )
         if should_discover:
             try:
