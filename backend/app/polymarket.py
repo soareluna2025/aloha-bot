@@ -472,14 +472,30 @@ class PolymarketService:
                         state.update(latest)
             except Exception as exc:
                 if version_before_request == self._book_versions.get(asset_id, 0):
-                    state.pop("book", None)
-                    state["initial_book_loaded"] = False
-                    state["over_05_yes_best_ask_cents"] = None
-                    state["over_05_yes_best_ask_cents_exact"] = None
-                    state["quote_valid"] = False
-                    state["quote_connection"] = "error"
                     state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
-                    self._set_connectivity("degraded", state["market_data_error"])
+                    existing_book = state.get("book") if isinstance(state.get("book"), dict) else {}
+                    existing_best_ask = _decimal(existing_book.get("best_ask"))
+                    # A failed REST reconciliation must not erase a valid quote
+                    # while the market WebSocket is still connected. The WS
+                    # heartbeat owns connection validity; disconnect handling
+                    # invalidates the quote independently.
+                    if (
+                        self._ws_connected
+                        and state.get("quote_valid") is True
+                        and existing_best_ask is not None
+                    ):
+                        self._set_connectivity(
+                            "connected",
+                            "WebSocket remains active; REST order-book reconciliation failed.",
+                        )
+                    else:
+                        state.pop("book", None)
+                        state["initial_book_loaded"] = False
+                        state["over_05_yes_best_ask_cents"] = None
+                        state["over_05_yes_best_ask_cents_exact"] = None
+                        state["quote_valid"] = False
+                        state["quote_connection"] = "error"
+                        self._set_connectivity("degraded", state["market_data_error"])
                 else:
                     latest = self.store.get(match_id)
                     if latest and latest.get("status") == "matched":
