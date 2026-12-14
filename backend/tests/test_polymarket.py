@@ -1,0 +1,136 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+from backend.app.polymarket import (
+    PolymarketService,
+    PolymarketStore,
+    estimate_buy,
+    normalise_book,
+)
+
+
+class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "poly.sqlite3"
+        self.store = PolymarketStore(self.path)
+        self.store.initialize()
+        self.service = PolymarketService(self.path, database=None)
+
+    async def asyncTearDown(self):
+        await self.service.client.aclose()
+        self.tmp.cleanup()
+
+    async def test_discovers_exact_over_half_yes_market_for_both_teams(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/public-search"):
+                return {"events": [{"id": "event-1", "title": "Arsenal vs Chelsea"}]}
+            if url.endswith("/events/event-1"):
+                return {
+                    "id": "event-1",
+                    "title": "Arsenal vs Chelsea",
+                    "markets": [{
+                        "id": "market-1",
+                        "question": "Over 0.5 Goals",
+                        "version": "v1",
+                        "active": True,
+                        "closed": False,
+                        "outcomes": '["Yes", "No"]',
+                        "clobTokenIds": '["yes-asset", "no-asset"]',
+                        "conditionId": "0xabc",
+                    }],
+                }
+            raise AssertionError(url)
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await self.service.discover({
+            "home_team": {"name": "Arsenal"},
+            "away_team": {"name": "Chelsea"},
+        })
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["yes_asset_id"], "yes-asset")
+        self.assertEqual(result["no_asset_id"], "no-asset")
+        self.assertEqual(result["condition_id"], "0xabc")
+
+    async def test_ambiguous_market_requires_manual_review(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/public-search"):
+                return {"events": [{"id": "event-1", "title": "Arsenal vs Chelsea"}]}
+            return {
+                "id": "event-1",
+                "title": "Arsenal vs Chelsea",
+                "markets": [
+                    {"id": "m1", "question": "Over 0.5 Goals", "outcomes": ["Yes", "No"], "clobTokenIds": ["y1", "n1"]},
+                    {"id": "m2", "question": "Over 0.5 Total Goals", "outcomes": ["Yes", "No"], "clobTokenIds": ["y2", "n2"]},
+                ],
+            }
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await self.service.discover({
+            "home_team": {"name": "Arsenal"},
+            "away_team": {"name": "Chelsea"},
+        })
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual(result["candidate_count"], 2)
+
+    async def test_protocol_v2_is_never_sent_to_legacy_token_endpoint(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/public-search"):
+                return {"events": [{"id": "event-1", "title": "Arsenal vs Chelsea"}]}
+            return {
+                "id": "event-1",
+                "title": "Arsenal vs Chelsea",
+                "markets": [{
+                    "id": "m2",
+                    "version": "v2",
+                    "question": "Over 0.5 Goals",
+                    "outcomes": ["Yes", "No"],
+                    "positionIds": ["yes-position", "no-position"],
+                }],
+            }
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await self.service.discover({
+            "home_team": {"name": "Arsenal"},
+            "away_team": {"name": "Chelsea"},
+        })
+        self.assertEqual(result["status"], "unsupported_protocol")
+        self.assertEqual(result["yes_asset_id"], "yes-position")
+
+    def test_order_book_uses_executable_best_prices_and_sorts_levels(self):
+        book = normalise_book({
+            "bids": [{"price": "0.40", "size": "10"}, {"price": "0.45", "size": "2"}],
+            "asks": [{"price": "0.60", "size": "3"}, {"price": "0.55", "size": "4"}],
+            "last_trade_price": "0.54",
+            "min_order_size": "5",
+            "tick_size": "0.01",
+        })
+        self.assertEqual(book["best_bid"], "0.45")
+        self.assertEqual(book["best_ask"], "0.55")
+        self.assertEqual(book["spread"], "0.10")
+        self.assertEqual(book["midpoint"], "0.50")
+        self.assertEqual(book["asks"][0]["price"], "0.55")
+
+    def test_paper_buy_estimate_walks_ask_levels_without_creating_order(self):
+        estimate = estimate_buy({
+            "asks": [
+                {"price": "0.40", "size": "5"},
+                {"price": "0.60", "size": "20"},
+            ]
+        }, __import__("decimal").Decimal("10"))
+        self.assertTrue(estimate["fully_fillable_from_visible_asks"])
+        self.assertEqual(estimate["estimated_spend_usdc"], "10.00")
+        self.assertEqual(estimate["mode"], "read_only_estimate_not_an_order")
+
+    def test_store_persists_market_state(self):
+        state = {"source_match_id": "123", "status": "matched", "yes_asset_id": "yes"}
+        self.store.save("123", state)
+        self.assertEqual(self.store.get("123"), state)
+        self.assertEqual(self.store.asset_ids(), {"yes"})
+
+
+if __name__ == "__main__":
+    unittest.main()
