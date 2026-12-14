@@ -228,7 +228,7 @@
       const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid !== false
         ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
       els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
-        ? String(bestAskCents).replace(".", ",") + "¢" : "—";
+        ? Number(bestAskCents).toFixed(1).replace(".", ",") + "¢" : "—";
       els.price.title = marketState && marketState.quote_confirmed_at_utc
         ? "Ultima confirmare Order Book: " + marketState.quote_confirmed_at_utc
         : "Preț indisponibil sau neconfirmat";
