@@ -434,6 +434,20 @@ class PolymarketService:
             result["paper_buy_estimate"] = estimate_buy(state.get("book"), amount)
         return result
 
+    def _mark_not_selected(self, source_id: str) -> bool:
+        # A finished fixture is terminal; removing it from Aloha's active
+        # selection queue must never downgrade its persisted lifecycle state.
+        existing = self.store.get(source_id) or {}
+        if existing.get("status") == "finished":
+            return False
+        self.store.save(source_id, {
+            "source_match_id": source_id,
+            "status": "not_selected",
+            "reason": "Fixture is no longer in the Aloha selection queue.",
+            "updated_at_utc": utc_now(),
+        })
+        return True
+
     async def run(self) -> None:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
         while not self._stop.is_set():
@@ -476,7 +490,7 @@ class PolymarketService:
                     LOGGER.error("Polymarket match refresh failed: %s", failure)
                 selected_ids = {str(m.get("source_match_id")) for m in selected}
                 for source_id in set(self.store.all()) - selected_ids:
-                    self.store.save(source_id, {"source_match_id": source_id, "status": "not_selected", "reason": "Fixture is no longer in the Aloha selection queue.", "updated_at_utc": utc_now()})
+                    self._mark_not_selected(source_id)
             except asyncio.CancelledError:
                 raise
             except Exception:
