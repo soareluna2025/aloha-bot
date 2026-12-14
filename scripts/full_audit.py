@@ -187,9 +187,9 @@ def static_audit() -> None:
     add_check("Bind systemd", "FAIL" if wildcard else "PASS",
               "Service-ul ascultă pe toate interfețele." if wildcard else "Nu a fost găsit bind wildcard.")
     if wildcard:
-        finding("CRITICAL", "securitate/deploy",
-                "Template-ul systemd expune serviciul pe 0.0.0.0",
-                "deploy/aloha-bot.service pornește Uvicorn cu --host 0.0.0.0. Endpoint-urile dashboard, Polymarket status și refresh nu cer autentificare; siguranța depinde astfel de firewall/proxy.",
+        finding("HIGH", "securitate/deploy",
+                "Template-ul systemd ar expune serviciul pe 0.0.0.0 dacă este instalat",
+                "Fișierul deploy/aloha-bot.service pornește Uvicorn cu --host 0.0.0.0. Acest template nu dovedește bind-ul producției; dacă este instalat, endpoint-urile dashboard, Polymarket status și refresh devin accesibile pe toate interfețele.",
                 "Leagă Uvicorn exclusiv de IP-ul Tailscale sau de localhost în spatele unui proxy privat; verifică firewall-ul și autentificarea rutelor administrative.",
                 "deploy/aloha-bot.service: ExecStart")
 
@@ -207,7 +207,7 @@ def static_audit() -> None:
     try:
         inspector.feed(html)
         duplicates = sorted({x for x in inspector.ids if inspector.ids.count(x) > 1})
-        missing_assets = [url for _, url in inspector.refs if not (ROOT / "frontend" / url.removeprefix("/assets/")).is_file()]
+        missing_assets = [url for _, url in inspector.refs if not (ROOT / "frontend" / "assets" / url.removeprefix("/assets/")).is_file()]
         add_check("Frontend HTML IDs/assets", "PASS" if not duplicates and not missing_assets else "FAIL",
                   f"ID-uri duplicate={duplicates}; assets lipsă={missing_assets}")
         if duplicates or missing_assets:
