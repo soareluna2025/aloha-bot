@@ -790,7 +790,7 @@ Prin urmare, constatarea privește template-ul din repository, nu demonstrează 
 
 **Remediere necesară:** actualizare README cu arhitectura actuală, instrucțiuni verificate, endpoint-uri și delimitarea clară între funcții implementate, dezactivate și planificate.
 
-**Stare:** DESCHIS.
+**Stare:** REMEDIAT ÎN COD — README reflectă acum arhitectura, capabilitățile actuale, restricțiile, verificările și limitele de producție.
 
 ### A-12 — MEDIUM — Documentația API este învechită
 
@@ -798,7 +798,7 @@ Prin urmare, constatarea privește template-ul din repository, nu demonstrează 
 
 **Remediere necesară:** compararea documentației cu rutele efectiv declarate și actualizarea exemplelor și răspunsurilor. Nu se documentează funcții doar planificate ca fiind disponibile.
 
-**Stare:** DESCHIS.
+**Stare:** REMEDIAT ÎN COD — documentația API separă rutele implementate, parțiale și dezactivate și descrie contractele actuale.
 
 ### A-13 — INFO / NOT IMPLEMENTED — Telegram
 
