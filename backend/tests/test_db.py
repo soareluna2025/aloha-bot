@@ -25,6 +25,16 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(snapshot["connectivity"]["sqlite"]["status"], "connected")
             self.assertIsNotNone(snapshot["connectivity"]["sqlite"]["checked_at_utc"])
 
+    def test_stop_remains_disabled_without_execution_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "stop.sqlite3")
+            db.initialize()
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            snapshot = db.dashboard()
+            self.assertEqual(snapshot["bot"]["state"], "running")
+            self.assertFalse(snapshot["bot"]["can_stop"])
+
     def test_initialization_is_idempotent_and_adds_aloha_queue(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "test.sqlite3")
