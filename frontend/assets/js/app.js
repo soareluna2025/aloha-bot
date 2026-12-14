@@ -22,7 +22,7 @@
   function flagCode(team) {
     const direct = String(team && team.country_code || "").trim().toUpperCase();
     if (/^[A-Z]{2}$/.test(direct)) return direct;
-    const country = String(team && team.country || "").trim().toLocaleLowerCase("en").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+    const country = String(team && team.country || "").trim().toLocaleLowerCase("en").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     return COUNTRY_CODES[country] || "";
   }
   function flagEmoji(code) {
