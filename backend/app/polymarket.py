@@ -21,6 +21,7 @@ DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
+MAX_QUOTE_AGE_SECONDS = 25
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
@@ -419,6 +420,24 @@ class PolymarketService:
             result.update({"status": "market_access_blocked", "reason": "Only Over 0.5 Goals YES is authorized."})
             for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents"):
                 result.pop(forbidden_key, None)
+        if result.get("status") == "matched":
+            confirmed = result.get("quote_confirmed_at_utc")
+            fresh = False
+            if confirmed:
+                try:
+                    confirmed_at = datetime.fromisoformat(str(confirmed).replace("Z", "+00:00"))
+                    if confirmed_at.tzinfo is None:
+                        confirmed_at = confirmed_at.replace(tzinfo=timezone.utc)
+                    age = (datetime.now(timezone.utc) - confirmed_at).total_seconds()
+                    fresh = 0 <= age <= MAX_QUOTE_AGE_SECONDS
+                except (TypeError, ValueError):
+                    fresh = False
+            if not fresh:
+                result["quote_valid"] = False
+                result["quote_invalid_reason"] = "Quote snapshot is stale or unconfirmed."
+                result["over_05_yes_best_ask_cents"] = None
+                result["over_05_yes_best_ask_cents_exact"] = None
+                result.pop("book", None)
         if result.get("status") != "matched":
             result.pop("book", None)
             result.pop("over_05_yes_best_ask_cents", None)
@@ -431,7 +450,7 @@ class PolymarketService:
             amount = _decimal(budget_usdc)
             if amount is None or amount <= 0:
                 raise ValueError("budget_usdc must be a positive decimal.")
-            result["paper_buy_estimate"] = estimate_buy(state.get("book"), amount)
+            result["paper_buy_estimate"] = estimate_buy(result.get("book"), amount)
         return result
 
     def _mark_not_selected(self, source_id: str) -> bool:
@@ -447,6 +466,54 @@ class PolymarketService:
             "updated_at_utc": utc_now(),
         })
         return True
+
+    async def _reconcile_quote_snapshot(self, source_id: str) -> None:
+        """Refresh a matched YES book periodically while WS is healthy.
+
+        A newer WebSocket event always wins over a REST response that was
+        already in flight. REST reconciliation never makes a disconnected
+        WebSocket quote executable/visible.
+        """
+        if not self._ws_connected:
+            return
+        state = self.store.get(source_id)
+        if not state or state.get("status") != "matched":
+            return
+        started_at = utc_now()
+        try:
+            book = await self.fetch_book(state)
+        except Exception as exc:
+            LOGGER.warning("Periodic CLOB quote reconciliation failed for %s: %s", source_id, exc)
+            return
+        latest = self.store.get(source_id) or state
+        ws_updated = latest.get("last_market_update_at_utc")
+        if ws_updated:
+            try:
+                ws_at = datetime.fromisoformat(str(ws_updated).replace("Z", "+00:00"))
+                start_dt = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+                if ws_at.tzinfo is None:
+                    ws_at = ws_at.replace(tzinfo=timezone.utc)
+                if ws_at >= start_dt:
+                    return
+            except (TypeError, ValueError):
+                return
+        best = _decimal(book.get("best_ask"))
+        latest["book"] = book
+        latest["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
+        latest["over_05_yes_best_ask_cents"] = (
+            int((best * 100).quantize(Decimal("1"))) if best is not None else None
+        )
+        latest["quote_valid"] = self._ws_connected and best is not None
+        latest["quote_connection"] = "websocket" if self._ws_connected else "disconnected"
+        latest["quote_source"] = "rest_reconciliation"
+        latest["quote_confirmed_at_utc"] = book.get("received_at_utc") or utc_now()
+        latest["updated_at_utc"] = utc_now()
+        if best is None:
+            latest["quote_invalid_reason"] = "Order book has no executable YES ask."
+        else:
+            latest.pop("quote_invalid_reason", None)
+        self.store.save(source_id, latest)
+        self._emit_update()
 
     async def run(self) -> None:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
@@ -488,6 +555,14 @@ class PolymarketService:
                 failures = [result for result in results if isinstance(result, Exception)]
                 for failure in failures:
                     LOGGER.error("Polymarket match refresh failed: %s", failure)
+                if self._ws_connected:
+                    quote_results = await asyncio.gather(
+                        *(self._reconcile_quote_snapshot(str(match.get("source_match_id")))
+                          for match in selected if match.get("source_match_id")),
+                        return_exceptions=True,
+                    )
+                    for failure in (item for item in quote_results if isinstance(item, Exception)):
+                        LOGGER.error("Polymarket quote reconciliation failed: %s", failure)
                 selected_ids = {str(m.get("source_match_id")) for m in selected}
                 for source_id in set(self.store.all()) - selected_ids:
                     self._mark_not_selected(source_id)
