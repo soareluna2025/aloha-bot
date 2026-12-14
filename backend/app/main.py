@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -20,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
+LOGGER = logging.getLogger(__name__)
+ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 30
+ALOHA_HEARTBEAT_CHECK_SECONDS = 10
 
 
 def utc_now() -> datetime:
@@ -61,14 +65,59 @@ def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
         raise HTTPException(status_code=422, detail="All timestamps must include an explicit timezone (UTC recommended).")
 
 
+def mark_aloha_api_stale(now: datetime | None = None) -> bool:
+    current = now or utc_now()
+    with DB.connection() as conn:
+        row = conn.execute(
+            "SELECT status, checked_at_utc FROM service_checks WHERE service='aloha_api'"
+        ).fetchone()
+        if not row or row["status"] != "connected" or not row["checked_at_utc"]:
+            return False
+        checked_at = row["checked_at_utc"]
+        try:
+            last = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            expired = (current - last).total_seconds() >= ALOHA_HEARTBEAT_TIMEOUT_SECONDS
+        except (TypeError, ValueError):
+            expired = True
+        if not expired:
+            return False
+        cursor = conn.execute(
+            """UPDATE service_checks SET status='disconnected',
+               detail='No authenticated AlohaScan ingestion received within heartbeat timeout.'
+               WHERE service='aloha_api' AND status='connected' AND checked_at_utc=?""",
+            (checked_at,),
+        )
+        return cursor.rowcount == 1
+
+
+async def monitor_aloha_api() -> None:
+    while True:
+        try:
+            if mark_aloha_api_stale():
+                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("Aloha API heartbeat monitor failed")
+        await asyncio.sleep(ALOHA_HEARTBEAT_CHECK_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
     POLYMARKET.initialize()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
+    aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     try:
         yield
     finally:
+        aloha_monitor.cancel()
+        try:
+            await aloha_monitor
+        except asyncio.CancelledError:
+            pass
         worker.cancel()
         try:
             await worker
