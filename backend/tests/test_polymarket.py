@@ -56,6 +56,55 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("no_asset_id", result)
         self.assertEqual(result["condition_id"], "0xabc")
 
+    async def test_discovers_aloha_scan_ou_format_and_selects_over_outcome(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/public-search"):
+                return {"events": [{"id": "event-ou", "title": "Zlin vs Plzen"}]}
+            if url.endswith("/events/event-ou"):
+                return {
+                    "id": "event-ou",
+                    "title": "Zlin vs Plzen",
+                    "markets": [{
+                        "id": "market-ou",
+                        "question": "Zlin vs Plzen: O/U 0.5",
+                        "outcomes": ["Under", "Over"],
+                        "clobTokenIds": ["under-asset", "over-asset"],
+                    }],
+                }
+            raise AssertionError(url)
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await self.service.discover({
+            "home_team": {"name": "Zlin"},
+            "away_team": {"name": "Plzen"},
+        })
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["yes_asset_id"], "over-asset")
+        self.assertEqual(result["market_scope"], "over_0_5_goals_yes")
+        self.assertNotIn("no_asset_id", result)
+
+    async def test_rejects_team_specific_and_half_time_ou_markets(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/public-search"):
+                return {"events": [{"id": "event-ou", "title": "Zlin vs Plzen"}]}
+            if url.endswith("/events/event-ou"):
+                return {
+                    "id": "event-ou",
+                    "title": "Zlin vs Plzen",
+                    "markets": [
+                        {"id": "team-line", "question": "Zlin: O/U 0.5", "outcomes": ["Under", "Over"], "clobTokenIds": ["u1", "o1"]},
+                        {"id": "half-line", "question": "1st Half O/U 0.5", "outcomes": ["Under", "Over"], "clobTokenIds": ["u2", "o2"]},
+                    ],
+                }
+            raise AssertionError(url)
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await self.service.discover({
+            "home_team": {"name": "Zlin"},
+            "away_team": {"name": "Plzen"},
+        })
+        self.assertEqual(result["status"], "not_found")
+
     async def test_ambiguous_market_requires_manual_review(self):
         async def fake_get(url, params=None):
             if url.endswith("/public-search"):
