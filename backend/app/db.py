@@ -224,6 +224,8 @@ class Database:
                 competition_value if isinstance(competition_value, str) else "Competiție necunoscută"
             ),
             "competition_id": competition.get("id") if competition else payload.get("competition_id"),
+            "competition_country": competition.get("country"),
+            "competition_country_code": competition.get("country_code") or competition.get("iso2"),
             "kickoff_utc": payload.get("kickoff_utc"),
             "status": status,
             "status_label": str(status).replace("_", " ").upper(),
