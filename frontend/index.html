@@ -19,14 +19,7 @@
   </header>
 
   <main class="dashboard">
-    <section class="control-card card" aria-labelledby="controlTitle">
-      <div class="section-top">
-        <div>
-          <p class="eyebrow">PANOU DE CONTROL</p>
-          <h1 id="controlTitle">Bot</h1>
-        </div>
-        <span class="status-pill" id="botState">NECONFIGURAT</span>
-      </div>
+    <section class="control-card card" aria-label="Comenzi bot">
       <div class="control-actions">
         <button class="action action-start" id="startButton" type="button" disabled>
           <span class="action-icon" aria-hidden="true">▶</span> START
@@ -35,7 +28,6 @@
           <span class="action-icon" aria-hidden="true">■</span> STOP
         </button>
       </div>
-      <p class="control-note" id="controlNote">Comenzile devin disponibile după conectarea și verificarea backend-ului.</p>
     </section>
 
     <section class="card capital-card" aria-labelledby="capitalTitle">
@@ -100,29 +92,39 @@
     </section>
 
     <section class="card content-card" aria-labelledby="historyTitle">
-      <div class="section-top compact">
-        <h2 id="historyTitle">Istoric operațiuni</h2>
-        <span class="section-meta" id="historyCount">0 OPERAȚIUNI</span>
+      <button class="next-match-toggle" id="historyToggle" type="button" aria-expanded="false" aria-controls="historyContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="historyTitle">Istoric operațiuni</span>
+          <span class="section-meta" id="historyCount">0 OPERAȚIUNI</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content" id="historyContent" hidden>
+        <div class="empty-state history-empty" id="historyEmpty">
+          <span class="empty-mark" aria-hidden="true">—</span>
+          <span>Operațiunile confirmate vor apărea aici.</span>
+        </div>
+        <div class="history-list" id="historyList" hidden></div>
       </div>
-      <div class="empty-state history-empty" id="historyEmpty">
-        <span class="empty-mark" aria-hidden="true">—</span>
-        <span>Operațiunile confirmate vor apărea aici.</span>
-      </div>
-      <div class="history-list" id="historyList" hidden></div>
     </section>
 
     <section class="card connectivity-card" aria-labelledby="connectivityTitle">
-      <div class="section-top compact">
-        <h2 id="connectivityTitle">Conectivitate</h2>
-        <span class="section-meta" id="connectivitySummary">NEVERIFICAT</span>
+      <button class="next-match-toggle" id="connectivityToggle" type="button" aria-expanded="false" aria-controls="connectivityContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="connectivityTitle">Conectivitate</span>
+          <span class="section-meta" id="connectivitySummary">0 DIN 4 ACTIVE</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content" id="connectivityContent" hidden>
+        <div class="connection-list">
+          <div class="connection-row"><span class="connection-name"><span class="service-mark polymarket">P</span>Polymarket</span><span class="connection-status" id="connectionPolymarket">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark aloha">A</span>Aloha API</span><span class="connection-status" id="connectionAloha">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark telegram">T</span>Telegram</span><span class="connection-status" id="connectionTelegram">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark sqlite">S</span>SQLite</span><span class="connection-status" id="connectionSqlite">NEVERIFICAT</span></div>
+        </div>
+        <p class="updated-at" id="updatedAt">Ultima actualizare: —</p>
       </div>
-      <div class="connection-list">
-        <div class="connection-row"><span class="connection-name"><span class="service-mark polymarket">P</span>Polymarket</span><span class="connection-status" id="connectionPolymarket">NEVERIFICAT</span></div>
-        <div class="connection-row"><span class="connection-name"><span class="service-mark aloha">A</span>Aloha API</span><span class="connection-status" id="connectionAloha">NEVERIFICAT</span></div>
-        <div class="connection-row"><span class="connection-name"><span class="service-mark telegram">T</span>Telegram</span><span class="connection-status" id="connectionTelegram">NEVERIFICAT</span></div>
-        <div class="connection-row"><span class="connection-name"><span class="service-mark sqlite">S</span>SQLite</span><span class="connection-status" id="connectionSqlite">NEVERIFICAT</span></div>
-      </div>
-      <p class="updated-at" id="updatedAt">Ultima actualizare: —</p>
     </section>
 
     <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
