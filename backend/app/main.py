@@ -25,7 +25,7 @@ def utc_now() -> datetime:
 
 
 def iso_utc(value: datetime) -> str:
-    return value.isoformat(timespec="seconds").replace("+00:00", "Z")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def local_timestamp(value: datetime) -> str:
@@ -130,8 +130,8 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
     normalized = []
     for match in batch.matches:
         item = match.model_dump(mode="json")
-        item["kickoff_utc"] = iso_utc(match.kickoff_utc.astimezone(timezone.utc))
-        item["updated_at_utc"] = iso_utc(match.updated_at_utc.astimezone(timezone.utc))
+        item["kickoff_utc"] = iso_utc(match.kickoff_utc)
+        item["updated_at_utc"] = iso_utc(match.updated_at_utc)
         normalized.append(item)
     try:
         counts = DB.ingest_aloha_matches(normalized, received_at)
