@@ -76,6 +76,7 @@ class AlohaMatch(BaseModel):
     kickoff_utc: datetime
     pick: Pick = Field(default_factory=Pick)
     lambda_total: Optional[float] = Field(default=None, ge=0, le=20)
+    lambda_v2_total: Optional[float] = Field(default=None, ge=0, le=20)
     status: str = Field(min_length=1, max_length=40)
     status_short: str = Field(default="NS", max_length=20)
     score: Score = Field(default_factory=Score)
