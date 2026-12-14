@@ -224,7 +224,7 @@ class PolymarketStore:
     def asset_ids(self) -> set[str]:
         ids = set()
         for state in self.all().values():
-            if state.get("status") == "matched" and state.get("protocol_version") == "v1" and state.get("yes_asset_id"):
+            if state.get("status") == "matched" and state.get("yes_asset_id"):
                 ids.add(str(state["yes_asset_id"]))
         return ids
 
