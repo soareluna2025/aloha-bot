@@ -349,10 +349,10 @@ class PolymarketService:
         asset_id = state.get("yes_asset_id")
         if not asset_id:
             raise ValueError("Matched market has no YES outcome asset ID.")
-        return await self._get_json(
-            f"{DATA_BASE}/v2/prices-history",
-            {"token_id": asset_id, "interval": interval, "bucket_seconds": 3600},
-        )
+        params = {"token_id": asset_id, "interval": interval}
+        if interval != "max":
+            params["bucket_seconds"] = 3600
+        return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
 
     async def refresh_match(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
