@@ -27,6 +27,8 @@ class TeamRef(BaseModel):
     id: Optional[int | str] = None
     name: str = Field(min_length=1, max_length=120)
     logo: Optional[str] = Field(default=None, max_length=2048)
+    country: Optional[str] = Field(default=None, max_length=120)
+    country_code: Optional[str] = Field(default=None, min_length=2, max_length=3)
 
 
 class Pick(BaseModel):
@@ -73,6 +75,7 @@ class AlohaMatch(BaseModel):
     away_team: TeamRef
     kickoff_utc: datetime
     pick: Pick = Field(default_factory=Pick)
+    lambda_total: Optional[float] = Field(default=None, ge=0, le=20)
     status: str = Field(min_length=1, max_length=40)
     status_short: str = Field(default="NS", max_length=20)
     score: Score = Field(default_factory=Score)
