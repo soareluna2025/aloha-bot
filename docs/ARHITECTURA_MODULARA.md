@@ -1,0 +1,98 @@
+# Arhitectura modulară Aloha-Bot
+
+> Document de lucru pentru MEDIUL DE TEST. Nu autorizează modificări în AlohaScan/FRANKFURT, Cartelinho/Lambda sau PRODUCȚIE/STOCKHOLM și nu autorizează ordine reale.
+
+## Principii fixe
+
+- AlohaScan este sursa unică pentru selecția meciurilor și datele de fotbal. Aloha-Bot nu calculează xG, Lambda sau alte statistici sportive.
+- Aloha-Bot urmărește exclusiv piața Polymarket **Over 0.5 Goals — YES** pentru meciurile primite de la AlohaScan.
+- Interfața este stratul de prezentare comun, nu un al șaselea modul funcțional.
+- Telegram este canal auxiliar de notificare/monitorizare, nu modul funcțional de bază.
+- Un singur serviciu/aplicație, cu module separate și contracte explicite.
+- Execuția ordinelor rămâne dezactivată până la validarea completă și autorizarea separată a utilizatorului.
+- Dezvoltarea și testele au loc numai în MEDIUL DE TEST. Nicio promovare în STOCKHOLM fără validare tehnică, validare vizuală pe iPhone și aprobare explicită.
+
+## Module și contracte
+
+### M1 — Integrare AlohaScan
+
+**Intrare:** push-ul AlohaScan pentru lista „Următorul meci”, identificator fixture, competiție/sezon, echipe și ID-uri, kickoff UTC, Lambda furnizat de AlohaScan, stare live, scor, cronometru, cartonașe și evenimente gol.
+
+**Ieșire:** snapshot normalizat și versionat al fiecărui meci; păstrează ordinea selecției; ignoră actualizările mai vechi; păstrează Lambda pre-meci imuabilă; expune prospețimea datelor și starea feed-ului.
+
+**Reguli:** golul detectat inițial intră în confirmare VAR de 5 minute și suspendă cumpărarea; dacă este anulat și scorul revine la 0-0, meciul poate redeveni eligibil. Gol confirmat, cartonaș roșu sau FT elimină meciul din coada eligibilă. Cartonașele galbene se păstrează intern, fără afișare pe card. Cartonașele roșii se păstrează per echipă și se afișează ca marcaj roșu cu număr.
+
+**Contract curent observat:** `AlohaMatchBatch` include fixture ID, competiție, echipe, kickoff, status, scor, minut, added_time, cartonașe și goluri. Schema curentă include `lambda_total` și `lambda_v2_total`, dar nu modelează explicit `lambda_home` și `lambda_away`. Senderul AlohaScan existent transmite prin POST periodic; endpoint-ul său suplimentar read-only `/api/pre-lambda?ids=...` furnizează componentele Lambda. Nu se modifică senderul Frankfurt fără aprobare explicită.
+
+**Criteriu de acceptare:** replay de payload-uri reale anonimizate, actualizări duplicate/întârziate, schimbări de scor, gol anulat/confirmat, cartonaș roșu, HT/FT și minut cu prelungiri; niciun meci neeligibil nu poate ajunge la modulul de cumpărare.
+
+### M2 — Identificare piețe Polymarket
+
+**Intrare:** doar meciuri active/eligibile furnizate de M1.
+
+**Ieșire:** asociere unică fixture → eveniment/piață → token YES, cu nivel de încredere, motivul asocierii și stare de revizuire.
+
+**Reguli:** acceptă numai totalul meciului Over 0.5, nu reprize, totaluri de echipă sau alte linii; asocierile ambigue nu sunt eligibile pentru tranzacționare; un eveniment nu poate fi alocat la două fixture-uri.
+
+**Criteriu de acceptare:** set de teste pozitiv/negativ pentru denumiri, echipe inversate, kickoff, ligi, linii alternative, duplicate și evenimente ambigue. Descoperirea nu trebuie să introducă meciuri care nu există în coada AlohaScan.
+
+### M3 — Preț și order book
+
+**Intrare:** token YES validat de M2.
+
+**Ieșire:** best bid/ask, spread, adâncime, timestamp, sursă, conexiune WebSocket, stare de prospețime și istoric de preț.
+
+**Reguli:** WebSocket este fluxul principal; reconectarea cere resynchronizare completă a order book-ului. Datele expirate, lipsa snapshot-ului sau WebSocket deconectat ascund cota și blochează cumpărarea. Polling-ul REST este mecanism de reconciliere/fallback, nu justificare pentru a afișa o cotație veche drept actuală.
+
+**Criteriu de acceptare:** teste pentru disconnect/reconnect, snapshot întârziat, update concurent, carte goală, quote stale, schimbare token și diferențe REST/WS.
+
+### M4 — Tranzacționare și poziții
+
+**Intrare:** candidat validat de M1–M3 și reguli de risc aprobate.
+
+**Ieșire:** intenție de ordin, ordin, fill-uri, poziție, cost, comisioane, capital blocat/disponibil și rezultat de închidere.
+
+**Reguli de eligibilitate cumpărare:** scor 0-0, fără roșu, date live valide, în limita minutului configurat, Over 0.5 YES la sau sub pragul configurat, fără poziție activă pe meci. Dacă prețul depășește pragul, meciul rămâne în coadă dacă celelalte condiții sunt îndeplinite. Maximum o poziție activă globală; toate celelalte meciuri eligibile continuă să fie monitorizate. Numai un fill confirmat mută meciul în „Poziție activă”; eliminarea din eligibilitate nu creează poziție.
+
+**Stare actuală:** execuția reală este dezactivată; endpoint-urile START/STOP răspund intenționat cu conflict. Tabelele de poziții/ordine/ledger existente nu reprezintă un motor complet de tranzacționare validat.
+
+**Criteriu de acceptare:** simulare deterministică fără bani reali, idempotency, ordine parțial executate, anulare, retry, reconciliere, comisioane, settlement, limită globală de poziție și teste de crash/restart. Activarea ordinelor reale este un proiect separat, cu aprobare explicită.
+
+### M5 — Control, persistență și siguranță
+
+**Intrare:** starea modulelor M1–M4, heartbeat-uri, erori, versiuni de date și acțiuni operator.
+
+**Ieșire:** stare coerentă persistentă, audit log, health/readiness, alerte și blocări fail-safe.
+
+**Reguli:** stale-data guard, retry cu backoff, reconnect/resync, protecție la duplicate, recuperare după restart și oprire sigură. Dacă oricare condiție critică nu este verificată, cumpărarea este blocată.
+
+**Criteriu de acceptare:** teste de restart, indisponibilitate API, DB indisponibilă, feed întârziat, websocket căzut, mesaje duplicate și contradicții de stare.
+
+## Interfața — strat comun de prezentare
+
+Interfața consumă un view-model stabil, fără să schimbe contractele backend pentru a ascunde, afișa sau repoziționa câmpuri. Cardul de meci păstrează structura existentă; galbenele nu se afișează; roșul se afișează lângă echipa sancționată cu numărul de cartonașe. Repoziționarea prețului este o rafinare vizuală separată, fără efect asupra logicii de date.
+
+Ecrane: „Următorul meci”, „Poziție activă”, „Istoric”, capital și conectivitate. Interfața nu trebuie să sugereze că START este funcțional cât timp motorul nu este validat și execuția este dezactivată.
+
+## Ordinea implementării
+
+1. Stabilirea contractelor și test fixtures pentru M1–M5.
+2. Închiderea lacunelor M1 și integrarea feed-ului în test, fără modificări Frankfurt.
+3. Izolarea și validarea asocierii M2 exclusiv pe fixture-urile primite.
+4. Validarea M3, inclusiv reconectare și prospețime quote.
+5. Motor M4 în simulare/paper-only, fără ordine reale.
+6. Control M5, audit, watchdog și recovery.
+7. Integrare completă și testare end-to-end.
+8. Testare vizuală pe iPhone Safari și ajustări finale de interfață.
+9. Revizie finală a întregului sistem; numai după aprobare explicită se discută promovarea în STOCKHOLM.
+
+## Stare la 15 decembrie 2026
+
+- MEDIUL DE TEST Render: serviciu creat; primul deploy a devenit LIVE.
+- CI pentru commitul inițial al mediului de test: SUCCESS.
+- URL: https://aloha-bot-test-n2hj.onrender.com
+- Testul extern al endpoint-urilor și validarea vizuală pe iPhone: încă necesare.
+- AlohaScan: neconectat la mediul de test; nu există token de ingestie de producție în Render.
+- Polymarket: numai citire; nicio execuție reală.
+- M1–M5: arhitectură și criterii documentate; implementarea completă și testele de acceptare rămân de realizat.
+- PRODUCȚIE/STOCKHOLM: neatinsă.
