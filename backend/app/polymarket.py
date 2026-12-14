@@ -387,7 +387,7 @@ class PolymarketService:
             "fixture_id": (match.get("source") or {}).get("fixture_id"),
         }
         should_discover = (
-            state.get("status") not in ("matched", "unsupported_protocol")
+            state.get("status") != "matched"
             or not state.get("last_discovery_at_utc")
             or (datetime.now(timezone.utc) - datetime.fromisoformat(state["last_discovery_at_utc"].replace("Z", "+00:00"))).total_seconds() >= DISCOVERY_RETRY_SECONDS
         )
