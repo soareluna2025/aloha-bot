@@ -360,7 +360,8 @@ class PolymarketService:
                         "event_id", "event_title", "event_slug", "market_id", "condition_id",
                         "question", "market_slug", "market_scope", "yes_asset_id",
                         "protocol_version", "market_active", "market_closed", "accepting_orders",
-                        "over_05_yes_best_ask_cents",
+                        "over_05_yes_best_ask_cents", "over_05_yes_best_ask_cents_exact",
+                        "quote_valid", "quote_connection", "quote_confirmed_at_utc", "initial_book_loaded",
                         "volume", "volume_24h", "liquidity", "maker_base_fee", "taker_base_fee",
                         "fees_enabled", "fee_type", "book", "last_market_update_at_utc",
                     ):
