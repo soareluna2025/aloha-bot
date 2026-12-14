@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +37,40 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("order_fills", tables)
             self.assertIn("capital_ledger", tables)
             self.assertIn("selected_matches", tables)
+
+    def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "legacy.sqlite3")
+            db.initialize()
+            legacy = {
+                "source_match_id": "legacy-123",
+                "competition": "MLS",
+                "competition_id": "253",
+                "home": {"name": "Inter Miami", "logo_url": "https://example.test/home.png"},
+                "away": {"name": "Orlando City", "logo_url": None},
+                "kickoff_utc": "2026-12-15T00:00:00Z",
+                "status": "live",
+                "elapsed_minute": 31,
+                "score": {"home": 0, "away": 0},
+                "red_cards": {"home": 0, "away": 1},
+                "yellow_cards": {"home": 1, "away": 2},
+                "goal_events": [],
+                "updated_at_utc": "2026-12-14T23:59:00Z",
+            }
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO selected_matches
+                       (source_match_id, selection_order, payload_json, source_updated_at_utc, received_at_utc)
+                       VALUES (?,?,?,?,?)""",
+                    ("legacy-123", 1, json.dumps(legacy), legacy["updated_at_utc"], "2026-12-14T23:59:01Z"),
+                )
+            match = db.dashboard()["next_match"]
+            self.assertEqual(match["home"]["name"], "Inter Miami")
+            self.assertEqual(match["away"]["name"], "Orlando City")
+            self.assertEqual(match["competition"], "MLS")
+            self.assertEqual(match["elapsed_minute"], 31)
+            self.assertEqual(match["red_cards"], {"home": 0, "away": 1})
+            self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
 
 
 if __name__ == "__main__":
