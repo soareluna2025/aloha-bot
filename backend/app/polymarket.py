@@ -375,6 +375,22 @@ class PolymarketService:
         if should_discover:
             try:
                 discovered = await self.discover(match)
+                if (
+                    discovered.get("status") not in ("matched", "unsupported_protocol")
+                    or discovered.get("market_id") != state.get("market_id")
+                    or discovered.get("protocol_version") != state.get("protocol_version")
+                ):
+                    for key in (
+                        "event_id", "event_title", "event_slug", "market_id", "condition_id",
+                        "question", "market_slug", "yes_asset_id", "no_asset_id", "outcomes",
+                        "protocol_version", "market_active", "market_closed", "accepting_orders",
+                        "volume", "volume_24h", "liquidity", "maker_base_fee", "taker_base_fee",
+                        "fees_enabled", "fee_type", "book", "last_market_update_at_utc",
+                    ):
+                        state.pop(key, None)
+                if discovered.get("status") == "unsupported_protocol":
+                    state.pop("book", None)
+                    state.pop("last_market_update_at_utc", None)
                 state.update(discovered)
                 state["last_discovery_at_utc"] = utc_now()
             except Exception as exc:
