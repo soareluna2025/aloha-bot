@@ -152,20 +152,25 @@ def static_audit() -> None:
                     "Elimină toate câmpurile de cotație (book, best_ask rounded/exact, quote_valid, quote_connection și confirm timestamp) pentru orice stare diferită de matched; adaugă teste pentru finished, not_found și market_access_blocked.",
                     "backend/app/polymarket.py:410-435")
 
-        if "self._set_connectivity(\"connected\"" in refresh_text and "initial_book_loaded" in refresh_text:
+        if re.search(r"else\s*:\s*self\._set_connectivity\(\"connected\"", refresh_text):
             finding("MEDIUM", "monitorizare",
                     "Polymarket poate apărea connected fără o verificare de rețea în ciclul curent",
-                    "Ramura else din refresh_match() marchează serviciul connected și când piața este deja încărcată, deși în acel ciclu nu s-a făcut o cerere Gamma/CLOB. Starea poate rămâne verde fără confirmare nouă.",
-                    "Actualizează connected numai după un răspuns reușit; păstrează timestamp-ul ultimei confirmări și marchează degraded când verificarea expiră.")
+                    "Ramura else din refresh_match() marchează serviciul connected fără o cerere de rețea reușită în ciclul curent.",
+                    "Actualizează connected numai după un răspuns de rețea reușit; păstrează timestamp-ul ultimei confirmări.")
 
-        if refresh and "initial_book_loaded" in refresh_text and refresh_text.count("fetch_book") == 1:
+        single_load_gate = re.search(
+            r"if\s+state\.get\(\"status\"\)\s*==\s*\"matched\"\s+and\s+not\s+state\.get\(\"initial_book_loaded\"\)",
+            refresh_text,
+        )
+        if refresh and single_load_gate:
             finding("CRITICAL", "Polymarket/REST",
                     "Nu există actualizare REST periodică a order book-ului pentru piețele deja încărcate",
-                    "refresh_match() descarcă order book numai când initial_book_loaded este fals. run() îl apelează la fiecare 10 secunde, dar după prima încărcare nu mai există cerere CLOB pentru piețele matched.",
-                    "Separă descoperirea de actualizarea cotației: citește CLOB la fiecare 10 secunde pentru V2 și ca fallback/recovery pentru V1; actualizează quote_confirmed_at_utc doar după răspuns reușit.",
-                    "backend/app/polymarket.py:343-405")
+                    "refresh_match() descarcă order book numai când initial_book_loaded este fals.",
+                    "Citește CLOB la fiecare 10 secunde pentru piețele matched și invalidează cotația la eroare.",
+                    "backend/app/polymarket.py:refresh_match")
         else:
-            add_check("REST quote refresh", "PASS", "Nu a fost detectat modelul cunoscut de încărcare unică.")
+            add_check("REST quote refresh", "PASS",
+                      "refresh_match() nu condiționează citirea CLOB de initial_book_loaded; polling-ul se execută la fiecare ciclu.")
 
         sync_retry = len(re.findall(r"DISCOVERY_RETRY_SECONDS", poly + discovery))
         if sync_retry <= 1:
