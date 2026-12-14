@@ -133,6 +133,8 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.fetch_book({
             "status": "matched",
             "protocol_version": "v2",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
             "yes_asset_id": "yes-position-only",
         })
         self.service._get_json.assert_awaited_once_with(
@@ -140,6 +142,17 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             {"token_id": "yes-position-only"},
         )
         self.assertEqual(result["best_ask"], "0.52")
+
+    async def test_book_access_is_blocked_for_any_non_over_half_market(self):
+        self.service._get_json = AsyncMock()
+        with self.assertRaisesRegex(ValueError, "only Over 0.5 Goals YES is authorized"):
+            await self.service.fetch_book({
+                "status": "matched",
+                "market_scope": "some_other_market",
+                "question": "Will Arsenal win?",
+                "yes_asset_id": "other-market-yes",
+            })
+        self.service._get_json.assert_not_awaited()
 
     async def test_service_reopens_http_client_after_lifespan_shutdown(self):
         await self.service.client.aclose()
@@ -149,7 +162,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_uses_public_data_api_and_validates_interval(self):
         self.service._get_json = AsyncMock(return_value={"data": [{"price": 0.72}]})
-        state = {"status": "matched", "protocol_version": "v1", "yes_asset_id": "yes-asset"}
+        state = {"status": "matched", "protocol_version": "v1", "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals", "yes_asset_id": "yes-asset"}
         result = await self.service.fetch_history(state, "1d")
         self.assertEqual(result["data"][0]["price"], 0.72)
         self.service._get_json.assert_awaited_once_with(
