@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -54,7 +54,10 @@
       $(id).className = "connection-status " + statusClass(status);
       if (statusClass(status) === "online") online++;
     }
-    text("connectivitySummary", online + " / 4 ACTIVE");
+    text("connectivitySummary", online + " DIN 4 ACTIVE");
+    $("connectivityContent").hidden = !state.connectivityExpanded;
+    $("connectivityToggle").setAttribute("aria-expanded", String(state.connectivityExpanded));
+    $("connectivityToggle").classList.toggle("is-expanded", state.connectivityExpanded);
   }
 
   function renderPosition(position, currency) {
@@ -271,6 +274,9 @@
 
   function renderHistory(operations) {
     const list = safeArray(operations);
+    $("historyContent").hidden = !state.historyExpanded;
+    $("historyToggle").setAttribute("aria-expanded", String(state.historyExpanded));
+    $("historyToggle").classList.toggle("is-expanded", state.historyExpanded);
     $("historyEmpty").hidden = list.length > 0;
     $("historyList").hidden = list.length === 0;
     text("historyCount", list.length + (list.length === 1 ? " OPERAȚIUNE" : " OPERAȚIUNI"));
@@ -296,11 +302,8 @@
     text("capitalAvailable", money(capital.available, currency));
     text("capitalLocked", money(capital.locked, currency));
     text("capitalProfit", money(capital.net_profit, currency));
-    text("botState", String(bot.state || "NECONFIGURAT").replaceAll("_", " ").toUpperCase());
-    $("botState").className = "status-pill " + (String(bot.state).toLowerCase() === "running" ? "running" : "");
     $("startButton").disabled = !(state.connected && bot.can_start === true);
     $("stopButton").disabled = !(state.connected && bot.can_stop === true);
-    text("controlNote", bot.message || "Comenzile sunt controlate exclusiv de backend.");
     renderPosition(snapshot.active_position || null, currency);
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
@@ -317,7 +320,6 @@
       render(data);
     } catch (error) {
       setConnection(false, "API INDISPONIBIL");
-      text("controlNote", "Backend-ul nu răspunde. Nicio comandă de tranzacționare nu este disponibilă.");
     }
   }
 
@@ -380,6 +382,14 @@
   $("nextMatchToggle").addEventListener("click", () => {
     state.nextMatchesExpanded = !state.nextMatchesExpanded;
     if (state.snapshot) renderNextMatch(state.snapshot.next_match || null, state.snapshot.selected_matches);
+  });
+  $("historyToggle").addEventListener("click", () => {
+    state.historyExpanded = !state.historyExpanded;
+    if (state.snapshot) renderHistory(state.snapshot.operations);
+  });
+  $("connectivityToggle").addEventListener("click", () => {
+    state.connectivityExpanded = !state.connectivityExpanded;
+    if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
   $("startButton").addEventListener("click", () => command("start"));
   $("stopButton").addEventListener("click", () => command("stop"));
