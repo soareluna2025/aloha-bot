@@ -335,7 +335,6 @@ class PolymarketService:
             or state.get("market_scope") != ALLOWED_MARKET_SCOPE
             or not _is_over_half_goals(state.get("question"))
             or not state.get("last_discovery_at_utc")
-            or (datetime.now(timezone.utc) - datetime.fromisoformat(state["last_discovery_at_utc"].replace("Z", "+00:00"))).total_seconds() >= DISCOVERY_RETRY_SECONDS
         )
         if should_discover:
             try:
