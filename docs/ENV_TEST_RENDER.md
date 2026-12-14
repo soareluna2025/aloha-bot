@@ -10,7 +10,10 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Nu se copiază secretele, tokenurile sau datele bazei de producție.
 - Nu sunt configurate chei de tranzacționare; executarea ordinelor rămâne dezactivată.
 - Nu se modifică AlohaScan/Frankfurt și nu se schimbă endpointul de producție.
-- Feed-ul AlohaScan nu este conectat la acest mediu; integrarea va fi făcută separat, cu un contract de test și fără secrete de producție.
+- Feed-ul push AlohaScan nu este încă conectat la acest mediu.
+- Clientul suplimentar read-only pentru `/api/pre-lambda?ids=...` este implementat în Bot și se activează numai prin `ALOHASCAN_API_BASE_URL` (URL public HTTPS); `ALOHASCAN_API_TOKEN` este opțional dacă endpointul îl cere.
+- Clientul completează numai `lambda_home`/`lambda_away` lipsă, nu suprascrie valorile deja primite și nu blochează ingestia dacă sursa suplimentară este temporar indisponibilă.
+- Nicio adresă Tailscale privată și niciun secret din producție nu sunt presupuse sau copiate. Configurarea efectivă a endpointului public rămâne necesară.
 
 ## Publicare
 - Repository: `soareluna2025/aloha-bot`
@@ -35,6 +38,6 @@ Instanța gratuită poate intra în repaus după o perioadă fără trafic și p
 ## Stare
 - Serviciul Render: LIVE.
 - URL public: alocat și serviciul pornit; validarea HTTP/browser și iPhone rămâne în curs.
-- Feed AlohaScan: neconectat.
+- Feed AlohaScan: neconectat; clientul suplimentar Lambda este implementat, dar neconfigurat.
 - Ordine reale: dezactivate.
 - Producția STOCKHOLM: neatinsă.
