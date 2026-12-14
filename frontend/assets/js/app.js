@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -115,8 +115,13 @@
     const matches = safeArray(selectedMatches);
     const queue = matches.length ? matches : (match ? [match] : []);
     const empty = queue.length === 0;
-    $("nextMatchEmpty").hidden = !empty;
-    $("nextMatchDetails").hidden = empty;
+    $("nextMatchEmpty").hidden = !state.nextMatchesExpanded || !empty;
+    $("nextMatchDetails").hidden = !state.nextMatchesExpanded || empty;
+    const toggle = $("nextMatchToggle");
+    if (toggle) {
+      toggle.setAttribute("aria-expanded", state.nextMatchesExpanded ? "true" : "false");
+      toggle.classList.toggle("is-expanded", state.nextMatchesExpanded);
+    }
     text("selectedMatchCount", queue.length + (queue.length === 1 ? " SELECTAT" : " SELECTATE"));
     const root = $("nextMatchDetails");
 
@@ -372,6 +377,10 @@
     open();
   }
 
+  $("nextMatchToggle").addEventListener("click", () => {
+    state.nextMatchesExpanded = !state.nextMatchesExpanded;
+    if (state.snapshot) renderNextMatch(state.snapshot.next_match || null, state.snapshot.selected_matches);
+  });
   $("startButton").addEventListener("click", () => command("start"));
   $("stopButton").addEventListener("click", () => command("stop"));
   refresh();
