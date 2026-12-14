@@ -153,9 +153,15 @@
       lambda.className = "match-lambda";
       const lambdaValue = item.lambda_total;
       lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
-        ? "λ " + Number(lambdaValue).toFixed(2)
-        : "λ —";
-      card.append(teams, foot, lambda, note);
+        ? "Lambda Total: " + Number(lambdaValue).toFixed(2)
+        : "Lambda Total: —";
+      const lambdaV2 = document.createElement("div");
+      lambdaV2.className = "match-lambda";
+      const lambdaV2Value = item.lambda_v2_total;
+      lambdaV2.textContent = lambdaV2Value !== null && lambdaV2Value !== undefined && Number.isFinite(Number(lambdaV2Value))
+        ? "Lambda V2 Total: " + Number(lambdaV2Value).toFixed(2)
+        : "Lambda V2 Total: —";
+      card.append(teams, foot, lambda, lambdaV2, note);
       root.append(card);
     }
   }
