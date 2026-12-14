@@ -314,9 +314,8 @@ class PolymarketService:
         version = str(market.get("version") or "v1").lower()
         outcomes = _json_array(market.get("outcomes"))
         yes_index = next((i for i, outcome in enumerate(outcomes) if str(outcome).strip().casefold() == "yes"), None)
-        no_index = next((i for i, outcome in enumerate(outcomes) if str(outcome).strip().casefold() == "no"), None)
-        if yes_index is None or no_index is None:
-            return {"status": "unmatched", "reason": "The market does not expose unambiguous YES and NO outcomes."}
+        if yes_index is None:
+            return {"status": "unmatched", "reason": "The market does not expose an unambiguous YES outcome."}
 
         if version == "v2" or market.get("positionIds"):
             assets = _json_array(market.get("positionIds"))
@@ -377,6 +376,9 @@ class PolymarketService:
             return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
         previous = self.store.get(match_id) or {}
         state = dict(previous)
+        # Purge legacy fields from older deployments; only Over 0.5 YES is retained.
+        for forbidden_key in ("no_asset_id", "no_token_id", "metadata", "outcomes"):
+            state.pop(forbidden_key, None)
         state["source_match_id"] = match_id
         state["aloha_match"] = {
             "home": ((match.get("home_team") or match.get("home") or {}).get("name")),
@@ -442,6 +444,7 @@ class PolymarketService:
         result.pop("metadata", None)
         result.pop("no_asset_id", None)
         result.pop("no_token_id", None)
+        result.pop("outcomes", None)
         if budget_usdc is not None:
             amount = _decimal(budget_usdc)
             if amount is None or amount <= 0:
