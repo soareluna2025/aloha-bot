@@ -59,6 +59,27 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 
 **Limită importantă:** polling-ul REST este la 10 secunde; actualizările dintre cicluri trebuie să vină prin WebSocket. Nu înseamnă că REST interoghează CLOB în fiecare secundă.
 
+### 2.2 Starea terminală a meciurilor — 🟡 GALBEN, remediere în GitHub
+
+**Defect identificat:** ciclul de monitorizare marca meciul terminat ca `finished`, îl elimina din selecția activă Aloha, apoi bucla de curățare îl putea suprascrie cu `not_selected`, deoarece ID-ul nu mai apărea în lista activă.
+
+**Corecție implementată:**
+- Curățarea folosește acum metoda `_mark_not_selected()`.
+- Dacă starea persistată este `finished`, metoda nu o modifică.
+- Meciurile nefinalizate care ies din selecția Aloha continuă să fie marcate `not_selected`.
+- Cotația și order book-ul sunt deja invalidate la finalizare; această corecție păstrează starea terminală și motivul finalizării.
+
+**Teste adăugate:**
+- `test_finished_fixture_is_not_overwritten_as_not_selected`.
+- `test_unselected_non_finished_fixture_is_marked_not_selected`.
+
+**Dovezi și livrare:**
+- Cod: commit `9ed6f78ad53cd9b00426df88ab4d02c93aceef0c`.
+- Teste: commit `2dd59f57063abaa32eb6731d34df08896a764620`.
+- Branch: `fix/audit-critical-polymarket`.
+- Modificarea este numai în GitHub până la trecerea CI și instalarea confirmată pe STOCKHOLM.
+- Nu s-au efectuat modificări pe server și nu s-a făcut restart.
+
 ## 3. Modul obligatoriu de lucru și livrare
 
 1. Lucrăm pe componente/puncte individuale, în ordinea stabilită de utilizator.
