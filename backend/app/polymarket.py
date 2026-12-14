@@ -70,7 +70,12 @@ def _event_matches_kickoff(match: dict[str, Any], event: dict[str, Any]) -> bool
 
 def _is_over_half_goals(question: str) -> bool:
     value = _normalise(question)
-    return bool(re.search(r"\bover\s+0\s+5\b", value) and re.search(r"\bgoals?\b", value))
+    # Accept only match-total-goals wording. A team-specific "Team Over 0.5 Goals"
+    # market must not pass this allowlist.
+    return bool(
+        re.search(r"\bover\s+0\s+5\s+(?:total\s+)?goals?\b", value)
+        or re.search(r"\btotal\s+goals?\s+over\s+0\s+5\b", value)
+    )
 
 
 def _decimal(value: Any) -> Decimal | None:
