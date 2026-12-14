@@ -18,7 +18,7 @@ PAYLOAD = {
         "source_match_id": "12345",
         "source": {"provider": "api-football", "fixture_id": 12345},
         "competition": {"id": 253, "name": "MLS", "country": "USA"},
-        "home_team": {"id":  MiamiId := 9568, "name": "Inter Miami", "logo": "https://example.test/miami.png"},
+        "home_team": {"id": 9568, "name": "Inter Miami", "logo": "https://example.test/miami.png"},
         "away_team": {"id": 193, "name": "Orlando City", "logo": "https://example.test/orlando.png"},
         "kickoff_utc": "2026-12-14T23:00:00Z",
         "pick": {"market": "over_0_5", "probability": 0.91},
@@ -38,12 +38,12 @@ PAYLOAD = {
 
 class AlohaIngestionApiTests(unittest.TestCase):
     def setUp(self):
+        self.client_context = TestClient(app)
+        self.client = self.client_context.__enter__()
         with DB.connection() as conn:
             conn.execute("DELETE FROM selected_matches")
             conn.execute("DELETE FROM match_feed_snapshots")
             conn.execute("DELETE FROM audit_log")
-        self.client_context = TestClient(app)
-        self.client = self.client_context.__enter__()
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
