@@ -167,3 +167,9 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .collapsible-card .next-match-chevron,.connectivity-card .next-match-chevron{width:32px;height:32px;flex:0 0 32px;border:0;border-radius:0;background:transparent;color:var(--ac);font-size:22px;font-weight:800;line-height:1}
 .collapsible-card .next-match-toggle:active,.connectivity-card .next-match-toggle:active{background:rgba(0,212,168,.06)}
 @media(hover:hover){.collapsible-card .next-match-toggle:hover .next-match-chevron,.connectivity-card .next-match-toggle:hover .next-match-chevron{color:var(--tx)}}
+
+/* Selected match header: stack kickoff time over date and nudge Lambda toward it. */
+.match-date{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:2px;line-height:1.15}
+.match-date-time{font-size:clamp(11px,2.9vw,13px);font-weight:900;color:var(--tx)}
+.match-date-day{font-size:clamp(10px,2.6vw,12px);font-weight:750;color:var(--mu2)}
+.match-lambda{transform:translateX(7px)}
