@@ -418,3 +418,24 @@ The user selected option B for the AlohaScan → Aloha-Bot workflow:
 - These are GitHub source changes only. They are not yet deployed to Stockholm and no live AlohaScan payload containing `lambda_v2_total` has yet been verified.
 - Frankfurt remains read-only. The sender must be specifically authorized before changing `api/utils/transmit-core.js) to populate `lambda_v2_total`; no token/key rotation or endpoint change is required.
 - Current immediate milestone remains Workstream A: finish the sender contract, deploy the receiver safely, and prove the 24/7 authenticated feed using a real user-selected fixture and subsequent live updates. Polymarket API read-only integration, Telegram delivery, and paper trading follow in the order already specified; real-money execution remains disabled pending explicit authorization.
+
+
+## 14. Match-card UI correction — 2026-12-14
+
+The user identified visual defects in the deployed dashboard match cards. Verified against commit `42e8c547fe0ac1c8985ff73a7014d67be74abba5`:
+
+- The frontend rendered country flag emoji from team country fields instead of using the team crest URLs already present in `home.logo` and `away.logo`.
+- The frontend did not render yellow/red card counts, although the dashboard API already returned `yellow_cards` and `red_cards`.
+- An unnecessary eligibility placeholder sentence was shown on every match card.
+- The two Lambda values were separate fields; keep `lambda_total` and `lambda_v2_total` distinct and render only their actual numeric values. Never substitute probability or fabricate a missing value.
+
+Corrections committed to `fix/aloha-scan-payload-adapter`:
+- Match cards now load the actual home/away club logo URLs; if an image fails, they show a neutral text fallback, never a country flag.
+- Match cards now show each side's yellow and red card counts.
+- Removed the unsupported eligibility placeholder.
+- Kept separate `Lambda Total` and `Lambda V2 Total` values, with an em dash when the source has not supplied a value.
+- Removed the unused country-flag mapping/rendering code.
+
+A safety branch `backup/ui-before-fix-20261214` was created at the pre-correction commit `42e8c547fe0ac1c8985ff73a7014d67be74abba5`. Do not delete it.
+
+Latest UI code commit before this context update: `dbb998d19479afd53407d76b7030c80cf4ca4569`. GitHub Actions backend test workflow completed successfully for that code commit. The corrections are not yet deployed to Stockholm; the live service still runs the previously deployed commit until a controlled deployment is performed. Lambda V2 remains null in current dashboard records because the AlohaScan sender-side field transport has not yet been completed and verified. Do not claim end-to-end feed completion.
