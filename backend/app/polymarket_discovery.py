@@ -206,8 +206,10 @@ def _full_match_line(market: dict[str, Any]) -> str | None:
     prefix = found.group(1)
     if re.search(r"1st|2nd|first|second|half|\b[12]h\b", prefix, re.I):
         return None
-    prefix = re.sub(r"[:\-–\s]+$", "", prefix).strip()
-    if prefix and not re.search(r"\bvs\.?\b", prefix, re.I):
+    # Accept only the match-total label: "Home vs. Away: O/U 0.5".
+    # Team totals also contain "Home vs. Away", but add a team name after
+    # the colon and must never pass this full-match check.
+    if not re.fullmatch(r"\s*.+?\s+vs\.?\s+.+?\s*:\s*", prefix, re.I):
         return None
     try:
         return f"{float(found.group(2).replace(',', '.')):.1f}"
