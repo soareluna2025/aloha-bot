@@ -127,3 +127,14 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-countdown.is-urgent{color:var(--red)}
 .match-score{font-size:clamp(24px,6.2vw,30px);line-height:1.1;font-weight:900;white-space:nowrap;color:var(--tx)}
 @media(max-width:390px){.match-teams{grid-template-columns:minmax(0,1fr) 62px minmax(0,1fr);gap:2px;padding:10px 3px}.match-crest-row{min-height:42px;gap:4px}.match-team-logo,.team-logo-fallback{width:42px;height:42px;min-width:42px;flex-basis:42px}.red-card-marker{width:12px;height:18px;flex-basis:12px}.match-team-name{font-size:12px}.match-countdown{font-size:11px}.match-meta{gap:4px}}
+
+
+/* Collapsible selected-match queue header. */
+.next-match-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 0 2px;border:0;background:transparent;text-align:left;cursor:pointer}
+.next-match-heading{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.next-match-title{font-size:13px;font-weight:900;letter-spacing:.8px;text-transform:uppercase;color:var(--tx)}
+.next-match-toggle .section-meta{font-size:10px;color:var(--mu2)}
+.next-match-chevron{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;border:1px solid var(--ac3);border-radius:9px;background:var(--ac2);color:var(--ac);font-size:22px;font-weight:700;line-height:1;transform:rotate(0deg);transition:transform .18s ease}
+.next-match-toggle.is-expanded .next-match-chevron{transform:rotate(180deg)}
+.next-match-content{padding-top:12px}
+.next-match-toggle:focus-visible{outline:2px solid var(--ac);outline-offset:4px;border-radius:6px}
