@@ -140,6 +140,9 @@ def static_audit() -> None:
                     "Execută sync pentru fiecare asset_id (de ex. asyncio.gather cu semaphore), persistă cartea și confirmă cotația înainte de a o marca validă.",
                     "backend/app/polymarket.py:537-566")
 
+        refresh = methods.get("refresh_match")
+        refresh_text = ast.get_source_segment(poly, refresh) if refresh else ""
+
         sanitizer = methods.get("get_match_state")
         sanitizer_text = ast.get_source_segment(poly, sanitizer) if sanitizer else ""
         if sanitizer and "over_05_yes_best_ask_cents_exact" not in sanitizer_text:
@@ -155,8 +158,6 @@ def static_audit() -> None:
                     "Ramura else din refresh_match() marchează serviciul connected și când piața este deja încărcată, deși în acel ciclu nu s-a făcut o cerere Gamma/CLOB. Starea poate rămâne verde fără confirmare nouă.",
                     "Actualizează connected numai după un răspuns reușit; păstrează timestamp-ul ultimei confirmări și marchează degraded când verificarea expiră.")
 
-        refresh = methods.get("refresh_match")
-        refresh_text = ast.get_source_segment(poly, refresh) if refresh else ""
         if refresh and "initial_book_loaded" in refresh_text and refresh_text.count("fetch_book") == 1:
             finding("CRITICAL", "Polymarket/REST",
                     "Nu există actualizare REST periodică a order book-ului pentru piețele deja încărcate",
