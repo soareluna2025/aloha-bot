@@ -240,6 +240,18 @@ class PolymarketService:
         self._stop = asyncio.Event()
         self._ws_task: asyncio.Task | None = None
         self._last_error: str | None = None
+        self._update_callback = None
+        self._books: dict[str, dict[str, Any]] = {}
+
+    def set_update_callback(self, callback: Any) -> None:
+        self._update_callback = callback
+
+    def _emit_update(self) -> None:
+        if self._update_callback is not None:
+            try:
+                asyncio.get_running_loop().create_task(self._update_callback())
+            except RuntimeError:
+                pass
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
         self._update_callback = None
@@ -533,6 +545,7 @@ class PolymarketService:
             state["quote_invalid_reason"] = reason
             self.store.save(source_id, state)
         self._books.clear()
+        self._emit_update()
 
     def _apply_market_event(self, event: dict[str, Any]) -> None:
         event_type = str(event.get("event_type") or event.get("type") or "")
@@ -588,3 +601,4 @@ class PolymarketService:
             state["updated_at_utc"] = utc_now()
             self._books[asset_id] = book
             self.store.save(source_id, state)
+            self._emit_update()
