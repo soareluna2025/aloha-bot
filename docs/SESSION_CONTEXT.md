@@ -227,3 +227,59 @@ The integration is complete only when a newly selected real fixture appears in A
 - Do not ask the user to repeat facts already recorded here.
 - Do not touch AlohaScan/Frankfurt unless the user explicitly authorizes it.
 - Do not change trading rules, Polymarket filters, capital rules, or unrelated services while completing the ingestion/display integration.
+
+
+## 13. Full Aloha-Bot project roadmap — mandatory scope for every new chat
+
+The project is not limited to the AlohaScan match-feed integration. The complete Aloha-Bot objective has four connected workstreams, all to be completed on **STOCKHOLM (Suedia)**. Do not omit Polymarket or Telegram when summarizing the project or planning future sessions.
+
+### Workstream A — AlohaScan match feed and dashboard data
+Complete the receiver, persistence, immutable Lambda handling, live updates, and real-fixture end-to-end validation described in sections 1–8. This is the first implementation milestone because the Bot needs the manually selected match queue and live match state before it can safely evaluate entries.
+
+### Workstream B — Polymarket API integration
+Connect Aloha-Bot to the official Polymarket interfaces required for the intended Over 0.5 YES workflow. Before enabling trading, implement and validate:
+- Read-only market/event discovery and matching for the already selected football fixture; the Bot must not independently choose football matches or add events to the user's queue.
+- Market/token identification for the correct Over 0.5 YES outcome, with robust fixture-to-market correlation and checks that prevent trading the wrong event or outcome.
+- Live market data needed to read the executable price and order book/liquidity; do not treat a displayed midpoint or stale quote as an executable fill price.
+- Authenticated account connectivity and safe access to the relevant wallet/account configuration. Never expose private keys, API secrets, signatures, or tokens in logs, chat, commits, or dashboard output.
+- Balance/available-funds and open-position visibility, order submission, order status/fill reconciliation, cancellation where appropriate, and trade history/accounting.
+- Idempotency and recovery for timeouts, duplicate requests, partial fills, service restarts, and uncertain order outcomes. Never submit a second order merely because the first response timed out.
+- Verify the effective entry price is at or below 85¢ before submitting; confirm actual fill price and quantity after execution. If the required market, outcome, price, liquidity, or account state cannot be verified, skip safely.
+- Keep the integration in read-only/paper mode until API connectivity, market mapping, order lifecycle, balance reconciliation, and recovery tests pass. Real-money execution remains disabled until the user explicitly authorizes activation after validation.
+
+Use official current Polymarket API documentation as the implementation reference when this workstream begins. Confirm the current API endpoints, authentication/signing method, and trading requirements at that time rather than relying on assumptions or old examples.
+
+### Workstream C — Telegram notification bot
+Create and connect a dedicated Telegram bot for Aloha-Bot. Store its bot token and chat/recipient configuration only in the Stockholm environment file or another protected secret store; never commit or print secrets. Implement and test notifications for:
+- Bot started and stopped, including unexpected service shutdown/restart where detectable.
+- Polymarket, Aloha feed, Telegram, and SQLite connectivity failures and recovery.
+- A manually selected match becoming the next eligible item, and reasons a match is skipped.
+- Entry intent, submitted order, confirmed fill, fill price/size, and order failure or cancellation.
+- Position state, settlement/result, profit or loss, and sequence stop after a losing trade.
+- Critical exceptions, reconciliation mismatches, and safety lockouts.
+
+Provide a minimal command interface only where useful and safe (for example status and explicit start/stop if later authorized). Telegram must not bypass server-side risk checks or silently change the trading strategy. Test delivery, invalid credentials, network failure, duplicate notifications, and restart behavior. Do not claim the Telegram bot exists or is connected until a real test message is received and verified.
+
+### Workstream D — Trading engine and safe execution
+Implement the strategy in section 9 only after A–C provide reliable match, market, and notification foundations:
+- One active position at a time; process the user's manually selected matches sequentially.
+- Over 0.5 YES; maximum effective entry price 85¢.
+- Use 100% of available capital for each sequential entry (compounding), subject to validated execution safeguards.
+- Skip if a goal has already been scored, any red card exists, or minute is greater than 50.
+- Stop the sequence after one losing trade.
+- Lambda remains display-only and must never become a trading signal.
+- Persist a durable state machine and ledger so restart/recovery cannot duplicate an entry or lose track of capital, orders, positions, or settlement.
+
+### Required implementation order
+1. Finish and validate Aloha-Bot's AlohaScan receiver, Lambda display/preservation, and automatic live updates.
+2. Integrate Polymarket APIs in read-only mode; validate fixture-to-market mapping, prices, balances and account connectivity.
+3. Create the Telegram bot; verify real message delivery and operational alerts.
+4. Implement paper trading and the complete order/position/settlement state machine, including idempotency, accounting and recovery.
+5. Run end-to-end tests across Aloha feed, Polymarket, Telegram, SQLite and dashboard.
+6. Only after all checks pass, ask the user for explicit authorization before enabling real-money trading.
+7. Finish the dashboard to the agreed minimal specification in section 10, showing real connectivity for Polymarket, Aloha API, Telegram and SQLite.
+
+### New-chat startup checklist — mandatory
+At the beginning of **every new chat about Aloha-Bot**, first open and read this exact file from the active GitHub branch:
+`docs/SESSION_CONTEXT.md` on `fix/aloha-scan-payload-adapter`.
+Then inspect the relevant current repository source before proposing edits. Start by stating the full project scope (Aloha feed, Polymarket API integration, Telegram bot, trading engine/safety, dashboard) and the exact current milestone. Conversation memory is not a substitute for reading this file. Do not make the user remind you that Polymarket APIs and Telegram are part of the project.
