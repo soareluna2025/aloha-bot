@@ -1,43 +1,72 @@
 # Aloha-Bot
 
-Private project for the Aloha-Bot dashboard and backend.
+Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-data service. It receives the user's manually selected matches from AlohaScan and displays the source-provided match data and Lambda values.
 
-## Current milestone: backend foundation
+## Current implementation
 
-The mobile-first dashboard remains unchanged. The backend foundation is implemented on branch `feat/backend-sqlite-foundation` and provides a read-only FastAPI service backed by SQLite.
+- FastAPI backend with SQLite persistence.
+- Dashboard served by the FastAPI application.
+- Authenticated AlohaScan ingestion at \`POST /api/v1/integration/aloha/matches\`.
+- Match queue is controlled by the user's AlohaScan selection; the bot does not select fixtures independently.
+- Source-provided \`lambda_total\` and \`lambda_v2_total\` are stored and displayed without recalculation.
+- Dashboard HTTP API and WebSocket snapshots.
+- Public Polymarket Gamma discovery and CLOB order-book data for selected fixtures.
+- Polymarket access is restricted in the backend to **Over 0.5 Goals YES only**, for supported V1 and V2 markets.
+- YES order book is polled every 10 seconds; reconnect performs a fresh CLOB book synchronization.
+- Quote is displayed only while the market is matched, the quote is valid, and the Polymarket WebSocket is connected.
+- AlohaScan connectivity is recorded on successful authenticated ingestion and marked disconnected after 30 seconds without a new ingestion.
+- SQLite health is persisted in \`service_checks\` and exposed through the dashboard.
 
-### Current capabilities
+## Deliberately disabled / not implemented
 
-- `GET /health` — application and SQLite health.
-- `GET /api/v1/dashboard` — persisted dashboard snapshot.
-- `WS /ws/dashboard` — dashboard snapshots every 15 seconds.
-- Frontend served by the same FastAPI process at `/`.
-- SQLite schema for bot state, capital state, positions, orders, operations, service checks, future match-feed snapshots, and audit events.
-- Database health is reported from a real SQLite query; no sample trading or capital data is fabricated.
+- Real order placement, cancellation, settlement, or trading execution.
+- Polymarket account access, signing keys, wallet access, or authenticated account APIs.
+- START and STOP execution controls: both endpoints return HTTP 409 while no validated execution worker exists; dashboard flags remain false.
+- Telegram notifications and delivery.
+- No other Polymarket market types are accessible to the bot.
 
-### Deliberately disabled
+## API
 
-- START always returns HTTP 409 until paper-trading safeguards and integrations are validated.
-- STOP returns HTTP 409 while no execution worker exists.
-- Public Polymarket read-only integration: Gamma event/market discovery, CLOB YES order books, public Data API price history, and market WebSocket updates for Aloha-selected fixtures.\n- No authenticated Polymarket account access, order placement/cancellation, Telegram delivery, or real-money trading is implemented.
+- \`GET /health\` — application and SQLite health.
+- \`GET /api/v1/dashboard\` — dashboard snapshot.
+- \`POST /api/v1/integration/aloha/matches\` — authenticated AlohaScan batch ingestion.
+- \`DELETE /api/v1/integration/aloha/matches/{source_match_id}\` — remove one selected fixture.
+- \`GET /api/v1/polymarket/status\` — read-only market-data status and tracked selected fixtures.
+- \`GET /api/v1/polymarket/matches/{source_match_id}\` — one selected fixture's Polymarket state.
+- \`GET /api/v1/polymarket/matches/{source_match_id}/history\` — public price history where supported.
+- \`POST /api/v1/polymarket/matches/{source_match_id}/refresh\` — read-only discovery/book refresh.
+- \`POST /api/v1/bot/start\` and \`POST /api/v1/bot/stop\` — intentionally disabled; HTTP 409.
+- \`WS /ws/dashboard\` — initial dashboard snapshot and subsequent dashboard updates.
 
-## Design rules
+See [docs/dashboard-api.md](docs/dashboard-api.md) for request/response behavior and safety rules.
 
-- Near-black background, dark navy surfaces, restrained teal accent.
-- Compact typography, tabular figures, subtle borders, rounded cards and consistent spacing.
-- Mobile-first layout for Safari on iPhone.
-- No decorative charts, animations, invented statistics or placeholder trading activity.
-- No private API keys or signing secrets in the browser.
+## Architecture
 
-## Project layout
+- \`backend/app/main.py\` — FastAPI routes, Aloha ingestion, dashboard WebSocket, Aloha heartbeat monitor.
+- \`backend/app/aloha.py\` — AlohaScan payload validation.
+- \`backend/app/db.py\` — SQLite schema, persistence, service health and dashboard projection.
+- \`backend/app/polymarket.py\` — read-only Polymarket service, CLOB order books, WebSocket, polling and quote validation.
+- \`backend/app/polymarket_discovery.py\` — Gamma event/market discovery and strict Over 0.5 YES matching.
+- \`frontend/\` — dashboard interface.
+- \`backend/tests/\` — API, database, discovery and market-data tests.
+- \`scripts/full_audit.py\` — static, test and optional live audit.
+- \`PLANUL_PROIECTULUI.md\` — project plan, audit register and remediation history.
+- \`deploy/aloha-bot.service\` — Stockholm systemd template; binds Uvicorn to the private Tailscale interface \`100.119.133.60:8081\`.
 
-- `frontend/` — dashboard interface.
-- `backend/app/main.py` — FastAPI application and dashboard endpoints.
-- `backend/app/db.py` — SQLite schema and persistence access.
-- `backend/tests/` — database foundation tests.
-- `deploy/aloha-bot.service` — Stockholm systemd service template.
-- `docs/` — API and integration contracts.
+## Local verification
 
-## Safety boundary
+From the repository root:
 
-The bot consumes Aloha-selected match data through the authenticated AlohaScan feed. Polymarket integration is public read-only market data only. It will not connect directly to or write to AlohaScan/Elefant. Trading execution remains disabled until paper tests, reconciliation, and recovery behavior are validated.
+\`\`\`bash
+python -m compileall -q backend
+python -m unittest discover -s backend/tests -v
+python scripts/full_audit.py --ci
+\`\`\`
+
+The full audit intentionally exits non-zero while unresolved CRITICAL/HIGH findings remain. Review the generated \`audit-output/audit_report.md\` and \`audit-output/audit_report.json\`; a non-zero audit result does not by itself mean the unit tests failed.
+
+## Production boundary
+
+The production Aloha-Bot service runs on STOCKHOLM (Sweden). The live service is bound to the private Tailscale address on port 8081; Nginx serves the dashboard on port 8080. Repository changes are not production changes: do not deploy without explicit approval and a backup/status check.
+
+Aloha-Bot consumes AlohaScan data through the authenticated integration endpoint. It does not write to AlohaScan or Elefant. No real-money order execution is enabled.
