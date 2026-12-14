@@ -178,28 +178,41 @@ class Database:
 
     @staticmethod
     def _dashboard_match(payload: dict[str, Any], selection_order: int) -> dict[str, Any]:
-        competition = payload.get("competition") or {}
-        home = payload.get("home_team") or {}
-        away = payload.get("away_team") or {}
+        # Support both legacy internal records and the canonical AlohaScan payload.
+        competition_value = payload.get("competition")
+        competition = competition_value if isinstance(competition_value, dict) else {}
+        home_value = payload.get("home_team") or payload.get("home") or {}
+        away_value = payload.get("away_team") or payload.get("away") or {}
+        home = home_value if isinstance(home_value, dict) else {"name": home_value}
+        away = away_value if isinstance(away_value, dict) else {"name": away_value}
         cards = payload.get("cards") or {}
+        if not cards:
+            old_red = payload.get("red_cards") or {}
+            old_yellow = payload.get("yellow_cards") or {}
+            cards = {
+                "home_red": old_red.get("home", 0), "away_red": old_red.get("away", 0),
+                "home_yellow": old_yellow.get("home", 0), "away_yellow": old_yellow.get("away", 0),
+            }
         status = payload.get("status") or "unknown"
         return {
             "source_match_id": payload["source_match_id"],
             "source": payload.get("source"),
-            "home": {"name": home.get("name"), "logo": home.get("logo")},
-            "away": {"name": away.get("name"), "logo": away.get("logo")},
-            "competition": competition.get("name") or competition.get("country") or "Competiție necunoscută",
-            "competition_id": competition.get("id"),
+            "home": {"name": home.get("name"), "logo": home.get("logo") or home.get("logo_url")},
+            "away": {"name": away.get("name"), "logo": away.get("logo") or away.get("logo_url")},
+            "competition": competition.get("name") or competition.get("country") or (
+                competition_value if isinstance(competition_value, str) else "Competiție necunoscută"
+            ),
+            "competition_id": competition.get("id") if competition else payload.get("competition_id"),
             "kickoff_utc": payload.get("kickoff_utc"),
             "status": status,
             "status_label": str(status).replace("_", " ").upper(),
             "status_short": payload.get("status_short"),
-            "elapsed_minute": payload.get("minute"),
+            "elapsed_minute": payload.get("minute", payload.get("elapsed_minute")),
             "added_time": payload.get("added_time"),
             "score": payload.get("score"),
             "red_cards": {"home": cards.get("home_red", 0), "away": cards.get("away_red", 0)},
             "yellow_cards": {"home": cards.get("home_yellow", 0), "away": cards.get("away_yellow", 0)},
-            "goals": payload.get("goals", []),
+            "goals": payload.get("goals", payload.get("goal_events", [])),
             "pick": payload.get("pick"),
             "selection_order": selection_order,
             "updated_at_utc": payload.get("updated_at_utc"),
@@ -241,8 +254,13 @@ class Database:
             for row in match_rows
         ]
         finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
-        visible = [m for m in selected if str(m.get("status", "")).lower().replace("-", "_") not in finished_statuses]
-        visible.sort(key=lambda m: (m.get("kickoff_utc") or "", m["selection_order"]))
+        finished_shorts = ("FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO")
+        visible = [
+            match for match in selected
+            if str(match.get("status", "")).lower().replace("-", "_") not in finished_statuses
+            and str(match.get("status_short", "")).upper() not in finished_shorts
+        ]
+        visible.sort(key=lambda match: (match.get("kickoff_utc") or "", match["selection_order"]))
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
