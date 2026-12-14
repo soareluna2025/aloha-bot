@@ -78,8 +78,12 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 - Pentru a evita instalarea celor 50 de commituri din branch-ul larg, corecția a fost izolată pe baza exactă a commitului STOCKHOLM confirmat `be0462cb76ddd48049ed8d01e623aa1435234082`.
 - Hotfix izolat: branch `hotfix/preserve-finished-fixtures`; cod `7a5448263a475f5d2bb46b35b2be89546495e803`; teste `09f6edde41c8253b7d2145c795f55147b788db16`; PR #2 către `production/stockholm`.
 - GitHub Actions pe hotfix-ul izolat: run `49407095171`, job `backend-tests` — SUCCESS; compilarea și toate testele backend au trecut.
-- PR #2 a fost integrat prin squash în `production/stockholm`, commit `bd4787e304edfeb778a439a4d3e16ebb442e4607`. Codul livrabil este 🟡 PREGĂTIT PENTRU INSTALARE pe STOCKHOLM.
-- Instalarea și restartul nu au fost încă executate; verificarea live după corecție este în așteptare.
+- PR #2 a fost integrat prin squash în `production/stockholm`, commit `bd4787e304edfeb778a439a4d3e16ebb442e4607`.
+- Instalare STOCKHOLM: efectuată la 14 decembrie 2026; repository-ul serverului este pe branch `production/stockholm`, `HEAD=bd4787e304edfeb778a439a4d3e16ebb442e4607`.
+- Backup Git creat înainte de checkout: `backup/pre-finished-hotfix-20261214222205`.
+- Serviciul `aloha-bot-api.service` a fost repornit; `ActiveState=active`, PID `37537`, pornire `2026-12-14 22:23:04 UTC`; jurnalul confirmă startup complet fără eroare.
+- Verificare live după restart: `GET /api/v1/polymarket/status` și `GET /api/v1/dashboard` au răspuns `200 OK`. API-ul raportează `mode=read_only`, `order_execution_enabled=false`, Polymarket `connected`, 4 meciuri urmărite, 2 piețe asociate și 0 `needs_review`.
+- Confirmare limitată: commitul corect este instalat, serviciul și API-urile sunt funcționale, iar comportamentul este acoperit de testele CI. În momentul verificării nu exista un meci în stare `finished` pentru a observa direct ciclul de curățare în producție; prin urmare, comportamentul exact al tranziției terminale rămâne ⚪ NEVERIFICAT live. Nu declarăm încă această corecție VERDE funcțional; instalarea este efectuată, dar validarea scenariului real rămâne deschisă.
 
 ## 3. Modul obligatoriu de lucru și livrare
 
