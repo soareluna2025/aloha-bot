@@ -193,7 +193,7 @@
       const dateTime = make("span", "match-date-time");
       const dateDay = make("span", "match-date-day");
       date.append(dateTime, dateDay);
-      meta.append(competition, price, lambda, date);
+      meta.append(competition, lambda, date);
       const teams = make("div", "match-teams");
       const home = createTeam("home");
       const center = make("div", "match-center");
@@ -201,7 +201,7 @@
       const score = make("strong", "match-score");
       center.append(countdown, score);
       const away = createTeam("away");
-      teams.append(home, center, away);
+      teams.append(price, home, center, away);
       card.append(meta, teams);
       card._matchElements = { competition, price, lambda, dateTime, dateDay, home, away, countdown, score };
       return card;
