@@ -156,3 +156,14 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .card .team-logo-fallback{color:var(--mu2)}
 .action:focus-visible,.next-match-toggle:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
 @media(hover:hover){.action:not(:disabled):hover{filter:brightness(1.1)}.next-match-toggle:hover .next-match-chevron{color:var(--tx)}}
+
+
+/* Compact controls and matching expandable dashboard section headers. */
+.control-card{min-height:0;padding:15px}
+.control-actions{margin-top:0}
+.collapsible-card,.connectivity-card{min-height:0}
+.collapsible-card .next-match-toggle,.connectivity-card .next-match-toggle{min-height:40px;padding:2px 0;border-radius:10px}
+.collapsible-card .next-match-content,.connectivity-card .next-match-content{padding-top:12px}
+.collapsible-card .next-match-chevron,.connectivity-card .next-match-chevron{width:32px;height:32px;flex:0 0 32px;border:0;border-radius:0;background:transparent;color:var(--ac);font-size:22px;font-weight:800;line-height:1}
+.collapsible-card .next-match-toggle:active,.connectivity-card .next-match-toggle:active{background:rgba(0,212,168,.06)}
+@media(hover:hover){.collapsible-card .next-match-toggle:hover .next-match-chevron,.connectivity-card .next-match-toggle:hover .next-match-chevron{color:var(--tx)}}
