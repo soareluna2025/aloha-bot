@@ -106,12 +106,58 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             "book": {"best_ask": "0.42"},
             "yes_asset_id": "old-asset",
             "over_05_yes_best_ask_cents": 42,
+            "over_05_yes_best_ask_cents_exact": "42.00",
         })
         result = self.service.get_match_state("fixture-1")
         self.assertEqual(result["status"], "not_found")
         self.assertNotIn("book", result)
         self.assertNotIn("yes_asset_id", result)
         self.assertNotIn("over_05_yes_best_ask_cents", result)
+        self.assertNotIn("over_05_yes_best_ask_cents_exact", result)
+        self.assertFalse(result["quote_valid"])
+
+    async def test_refresh_match_polls_order_book_on_every_call(self):
+        state = {
+            "source_match_id": "fixture-poll",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-poll",
+            "initial_book_loaded": True,
+            "last_discovery_at_utc": "2026-12-14T10:00:00Z",
+        }
+        self.store.save("fixture-poll", state)
+        self.service.fetch_book = AsyncMock(side_effect=[
+            {"best_ask": "0.51", "asks": [{"price": "0.51", "size": "5"}]},
+            {"best_ask": "0.53", "asks": [{"price": "0.53", "size": "5"}]},
+        ])
+        match = {"source_match_id": "fixture-poll", "home_team": {"name": "Home"}, "away_team": {"name": "Away"}}
+        first = await self.service.refresh_match(match)
+        second = await self.service.refresh_match(match)
+        self.assertEqual(self.service.fetch_book.await_count, 2)
+        self.assertEqual(first["over_05_yes_best_ask_cents_exact"], "51.00")
+        self.assertEqual(second["over_05_yes_best_ask_cents_exact"], "53.00")
+        self.assertTrue(second["quote_valid"])
+
+    async def test_reconnect_resync_fetches_and_persists_yes_book(self):
+        self.store.save("fixture-resync", {
+            "source_match_id": "fixture-resync",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-resync",
+            "initial_book_loaded": True,
+            "quote_valid": False,
+        })
+        self.service.fetch_book = AsyncMock(return_value={
+            "best_ask": "0.61", "asks": [{"price": "0.61", "size": "3"}]
+        })
+        await self.service._resync_assets(["yes-resync"])
+        self.service.fetch_book.assert_awaited_once()
+        saved = self.store.get("fixture-resync")
+        self.assertTrue(saved["quote_valid"])
+        self.assertEqual(saved["over_05_yes_best_ask_cents_exact"], "61.00")
+        self.assertEqual(saved["quote_connection"], "rest")
 
     def test_store_subscribes_to_v1_and_v2_yes_assets(self):
         self.store.save("v1", {"source_match_id": "v1", "status": "matched", "protocol_version": "v1", "yes_asset_id": "asset-v1"})
