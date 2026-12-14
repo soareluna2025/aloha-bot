@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from .match_eligibility import advance_eligibility
+
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
 
 SCHEMA = """
@@ -72,6 +74,13 @@ CREATE TABLE IF NOT EXISTS selected_matches (
     received_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_selected_matches_order ON selected_matches(selection_order, received_at_utc);
+CREATE TABLE IF NOT EXISTS match_eligibility (
+    source_match_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('eligible','goal_pending','disqualified')),
+    reason TEXT,
+    goal_detected_at_utc TEXT,
+    updated_at_utc TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, detail TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
@@ -87,7 +96,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as conn:
             conn.executescript(SCHEMA)
-            conn.execute("PRAGMA user_version = 2")
+            conn.execute("PRAGMA user_version = 3")
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
@@ -167,6 +176,25 @@ class Database:
                        VALUES ('aloha',?,?,?,?)""",
                     (match_id, payload, source_updated, received_at),
                 )
+            for match in matches:
+                match_id = str(match["source_match_id"])
+                prior = conn.execute(
+                    "SELECT state, reason, goal_detected_at_utc FROM match_eligibility WHERE source_match_id=?",
+                    (match_id,),
+                ).fetchone()
+                eligibility = advance_eligibility(
+                    match, dict(prior) if prior else None, received_at,
+                )
+                conn.execute(
+                    """INSERT INTO match_eligibility
+                       (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
+                       VALUES (?,?,?,?,?) ON CONFLICT(source_match_id) DO UPDATE SET
+                       state=excluded.state, reason=excluded.reason,
+                       goal_detected_at_utc=excluded.goal_detected_at_utc,
+                       updated_at_utc=excluded.updated_at_utc""",
+                    (match_id, eligibility["state"], eligibility.get("reason"),
+                     eligibility.get("goal_detected_at_utc"), received_at),
+                )
             conn.execute(
                 "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
                 ("aloha_matches_received", json.dumps({"inserted": inserted, "updated": updated,
@@ -214,14 +242,27 @@ class Database:
     def selected_matches(self) -> list[dict[str, Any]]:
         with self.connection() as conn:
             rows = conn.execute(
-                "SELECT payload_json FROM selected_matches ORDER BY selection_order ASC, received_at_utc ASC"
+                """SELECT s.payload_json,e.state AS eligibility_state,e.reason AS eligibility_reason,
+                          e.goal_detected_at_utc
+                   FROM selected_matches s LEFT JOIN match_eligibility e
+                     ON e.source_match_id=s.source_match_id
+                   ORDER BY s.selection_order ASC, s.received_at_utc ASC"""
             ).fetchall()
-        return [json.loads(row["payload_json"]) for row in rows]
+        result = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            payload["eligibility_state"] = row["eligibility_state"] or "eligible"
+            payload["eligibility_reason"] = row["eligibility_reason"]
+            payload["goal_detected_at_utc"] = row["goal_detected_at_utc"]
+            payload["purchase_suspended"] = payload["eligibility_state"] == "goal_pending"
+            result.append(payload)
+        return result
 
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
             if cursor.rowcount:
+                conn.execute("DELETE FROM match_eligibility WHERE source_match_id=?", (source_match_id,))
                 conn.execute(
                     "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
                     ("aloha_match_removed", source_match_id, removed_at),
@@ -229,7 +270,11 @@ class Database:
             return cursor.rowcount > 0
 
     @staticmethod
-    def _dashboard_match(payload: dict[str, Any], selection_order: int) -> dict[str, Any]:
+    def _dashboard_match(
+        payload: dict[str, Any], selection_order: int,
+        eligibility_state: str = "eligible", eligibility_reason: str | None = None,
+        goal_detected_at_utc: str | None = None,
+    ) -> dict[str, Any]:
         # Support both legacy internal records and the canonical AlohaScan payload.
         competition_value = payload.get("competition")
         competition = competition_value if isinstance(competition_value, dict) else {}
@@ -283,6 +328,10 @@ class Database:
             "goals": payload.get("goals", payload.get("goal_events", [])),
             "pick": payload.get("pick"),
             "selection_order": selection_order,
+            "eligibility_state": eligibility_state,
+            "eligibility_reason": eligibility_reason,
+            "goal_detected_at_utc": goal_detected_at_utc,
+            "purchase_suspended": eligibility_state == "goal_pending",
             "updated_at_utc": payload.get("updated_at_utc"),
         }
 
@@ -306,7 +355,11 @@ class Database:
                 "SELECT service, status, checked_at_utc FROM service_checks"
             ).fetchall()}
             match_rows = conn.execute(
-                "SELECT selection_order, payload_json FROM selected_matches"
+                """SELECT s.selection_order,s.payload_json,
+                          COALESCE(e.state,'eligible') AS eligibility_state,
+                          e.reason AS eligibility_reason,e.goal_detected_at_utc
+                   FROM selected_matches s LEFT JOIN match_eligibility e
+                     ON e.source_match_id=s.source_match_id"""
             ).fetchall()
 
         services = {}
@@ -318,14 +371,18 @@ class Database:
             }
         services["sqlite"] = {"status": "connected", "checked_at_utc": None}
         selected = [
-            self._dashboard_match(json.loads(row["payload_json"]), row["selection_order"])
+            self._dashboard_match(
+                json.loads(row["payload_json"]), row["selection_order"],
+                row["eligibility_state"], row["eligibility_reason"], row["goal_detected_at_utc"],
+            )
             for row in match_rows
         ]
         finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
         finished_shorts = ("FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO")
         visible = [
             match for match in selected
-            if str(match.get("status", "")).lower().replace("-", "_") not in finished_statuses
+            if match.get("eligibility_state") != "disqualified"
+            and str(match.get("status", "")).lower().replace("-", "_") not in finished_statuses
             and str(match.get("status_short", "")).upper() not in finished_shorts
         ]
         visible.sort(key=lambda match: (match.get("kickoff_utc") or "", match["selection_order"]))
