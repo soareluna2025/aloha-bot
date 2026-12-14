@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: aloha-bot-test
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: test-environment/render
+    autoDeploy: true
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: ALOHABOT_DB_PATH
+        value: /tmp/aloha-bot-test.sqlite3
+      - key: APP_TIMEZONE
+        value: Europe/Berlin
