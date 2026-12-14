@@ -96,6 +96,7 @@
   }
 
   function updateMatchCountdown(node) {
+    if (!node.dataset.kickoff) { node.textContent = "—"; return; }
     const kickoff = Number(node.dataset.kickoff);
     if (!Number.isFinite(kickoff)) { node.textContent = "—"; return; }
     if (node.dataset.live === "true") { node.textContent = "LIVE"; return; }
