@@ -166,6 +166,14 @@ class Database:
                 ("aloha_matches_received", json.dumps({"inserted": inserted, "updated": updated,
                  "duplicates": duplicates, "stale": stale}, separators=(",", ":")), received_at),
             )
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected',?,?)
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (received_at, f"Authenticated AlohaScan batch accepted; matches={len(matches)}."),
+            )
         return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
 
     def selected_matches(self) -> list[dict[str, Any]]:
