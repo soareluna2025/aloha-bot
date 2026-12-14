@@ -11,6 +11,7 @@ from backend.app.polymarket import (
     PolymarketStore,
     estimate_buy,
     normalise_book,
+    utc_now,
 )
 
 
@@ -115,6 +116,48 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("over_05_yes_best_ask_cents", result)
         self.assertNotIn("over_05_yes_best_ask_cents_exact", result)
         self.assertFalse(result["quote_valid"])
+
+    async def test_discovery_retry_is_gated_for_sixty_seconds(self):
+        match = {
+            "source_match_id": "fixture-retry",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "source": {"fixture_id": 123},
+        }
+        self.store.save("fixture-retry", {
+            "source_match_id": "fixture-retry",
+            "status": "not_found",
+            "last_discovery_at_utc": utc_now(),
+            "aloha_match": {
+                "home": "Home", "away": "Away",
+                "kickoff_utc": "2026-12-15T12:00:00Z", "fixture_id": 123,
+            },
+        })
+        self.service.discover = AsyncMock(return_value={"status": "not_found"})
+        await self.service.refresh_match(match)
+        self.service.discover.assert_not_awaited()
+
+    async def test_discovery_retry_runs_after_sixty_seconds_or_fixture_change(self):
+        match = {
+            "source_match_id": "fixture-retry-old",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "source": {"fixture_id": 123},
+        }
+        self.store.save("fixture-retry-old", {
+            "source_match_id": "fixture-retry-old",
+            "status": "not_found",
+            "last_discovery_at_utc": "2020-01-01T00:00:00Z",
+            "aloha_match": {
+                "home": "Home", "away": "Away",
+                "kickoff_utc": "2026-12-15T12:00:00Z", "fixture_id": 123,
+            },
+        })
+        self.service.discover = AsyncMock(return_value={"status": "not_found"})
+        await self.service.refresh_match(match)
+        self.service.discover.assert_awaited_once_with(match)
 
     async def test_refresh_match_polls_order_book_on_every_call(self):
         state = {
