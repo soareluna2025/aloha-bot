@@ -121,6 +121,7 @@ class Database:
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
         inserted = updated = duplicates = stale = 0
+        eligibility_matches: list[dict[str, Any]] = []
         with self.connection() as conn:
             for match in matches:
                 match_id = match["source_match_id"]
@@ -135,6 +136,7 @@ class Database:
                     continue
                 if previous and source_updated == previous["source_updated_at_utc"] and payload == previous["payload_json"]:
                     duplicates += 1
+                    eligibility_matches.append(json.loads(previous["payload_json"]))
                     continue
                 if previous:
                     # Keep the first real pre-match Lambda immutable across later live snapshots.
@@ -176,7 +178,8 @@ class Database:
                        VALUES ('aloha',?,?,?,?)""",
                     (match_id, payload, source_updated, received_at),
                 )
-            for match in matches:
+                eligibility_matches.append(match)
+            for match in eligibility_matches:
                 match_id = str(match["source_match_id"])
                 prior = conn.execute(
                     "SELECT state, reason, goal_detected_at_utc FROM match_eligibility WHERE source_match_id=?",
