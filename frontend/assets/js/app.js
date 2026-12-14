@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -187,12 +187,13 @@
       const card = make("article", "next-match");
       const meta = make("div", "match-meta");
       const competition = make("strong", "match-competition");
+      const price = make("strong", "match-price");
       const lambda = make("strong", "match-lambda");
       const date = make("div", "match-date");
       const dateTime = make("span", "match-date-time");
       const dateDay = make("span", "match-date-day");
       date.append(dateTime, dateDay);
-      meta.append(competition, lambda, date);
+      meta.append(competition, price, lambda, date);
       const teams = make("div", "match-teams");
       const home = createTeam("home");
       const center = make("div", "match-center");
@@ -202,7 +203,7 @@
       const away = createTeam("away");
       teams.append(home, center, away);
       card.append(meta, teams);
-      card._matchElements = { competition, lambda, dateTime, dateDay, home, away, countdown, score };
+      card._matchElements = { competition, price, lambda, dateTime, dateDay, home, away, countdown, score };
       return card;
     };
 
@@ -223,6 +224,11 @@
       const competitionName = String(item.competition || "").trim();
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
+      const marketState = state.polymarketByMatch.get(key);
+      const bestAskCents = marketState && marketState.status === "matched"
+        ? marketState.over_05_yes_best_ask_cents : null;
+      els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
+        ? Math.round(Number(bestAskCents)) + "¢" : "—";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
@@ -280,6 +286,8 @@
   function render(snapshot) {
     if (!snapshot || typeof snapshot !== "object") return;
     state.snapshot = snapshot;
+    const marketStates = safeArray(snapshot.polymarket && snapshot.polymarket.markets);
+    state.polymarketByMatch = new Map(marketStates.map(item => [String(item.source_match_id), item]));
     const bot = snapshot.bot || {};
     const capital = snapshot.capital || {};
     const currency = capital.currency || "USDC";
