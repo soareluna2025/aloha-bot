@@ -719,7 +719,7 @@ Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuț
 
 **Test de acceptanță:** ingestie validă → connected cu timestamp; lipsă heartbeat peste timeout → stale/disconnected; ingestie reluată → connected.
 
-**Stare:** DESCHIS. În audit, valoarea live a apărut `connected`, dar aceasta nu dovedește existența unui writer corect.
+**Stare:** REMEDIAT ÎN COD — ingestia autentificată actualizează atomic `aloha_api=connected`; monitorul marchează `disconnected` după 30 secunde fără ingestie. Teste incluse; validarea live pe STOCKHOLM rămâne necesară.
 
 ### A-06 — HIGH — Validarea prețului în frontend este permisivă
 
