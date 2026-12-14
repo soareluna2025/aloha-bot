@@ -70,3 +70,14 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 7. Registrul se actualizează în repository după fiecare modificare de cod/configurație, test, instalare, verificare sau schimbare de status. Fiecare actualizare notează commitul, mediul și dovezile disponibile.
 8. La fiecare etapă, asistentul comunică doar starea utilă: ce este verde în producție, ce este galben și pregătit pentru instalare, ce este roșu/neimplementat și care este următoarea comandă necesară.
 9. Nu se face merge, deploy sau modificare pe STOCKHOLM fără autorizarea explicită necesară. AlohaScan/Frankfurt rămâne neatins fără autorizare separată.
+
+## 4. Evidența sincronizării documentației — 14 decembrie 2026
+
+A fost introdusă regula ca deciziile și modificările importante să fie vizibile din mai multe puncte de intrare ale repository-ului, nu doar dintr-un singur document.
+
+- `README.md`, commit `ea5a3e5fae1a89f0f1eb5a5444f557d1a23a69a2`: adăugat ghidul „Project records and handoff rules”, rolul fiecărui document și legătura către registrul central.
+- `PLANUL_PROIECTULUI.md`, commit `a8ea0368e18bd5115441e7792f01ec868b27d10a`: adăugată secțiunea „Registrul central și continuitatea lucrului”, cu aceleași reguli și roluri documentare.
+- Acest fișier rămâne sursa autoritară pentru statusul componentelor, dovezi și instalarea în producție.
+- Nu s-au modificat codul aplicației, configurația serverului sau producția Stockholm; acestea sunt modificări de documentație pe branch-ul `fix/audit-critical-polymarket`.
+- Stare: 🟡 documentația este actualizată în GitHub; nu este instalare de aplicație și nu necesită deploy pe Stockholm.
+
