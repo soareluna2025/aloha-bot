@@ -106,7 +106,10 @@ def normalise_book(raw: dict[str, Any]) -> dict[str, Any]:
         "midpoint": midpoint,
         "bid_depth_shares": str(sum((Decimal(x["size"]) for x in bids), Decimal(0))),
         "ask_depth_shares": str(sum((Decimal(x["size"]) for x in asks), Decimal(0))),
+        "bid_depth_usdc": str(sum((Decimal(x["price"]) * Decimal(x["size"]) for x in bids), Decimal(0))),
+        "ask_depth_usdc": str(sum((Decimal(x["price"]) * Decimal(x["size"]) for x in asks), Decimal(0))),
         "last_trade_price": raw.get("last_trade_price", raw.get("lastTradePrice")),
+        "last_trade_side": raw.get("last_trade_side", raw.get("lastTradeSide")),
         "book_hash": raw.get("hash"),
         "book_timestamp": raw.get("timestamp"),
         "minimum_order_size": raw.get("min_order_size", raw.get("minOrderSize")),
@@ -523,6 +526,7 @@ class PolymarketService:
             elif event_type == "last_trade_price":
                 book = state.get("book") or {}
                 book["last_trade_price"] = event.get("price")
+                book["last_trade_side"] = event.get("side")
                 book["received_at_utc"] = utc_now()
                 state["book"] = book
             else:
