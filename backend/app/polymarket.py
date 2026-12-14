@@ -69,13 +69,32 @@ def _event_matches_kickoff(match: dict[str, Any], event: dict[str, Any]) -> bool
 
 
 def _is_over_half_goals(question: str) -> bool:
-    value = _normalise(question)
-    # Accept only match-total-goals wording. A team-specific "Team Over 0.5 Goals"
-    # market must not pass this allowlist.
+    raw = str(question or "").strip()
+    lowered = raw.casefold()
+    # Reject period-specific markets before checking the goal line.
+    if re.search(r"\b(?:1st|2nd|first|second)\s+half\b|\b[12]h\b", lowered):
+        return False
+    value = _normalise(raw)
+    # Gamma soccer O/U markets commonly use "Team A vs Team B: O/U 0.5".
+    # This is the same full-match line format used by AlohaScan.
+    if re.search(r"\bo\s*/\s*u\s+0[.,]5(?:\s+goals?)?\s*$", lowered):
+        return True
+    # Also accept explicit Over 0.5 Goals wording and harmless decimal variants.
     return bool(
-        re.search(r"\bover\s+0\s+5\s+(?:total\s+)?goals?\b", value)
+        re.search(r"\bover\s+0[.,]5\s+(?:total\s+)?goals?\b", lowered)
+        or re.search(r"\btotal\s+goals?\s+over\s+0[.,]5\b", lowered)
+        or re.search(r"\bover\s+0\s+5\s+(?:total\s+)?goals?\b", value)
         or re.search(r"\btotal\s+goals?\s+over\s+0\s+5\b", value)
     )
+
+
+def _yes_outcome_index(outcomes: list[Any]) -> int | None:
+    labels = [str(outcome or "").strip().casefold() for outcome in outcomes]
+    # On Polymarket O/U markets, "Over" is the affirmative YES side.
+    for accepted in ("yes", "over"):
+        if accepted in labels:
+            return labels.index(accepted)
+    return next((i for i, label in enumerate(labels) if re.fullmatch(r"over(?:\s+0[.,]5)?", label)), None)
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -290,7 +309,7 @@ class PolymarketService:
                 continue
             markets = event.get("markets") or []
             for market in markets:
-                question = market.get("question") or ""
+                question = market.get("question") or market.get("groupItemTitle") or ""
                 if not _is_over_half_goals(question):
                     continue
                 # A single-team goals line is not the match total-goals market.
@@ -324,7 +343,7 @@ class PolymarketService:
         event, market = candidates[0]
         version = str(market.get("version") or "v1").lower()
         outcomes = _json_array(market.get("outcomes"))
-        yes_index = next((i for i, outcome in enumerate(outcomes) if str(outcome).strip().casefold() == "yes"), None)
+        yes_index = _yes_outcome_index(outcomes)
         if yes_index is None:
             return {"status": "unmatched", "reason": "The market does not expose an unambiguous YES outcome."}
 
@@ -489,9 +508,21 @@ class PolymarketService:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
         while not self._stop.is_set():
             try:
-                for match in self.database.selected_matches():
-                    await self.refresh_match(match)
-                selected_ids = {str(m.get("source_match_id")) for m in self.database.selected_matches()}
+                selected = self.database.selected_matches()
+                semaphore = asyncio.Semaphore(8)
+
+                async def refresh_limited(match: dict[str, Any]) -> None:
+                    async with semaphore:
+                        await self.refresh_match(match)
+
+                results = await asyncio.gather(
+                    *(refresh_limited(match) for match in selected),
+                    return_exceptions=True,
+                )
+                failures = [result for result in results if isinstance(result, Exception)]
+                for failure in failures:
+                    LOGGER.error("Polymarket match refresh failed: %s", failure)
+                selected_ids = {str(m.get("source_match_id")) for m in selected}
                 for source_id in set(self.store.all()) - selected_ids:
                     self.store.save(source_id, {"source_match_id": source_id, "status": "not_selected", "reason": "Fixture is no longer in the Aloha selection queue.", "updated_at_utc": utc_now()})
             except asyncio.CancelledError:
@@ -561,5 +592,10 @@ class PolymarketService:
                 state["book"] = book
             else:
                 continue
+            best_ask = _decimal((state.get("book") or {}).get("best_ask"))
+            state["over_05_yes_best_ask_cents"] = (
+                int((best_ask * 100).quantize(Decimal("1"))) if best_ask is not None else None
+            )
             state["last_market_update_at_utc"] = utc_now()
+            state["updated_at_utc"] = utc_now()
             self.store.save(source_id, state)
