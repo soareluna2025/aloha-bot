@@ -746,7 +746,7 @@ Prin urmare, constatarea privește template-ul din repository, nu demonstrează 
 
 **Test de acceptanță:** unitatea generată/instalată folosește `100.119.133.60:8081`; serviciul activ nu este expus accidental pe interfețe publice.
 
-**Stare:** DESCHIS în repository; producția a trecut verificarea bind-ului.
+**Stare:** REMEDIAT ÎN COD — template-ul folosește acum `--host 100.119.133.60 --port 8081`, identic cu bind-ul live verificat. Template-ul corectat nu a fost instalat în producție.
 
 ### A-08 — MEDIUM — Starea Polymarket poate fi marcată connected fără cerere de rețea nouă
 
