@@ -318,32 +318,25 @@ class PolymarketService:
         if yes_index is None or no_index is None:
             return {"status": "unmatched", "reason": "The market does not expose unambiguous YES and NO outcomes."}
 
-        if version == "v2":
+        if version == "v2" or market.get("positionIds"):
             assets = _json_array(market.get("positionIds"))
-            if len(assets) <= max(yes_index, no_index):
-                return {"status": "unmatched", "reason": "Protocol V2 market is missing its outcome position IDs."}
-            return {
-                "status": "unsupported_protocol",
-                "reason": "This market uses Polymarket Protocol V2 position IDs. The current read-only CLOB REST adapter intentionally does not send them to the legacy token_id endpoint.",
-                "protocol_version": "v2",
-                "event_id": str(event.get("id")),
-                "event_title": event.get("title"),
-                "market_id": str(market.get("id")),
-                "condition_id": market.get("conditionId"),
-                "question": market.get("question"),
-                "slug": market.get("slug"),
-                "yes_asset_id": str(assets[yes_index]),
-                "no_asset_id": str(assets[no_index]),
-                "metadata": market,
-            }
+            if len(assets) <= yes_index:
+                return {"status": "unmatched", "reason": "Protocol V2 market is missing its YES position ID."}
+            protocol_version = "v2"
+            yes_asset_id = str(assets[yes_index])
+        else:
+            tokens = _json_array(market.get("clobTokenIds"))
+            if len(tokens) <= yes_index:
+                return {"status": "unmatched", "reason": "The CTF market is missing its YES token ID."}
+            protocol_version = "v1"
+            yes_asset_id = str(tokens[yes_index])
 
-        tokens = _json_array(market.get("clobTokenIds"))
-        if len(tokens) <= max(yes_index, no_index):
-            return {"status": "unmatched", "reason": "The CTF market is missing its outcome token IDs."}
+        # Store only the authorized YES outcome. Never retain the NO asset ID,
+        # other market outcomes, or the full Gamma market object.
         return {
             "status": "matched",
             "reason": None,
-            "protocol_version": "v1",
+            "protocol_version": protocol_version,
             "event_id": str(event.get("id")),
             "event_title": event.get("title"),
             "event_slug": event.get("slug"),
@@ -351,20 +344,11 @@ class PolymarketService:
             "condition_id": market.get("conditionId"),
             "question": market.get("question"),
             "market_slug": market.get("slug"),
-            "yes_asset_id": str(tokens[yes_index]),
-            "no_asset_id": str(tokens[no_index]),
-            "outcomes": outcomes,
+            "yes_asset_id": yes_asset_id,
             "market_active": market.get("active"),
             "market_closed": market.get("closed"),
             "accepting_orders": market.get("acceptingOrders"),
-            "volume": market.get("volumeNum", market.get("volume")),
-            "volume_24h": market.get("volume24hr"),
             "liquidity": market.get("liquidityNum", market.get("liquidity")),
-            "maker_base_fee": market.get("makerBaseFee"),
-            "taker_base_fee": market.get("takerBaseFee"),
-            "fees_enabled": market.get("feesEnabled"),
-            "fee_type": market.get("feeType"),
-            "metadata": market,
         }
 
     async def fetch_book(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -376,7 +360,7 @@ class PolymarketService:
 
     async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
         if state.get("status") != "matched" or state.get("protocol_version") != "v1":
-            raise ValueError("Price history is available only for a verified supported CTF market.")
+            raise ValueError("Price history is currently supported only for Protocol V1 Over 0.5 YES markets.")
         if interval not in ("1h", "1d", "1w", "max"):
             raise ValueError("interval must be one of: 1h, 1d, 1w, max.")
         asset_id = state.get("yes_asset_id")
@@ -415,15 +399,12 @@ class PolymarketService:
                 ):
                     for key in (
                         "event_id", "event_title", "event_slug", "market_id", "condition_id",
-                        "question", "market_slug", "yes_asset_id", "no_asset_id", "outcomes",
+                        "question", "market_slug", "yes_asset_id",
                         "protocol_version", "market_active", "market_closed", "accepting_orders",
                         "volume", "volume_24h", "liquidity", "maker_base_fee", "taker_base_fee",
                         "fees_enabled", "fee_type", "book", "last_market_update_at_utc",
                     ):
                         state.pop(key, None)
-                if discovered.get("status") == "unsupported_protocol":
-                    state.pop("book", None)
-                    state.pop("last_market_update_at_utc", None)
                 state.update(discovered)
                 state["last_discovery_at_utc"] = utc_now()
             except Exception as exc:
@@ -437,14 +418,16 @@ class PolymarketService:
         if state.get("status") == "matched":
             try:
                 state["book"] = await self.fetch_book(state)
+                best_ask = _decimal((state.get("book") or {}).get("best_ask"))
+                state["over_05_yes_best_ask_cents"] = (
+                    int((best_ask * 100).quantize(Decimal("1"))) if best_ask is not None else None
+                )
                 state["last_market_update_at_utc"] = utc_now()
                 state.pop("market_data_error", None)
                 self._set_connectivity("connected", "Public Gamma and CLOB market data responding.")
             except Exception as exc:
                 state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
                 self._set_connectivity("degraded", state["market_data_error"])
-        elif state.get("status") == "unsupported_protocol":
-            self._set_connectivity("degraded", "A matched market uses Protocol V2; CLOB adapter support is pending.")
         else:
             self._set_connectivity("connected", "Gamma discovery responding; no unique supported market match.")
         state["updated_at_utc"] = utc_now()
@@ -457,6 +440,8 @@ class PolymarketService:
             return None
         result = dict(state)
         result.pop("metadata", None)
+        result.pop("no_asset_id", None)
+        result.pop("no_token_id", None)
         if budget_usdc is not None:
             amount = _decimal(budget_usdc)
             if amount is None or amount <= 0:
