@@ -104,6 +104,19 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(self.client.get("/api/v1/dashboard").json()["selected_matches"], [])
 
+    def test_domestic_competition_country_fallback_is_exposed_for_both_teams(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        domestic = json.loads(json.dumps(PAYLOAD))
+        domestic["matches"][0]["home_team"].pop("country", None)
+        domestic["matches"][0]["home_team"].pop("country_code", None)
+        domestic["matches"][0]["away_team"].pop("country", None)
+        domestic["matches"][0]["away_team"].pop("country_code", None)
+        response = self.client.post("/api/v1/integration/aloha/matches", json=domestic, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        match = self.client.get("/api/v1/dashboard").json()["next_match"]
+        self.assertEqual(match["home"]["country"], "Czech Republic")
+        self.assertEqual(match["away"]["country"], "Czech Republic")
+
     def test_late_lambda_is_filled_once_when_initial_snapshot_is_null(self):
         headers = {"Authorization": "Bearer test-only-secret"}
         initial = json.loads(json.dumps(PAYLOAD))
