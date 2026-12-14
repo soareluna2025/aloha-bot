@@ -885,3 +885,18 @@ Nu se șterg constatările istorice după remediere. Se marchează starea și se
 - Nu s-a făcut merge și nu s-a făcut deploy. STOCKHOLM (Suedia) și baza SQLite de producție nu au fost modificate.
 - Statusurile REMEDIAT ÎN COD nu înseamnă VALIDAT LIVE. Pentru închidere completă sunt necesare verificări pe server după aprobarea și instalarea modificărilor.
 
+
+
+## 40.8 Rezultatul CI după primul lot de remedieri
+
+- Branch: \`fix/audit-critical-polymarket\`.
+- Commit verificat: \`8c4649b55f2e3f427a44c5fd3eed54aec19903c6\`.
+- GitHub Actions run: https://github.com/soareluna2025/aloha-bot/actions/runs/49377578437
+- Rezultat: SUCCESS.
+- Audit CI: 14 verificări, 1 constatare INFO, 0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW.
+- Singura constatare rămasă: Telegram nu este implementat; este funcționalitate planificată, nu bug al unei funcții existente.
+- Pasul CI include Python compileall și testele backend; job-ul a trecut integral.
+- Auditul CI este static și de testare. Nu înlocuiește auditul live pe STOCKHOLM după instalarea explicit aprobată.
+- Niciun cod nu a fost instalat pe STOCKHOLM; nicio bază de date de producție nu a fost modificată; execuția ordinelor rămâne dezactivată.
+
+**Stare generală:** primul lot de remedieri A-01…A-12 este implementat și trece CI. Validarea live rămâne obligatorie înainte de deploy/închiderea completă. A-13 Telegram rămâne neimplementat.
