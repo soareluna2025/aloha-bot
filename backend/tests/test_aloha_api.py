@@ -23,6 +23,7 @@ PAYLOAD = {
         "kickoff_utc": "2026-12-14T23:00:00Z",
         "pick": {"market": "over_0_5", "probability": 0.91},
         "lambda_total": 2.37,
+        "lambda_v2_total": 3.42,
         "status": "live",
         "status_short": "1H",
         "score": {"home": 1, "away": 0},
@@ -72,6 +73,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["away"]["name"], "Sparta Prague")
         self.assertEqual(match["competition"], "Czech First League")
         self.assertEqual(match["lambda_total"], 2.37)
+        self.assertEqual(match["lambda_v2_total"], 3.42)
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
@@ -83,6 +85,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
         newer["matches"][0]["minute"] = 34
         newer["matches"][0]["lambda_total"] = 9.99
+        newer["matches"][0]["lambda_v2_total"] = 8.88
         newer["matches"][0]["cards"]["away_red"] = 0
         updated = self.client.post("/api/v1/integration/aloha/matches", json=newer, headers=headers)
         self.assertEqual(updated.status_code, 200, updated.text)
@@ -90,6 +93,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["next_match"]["elapsed_minute"], 34)
         self.assertEqual(dashboard["next_match"]["lambda_total"], 2.37)
+        self.assertEqual(dashboard["next_match"]["lambda_v2_total"], 3.42)
         self.assertEqual(dashboard["next_match"]["red_cards"], {"home": 0, "away": 0})
 
         older = json.loads(json.dumps(PAYLOAD))
@@ -121,22 +125,31 @@ class AlohaIngestionApiTests(unittest.TestCase):
         headers = {"Authorization": "Bearer test-only-secret"}
         initial = json.loads(json.dumps(PAYLOAD))
         initial["matches"][0]["lambda_total"] = None
+        initial["matches"][0]["lambda_v2_total"] = None
         first = self.client.post("/api/v1/integration/aloha/matches", json=initial, headers=headers)
         self.assertEqual(first.status_code, 200, first.text)
-        self.assertIsNone(self.client.get("/api/v1/dashboard").json()["next_match"]["lambda_total"])
+        first_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
+        self.assertIsNone(first_dashboard["lambda_total"])
+        self.assertIsNone(first_dashboard["lambda_v2_total"])
 
         later = json.loads(json.dumps(initial))
         later["matches"][0]["updated_at_utc"] = "2026-12-14T23:35:10Z"
         later["matches"][0]["lambda_total"] = 1.84
+        later["matches"][0]["lambda_v2_total"] = 2.76
         accepted = self.client.post("/api/v1/integration/aloha/matches", json=later, headers=headers)
         self.assertEqual(accepted.status_code, 200, accepted.text)
-        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["lambda_total"], 1.84)
+        late_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
+        self.assertEqual(late_dashboard["lambda_total"], 1.84)
+        self.assertEqual(late_dashboard["lambda_v2_total"], 2.76)
 
         newest = json.loads(json.dumps(later))
         newest["matches"][0]["updated_at_utc"] = "2026-12-14T23:36:10Z"
         newest["matches"][0]["lambda_total"] = 3.91
+        newest["matches"][0]["lambda_v2_total"] = 7.82
         self.client.post("/api/v1/integration/aloha/matches", json=newest, headers=headers)
-        self.assertEqual(self.client.get("/api/v1/dashboard").json()["next_match"]["lambda_total"], 1.84)
+        final_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
+        self.assertEqual(final_dashboard["lambda_total"], 1.84)
+        self.assertEqual(final_dashboard["lambda_v2_total"], 2.76)
 
     def test_rejects_mismatched_match_identifier(self):
         headers = {"Authorization": "Bearer test-only-secret"}
