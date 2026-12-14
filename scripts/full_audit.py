@@ -207,7 +207,7 @@ def static_audit() -> None:
     try:
         inspector.feed(html)
         duplicates = sorted({x for x in inspector.ids if inspector.ids.count(x) > 1})
-        missing_assets = [url for _, url in inspector.refs if not (ROOT / url.lstrip("/")).is_file()]
+        missing_assets = [url for _, url in inspector.refs if not (ROOT / "frontend" / url.removeprefix("/assets/")).is_file()]
         add_check("Frontend HTML IDs/assets", "PASS" if not duplicates and not missing_assets else "FAIL",
                   f"ID-uri duplicate={duplicates}; assets lipsă={missing_assets}")
         if duplicates or missing_assets:
@@ -300,6 +300,31 @@ def database_audit(db_path: Path) -> None:
                 str(exc), "Verifică permisiunile și starea bazei; nu modifica fișierul în timpul auditului.")
 
 
+def systemd_audit() -> None:
+    if not shutil.which("systemctl"):
+        add_check("systemd service", "NOT_RUN", "systemctl indisponibil.")
+        return
+    try:
+        active = subprocess.run(["systemctl", "is-active", "aloha-bot-api.service"],
+                                text=True, capture_output=True, timeout=8)
+        details = subprocess.run(["systemctl", "show", "aloha-bot-api.service",
+                                  "--property=ExecStart", "--property=ActiveState", "--property=SubState"],
+                                 text=True, capture_output=True, timeout=8)
+        output = (details.stdout or "").strip()
+        add_check("systemd service", "PASS" if active.returncode == 0 and active.stdout.strip() == "active" else "FAIL",
+                  f"active={active.stdout.strip()}; {output}")
+        if active.returncode != 0 or active.stdout.strip() != "active":
+            finding("CRITICAL", "producție/systemd", "Serviciul Aloha-Bot nu este active",
+                    output or active.stderr, "Verifică systemctl status și journalctl pentru cauza opririi.")
+        if "--host 0.0.0.0" in output or "--host *" in output:
+            finding("CRITICAL", "securitate/producție",
+                    "Serviciul live ascultă pe toate interfețele",
+                    output, "Leagă API-ul la interfața privată Tailscale sau localhost și verifică firewall-ul.")
+    except Exception as exc:
+        add_check("systemd service", "FAIL", f"{type(exc).__name__}: {exc}")
+        finding("HIGH", "producție/systemd", "Nu s-a putut inspecta unitatea systemd",
+                str(exc), "Rulează auditul cu permisiuni de citire systemd.")
+
 def live_audit(base_url: str) -> None:
     import httpx
     base = base_url.rstrip("/")
@@ -331,6 +356,7 @@ def main() -> int:
         run_command("Python compileall", [sys.executable, "-m", "compileall", "-q", "backend"])
         run_command("Backend unit tests", [sys.executable, "-m", "unittest", "discover", "-s", "backend/tests", "-v"])
     if args.live:
+        systemd_audit()
         database_audit(Path(args.db_path))
         if args.base_url:
             live_audit(args.base_url)
