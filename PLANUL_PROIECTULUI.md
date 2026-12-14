@@ -900,3 +900,24 @@ Nu se șterg constatările istorice după remediere. Se marchează starea și se
 - Niciun cod nu a fost instalat pe STOCKHOLM; nicio bază de date de producție nu a fost modificată; execuția ordinelor rămâne dezactivată.
 
 **Stare generală:** primul lot de remedieri A-01…A-12 este implementat și trece CI. Validarea live rămâne obligatorie înainte de deploy/închiderea completă. A-13 Telegram rămâne neimplementat.
+
+## REGISTRUL CENTRAL ȘI CONTINUITATEA LUCRULUI
+
+**Înainte de orice sesiune de lucru, se citește [registrul de stare](docs/STATUS_PROIECT.md).** Acesta este sursa autoritară pentru starea reală a fiecărei componente și pentru diferența dintre GitHub/CI și producția STOCKHOLM.
+
+Reguli obligatorii:
+- Orice modificare de cod/configurație, test, audit, instalare, verificare live sau schimbare de status se notează în `docs/STATUS_PROIECT.md`, cu commitul, mediul și dovada disponibilă.
+- Dacă modificarea afectează arhitectura, API-urile, contractele de date, securitatea, deploy-ul sau modul de reluare a lucrului, se actualizează și documentul tehnic relevant.
+- README, planul, registrul de status și documentele tehnice trebuie să se trimită reciproc prin linkuri; informația nu trebuie să existe doar într-un singur loc izolat.
+- La reluarea lucrului din orice fișier sau componentă, se urmăresc linkurile către registrul central și către documentul tehnic relevant. Nu se presupune că o modificare este instalată doar pentru că apare în repository.
+- **VERDE** = instalat și confirmat funcțional în producție pe STOCKHOLM.
+- **GALBEN** = implementat și verificat în GitHub/CI, pregătit pentru instalare; utilizatorul este informat și aprobă explicit comanda de instalare.
+- **ROȘU** = defect sau incomplet; **NEVERIFICAT** = fără dovezi suficiente.
+- Nu se face deploy fără aprobarea utilizatorului. Frankfurt/AlohaScan nu se modifică fără autorizare separată.
+
+Rolul documentelor:
+- `docs/STATUS_PROIECT.md` — statusul real, dovezile, commiturile, mediul, instalarea și următoarea acțiune.
+- `PLANUL_PROIECTULUI.md` — cerințe, arhitectură, domeniu și criterii de acceptare.
+- `README.md` — punctul de intrare și harta documentației.
+- `docs/` și `audit-output/` — contracte tehnice, constatări și dovezi detaliate.
+
