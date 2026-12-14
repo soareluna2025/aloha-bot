@@ -77,8 +77,9 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 - Cod: commit `9ed6f78ad53cd9b00426df88ab4d02c93aceef0c`.
 - Teste: commit `2dd59f57063abaa32eb6731d34df08896a764620`.
 - Branch: `fix/audit-critical-polymarket`.
-- Modificarea este numai în GitHub până la trecerea CI și instalarea confirmată pe STOCKHOLM.
-- Nu s-au efectuat modificări pe server și nu s-a făcut restart.
+- GitHub Actions: workflow `Aloha-Bot backend tests`, run `49406648767`, job `backend-tests` — SUCCESS; inclusiv auditul complet și încărcarea raportului.
+- Corecția este 🟡 PREGĂTITĂ PENTRU INSTALARE pe STOCKHOLM.
+- Instalarea și restartul nu au fost încă executate; verificarea live după corecție este în așteptare.
 
 ## 3. Modul obligatoriu de lucru și livrare
 
