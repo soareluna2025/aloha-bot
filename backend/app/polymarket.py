@@ -245,6 +245,7 @@ class PolymarketService:
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
         self._book_versions: dict[str, int] = {}
+        self._book_versions: dict[str, int] = {}
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -564,17 +565,13 @@ class PolymarketService:
         async def sync(asset_id: str, state: dict[str, Any]) -> None:
             async with semaphore:
                 try:
+                    version_before_request = self._book_versions.get(asset_id, 0)
                     book = await self.fetch_book(state)
-                    best = _decimal(book.get("best_ask"))
-                    state["book"] = book
-                    state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
-                    state["over_05_yes_best_ask_cents"] = int((best * 100).quantize(Decimal("1"))) if best is not None else None
-                    state["quote_valid"] = best is not None
-                    state["quote_connection"] = "websocket"
-                    state["quote_confirmed_at_utc"] = utc_now()
-                    state["last_market_update_at_utc"] = utc_now()
-                    self._books[asset_id] = book
+                    if version_before_request != self._book_versions.get(asset_id, 0):
+                        return
+                    self._set_book_snapshot(state, book, "rest")
                     self.store.save(str(state["source_match_id"]), state)
+                    self._emit_update()
                 except Exception as exc:
                     LOGGER.warning("CLOB resync failed for asset %s: %s", asset_id, exc)
                     state["quote_valid"] = False
@@ -583,11 +580,20 @@ class PolymarketService:
                     state["book"] = None
                     self.store.save(str(state["source_match_id"]), state)
 
+        await asyncio.gather(
+            *(sync(asset_id, state) for asset_id, state in states.items()),
+            return_exceptions=True,
+        )
+        self._emit_update()
+
     def _invalidate_quotes(self, reason: str) -> None:
         self._ws_connected = False
         for source_id, state in self.store.all().items():
             if state.get("status") != "matched":
                 continue
+            asset_id = str(state.get("yes_asset_id") or "")
+            if asset_id:
+                self._book_versions[asset_id] = self._book_versions.get(asset_id, 0) + 1
             state["quote_valid"] = False
             state["quote_connection"] = "disconnected"
             state["over_05_yes_best_ask_cents"] = None
@@ -643,6 +649,7 @@ class PolymarketService:
             else:
                 continue
             best = _decimal(book.get("best_ask"))
+            self._book_versions[asset_id] = self._book_versions.get(asset_id, 0) + 1
             state["book"] = book
             state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
             state["over_05_yes_best_ask_cents"] = int((best * 100).quantize(Decimal("1"))) if best is not None else None
