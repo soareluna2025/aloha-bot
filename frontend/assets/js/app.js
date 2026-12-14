@@ -232,7 +232,7 @@
       const competitionName = String(item.competition || "").trim();
       els.competition.textContent = (flag ? flag + " " : "") +
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
-      const lambdaValue = item.lambda_v2_total;
+      const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
       const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
