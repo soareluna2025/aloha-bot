@@ -96,6 +96,7 @@
   }
 
   function updateMatchCountdown(node) {
+    node.classList.remove("is-urgent");
     if (!node.dataset.kickoff) { node.textContent = "—"; return; }
     const kickoff = Number(node.dataset.kickoff);
     if (!Number.isFinite(kickoff)) { node.textContent = "—"; return; }
@@ -118,7 +119,6 @@
     $("nextMatchDetails").hidden = empty;
     text("selectedMatchCount", queue.length + (queue.length === 1 ? " SELECTAT" : " SELECTATE"));
     const root = $("nextMatchDetails");
-    root.replaceChildren();
 
     const make = (tag, className) => {
       const node = document.createElement(tag);
@@ -135,89 +135,127 @@
       return get("day") + " " + get("month").replace(".", "").toUpperCase() + " · " + get("hour") + ":" + get("minute");
     };
 
-    const addTeam = (card, teamValue, sideName, redCount) => {
-      const team = teamValue && typeof teamValue === "object" ? teamValue : { name: teamValue };
+    const createTeam = (sideName) => {
       const side = make("div", "match-side " + sideName);
       const crestRow = make("div", "match-crest-row");
-      const addRedCard = () => {
-        if (redCount <= 0) return;
-        const marker = make("span", "red-card-marker");
-        marker.setAttribute("role", "img");
-        marker.setAttribute("aria-label", redCount + (redCount === 1 ? " cartonaș roșu" : " cartonașe roșii"));
-        if (redCount > 1) {
-          const count = make("span", "red-card-count");
-          count.textContent = String(redCount);
-          marker.append(count);
-        }
-        crestRow.append(marker);
-      };
       const logo = make("img", "match-team-logo");
-      const logoUrl = team.logo || team.logo_url || "";
-      if (logoUrl) {
-        logo.src = logoUrl;
-        logo.alt = "";
-        logo.loading = "lazy";
-        logo.referrerPolicy = "no-referrer";
-        logo.addEventListener("error", () => {
-          const fallback = make("span", "team-logo-fallback");
-          fallback.textContent = String(team.name || "—").trim().slice(0, 3).toUpperCase();
-          logo.replaceWith(fallback);
-        }, { once: true });
-      } else {
-        const fallback = make("span", "team-logo-fallback");
-        fallback.textContent = String(team.name || "—").trim().slice(0, 3).toUpperCase();
-        crestRow.append(fallback);
-      }
-      if (sideName === "home") {
-        if (logoUrl) crestRow.append(logo);
-        addRedCard();
-      } else {
-        addRedCard();
-        if (logoUrl) crestRow.append(logo);
-      }
+      logo.alt = "";
+      logo.loading = "lazy";
+      logo.referrerPolicy = "no-referrer";
+      logo.hidden = true;
+      const fallback = make("span", "team-logo-fallback");
+      fallback.hidden = true;
+      const marker = make("span", "red-card-marker");
+      marker.setAttribute("role", "img");
+      marker.hidden = true;
+      const count = make("span", "red-card-count");
+      count.hidden = true;
+      marker.append(count);
+      if (sideName === "home") crestRow.append(logo, fallback, marker);
+      else crestRow.append(marker, logo, fallback);
       const name = make("strong", "match-team-name");
-      name.textContent = team.name || "—";
       side.append(crestRow, name);
-      card.append(side);
+      side._matchElements = { logo, fallback, marker, count, name };
+      logo.addEventListener("error", () => {
+        if (logo.dataset.logoUrl === logo.getAttribute("src")) {
+          logo.dataset.failed = "true";
+          logo.hidden = true;
+          fallback.hidden = false;
+        }
+      });
+      return side;
     };
 
-    const liveCodes = new Set(["1H", "2H", "LIVE", "ET", "P"]);
-    const pausedCodes = new Set(["HT", "BT"]);
-    for (const item of queue) {
+    const updateTeam = (side, teamValue, redCount) => {
+      const team = teamValue && typeof teamValue === "object" ? teamValue : { name: teamValue };
+      const els = side._matchElements;
+      const logoUrl = String(team.logo || team.logo_url || "");
+      const initials = String(team.name || "—").trim().slice(0, 3).toUpperCase();
+      els.name.textContent = team.name || "—";
+      els.fallback.textContent = initials;
+      if (logoUrl) {
+        if (els.logo.dataset.logoUrl !== logoUrl) {
+          els.logo.dataset.logoUrl = logoUrl;
+          els.logo.dataset.failed = "";
+          els.logo.src = logoUrl;
+        }
+        const failed = els.logo.dataset.failed === "true";
+        els.logo.hidden = failed;
+        els.fallback.hidden = !failed;
+      } else {
+        els.logo.dataset.logoUrl = "";
+        els.logo.dataset.failed = "";
+        els.logo.removeAttribute("src");
+        els.logo.hidden = true;
+        els.fallback.hidden = false;
+      }
+      const reds = Math.max(0, Number(redCount) || 0);
+      els.marker.hidden = reds === 0;
+      els.marker.setAttribute("aria-label", reds + (reds === 1 ? " cartonaș roșu" : " cartonașe roșii"));
+      els.count.hidden = reds <= 1;
+      els.count.textContent = reds > 1 ? String(reds) : "";
+    };
+
+    const createCard = () => {
       const card = make("article", "next-match");
       const meta = make("div", "match-meta");
       const competition = make("strong", "match-competition");
-      const country = String(item.competition_country || "").trim();
-      const flag = countryFlag(country, item.competition_country_code);
-      competition.textContent = [flag, country.toUpperCase(), item.competition].filter(Boolean).join(" ").replace(country && item.competition ? country.toUpperCase() + " " + item.competition : "", country.toUpperCase() + " · " + item.competition) || "COMPETIȚIE NECUNOSCUTĂ";
       const lambda = make("strong", "match-lambda");
-      const lambdaValue = item.lambda_v2_total;
-      lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
-        ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
       const date = make("span", "match-date");
-      const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
-      date.textContent = formatKickoff(kickoff);
       meta.append(competition, lambda, date);
-
       const teams = make("div", "match-teams");
-      const red = item.red_cards || {};
-      addTeam(teams, item.home, "home", Number(red.home) || 0);
+      const home = createTeam("home");
       const center = make("div", "match-center");
       const countdown = make("span", "match-countdown");
-      const short = String(item.status_short || "").toUpperCase();
-      countdown.dataset.kickoff = kickoff && !Number.isNaN(kickoff.getTime()) ? String(kickoff.getTime()) : "";
-      countdown.dataset.live = liveCodes.has(short) ? "true" : "false";
-      countdown.dataset.paused = pausedCodes.has(short) ? "true" : "false";
-      updateMatchCountdown(countdown);
       const score = make("strong", "match-score");
-      score.textContent = item.score && item.score.home != null && item.score.away != null
-        ? item.score.home + " – " + item.score.away : "VS";
       center.append(countdown, score);
-      teams.append(center);
-      addTeam(teams, item.away, "away", Number(red.away) || 0);
+      const away = createTeam("away");
+      teams.append(home, center, away);
       card.append(meta, teams);
-      root.append(card);
-    }
+      card._matchElements = { competition, lambda, date, home, away, countdown, score };
+      return card;
+    };
+
+    const existing = new Map(Array.from(root.children).map(node => [node.dataset.matchId, node]));
+    const desired = [];
+    const liveCodes = new Set(["1H", "2H", "LIVE", "ET", "P"]);
+    const pausedCodes = new Set(["HT", "BT"]);
+
+    queue.forEach((item, index) => {
+      const key = String(item.source_match_id || item.fixture_id || ("match-" + index));
+      let card = existing.get(key);
+      if (!card) card = createCard();
+      card.dataset.matchId = key;
+      const els = card._matchElements;
+      const country = String(item.competition_country || "").trim();
+      const flag = countryFlag(country, item.competition_country_code);
+      const competitionName = String(item.competition || "").trim();
+      els.competition.textContent = (flag ? flag + " " : "") +
+        [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
+      const lambdaValue = item.lambda_v2_total;
+      els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
+        ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
+      const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
+      els.date.textContent = formatKickoff(kickoff);
+      els.countdown.dataset.kickoff = kickoff && !Number.isNaN(kickoff.getTime()) ? String(kickoff.getTime()) : "";
+      const short = String(item.status_short || "").toUpperCase();
+      els.countdown.dataset.live = liveCodes.has(short) ? "true" : "false";
+      els.countdown.dataset.paused = pausedCodes.has(short) ? "true" : "false";
+      updateMatchCountdown(els.countdown);
+      els.score.textContent = item.score && item.score.home != null && item.score.away != null
+        ? item.score.home + " – " + item.score.away : "VS";
+      const red = item.red_cards || {};
+      updateTeam(els.home, item.home, red.home);
+      updateTeam(els.away, item.away, red.away);
+      desired.push(card);
+      existing.delete(key);
+    });
+
+    for (const stale of existing.values()) stale.remove();
+    desired.forEach((card, index) => {
+      const current = root.children[index];
+      if (current !== card) root.insertBefore(card, current || null);
+    });
 
     if (!window.__alohaMatchCountdownTimer) {
       window.__alohaMatchCountdownTimer = window.setInterval(() => {
@@ -225,6 +263,7 @@
       }, 1000);
     }
   }
+
   function renderHistory(operations) {
     const list = safeArray(operations);
     $("historyEmpty").hidden = list.length > 0;
