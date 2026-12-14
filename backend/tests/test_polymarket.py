@@ -88,8 +88,8 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
                     "id": "m2",
                     "version": "v2",
                     "question": "Over 0.5 Goals",
-                    "outcomes": ["Yes", "No"],
-                    "positionIds": ["yes-position", "no-position"],
+                    "outcomes": ["No", "Yes"],
+                    "positionIds": ["no-position", "yes-position"],
                 }],
             }
 
