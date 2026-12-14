@@ -49,7 +49,7 @@ For a supported market the stored book includes:
 - spread and midpoint (only when both sides exist);
 - visible bid/ask depth in shares;
 - last trade price, book hash/timestamp, minimum order size and tick size when supplied;
-- Gamma volume, liquidity and market status metadata.
+- Gamma volume, 24-hour volume, liquidity, fee flags and maker/taker fee metadata.
 
 Best ask is the lowest visible ask and is the relevant public quote for a hypothetical buy. Midpoint and last trade are reference values, not executable buy prices. Empty asks mean no visible buy quote.
 
@@ -59,6 +59,7 @@ The optional `budget_usdc` query on the match endpoint walks visible asks and es
 
 - `GET /api/v1/polymarket/status` — integration mode and all tracked market states.
 - `GET /api/v1/polymarket/matches/{source_match_id}` — one Aloha fixture's market mapping and latest book.
+- `GET /api/v1/polymarket/matches/{source_match_id}/history?interval=1d` — public YES-token price history from the Data API v2 (`1h`, `1d`, `1w`, `max`).
 - `GET /api/v1/polymarket/matches/{source_match_id}?budget_usdc=100` — optional hypothetical visible-book buy estimate.
 - `POST /api/v1/polymarket/matches/{source_match_id}/refresh` — force a read-only Gamma/CLOB refresh for a fixture already in Aloha's queue.
 - `GET /api/v1/dashboard` — now includes a `polymarket` read-only summary; connectivity remains in `connectivity.polymarket`.
