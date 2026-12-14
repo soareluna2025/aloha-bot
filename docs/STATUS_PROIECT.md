@@ -74,11 +74,11 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 - `test_unselected_non_finished_fixture_is_marked_not_selected`.
 
 **Dovezi și livrare:**
-- Cod: commit `9ed6f78ad53cd9b00426df88ab4d02c93aceef0c`.
-- Teste: commit `2dd59f57063abaa32eb6731d34df08896a764620`.
-- Branch: `fix/audit-critical-polymarket`.
-- GitHub Actions: workflow `Aloha-Bot backend tests`, run `49406648767`, job `backend-tests` — SUCCESS; inclusiv auditul complet și încărcarea raportului.
-- Corecția este 🟡 PREGĂTITĂ PENTRU INSTALARE pe STOCKHOLM.
+- Implementare inițială și teste pe branch-ul de remediere: commits `9ed6f78ad53cd9b00426df88ab4d02c93aceef0c` și `2dd59f57063abaa32eb6731d34df08896a764620`.
+- Pentru a evita instalarea celor 50 de commituri din branch-ul larg, corecția a fost izolată pe baza exactă a commitului STOCKHOLM confirmat `be0462cb76ddd48049ed8d01e623aa1435234082`.
+- Hotfix izolat: branch `hotfix/preserve-finished-fixtures`; cod `7a5448263a475f5d2bb46b35b2be89546495e803`; teste `09f6edde41c8253b7d2145c795f55147b788db16`; PR #2 către `production/stockholm`.
+- GitHub Actions pe hotfix-ul izolat: run `49407095171`, job `backend-tests` — SUCCESS; compilarea și toate testele backend au trecut.
+- Corecția este 🟡 PREGĂTITĂ PENTRU INSTALARE pe STOCKHOLM. PR #2 trebuie integrat în branch-ul de livrare înainte de instalare.
 - Instalarea și restartul nu au fost încă executate; verificarea live după corecție este în așteptare.
 
 ## 3. Modul obligatoriu de lucru și livrare
