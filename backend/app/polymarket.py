@@ -17,6 +17,7 @@ import websockets
 LOGGER = logging.getLogger(__name__)
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
+DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
@@ -243,6 +244,8 @@ class PolymarketService:
             event = await self._get_json(f"{GAMMA_BASE}/events/{event_id}")
             title = event.get("title") or event_stub.get("title") or ""
             event_slug = event.get("slug") or event_stub.get("slug") or ""
+            if event.get("closed") is True or event.get("active") is False:
+                continue
             searchable = f"{title} {event_slug}"
             if not (_contains_team(searchable, home) and _contains_team(searchable, away)):
                 continue
@@ -322,7 +325,12 @@ class PolymarketService:
             "market_closed": market.get("closed"),
             "accepting_orders": market.get("acceptingOrders"),
             "volume": market.get("volumeNum", market.get("volume")),
+            "volume_24h": market.get("volume24hr"),
             "liquidity": market.get("liquidityNum", market.get("liquidity")),
+            "maker_base_fee": market.get("makerBaseFee"),
+            "taker_base_fee": market.get("takerBaseFee"),
+            "fees_enabled": market.get("feesEnabled"),
+            "fee_type": market.get("feeType"),
             "metadata": market,
         }
 
@@ -332,6 +340,19 @@ class PolymarketService:
             raise ValueError("Matched market has no YES outcome asset ID.")
         raw = await self._get_json(f"{CLOB_BASE}/book", {"token_id": asset_id})
         return normalise_book(raw)
+
+    async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
+        if state.get("status") != "matched" or state.get("protocol_version") != "v1":
+            raise ValueError("Price history is available only for a verified supported CTF market.")
+        if interval not in ("1h", "1d", "1w", "max"):
+            raise ValueError("interval must be one of: 1h, 1d, 1w, max.")
+        asset_id = state.get("yes_asset_id")
+        if not asset_id:
+            raise ValueError("Matched market has no YES outcome asset ID.")
+        return await self._get_json(
+            f"{DATA_BASE}/v2/prices-history",
+            {"token_id": asset_id, "interval": interval, "bucket_seconds": 3600},
+        )
 
     async def refresh_match(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
