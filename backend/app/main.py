@@ -8,16 +8,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .aloha import AlohaMatchBatch
 from .db import Database
+from .polymarket import PolymarketService
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
 DB = Database()
+POLYMARKET = PolymarketService(DB.path, DB)
 
 
 def utc_now() -> datetime:
@@ -62,7 +64,17 @@ def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
-    yield
+    POLYMARKET.initialize()
+    worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
+        await POLYMARKET.close()
 
 
 app = FastAPI(
@@ -103,6 +115,15 @@ def dashboard_snapshot() -> dict:
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
+    states = POLYMARKET.store.all()
+    data["polymarket"] = {
+        "mode": "read_only",
+        "order_execution_enabled": False,
+        "tracked_matches": len(states),
+        "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
+        "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
+        "markets": [POLYMARKET.get_match_state(source_id) for source_id in states],
+    }
     return data
 
 
@@ -155,6 +176,40 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
         raise HTTPException(status_code=404, detail="Selected match not found.")
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"status": "removed", "source_match_id": source_match_id}
+
+
+@app.get("/api/v1/polymarket/status")
+def get_polymarket_status() -> dict:
+    states = POLYMARKET.store.all()
+    return {
+        "mode": "read_only",
+        "order_execution_enabled": False,
+        "tracked_matches": len(states),
+        "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
+        "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
+        "markets": [POLYMARKET.get_match_state(source_id) for source_id in states],
+    }
+
+
+@app.get("/api/v1/polymarket/matches/{source_match_id}")
+def get_polymarket_match(source_match_id: str, budget_usdc: str | None = Query(default=None)) -> dict:
+    try:
+        state = POLYMARKET.get_match_state(source_match_id, budget_usdc)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if state is None:
+        raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
+    return state
+
+
+@app.post("/api/v1/polymarket/matches/{source_match_id}/refresh")
+async def refresh_polymarket_match(source_match_id: str) -> dict:
+    matches = {str(item.get("source_match_id")): item for item in DB.selected_matches()}
+    match = matches.get(source_match_id)
+    if match is None:
+        raise HTTPException(status_code=404, detail="Fixture is not in the Aloha selection queue.")
+    state = await POLYMARKET.refresh_match(match)
+    return POLYMARKET.get_match_state(source_match_id) or state
 
 
 @app.post("/api/v1/bot/start")
