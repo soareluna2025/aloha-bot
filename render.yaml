@@ -5,7 +5,7 @@ services:
     plan: free
     region: frankfurt
     branch: test-environment/render
-    autoDeploy: true
+    autoDeployTrigger: checksPass
     buildCommand: pip install -r backend/requirements.txt
     startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
