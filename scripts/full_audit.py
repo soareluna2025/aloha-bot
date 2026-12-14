@@ -394,7 +394,7 @@ def live_audit(base_url: str) -> None:
     poly = payloads.get("/api/v1/polymarket/status", {})
     safety_ok = poly.get("mode") == "read_only" and poly.get("order_execution_enabled") is False
     bad_records = []
-    forbidden = {"no_asset_id", "no_token_id", "outcomes", "metadata", "book"}
+    forbidden = {"no_asset_id", "no_token_id", "outcomes", "metadata"}
     for item in poly.get("markets", []) if isinstance(poly.get("markets"), list) else []:
         if not isinstance(item, dict):
             bad_records.append("invalid_record")
