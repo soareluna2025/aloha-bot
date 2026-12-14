@@ -77,7 +77,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "ambiguous")
         self.assertEqual(result["candidate_count"], 2)
 
-    async def test_protocol_v2_is_never_sent_to_legacy_token_endpoint(self):
+    async def test_protocol_v2_over_half_yes_is_supported_without_retaining_no_asset(self):
         async def fake_get(url, params=None):
             if url.endswith("/public-search"):
                 return {"events": [{"id": "event-1", "title": "Arsenal vs Chelsea"}]}
@@ -98,8 +98,32 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             "home_team": {"name": "Arsenal"},
             "away_team": {"name": "Chelsea"},
         })
-        self.assertEqual(result["status"], "unsupported_protocol")
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v2")
         self.assertEqual(result["yes_asset_id"], "yes-position")
+        self.assertNotIn("no_asset_id", result)
+        self.assertNotIn("metadata", result)
+
+    async def test_ignores_all_non_over_half_market_questions(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/public-search"):
+                return {"events": [{"id": "event-1", "title": "Arsenal vs Chelsea"}]}
+            return {
+                "id": "event-1",
+                "title": "Arsenal vs Chelsea",
+                "markets": [
+                    {"id": "m1", "question": "Will Arsenal win?", "outcomes": ["Yes", "No"], "clobTokenIds": ["a1", "a2"]},
+                    {"id": "m2", "question": "Will Arsenal vs Chelsea end in a draw?", "outcomes": ["Yes", "No"], "clobTokenIds": ["d1", "d2"]},
+                    {"id": "m3", "question": "Over 2.5 Goals", "outcomes": ["Yes", "No"], "clobTokenIds": ["o1", "o2"]},
+                ],
+            }
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await self.service.discover({
+            "home_team": {"name": "Arsenal"},
+            "away_team": {"name": "Chelsea"},
+        })
+        self.assertEqual(result["status"], "not_found")
 
     async def test_service_reopens_http_client_after_lifespan_shutdown(self):
         await self.service.client.aclose()
