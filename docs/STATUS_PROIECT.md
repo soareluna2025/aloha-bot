@@ -1,13 +1,13 @@
 # ALOHA-BOT — Registrul de stare al proiectului
 
-Acest document este registrul vizual de lucru. Actualizăm fiecare pilon separat, pe măsură ce este verificat împreună cu utilizatorul. O componentă devine VERDE numai pe baza dovezilor consemnate.
+Acest document este registrul obligatoriu de lucru și de livrare. Pentru fiecare componentă separăm implementarea, testarea și instalarea în producție. VERDE înseamnă că funcționalitatea este instalată pe STOCKHOLM și funcționează confirmat în producție; un test reușit în GitHub/CI nu este suficient.
 
 ## Legendă
 
-- 🟢 **VERDE — VALIDAT:** verificat în mediul indicat și trecut.
-- 🟡 **GALBEN — ÎN LUCRU:** există implementare sau remediere în GitHub, dar nu este încă validată în producție.
-- 🔴 **ROȘU — NEIMPLEMENTAT / DEFECT:** lipsește sau nu funcționează.
-- ⚪ **NEVERIFICAT:** nu există încă dovadă suficientă.
+- 🟢 **VERDE — ÎN PRODUCȚIE:** instalat pe STOCKHOLM, pornit și confirmat funcțional în producție.
+- 🟡 **GALBEN — PREGĂTIT PENTRU INSTALARE:** implementat și verificat în GitHub/CI, dar încă neinstalat sau neconfirmat în producție. Asistentul trebuie să anunțe explicit utilizatorul că este pregătit pentru instalare și să solicite aprobarea pentru comandă.
+- 🔴 **ROȘU — DEFECT / INCOMPLET:** lipsește, testele eșuează sau comportamentul nu respectă cerința.
+- ⚪ **NEVERIFICAT:** nu există dovezi suficiente nici pentru confirmarea testării, nici pentru confirmarea funcționării.
 
 ## 1. Infrastructura aplicației
 
@@ -26,7 +26,7 @@ Baza acestei confirmări: auditul live executat pe STOCKHOLM (Suedia), la 14 dec
 | Fișierele esențiale | 🟢 VERDE | Fișierele obligatorii au fost prezente. |
 | Integritatea structurii frontend | 🟢 VERDE | ID-urile HTML verificate fără duplicate; asset-urile frontend prezente. |
 | Scanarea secretelor hardcodate | 🟢 VERDE | Auditul nu a detectat secrete hardcodate în fișierele scanate. |
-| Conexiunea inițială Dashboard WebSocket | 🟢 VERDE | Conexiunea a fost stabilită și snapshot-ul inițial a fost primit. |
+| Conexiunea inițială Dashboard WebSocket | 🟡 GALBEN — TEST PUNCTUAL | A fost observată conexiunea și recepția snapshot-ului inițial la audit; asta nu confirmă livrarea continuă și nu este acceptată ca funcționalitate complet livrată în producție. Rămâne de implementat/validat fluxul complet și apoi de instalat/confirmat. |
 
 ### Limita confirmării pentru infrastructură
 
@@ -59,10 +59,14 @@ Se verifică separat fiecare cerință: restricția exclusivă Over 0.5 Goals YE
 
 **Limită importantă:** polling-ul REST este la 10 secunde; actualizările dintre cicluri trebuie să vină prin WebSocket. Nu înseamnă că REST interoghează CLOB în fiecare secundă.
 
-## 3. Regula de actualizare
+## 3. Modul obligatoriu de lucru și livrare
 
-- Se lucrează pe câte un pilon, în ordinea stabilită de utilizator.
-- Nu se schimbă un punct în VERDE doar pentru că există un commit sau un test automat; nivelul de verificare se notează explicit.
-- Când utilizatorul confirmă că un pilon a fost parcurs și toate cerințele lui au trecut, actualizăm registrul din repository cu starea VERDE și dovezile.
-- Nu se face merge, deploy sau modificare pe STOCKHOLM fără autorizarea explicită necesară.
-- AlohaScan/Frankfurt rămâne neatins fără autorizare separată.
+1. Lucrăm pe componente/puncte individuale, în ordinea stabilită de utilizator.
+2. Pentru fiecare punct consemnăm separat: implementarea în GitHub, rezultatul testelor CI, starea instalării pe STOCKHOLM și rezultatul verificării live.
+3. Un test local sau GitHub Actions reușit înseamnă doar că punctul este verificat în acel mediu. Nu înseamnă că este instalat și nu justifică status VERDE.
+4. Când codul este complet și testele relevante trec, dar nu este instalat, statusul este GALBEN — PREGĂTIT PENTRU INSTALARE. Asistentul îi spune clar utilizatorului: „Este pregătit pentru instalare în producție pe STOCKHOLM.” Nu continuă să repete verificări deja trecute și nu îl prezintă ca fiind deja în producție.
+5. Instalarea se face prin comanda convenită cu utilizatorul, numai după aprobarea lui explicită. După instalare se verifică serviciul și comportamentul real al funcționalității. Numai atunci punctul trece în VERDE.
+6. Dacă funcționalitatea este deja în producție și funcționează confirmat, rămâne VERDE; nu se reia auditul fără o problemă nouă sau dovezi contradictorii.
+7. Registrul se actualizează în repository după fiecare modificare de cod/configurație, test, instalare, verificare sau schimbare de status. Fiecare actualizare notează commitul, mediul și dovezile disponibile.
+8. La fiecare etapă, asistentul comunică doar starea utilă: ce este verde în producție, ce este galben și pregătit pentru instalare, ce este roșu/neimplementat și care este următoarea comandă necesară.
+9. Nu se face merge, deploy sau modificare pe STOCKHOLM fără autorizarea explicită necesară. AlohaScan/Frankfurt rămâne neatins fără autorizare separată.
