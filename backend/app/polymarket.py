@@ -358,6 +358,20 @@ class PolymarketService:
             params["bucket_seconds"] = 3600
         return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
 
+    def _mark_not_selected(self, source_id: str) -> bool:
+        # A finished fixture is terminal; removing it from Aloha's active
+        # selection queue must never downgrade its persisted lifecycle state.
+        existing = self.store.get(source_id) or {}
+        if existing.get("status") == "finished":
+            return False
+        self.store.save(source_id, {
+            "source_match_id": source_id,
+            "status": "not_selected",
+            "reason": "Fixture is no longer in the Aloha selection queue.",
+            "updated_at_utc": utc_now(),
+        })
+        return True
+
     def _discovery_retry_due(self, state: dict[str, Any]) -> bool:
         raw = state.get("last_discovery_at_utc")
         if not raw:
@@ -577,7 +591,7 @@ class PolymarketService:
                     LOGGER.error("Polymarket match refresh failed: %s", failure)
                 selected_ids = {str(m.get("source_match_id")) for m in selected}
                 for source_id in set(self.store.all()) - selected_ids:
-                    self.store.save(source_id, {"source_match_id": source_id, "status": "not_selected", "reason": "Fixture is no longer in the Aloha selection queue.", "updated_at_utc": utc_now()})
+                    self._mark_not_selected(source_id)
                 self._mark_connectivity_stale()
             except asyncio.CancelledError:
                 raise
