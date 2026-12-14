@@ -336,3 +336,27 @@ Not yet verified: Python tests have not been executed in this session; JavaScrip
 - This workflow does not establish that the browser JavaScript rendered correctly on an iPhone or that the code is installed on Stockholm. Frontend/browser rendering remains unverified.
 - No production deployment was performed. No Frankfurt/AlohaScan access was performed.
 - The next operational milestone is to inspect the existing Stockholm working tree and compare it safely with the updated GitHub branch; only then plan a non-destructive deployment and perform real-feed verification. Do not run git reset/checkout/pull or overwrite local changes without first reviewing them.
+
+
+## 17. User's explicit working authorization and correction — 2026-12-14
+
+The user has now explicitly clarified the repository and server access boundaries:
+
+- **AlohaScan / Scanner V2 repository:** read-only inspection is authorized. You may inspect its sender implementation, configured destination URL (without exposing secrets), payload construction, sync behavior and logs/evidence already available. Do not edit files, change configuration, restart services, or otherwise mutate AlohaScan/Frankfurt unless the user separately grants that specific modification permission.
+- **Aloha-Bot repository and Stockholm server:** code changes and implementation work are authorized. Preserve existing local work and backups. Do not discard local changes.
+- **Cartelinho / Lambda repository:** explicitly out of scope. Do not open, read, inspect, search, or modify it.
+- Do not ask the user again for permission to perform read-only AlohaScan inspection; that permission has been explicitly granted.
+- Do not ask the user to repeat endpoint, Bearer-token, receiver, or connectivity tests already performed repeatedly. Treat prior observations in this document and conversation as established evidence. Only repeat a test if a specific new hypothesis requires it, and explain that reason.
+- Do not turn the task into repeated GitHub fetch/deploy attempts. GitHub is a source-control location, not the integration itself. Focus on the actual data path and the mismatch that prevents selected AlohaScan matches and their fields from reaching/displaying in Aloha-Bot.
+- The one objective is a functioning data pipe: **AlohaScan sender → authenticated API transport → Aloha-Bot receiver → SQLite → dashboard JSON → visible match card**, with automatic live updates and immutable original non-null Lambda.
+- The user is frustrated by repeated, circular Termius commands. Use the existing recorded findings first, then make the smallest targeted inspection or code change. Every Termius command must remain one physical line and explicitly identify STOCKHOLM (Suedia) or FRANKFURT (Germania). Never ask for broad repeated diagnostics.
+
+### Immediate next engineering action
+
+Resume from the existing evidence, not from scratch:
+1. Read-only inspect the AlohaScan/Scanner V2 sender and its actual configured receiver URL/payload/sync code, using repository access first; do not touch the Frankfurt server unless a specific live-only fact is indispensable.
+2. Compare the sender's actual serialized payload and update behavior against the Aloha-Bot receiver schema, persistence and dashboard mapper already documented above.
+3. Identify the exact broken contract or lifecycle point. State the concrete cause, not a generic list of possible causes.
+4. Implement the correction only in Aloha-Bot unless the user explicitly authorizes a sender-side change.
+5. Validate with the smallest meaningful real-shaped fixture flow; do not repeat empty-batch/auth checks as proof of end-to-end success.
+6. Only after the feed is working, continue in the agreed order: Polymarket API read-only integration, Telegram bot, paper trading and safety, then explicit authorization before real-money execution.
