@@ -1,5 +1,6 @@
 import json
 import tempfile
+from decimal import Decimal
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -120,13 +121,13 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
                 {"price": "0.40", "size": "5"},
                 {"price": "0.60", "size": "20"},
             ]
-        }, __import__("decimal").Decimal("10"))
+        }, Decimal("10"))
         self.assertTrue(estimate["fully_fillable_from_visible_asks"])
-        self.assertEqual(estimate["estimated_spend_usdc"], "10.00")
+        self.assertEqual(Decimal(estimate["estimated_spend_usdc"]), Decimal("10"))
         self.assertEqual(estimate["mode"], "read_only_estimate_not_an_order")
 
     def test_store_persists_market_state(self):
-        state = {"source_match_id": "123", "status": "matched", "yes_asset_id": "yes"}
+        state = {"source_match_id": "123", "status": "matched", "protocol_version": "v1", "yes_asset_id": "yes"}
         self.store.save("123", state)
         self.assertEqual(self.store.get("123"), state)
         self.assertEqual(self.store.asset_ids(), {"yes"})
