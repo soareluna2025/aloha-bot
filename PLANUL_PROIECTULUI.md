@@ -617,3 +617,255 @@ Nicio propunere din tabel nu trebuie implementată ca regulă finală înainte d
 - Documentul se actualizează când utilizatorul aprobă o regulă sau când starea tehnică este demonstrată prin dovezi.
 
 **Principiu final:** Aloha-Bot trebuie să fie o singură aplicație complet integrată. Interfața, AlohaScan, Polymarket, Telegram și motorul de tranzacționare nu sunt proiecte independente; sunt cei cinci piloni ai aceluiași sistem.
+
+
+---
+
+# 40. REGISTRUL AUDITULUI COMPLET — 14 DECEMBRIE 2026
+
+Această secțiune păstrează rezultatele auditului static și live, pentru ca problemele identificate să nu fie uitate sau confundate cu funcții deja reparate. Este un registru de lucru: fiecare problemă rămâne DESCHISĂ până când există modificare în cod, teste relevante și verificare pe STOCKHOLM, după caz.
+
+## 40.1 Identificarea auditului și rezultatul general
+
+- Repository: `soareluna2025/aloha-bot`
+- Branch auditat: `feat/realtime-over05-v1-v2`
+- Script: `scripts/full_audit.py`
+- Audit live executat pe: STOCKHOLM (Suedia)
+- API verificat: `http://100.119.133.60:8081`
+- Baza SQLite verificată: `/var/lib/aloha-bot/aloha-bot.sqlite3`
+- Raport JSON: `/tmp/aloha-bot-audit/audit_report.json`
+- Raport Markdown: `/tmp/aloha-bot-audit/audit_report.md`
+- Rezultat: 25 verificări, 12 constatări.
+- Severitate: 3 CRITICAL, 4 HIGH, 4 MEDIUM, 0 LOW, 1 INFO.
+
+Auditul a rulat și a generat rapoartele. Faptul că scriptul a terminat execuția nu înseamnă că aplicația a trecut auditul: constatările CRITICAL/HIGH au produs rezultat FAIL intenționat.
+
+## 40.2 Probleme deschise — registru obligatoriu de remediere
+
+### A-01 — CRITICAL — Resincronizarea WebSocket nu reîncarcă order book-ul
+
+**Dovadă din audit:** verificarea `WebSocket reconnect resync` a eșuat; rutina internă `sync()` are zero apeluri.
+
+**Risc:** după pierderea și restabilirea conexiunii, cotația poate rămâne invalidată sau nesincronizată deoarece order book-ul nu este reîncărcat efectiv.
+
+**Remediere necesară:**
+- apelarea efectivă a rutinei de sincronizare pentru toate asset-urile YES urmărite;
+- reîncărcarea order book-ului prin CLOB `/book` după reconectare;
+- validarea cotației numai după sincronizarea reușită;
+- păstrarea izolării stricte Over 0.5 Goals YES.
+
+**Test de acceptanță:** simulare disconnect → invalidare cotație → reconnect → cerere REST `/book` → cotație YES validă și actualizată. Test separat pentru V1 și V2.
+
+**Stare:** DESCHIS — nu există dovadă de remediere.
+
+### A-02 — CRITICAL — Lipsește polling-ul REST repetat al order book-ului
+
+**Constatare din inspecția codului:** `refresh_match()` citește order book-ul numai când `initial_book_loaded` este fals. După încărcarea inițială, ciclurile ulterioare nu garantează o nouă citire CLOB pentru piața deja asociată.
+
+**Risc:** prețul poate deveni depășit fără ca botul să observe schimbarea, chiar dacă procesul și WebSocket-ul par active.
+
+**Remediere necesară:**
+- polling REST periodic la intervalul aprobat de 10 secunde pentru piețele urmărite;
+- o singură sursă autoritară pentru actualizarea stării cotației în memorie;
+- coordonare cu WebSocket, fără ca un răspuns REST întârziat să suprascrie o stare mai nouă;
+- la eroare, invalidarea prețului și afișarea `—`, fără fallback și fără reutilizarea unei cotații vechi.
+
+**Test de acceptanță:** order book se modifică fără eveniment WebSocket; polling-ul detectează noul Best Ask. Test și pentru timeout/eroare REST.
+
+**Stare:** DESCHIS — trebuie verificat și reparat în cod.
+
+### A-03 — CRITICAL — Sanitizarea poate expune prețul exact vechi
+
+**Constatare din inspecția codului:** `get_match_state()` elimină prețul rotunjit și book-ul pentru stările care nu sunt `matched`, dar nu elimină și câmpul `over_05_yes_best_ask_cents_exact`.
+
+**Risc:** un consumator API poate primi o cotație exactă veche chiar dacă piața nu mai este validă sau nu mai este găsită.
+
+**Remediere necesară:**
+- eliminarea tuturor câmpurilor de preț și order book când piața nu este validă/matched;
+- verificarea tuturor răspunsurilor publice și a stării persistate;
+- invalidarea completă a cotației la refresh eșuat sau market not found.
+
+**Test de acceptanță:** după trecerea matched → not_found/error, niciun endpoint și niciun payload dashboard nu expune preț rotunjit, exact sau book vechi.
+
+**Stare:** DESCHIS — nu există dovadă de remediere.
+
+### A-04 — HIGH — Discovery retry interval este declarat, dar neaplicat
+
+**Dovadă din audit:** verificarea `Discovery retry constant` a eșuat. `DISCOVERY_RETRY_SECONDS` este definită, dar nu există gating efectiv.
+
+**Risc:** evenimentele fără piață sau cu erori pot declanșa cereri Gamma repetate la fiecare ciclu de 10 secunde, crescând traficul și riscul de rate limiting.
+
+**Remediere necesară:**
+- aplicarea intervalului de retry pentru stările not_found/error;
+- păstrarea piețelor deja asociate, fără discovery inutil la fiecare ciclu;
+- resetarea retry-ului când se schimbă fixture-ul sau când apare un motiv justificat de reîncercare;
+- eliminarea meciurilor terminate conform regulilor proiectului, păstrând istoricul.
+
+**Test de acceptanță:** un meci fără piață nu este redescoperit înainte de expirarea intervalului; după interval, retry-ul se execută. Piața deja matched nu este redescoperită inutil.
+
+**Stare:** DESCHIS.
+
+### A-05 — HIGH — Starea Aloha API nu are writer/heartbeat verificabil
+
+**Dovadă din audit:** verificarea `Aloha API connectivity writer` a eșuat; nu a fost identificat mecanismul care actualizează `service_checks.aloha_api`.
+
+**Risc:** dashboard-ul poate afișa o stare conectată sau necunoscută care nu reflectă recepționarea recentă a datelor AlohaScan.
+
+**Remediere necesară:**
+- actualizarea stării la ingestia autentificată reușită;
+- păstrarea timestamp-ului ultimei recepții valide;
+- trecerea la stale/disconnected după un timeout definit și documentat;
+- diferențierea dintre serviciul HTTP disponibil și fluxul de date AlohaScan funcțional.
+
+**Test de acceptanță:** ingestie validă → connected cu timestamp; lipsă heartbeat peste timeout → stale/disconnected; ingestie reluată → connected.
+
+**Stare:** DESCHIS. În audit, valoarea live a apărut `connected`, dar aceasta nu dovedește existența unui writer corect.
+
+### A-06 — HIGH — Validarea prețului în frontend este permisivă
+
+**Constatare din inspecția codului:** frontend-ul acceptă cotația când `quote_valid !== false`; astfel, lipsa câmpului poate fi interpretată ca preț valid.
+
+**Risc:** un preț poate fi afișat în lipsa confirmării explicite a backend-ului.
+
+**Remediere necesară:** frontend-ul trebuie să accepte prețul numai când `quote_valid === true`, iar valoarea numerică este prezentă și validă. În orice alt caz afișează `—`.
+
+**Test de acceptanță:** `quote_valid=true` afișează prețul; false, null, lipsă sau valoare numerică invalidă afișează `—`.
+
+**Stare:** DESCHIS.
+
+### A-07 — HIGH — Template-ul systemd are bind pe toate interfețele
+
+**Dovadă din audit:** template-ul `deploy/aloha-bot.service` folosește `0.0.0.0`.
+
+**Clarificare esențială:** auditul live a verificat unitatea activă și a confirmat:
+`--host 100.119.133.60 --port 8081`, `ActiveState=active`, `SubState=running`, PID 31984 la momentul verificării.
+
+Prin urmare, constatarea privește template-ul din repository, nu demonstrează că serviciul activ din producție ascultă pe toate interfețele.
+
+**Remediere necesară:** corectarea template-ului la bind-ul privat aprobat și verificarea că instrucțiunile de instalare/deploy nu îl suprascriu cu `0.0.0.0`.
+
+**Test de acceptanță:** unitatea generată/instalată folosește `100.119.133.60:8081`; serviciul activ nu este expus accidental pe interfețe publice.
+
+**Stare:** DESCHIS în repository; producția a trecut verificarea bind-ului.
+
+### A-08 — MEDIUM — Starea Polymarket poate fi marcată connected fără cerere de rețea nouă
+
+**Constatare din inspecția codului:** o ramură de refresh poate seta starea connected chiar dacă în ciclul curent nu a fost efectuată o cerere de rețea care să confirme conexiunea.
+
+**Risc:** indicatorul connected poate rămâne pozitiv fără dovadă recentă a conectivității.
+
+**Remediere necesară:** starea trebuie legată de ultima verificare de rețea reușită și de un timestamp/heartbeat; ciclurile fără request nu trebuie să reînnoiască artificial confirmarea.
+
+**Test de acceptanță:** request reușit actualizează connected și timestamp; request eșuat sau heartbeat expirat schimbă starea; ciclu fără request nu reînnoiește starea.
+
+**Stare:** DESCHIS.
+
+### A-09 — MEDIUM — SQLite apare unknown în dashboard, deși Health API confirmă connected
+
+**Dovadă live:** `/health` a returnat HTTP 200 și `database.status=connected`, `schema_version=2`; în schimb, secțiunea de service checks a raportat `sqlite=unknown`.
+
+**Risc:** monitorizarea dashboard-ului nu reflectă starea reală a bazei de date.
+
+**Remediere necesară:** o singură sursă coerentă de health pentru SQLite sau actualizarea corectă a `service_checks.sqlite` la verificarea reușită a bazei de date.
+
+**Test de acceptanță:** aceeași stare și același timestamp logic sunt reflectate în health și dashboard; la eroare DB, ambele raportează indisponibilitatea.
+
+**Stare:** DESCHIS.
+
+### A-10 — MEDIUM — Contradicție latentă între starea STOP și endpoint
+
+**Constatare din inspecția codului:** dashboard/DB poate permite `can_stop=true` pentru anumite stări running/stopping, în timp ce endpoint-ul `stop_bot()` răspunde întotdeauna HTTP 409.
+
+**Risc:** când motorul va fi implementat, UI poate activa STOP fără ca backend-ul să execute acțiunea.
+
+**Remediere necesară:** până la implementarea motorului, `can_stop=false` în toate stările; ulterior, endpoint-ul și dashboard-ul trebuie să folosească aceeași mașină de stări. STOP trebuie să blocheze intrările noi, dar să continue gestionarea poziției deschise; nu vinde automat poziția.
+
+**Test de acceptanță:** matrice de stări START/STOP și verificarea codurilor HTTP, a stării persistate și a comportamentului worker-ului.
+
+**Stare:** DESCHIS — risc latent, execuția rămâne dezactivată.
+
+### A-11 — MEDIUM — Documentație README învechită
+
+**Constatare din inspecția repository-ului:** README descrie un milestone inițial și nu reflectă fidel structura și starea actuală a proiectului.
+
+**Remediere necesară:** actualizare README cu arhitectura actuală, instrucțiuni verificate, endpoint-uri și delimitarea clară între funcții implementate, dezactivate și planificate.
+
+**Stare:** DESCHIS.
+
+### A-12 — MEDIUM — Documentația API este învechită
+
+**Constatare din inspecția documentației:** există avertismente că unele rute ar putea să nu existe, deși rutele respective sunt declarate în `backend/app/main.py`.
+
+**Remediere necesară:** compararea documentației cu rutele efectiv declarate și actualizarea exemplelor și răspunsurilor. Nu se documentează funcții doar planificate ca fiind disponibile.
+
+**Stare:** DESCHIS.
+
+### A-13 — INFO / NOT IMPLEMENTED — Telegram
+
+**Dovadă din audit:** writer-ul de conectivitate Telegram nu este implementat; statusul live este `unknown`.
+
+**Clarificare:** aceasta este o funcționalitate neimplementată, nu o defecțiune a unei integrări funcționale.
+
+**Remediere viitoare:** implementarea integrării Telegram, a verificării conexiunii, notificărilor persistente/outbox, retry controlat și protecției împotriva duplicatelor, conform pilonului 4.
+
+**Stare:** NEIMPLEMENTAT — nu se consideră defect reparat.
+
+## 40.3 Verificări live care au trecut
+
+La data auditului, scriptul a confirmat:
+
+- fișiere esențiale prezente;
+- rutele API cerute declarate;
+- restricție Over 0.5 YES activă și execuția ordinelor dezactivată;
+- ID-uri HTML fără duplicate și asset-uri frontend existente;
+- scanarea tiparelor de secrete fără detecții;
+- serviciul systemd activ și în execuție;
+- SQLite integrity `ok`, zero erori foreign key, schema version 2, fără tabele lipsă;
+- HTTP `/health`: 200, baza de date connected;
+- HTTP `/api/v1/dashboard`: 200, schema dashboard completă;
+- HTTP `/api/v1/polymarket/status`: 200;
+- starea Polymarket read-only și execuția dezactivată;
+- 4 meciuri urmărite, 3 piețe matched, zero piețe cu scope invalid, zero câmpuri interzise și zero payload-uri de cotație invalide în datele stocate la momentul verificării;
+- WebSocket dashboard: snapshot inițial primit.
+
+Aceste verificări nu demonstrează singure funcționarea corectă a fluxului continuu de preț, a reconectării Polymarket sau a integrării Telegram.
+
+## 40.4 Verificări neexecutate sau limitate
+
+- JavaScript syntax: `NOT_RUN`, deoarece mediul de audit nu a găsit Node.js sau fișierul frontend necesar în contextul execuției. Nu este PASS.
+- WebSocket dashboard: a fost confirmată doar conexiunea și primirea snapshot-ului inițial; nu a fost demonstrat fluxul continuu și reconectarea.
+- Nu a fost demonstrat încă testul de încărcare cu 200 de meciuri.
+- Nu a fost demonstrată comparația continuă între cotația botului și Best Ask din Polymarket.
+- Nu au fost demonstrate scenariile complete de întrerupere/revenire pentru WebSocket Polymarket.
+- Auditul nu certifică executarea ordinelor reale; aceasta rămâne dezactivată.
+
+## 40.5 Ordinea obligatorie de remediere
+
+1. A-01: WebSocket reconnect — resincronizare reală a order book-ului.
+2. A-02: polling REST la 10 secunde pentru piețele deja urmărite.
+3. A-03: eliminarea tuturor cotațiilor exacte/vechi din stările invalide.
+4. A-06: frontend acceptă preț numai cu `quote_valid === true`.
+5. A-04: retry discovery aplicat efectiv.
+6. A-05 și A-08: monitorizare corectă Aloha API și Polymarket.
+7. A-09: consistență SQLite health între endpoint și dashboard.
+8. A-10: alinierea contractului STOP cu mașina de stări; execuția rămâne dezactivată.
+9. A-07: corectarea template-ului systemd, fără schimbarea bind-ului live deja verificat.
+10. A-11 și A-12: actualizarea documentației.
+11. A-13: Telegram, ca etapă de implementare separată.
+
+După remedieri se rulează din nou scriptul complet de audit, testele unitare și testele de integrare relevante. Problemele nu se marchează rezolvate doar pentru că un commit a fost creat; este necesară dovada testelor și, pentru comportamentul live, verificarea pe STOCKHOLM.
+
+## 40.6 Reguli de actualizare a registrului
+
+Pentru fiecare constatare se păstrează:
+- ID-ul A-01…A-13;
+- severitatea;
+- descrierea și dovada inițială;
+- commitul care conține remedierea;
+- testele executate și rezultatele;
+- verificarea pe STOCKHOLM, dacă este relevantă;
+- starea finală: DESCHIS, ÎN LUCRU, REMEDIAT ÎN COD, VALIDAT LIVE.
+
+Nu se șterg constatările istorice după remediere. Se marchează starea și se păstrează dovada, pentru a putea urmări ce s-a întâmplat și când.
+
+**Starea registrului la 14 decembrie 2026: 12 constatări de audit deschise/în așteptare și Telegram neimplementat. Nicio remediere din acest registru nu este presupusă efectuată prin simpla documentare.**
