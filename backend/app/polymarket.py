@@ -244,6 +244,7 @@ class PolymarketService:
         self._books: dict[str, dict[str, Any]] = {}
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
+        self._book_versions: dict[str, int] = {}
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -324,6 +325,22 @@ class PolymarketService:
             params["bucket_seconds"] = 3600
         return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
 
+    def _set_book_snapshot(self, state: dict[str, Any], book: dict[str, Any], source: str) -> None:
+        best = _decimal(book.get("best_ask"))
+        asset_id = str(state.get("yes_asset_id") or "")
+        state["book"] = book
+        state["initial_book_loaded"] = True
+        state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
+        state["over_05_yes_best_ask_cents"] = (
+            int((best * 100).quantize(Decimal("1"))) if best is not None else None
+        )
+        state["quote_valid"] = best is not None
+        state["quote_connection"] = source if best is not None else "empty"
+        state["quote_confirmed_at_utc"] = utc_now()
+        state["last_market_update_at_utc"] = utc_now()
+        if asset_id:
+            self._books[asset_id] = book
+
     async def refresh_match(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
         if not match_id:
@@ -374,34 +391,33 @@ class PolymarketService:
                 self._set_connectivity("degraded", self._last_error)
                 self.store.save(match_id, state)
                 return state
-        if state.get("status") == "matched" and not state.get("initial_book_loaded"):
+        if state.get("status") == "matched":
+            asset_id = str(state.get("yes_asset_id") or "")
+            version_before_request = self._book_versions.get(asset_id, 0)
             try:
-                state["book"] = await self.fetch_book(state)
-                state["initial_book_loaded"] = True
-                best_ask = _decimal((state.get("book") or {}).get("best_ask"))
-                state["over_05_yes_best_ask_cents_exact"] = str(best_ask * 100) if best_ask is not None else None
-                state["over_05_yes_best_ask_cents"] = (
-                    int((best_ask * 100).quantize(Decimal("1"))) if best_ask is not None else None
-                )
-                state["quote_valid"] = best_ask is not None
-                state["quote_connection"] = "rest"
-                state["quote_confirmed_at_utc"] = utc_now()
-                self._books[str(state.get("yes_asset_id"))] = state["book"]
-                state["last_market_update_at_utc"] = utc_now()
-                state.pop("market_data_error", None)
-                self._set_connectivity("connected", "Public Gamma and CLOB market data responding.")
+                book = await self.fetch_book(state)
+                if version_before_request == self._book_versions.get(asset_id, 0):
+                    self._set_book_snapshot(state, book, "rest")
+                    state.pop("market_data_error", None)
+                    self._set_connectivity("connected", "Public Gamma/CLOB request confirmed.")
+                else:
+                    latest = self.store.get(match_id)
+                    if latest and latest.get("status") == "matched":
+                        state.update(latest)
             except Exception as exc:
-                # A failed refresh must never leave a stale executable quote available.
-                state.pop("book", None)
-                state["initial_book_loaded"] = False
-                state["over_05_yes_best_ask_cents"] = None
-                state["over_05_yes_best_ask_cents_exact"] = None
-                state["quote_valid"] = False
-                state["quote_connection"] = "error"
-                state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
-                self._set_connectivity("degraded", state["market_data_error"])
-        else:
-            self._set_connectivity("connected", "Gamma discovery responding; no unique supported market match.")
+                if version_before_request == self._book_versions.get(asset_id, 0):
+                    state.pop("book", None)
+                    state["initial_book_loaded"] = False
+                    state["over_05_yes_best_ask_cents"] = None
+                    state["over_05_yes_best_ask_cents_exact"] = None
+                    state["quote_valid"] = False
+                    state["quote_connection"] = "error"
+                    state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
+                    self._set_connectivity("degraded", state["market_data_error"])
+                else:
+                    latest = self.store.get(match_id)
+                    if latest and latest.get("status") == "matched":
+                        state.update(latest)
         state["updated_at_utc"] = utc_now()
         self.store.save(match_id, state)
         self._emit_update()
@@ -417,12 +433,14 @@ class PolymarketService:
             or not _is_over_half_goals(result.get("question"))
         ):
             result.update({"status": "market_access_blocked", "reason": "Only Over 0.5 Goals YES is authorized."})
-            for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents"):
+            for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents", "over_05_yes_best_ask_cents_exact"):
                 result.pop(forbidden_key, None)
         if result.get("status") != "matched":
             result.pop("book", None)
             result.pop("over_05_yes_best_ask_cents", None)
+            result.pop("over_05_yes_best_ask_cents_exact", None)
             result.pop("yes_asset_id", None)
+            result["quote_valid"] = False
         result.pop("metadata", None)
         result.pop("no_asset_id", None)
         result.pop("no_token_id", None)
@@ -431,7 +449,8 @@ class PolymarketService:
             amount = _decimal(budget_usdc)
             if amount is None or amount <= 0:
                 raise ValueError("budget_usdc must be a positive decimal.")
-            result["paper_buy_estimate"] = estimate_buy(state.get("book"), amount)
+            estimate_book = state.get("book") if state.get("status") == "matched" and state.get("quote_valid") is True else None
+            result["paper_buy_estimate"] = estimate_buy(estimate_book, amount)
         return result
 
     async def run(self) -> None:
