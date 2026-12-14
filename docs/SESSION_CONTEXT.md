@@ -470,3 +470,36 @@ The user approved a single-piece match card. This is now the authoritative visua
   - `76399cbab0191305a252c54611226fdc210d02c7` missing-kickoff countdown guard
 - JavaScript syntax was checked against commit `76399cbab0191305a252c54611226fdc210d02c7`; check passed. GitHub Actions backend test workflow run #38 for that commit completed successfully.
 - These changes are in GitHub only. They have not yet been installed or browser-verified on Stockholm. Preserve the existing stash and backups; deployment must be a controlled update after inspecting the current Stockholm HEAD and working tree.
+
+
+## 22. Polymarket public read-only integration — 2026-12-14
+
+Implementation committed on `fix/aloha-scan-payload-adapter` after reading current official Polymarket market-data documentation.
+
+New module:
+- `backend/app/polymarket.py`
+- Dedicated SQLite table `polymarket_market_state` in the existing Aloha-Bot database; no changes to AlohaScan or the core Aloha queue schema.
+- Public Gamma discovery via `/public-search` and event detail.
+- Strict fixture correlation requires both Aloha team names in the event title/slug, an explicit Over 0.5 Goals market, YES and NO outcome labels, and exactly one candidate. Search tries both team orders. If a gameStartTime/startTime is exposed, it is checked against the Aloha kickoff within a 36-hour window.
+- Zero candidates => `not_found`; multiple candidates => `ambiguous`; missing outcome identifiers => `unmatched`.
+- CTF / Protocol V1 market IDs are mapped from Gamma's `clobTokenIds`, selecting YES/NO by outcome label, not array-position assumptions.
+- Protocol V2 is recognized separately from `positionIds` and marked `unsupported_protocol`. Its position IDs are not sent to the legacy `token_id` REST endpoint. A verified V2-compatible public client remains a known gap if selected soccer markets use V2.
+- CLOB public `GET /book?token_id=...` reads YES-side bids/asks. Book levels are sorted by price; best ask is the lowest ask and best bid is the highest bid. Spread, midpoint, share depth, notional depth, last trade, tick size, minimum size and book timestamp/hash are exposed when present.
+- Public Data API v2 price history is exposed at `GET /api/v1/polymarket/matches/{source_match_id}/history`.
+- Public market WebSocket subscribes to YES asset IDs, uses the documented PING/PONG heartbeat, and processes book, best-bid/ask and last-trade updates. REST polling every 10 seconds is the recovery path; discovery retries every 60 seconds when there is no supported unique match.
+- Optional `budget_usdc` query performs a visible-asks-only paper estimate and explicitly labels it `read_only_estimate_not_an_order`. It does not reserve funds or create orders.
+- New endpoints: `GET /api/v1/polymarket/status`, `GET /api/v1/polymarket/matches/{source_match_id}`, `GET /api/v1/polymarket/matches/{source_match_id}/history`, and read-only refresh `POST /api/v1/polymarket/matches/{source_match_id}/refresh`.
+- Dashboard JSON includes a Polymarket read-only summary and the existing connectivity.polymarket service check is updated from actual public API request results.
+- START/STOP remain disabled. No Polymarket account credentials, private keys, signed requests, order placement or cancellation methods are configured or called. No Telegram integration added.
+
+Dependencies:
+- Added `websockets>=13,<16` alongside existing httpx.
+
+Tests:
+- Added `backend/tests/test_polymarket.py` for fixture-to-market mapping, ambiguity rejection, Protocol V2 rejection, book price/depth normalization, paper estimate and price-history request.
+- GitHub Actions backend test workflow passed through commit `69aea3d7041b9aecb380ccea2ae7efecf5daecaf` (discovery correlation update). Later commits for book depth and history test were queued in subsequent Actions runs; final CI result must be checked before deployment.
+- No live Polymarket request has yet been executed by the Stockholm service because this implementation has not been deployed.
+- No real Aloha-selected fixture has yet been traced through the live Polymarket mapping.
+- No server deployment or browser/dashboard visual test has been performed.
+
+Deployment must be a controlled update on STOCKHOLM only after inspecting the live working tree and backups. Never run reset/checkout/pull or overwrite local changes without inspecting them. Real account integration remains a later, separately authorized stage.
