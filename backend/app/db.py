@@ -128,6 +128,12 @@ class Database:
                     duplicates += 1
                     continue
                 if previous:
+                    # Keep the first real pre-match Lambda immutable across later live snapshots.
+                    previous_payload = json.loads(previous["payload_json"])
+                    previous_lambda = previous_payload.get("lambda_total")
+                    if previous_lambda is not None:
+                        match["lambda_total"] = previous_lambda
+                        payload = json.dumps(match, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
                     # Updates retain the original local order; AlohaScan does not send selection_order.
                     conn.execute(
                         """UPDATE selected_matches SET payload_json=?, source_updated_at_utc=?,
@@ -197,8 +203,19 @@ class Database:
         return {
             "source_match_id": payload["source_match_id"],
             "source": payload.get("source"),
-            "home": {"name": home.get("name"), "logo": home.get("logo") or home.get("logo_url")},
-            "away": {"name": away.get("name"), "logo": away.get("logo") or away.get("logo_url")},
+            "home": {
+                "name": home.get("name"),
+                "logo": home.get("logo") or home.get("logo_url"),
+                "country": home.get("country") or home.get("country_name") or competition.get("country"),
+                "country_code": home.get("country_code") or home.get("iso2") or competition.get("country_code"),
+            },
+            "away": {
+                "name": away.get("name"),
+                "logo": away.get("logo") or away.get("logo_url"),
+                "country": away.get("country") or away.get("country_name") or competition.get("country"),
+                "country_code": away.get("country_code") or away.get("iso2") or competition.get("country_code"),
+            },
+            "lambda_total": payload.get("lambda_total"),
             "competition": competition.get("name") or competition.get("country") or (
                 competition_value if isinstance(competition_value, str) else "Competiție necunoscută"
             ),
