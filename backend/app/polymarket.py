@@ -242,6 +242,8 @@ class PolymarketService:
         self._last_error: str | None = None
         self._update_callback = None
         self._books: dict[str, dict[str, Any]] = {}
+        self._ws_connected = False
+        self._ws_last_pong_at: str | None = None
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -252,10 +254,6 @@ class PolymarketService:
                 asyncio.get_running_loop().create_task(self._update_callback())
             except RuntimeError:
                 pass
-        self._ws_connected = False
-        self._ws_last_pong_at: str | None = None
-        self._update_callback = None
-        self._books: dict[str, dict[str, Any]] = {}
 
     def initialize(self) -> None:
         self.store.initialize()
