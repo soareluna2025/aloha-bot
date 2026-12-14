@@ -23,10 +23,10 @@ Official references:
 2. The background service reads only the stored Aloha selection queue.
 3. Gamma `/public-search?q=<home team> <away team>` discovers candidate events.
 4. The service fetches event details and requires both team names in the event title/slug.
-5. It requires exactly one active market whose question explicitly identifies Over 0.5 Goals and whose outcomes contain unambiguous YES and NO labels.
-6. It stores event, market, condition and outcome asset identifiers in the same SQLite database, in a dedicated `polymarket_market_state` table.
-7. For supported CTF/Protocol V1 markets, it reads the YES order book from CLOB `GET /book?token_id=<YES asset id>`.
-8. The market WebSocket subscribes to the YES asset ID and updates the stored book/top-of-book/last-trade values. REST polling remains the recovery path.
+5. It requires exactly one active market whose question explicitly identifies Over 0.5 Goals and which exposes an unambiguous YES outcome label.
+6. It stores the matched event and market metadata plus only the Over 0.5 YES asset identifier in the same SQLite database, in a dedicated `polymarket_market_state` table.
+7. For supported Protocol V1 and V2 markets, it reads only the Over 0.5 YES order book from CLOB `GET /book?token_id=<YES asset id or position id>`. V2 position-ID book access was verified with live HTTP 200 responses.
+8. For Protocol V1, the market WebSocket subscribes only to the Over 0.5 YES asset ID. Protocol V2 is refreshed by REST polling every 10 seconds. REST polling remains the recovery path.
 9. If the fixture is removed from Aloha's selected queue, its Polymarket record is marked `not_selected`; no new fixture is independently selected.
 
 ## Matching policy
@@ -35,7 +35,7 @@ The service does not choose a fixture. It correlates the Aloha fixture to a mark
 
 - Both Aloha team names must be present in the event title or slug.
 - The market question must explicitly include Over 0.5 and Goals.
-- Outcomes must contain YES and NO; the YES asset is selected by the outcome label, not by assuming array position.
+- The market must expose an unambiguous YES outcome; only its YES asset identifier is selected. No NO asset identifier is stored or used.
 - Exactly one matching active market is required.
 - Zero matches become `not_found`; multiple matches become `ambiguous` and require manual review.
 - Missing identifiers or ambiguous outcomes are rejected.
@@ -66,11 +66,11 @@ The optional `budget_usdc` query on the match endpoint walks visible asks and es
 - `POST /api/v1/polymarket/matches/{source_match_id}/refresh` — force a read-only Gamma/CLOB refresh for a fixture already in Aloha's queue.
 - `GET /api/v1/dashboard` — now includes a `polymarket` read-only summary; connectivity remains in `connectivity.polymarket`.
 
-Discovery retries every 60 seconds when there is no supported unique match. Supported market books are refreshed by REST polling every 10 seconds and by the WebSocket stream when available.
+Discovery retries every 60 seconds when there is no unique Over 0.5 Goals market. Protocol V1 books use REST polling every 10 seconds and the WebSocket stream; Protocol V2 books use REST polling every 10 seconds.
 
 ## Persisted states
 
-- `matched`: one verified supported market and YES/NO asset IDs.
+- `matched`: one verified Over 0.5 Goals market and its YES asset ID only.
 - `not_found`: no qualifying event/market found.
 - `ambiguous`: more than one candidate; manual review required.
 - `unmatched`: missing or ambiguous required market metadata.
