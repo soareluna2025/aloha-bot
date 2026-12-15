@@ -19,7 +19,7 @@ import websockets
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from backend.app.polymarket import CLOB_BASE, MARKET_WS, PolymarketService
+from backend.app.polymarket import MARKET_WS, PolymarketService
 from backend.app.polymarket_discovery import _soccer_events, discover_soccer_market
 
 
@@ -76,75 +76,87 @@ async def run() -> None:
                 raise RuntimeError("Gamma returned no active/upcoming soccer events.")
 
             now_ms = datetime.now(timezone.utc).timestamp() * 1000
-            # Prefer V2 events when present so the live probe exercises
-            # PolyV2 position IDs; a prior successful run already covers V1.
-            candidates = sorted(
-                events,
-                key=lambda item: (
-                    0 if item.get("version") == "v2" or "v2" in (item.get("market_versions") or []) else 1,
-                    abs(item["timestamp_ms"] - now_ms),
+            samples: dict[str, dict[str, Any]] = {}
+            attempts_by_protocol: dict[str, int] = {}
+
+            for protocol in ("v2", "v1"):
+                protocol_events = [
+                    item for item in events
+                    if item.get("version") == protocol
+                    or protocol in (item.get("market_versions") or [])
+                ]
+                protocol_events.sort(key=lambda item: abs(item["timestamp_ms"] - now_ms))
+                attempts = 0
+
+                for event in protocol_events[:100]:
+                    attempts += 1
+                    kickoff = datetime.fromtimestamp(
+                        event["timestamp_ms"] / 1000, timezone.utc
+                    ).isoformat().replace("+00:00", "Z")
+                    fixture = {
+                        "source_match_id": f"live-smoke-{protocol}-{event['id']}",
+                        "home_team": {"name": event["home"]},
+                        "away_team": {"name": event["away"]},
+                        "kickoff_utc": kickoff,
+                        "source": {"fixture_id": event["id"]},
+                    }
+                    database.matches = [fixture]
+                    result = await discover_soccer_market(service, fixture)
+                    if result.get("status") != "matched" or result.get("protocol_version") != protocol:
+                        continue
+
+                    book = await service.fetch_book(result)
+                    if (
+                        not isinstance(book, dict)
+                        or not isinstance(book.get("bids"), list)
+                        or not isinstance(book.get("asks"), list)
+                    ):
+                        raise RuntimeError(f"CLOB /book returned an unexpected {protocol} response shape.")
+
+                    asset_id = str(result["yes_asset_id"])
+                    ws_event = await probe_market_websocket(asset_id)
+                    history = await service.fetch_history(result, "1d")
+                    if not isinstance(history, dict) or not isinstance(history.get("data"), list):
+                        raise RuntimeError(f"Data API v2 returned an unexpected {protocol} history response.")
+
+                    samples[protocol] = {
+                        "event_slug": result.get("event_slug"),
+                        "market_question": result.get("question"),
+                        "yes_asset_id_present": bool(asset_id),
+                        "condition_id_present": bool(result.get("condition_id")),
+                        "clob_book": "PASS",
+                        "best_ask": book.get("best_ask"),
+                        "market_websocket_event": ws_event,
+                        "data_api_history": f"PASS ({len(history['data'])} points)",
+                    }
+                    break
+
+                attempts_by_protocol[protocol] = attempts
+
+            missing = sorted({"v1", "v2"} - set(samples))
+            if missing:
+                raise RuntimeError(
+                    "No live supported full-match Over 0.5 sample found for protocol(s): "
+                    + ", ".join(missing)
+                )
+
+            print(json.dumps({
+                "result": "PASS",
+                "gamma_soccer_events": len(events),
+                "gamma_market_versions": sorted({
+                    version
+                    for item in events for version in (item.get("market_versions") or [])
+                }),
+                "gamma_v2_events": sum(
+                    1 for item in events
+                    if item.get("version") == "v2" or "v2" in (item.get("market_versions") or [])
                 ),
-            )
-            attempts = 0
-            for event in candidates[:100]:
-                attempts += 1
-                kickoff = datetime.fromtimestamp(
-                    event["timestamp_ms"] / 1000, timezone.utc
-                ).isoformat().replace("+00:00", "Z")
-                fixture = {
-                    "source_match_id": f"live-smoke-{event['id']}",
-                    "home_team": {"name": event["home"]},
-                    "away_team": {"name": event["away"]},
-                    "kickoff_utc": kickoff,
-                    "source": {"fixture_id": event["id"]},
-                }
-                database.matches = [fixture]
-                result = await discover_soccer_market(service, fixture)
-                if result.get("status") != "matched":
-                    continue
-
-                book = await service.fetch_book(result)
-                if not isinstance(book, dict) or not isinstance(book.get("bids"), list) or not isinstance(book.get("asks"), list):
-                    raise RuntimeError("CLOB /book returned an unexpected response shape.")
-
-                asset_id = str(result["yes_asset_id"])
-                ws_event = await probe_market_websocket(asset_id)
-
-                history = await service.fetch_history(result, "1d")
-                if not isinstance(history, dict) or not isinstance(history.get("data"), list):
-                    raise RuntimeError("Data API v2 price history returned an unexpected response shape.")
-                history_status = f"PASS ({len(history['data'])} points)"
-
-                print(json.dumps({
-                    "result": "PASS",
-                    "gamma_soccer_events": len(events),
-                    "gamma_market_versions": sorted({
-                        version
-                        for item in events for version in (item.get("market_versions") or [])
-                    }),
-                    "gamma_v2_events": sum(
-                        1 for item in events if item.get("version") == "v2" or "v2" in (item.get("market_versions") or [])
-                    ),
-                    "events_checked": attempts,
-                    "event_slug": result.get("event_slug"),
-                    "market_question": result.get("question"),
-                    "protocol_version": result.get("protocol_version"),
-                    "yes_asset_id_present": bool(asset_id),
-                    "condition_id_present": bool(result.get("condition_id")),
-                    "clob_book": "PASS",
-                    "best_ask": book.get("best_ask"),
-                    "market_websocket_event": ws_event,
-                    "clob_price_history": history_status,
-                    "order_execution": "disabled",
-                }, ensure_ascii=False))
-                return
-
-            raise RuntimeError(
-                f"No active supported full-match Over 0.5 market found in {attempts} live soccer events."
-            )
+                "events_checked_by_protocol": attempts_by_protocol,
+                "live_samples": samples,
+                "order_execution": "disabled",
+            }, ensure_ascii=False))
         finally:
             await service.close()
-
 
 if __name__ == "__main__":
     asyncio.run(run())
