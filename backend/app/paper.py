@@ -552,7 +552,7 @@ class PaperEngine:
         now: datetime | None = None,
     ) -> dict[str, Any]:
         at = self._now(now)
-        selected, decisions = select_first_eligible(matches, markets_by_match, now)
+        _, decisions = select_first_eligible(matches, markets_by_match, now)
         with self.database.connection() as conn:
             account = self._account(conn)
             open_position = conn.execute("SELECT source_match_id FROM paper_positions WHERE status='open' LIMIT 1").fetchone()
@@ -565,12 +565,42 @@ class PaperEngine:
             if open_position:
                 self._audit(conn, "paper_queue_refused", {"reason": "global_position_already_open", "source_match_id": open_position["source_match_id"]}, at)
                 return {"selected": None, "reason": "global_position_already_open", "decisions": len(decisions)}
-            if selected:
-                prior = conn.execute("SELECT 1 FROM paper_positions WHERE source_match_id=?", (selected.source_match_id,)).fetchone()
+
+            eligible_order = []
+            for decision in decisions:
+                if not decision.eligible:
+                    continue
+                prior = conn.execute(
+                    "SELECT 1 FROM paper_positions WHERE source_match_id=?",
+                    (decision.source_match_id,),
+                ).fetchone()
                 if prior:
-                    return {"selected": None, "reason": "match_already_traded", "decisions": len(decisions)}
-        return {"selected": selected.source_match_id if selected else None,
-                "reason": "eligible" if selected else "no_eligible_match", "decisions": len(decisions)}
+                    continue
+                last_ineligible = conn.execute(
+                    "SELECT COALESCE(MAX(id),0) AS id FROM paper_decisions WHERE source_match_id=? AND eligible=0",
+                    (decision.source_match_id,),
+                ).fetchone()["id"]
+                first_eligible = conn.execute(
+                    """SELECT created_at_utc FROM paper_decisions
+                       WHERE source_match_id=? AND eligible=1 AND reason='eligible' AND id>?
+                       ORDER BY id LIMIT 1""",
+                    (decision.source_match_id, last_ineligible),
+                ).fetchone()
+                first_seen = _timestamp(first_eligible["created_at_utc"]) if first_eligible else None
+                kickoff = _timestamp(decision.kickoff_utc)
+                if first_seen is None or kickoff is None or decision.fixture_id is None:
+                    self._audit(conn, "paper_queue_refused", {
+                        "reason": "eligible_ordering_timestamp_missing",
+                        "source_match_id": decision.source_match_id,
+                    }, at)
+                    return {"selected": None, "reason": "eligible_ordering_uncertain", "decisions": len(decisions)}
+                eligible_order.append((first_seen, kickoff, decision.fixture_id, decision.source_match_id))
+
+            if not eligible_order:
+                return {"selected": None, "reason": "no_eligible_match", "decisions": len(decisions)}
+            eligible_order.sort(key=lambda item: (item[0], item[1], item[2]))
+            selected_id = eligible_order[0][3]
+        return {"selected": selected_id, "reason": "first_eligible_match", "decisions": len(decisions)}
 
     def open_position(
         self, match: dict[str, Any], market: dict[str, Any],

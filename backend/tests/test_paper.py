@@ -297,6 +297,46 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertEqual(result["reason"], "reconciliation_required")
         self.assertEqual(self.engine.status()["state"], "reconciliation_required")
 
+
+    def test_paper_queue_selects_first_observed_price_qualifier_before_kickoff_tiebreak(self):
+        self.engine.configure_balance(Decimal("20"), "funding-first-eligible")
+        self.engine.start("start-first-eligible")
+        t0 = datetime.now(timezone.utc)
+        t1 = t0 + timedelta(seconds=1)
+        first = self._match(101, t0)
+        second = self._match(102, t0)
+        first["kickoff_utc"] = "2026-12-15T09:00:00Z"
+        second["kickoff_utc"] = "2026-12-15T10:00:00Z"
+        first_market = self._market(t0)
+        first_market["book"]["best_ask"] = "0.86"
+        first_market["book"]["asks"] = [{"price": "0.86", "size": "10000"}]
+        second_market = self._market(t0)
+        selected = self.engine.evaluate_queue(
+            [first, second], {"101": first_market, "102": second_market}, t0
+        )
+        self.assertEqual(selected["selected"], "102")
+        first["updated_at_utc"] = t1.isoformat().replace("+00:00", "Z")
+        first_market = self._market(t1)
+        second["updated_at_utc"] = t1.isoformat().replace("+00:00", "Z")
+        second_market = self._market(t1)
+        selected_again = self.engine.evaluate_queue(
+            [first, second], {"101": first_market, "102": second_market}, t1
+        )
+        self.assertEqual(selected_again["selected"], "102")
+
+    def test_simultaneous_first_eligibility_uses_kickoff_then_fixture_id(self):
+        self.engine.configure_balance(Decimal("20"), "funding-simultaneous")
+        self.engine.start("start-simultaneous")
+        now = datetime.now(timezone.utc)
+        later = self._match(110, now)
+        earlier = self._match(105, now)
+        later["kickoff_utc"] = "2026-12-15T10:00:00Z"
+        earlier["kickoff_utc"] = "2026-12-15T09:00:00Z"
+        result = self.engine.evaluate_queue(
+            [later, earlier], {"110": self._market(now), "105": self._market(now)}, now
+        )
+        self.assertEqual(result["selected"], "105")
+
     def test_stop_keeps_open_paper_position_managed_until_exit(self):
         self.engine.configure_balance(Decimal("20"), "funding-2")
         self.engine.start("start-2")
