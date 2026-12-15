@@ -404,7 +404,7 @@ class PaperEnginePersistenceTests(unittest.TestCase):
             self.assertTrue(closed["ok"], closed)
         status = self.engine.status()
         self.assertEqual(status["closed_trade_count"], 10)
-        self.assertEqual(status["closed_since_checkpoint"], 0)
+        self.assertEqual(status["closed_since_checkpoint"], 10)
         self.assertGreater(Decimal(status["available_balance"]), Decimal("100"))
         self.assertEqual(status["withdrawn_balance"], "0")
         self.assertEqual(status["closed_since_checkpoint"], 10)

@@ -283,12 +283,6 @@ async def paper_monitor_once() -> None:
                 f"paper-result-sell:{source_id}",
                 f"PAPER — tranzacție închisă prin pragul Bid 99¢ pentru {source_id}.",
             )
-            withdrawal = result.get("withdrawal") or {}
-            if Decimal(str(withdrawal.get("withdrawn", "0"))) > 0:
-                TELEGRAM.enqueue(
-                    f"paper-withdrawal:{source_id}",
-                    f"PAPER — retragere virtuală simulată: {withdrawal['withdrawn']} USDC; balanță păstrată: 100 USDC.",
-                )
             if result.get("loss"):
                 TELEGRAM.enqueue(
                     f"paper-loss-stop:{source_id}",
