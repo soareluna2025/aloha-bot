@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -376,31 +377,78 @@ async def monitor_paper() -> None:
         await asyncio.sleep(1)
 
 
+def _synthetic_paper_buy_message(position: dict, status: dict) -> str:
+    match_name = html.escape(str(position.get("match_name") or position.get("source_match_id") or "Meci"))
+    entry_price = Decimal(str(position.get("average_entry_price") or "0")) * Decimal("100")
+    invested = Decimal(str(position.get("invested") or "0"))
+    shares = Decimal(str(position.get("shares") or "0"))
+    return (
+        "🟢 <b>ALOHA-BOT · SYNTHETIC PAPER</b>\n"
+        "🟢 <b>POZIȚIE DESCHISĂ</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"⚽ <b>{match_name}</b>\n"
+        f"🛒 Cumpărare: <b>{entry_price:.2f}¢</b>\n"
+        f"📦 Shares: <b>{shares:.6f}</b>\n"
+        f"💵 Investit: <b>{invested:.6f} USDC</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"🟢 Disponibil: <b>{Decimal(str(status.get('available_balance') or '0')):.6f} USDC</b>\n"
+        f"🔒 Blocată: <b>{Decimal(str(status.get('locked_balance') or '0')):.6f} USDC</b>\n"
+        f"💰 Buget total: <b>{Decimal(str(status.get('total_balance') or '0')):.6f} USDC</b>\n"
+        f"📊 Poziții deschise: <b>{1 if status.get('open_position') else 0}</b>"
+    )
+
+
+def _synthetic_paper_sell_message(closed: dict, status: dict) -> str:
+    source_id = str(closed.get("source_match_id") or "unknown")
+    match_name = html.escape(str(closed.get("match_name") or source_id))
+    invested = Decimal(str(closed.get("invested") or "0"))
+    proceeds = Decimal(str(closed.get("exit_proceeds") or "0"))
+    profit = Decimal(str(closed.get("realized_profit") or "0"))
+    buy_price = Decimal(str(closed.get("average_entry_price") or "0")) * Decimal("100")
+    sell_price = Decimal(str(closed.get("exit_price") or "0")) * Decimal("100")
+    result_line = (
+        f"🟢 <b>PROFIT REALIZAT: +{profit:.6f} USDC</b>" if profit > 0 else
+        f"🔴 <b>PIERDERE REALIZATĂ: {profit:.6f} USDC</b>" if profit < 0 else
+        "⚪ <b>REZULTAT NET: 0.000000 USDC</b>"
+    )
+    return (
+        "🔴 <b>ALOHA-BOT · SYNTHETIC PAPER</b>\n"
+        "🔴 <b>POZIȚIE ÎNCHISĂ AUTOMAT</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"⚽ <b>{match_name}</b>\n"
+        f"🛒 BUY: <b>{buy_price:.2f}¢</b>\n"
+        f"🏁 SELL test: <b>{sell_price:.2f}¢</b>\n"
+        f"💵 Investit: <b>{invested:.6f} USDC</b>\n"
+        f"💰 Încasare: <b>{proceeds:.6f} USDC</b>\n"
+        f"{result_line}\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"🟢 Disponibil: <b>{Decimal(str(status.get('available_balance') or '0')):.6f} USDC</b>\n"
+        f"💰 Buget total: <b>{Decimal(str(status.get('total_balance') or '0')):.6f} USDC</b>\n"
+        f"📊 Poziții deschise: <b>{1 if status.get('open_position') else 0}</b>"
+    )
+
+
 async def monitor_synthetic_paper() -> None:
     previous_status = SYNTHETIC_PAPER.status()
     previous = json.dumps(previous_status, sort_keys=True, separators=(",", ":"))
     while True:
         try:
             current_status = SYNTHETIC_PAPER.tick()
+            opened = current_status.get("open_position")
+            previous_opened = previous_status.get("open_position")
+            if opened and not previous_opened:
+                source_id = str(opened.get("source_match_id") or "unknown")
+                TELEGRAM.enqueue(
+                    f"synthetic-paper-buy:{source_id}",
+                    _synthetic_paper_buy_message(opened, current_status),
+                )
             closed = current_status.get("closed_position")
             if closed and not previous_status.get("closed_position"):
                 source_id = str(closed.get("source_match_id") or "unknown")
-                invested = Decimal(str(closed.get("invested") or "0"))
-                proceeds = Decimal(str(closed.get("exit_proceeds") or "0"))
-                profit = Decimal(str(closed.get("realized_profit") or "0"))
-                message = (
-                    "ALOHA-BOT — SYNTHETIC PAPER: POZIȚIE ÎNCHISĂ AUTOMAT\n"
-                    f"Meci: {closed.get('match_name') or source_id}\n"
-                    f"BUY: {Decimal(str(closed.get('average_entry_price') or '0')) * 100:.2f}¢\n"
-                    f"SELL test: {Decimal(str(closed.get('exit_price') or '0')) * 100:.2f}¢\n"
-                    f"Investit: {invested:.6f} USDC\n"
-                    f"Încasare: {proceeds:.6f} USDC\n"
-                    f"Profit realizat: {profit:+.6f} USDC\n"
-                    f"Buget disponibil: {Decimal(str(current_status.get('available_balance') or '0')):.6f} USDC\n"
-                    f"Buget total: {Decimal(str(current_status.get('total_balance') or '0')):.6f} USDC\n"
-                    f"Poziții deschise: {1 if current_status.get('open_position') else 0}"
+                TELEGRAM.enqueue(
+                    f"synthetic-paper-sell:{source_id}",
+                    _synthetic_paper_sell_message(closed, current_status),
                 )
-                TELEGRAM.enqueue(f"synthetic-paper-sell:{source_id}", message)
             current = json.dumps(current_status, sort_keys=True, separators=(",", ":"))
             if current != previous:
                 previous = current
