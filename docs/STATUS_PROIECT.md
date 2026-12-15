@@ -422,3 +422,35 @@ Cerințe-cheie:
 - Nicio instalare Production, nicio repornire de serviciu, nicio modificare AlohaScan și nicio operațiune reală.
 
 **Stare actuală:** candidatul de cod este GALBEN și verificat la nivel GitHub/CI. Instalarea și verificarea fluxului real AlohaScan trebuie făcute împreună cu utilizatorul pe STOCKHOLM Production, cu backup și rollback înainte de restart. Acceptanța vizuală Safari/iPhone rămâne după instalare.
+
+
+## 15. Audit tehnic inițial — stare verificată la 15 decembrie 2026
+
+**Raport complet:** [AUDIT_TEHNIC_INITIAL.md](AUDIT_TEHNIC_INITIAL.md). Nu reluăm auditul integral fără modificări noi sau dovezi contradictorii.
+
+### Production — STOCKHOLM
+- Commit instalat de utilizator: `b63d0ebafb5e16a8662be01d01e54dbf197a7933` (`release/unified`).
+- După restart: `aloha-bot-api.service` active, PID `53223`.
+- `GET /api/v1/polymarket/status`: HTTP 200; `mode=read_only`; `order_execution_enabled=false`.
+- Dovezile de mai sus sunt output-uri furnizate de utilizator în conversație.
+
+### TEST — Render Frankfurt
+- Serviciu `aloha-bot-test-n2hj`, branch `test-environment/render`, deploy LIVE la commit `a3c556aa20945f810e5e8d629bb564d75740bd4b`.
+- Health-check `/health` a apărut cu HTTP 200 în logurile Render; interogarea error/warn nu a returnat înregistrări.
+- SQLite este configurată în `/tmp/aloha-bot-test.sqlite3` pe plan Free; persistența după restart/redeploy nu este garantată.
+
+### CI
+- Production `b63d0eb`: run `49589365955` SUCCESS; audit 14/14; backend 166/166.
+- TEST `a3c556a`: run `49585593718` SUCCESS; audit 14/14; backend 161/161.
+- CI nu validează feed-ul real AlohaScan, contul Polymarket personal, Telegram live sau acceptanța vizuală iPhone.
+
+### Constatări prioritare
+1. Ramurile TEST și Production sunt divergente (131 ahead / 292 behind; merge-base `bd4787e304edfeb778a439a4d3e16ebb442e4607`); necesită reconciliere deliberată.
+2. `render.yaml` declară setări PAPER pe care `backend/app/paper.py`, importat de runtime din `main.py`, nu le citește. Modulele `paper_engine.py` / `paper_trading.py` nu sunt importate de entrypoint-ul runtime observat.
+3. `docs/aloha-integration.md` încă descrie Lambda V2, în contradicție cu contractul curent: numai `lambda_total`.
+4. Documentația PAPER indică alt modul runtime și capital inițial 50 USDC fără dovadă că setarea este aplicată de motorul curent.
+5. TEST folosește SQLite în `/tmp`, deci capitalul și istoricul virtual pot fi pierdute la restart/redeploy.
+6. Feed-ul real AlohaScan nu este conectat la TEST; nu a fost accesat AlohaScan.
+7. Acceptanța vizuală completă pe iPhone pentru TEST rămâne de făcut.
+
+**Nu s-au modificat codul aplicației, setările Render, bazele de date, Production, AlohaScan, wallet-ul sau contul Polymarket în cadrul auditului.**
