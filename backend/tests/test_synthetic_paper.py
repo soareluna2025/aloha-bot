@@ -19,11 +19,13 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
         self.assertFalse(status["real_data_access"])
         self.assertFalse(status["real_order_execution"])
         self.assertEqual(status["initial_balance"], "50")
+        self.assertEqual(status["duration_seconds"], 60)
+        self.assertTrue(status["session_id"])
         self.assertEqual(len(status["events"]), 5)
 
     def test_scenarios_evolve_and_only_qualifying_event_gets_virtual_buy(self):
         self.simulator.start()
-        self.simulator._started_monotonic -= 120
+        self.simulator._started_monotonic -= 48
         status = self.simulator.tick()
 
         events = {event["kind"]: event for event in status["events"]}
@@ -39,6 +41,15 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
         self.assertLess(float(status["available_balance"]), 50)
         self.assertGreater(float(status["locked_balance"]), 0)
 
+    def test_each_new_session_gets_a_unique_id(self):
+        self.simulator.start()
+        first_session_id = self.simulator.status()["session_id"]
+        self.simulator.stop()
+        self.simulator.start()
+        second_session_id = self.simulator.status()["session_id"]
+
+        self.assertNotEqual(first_session_id, second_session_id)
+
     def test_stop_preserves_session_results_for_review(self):
         self.simulator.start()
         result = self.simulator.stop()
@@ -52,7 +63,7 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
 
     def test_completed_session_automatically_closes_and_reconciles_balance_and_profit(self):
         self.simulator.start()
-        self.simulator._started_monotonic -= 150
+        self.simulator._started_monotonic -= 60
         after = self.simulator.tick()
 
         self.assertEqual(after["state"], "completed")
