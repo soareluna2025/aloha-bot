@@ -83,8 +83,11 @@ def evaluate_entry(
     if match.get("purchase_suspended") or match.get("eligibility_state") == "goal_pending":
         return {"eligible": False, "reason": "goal_confirmation_pending"}
     status = str(match.get("status_short") or "").upper()
+    match_status = str(match.get("status") or "").casefold().replace("-", "_")
     if status in {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}:
         return {"eligible": False, "reason": "match_finished_or_cancelled"}
+    if match_status not in {"live", "in_play", "inplay"} and status not in {"1H", "2H", "ET", "LIVE"}:
+        return {"eligible": False, "reason": "match_not_live"}
     score = match.get("score") or {}
     if score.get("home") != 0 or score.get("away") != 0:
         return {"eligible": False, "reason": "score_not_zero_zero"}
@@ -96,7 +99,7 @@ def evaluate_entry(
     added_time = match.get("added_time") or 0
     if status in {"1H", "2H", "LIVE", "ET", "P"} and minute is None:
         return {"eligible": False, "reason": "live_minute_unverified"}
-    if minute is not None and int(minute) + int(added_time) > max_match_minute:
+    if minute is not None and int(minute) + int(added_time) >= max_match_minute:
         return {"eligible": False, "reason": "minute_limit_exceeded"}
     book = market.get("book") or {}
     asks = book.get("asks") or []

@@ -505,6 +505,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
                 str(row["source_match_id"])
                 for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
             }
+        previous_queue_count = len(DB.dashboard()["selected_matches"])
         counts = DB.ingest_aloha_matches(normalized, received_at)
         with DB.connection() as conn:
             conn.execute(
@@ -516,11 +517,14 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             )
         if counts["inserted"] or counts["updated"]:
             POLYMARKET.notify_selection_changed()
-        current_queue_count = len(DB.selected_matches())
-        if len(previous_match_ids) < 10 <= current_queue_count:
+        current_queue_count = len(DB.dashboard()["selected_matches"])
+        if (
+            (previous_queue_count > 10 and current_queue_count <= 10)
+            or (previous_queue_count == 0 and current_queue_count == 10)
+        ):
             TELEGRAM.enqueue(
                 f"aloha-queue-10:{batch.batch_id or received_at}",
-                f"ALOHA-BOT — lista „Următorul meci” a ajuns la {current_queue_count} meciuri.",
+                f"ALOHA-BOT — în „Următorul meci” au rămas {current_queue_count} meciuri.",
             )
         if counts["inserted"] > 0:
             inserted_matches = [

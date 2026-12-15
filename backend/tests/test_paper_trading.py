@@ -16,12 +16,13 @@ class PaperTradingRulesTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime.now(timezone.utc)
         self.match = {
-            "status_short": "NS",
+            "status": "live",
+            "status_short": "1H",
             "score": {"home": 0, "away": 0},
             "red_cards": {"home": 0, "away": 0},
-            "elapsed_minute": None,
+            "elapsed_minute": 12,
             "updated_at_utc": self.now.isoformat().replace("+00:00", "Z"),
-            "kickoff_utc": (self.now.replace(microsecond=0) + __import__("datetime").timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+            "kickoff_utc": (self.now.replace(microsecond=0) - __import__("datetime").timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
         }
         self.market = {
             "status": "matched",
@@ -124,5 +125,19 @@ class PaperTradingRulesTests(unittest.TestCase):
         self.assertEqual(lost, {"outcome": "NO", "payout": "0", "shares": "10"})
 
 
+    def test_pre_match_fixture_is_never_eligible(self):
+        upcoming = dict(self.match, status="scheduled", status_short="NS", elapsed_minute=None,
+                        kickoff_utc=(self.now + __import__("datetime").timedelta(hours=1)).isoformat().replace("+00:00", "Z"))
+        result = evaluate_entry(upcoming, self.market, bot_running=True, active_position_exists=False,
+                                available_capital=Decimal("50"), now=self.now)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "match_not_live")
+
+    def test_minute_seventy_is_not_eligible(self):
+        at_limit = dict(self.match, elapsed_minute=70)
+        result = evaluate_entry(at_limit, self.market, bot_running=True, active_position_exists=False,
+                                available_capital=Decimal("50"), now=self.now)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "minute_limit_exceeded")
 if __name__ == "__main__":
     unittest.main()

@@ -335,5 +335,36 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertIsNone(dashboard["next_match"])
         self.assertEqual(dashboard["selected_matches"], [])
+    def test_queue_alert_fires_when_visible_queue_falls_to_ten(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        batch = json.loads(json.dumps(PAYLOAD))
+        batch["batch_id"] = "queue-ten-initial"
+        batch["matches"] = []
+        for index in range(11):
+            item = json.loads(json.dumps(PAYLOAD["matches"][0]))
+            fixture_id = 20000 + index
+            item["source_match_id"] = str(fixture_id)
+            item["source"]["fixture_id"] = fixture_id
+            item["updated_at_utc"] = "2026-12-14T23:33:00Z"
+            batch["matches"].append(item)
+        first = self.client.post("/api/v1/integration/aloha/matches", json=batch, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(len(self.client.get("/api/v1/dashboard").json()["selected_matches"]), 11)
+
+        batch["batch_id"] = "queue-ten-crossing"
+        removed = json.loads(json.dumps(batch["matches"][0]))
+        removed["updated_at_utc"] = "2026-12-14T23:34:00Z"
+        removed["cards"]["home_red"] = 1
+        batch["matches"] = [removed]
+        second = self.client.post("/api/v1/integration/aloha/matches", json=batch, headers=headers)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(len(self.client.get("/api/v1/dashboard").json()["selected_matches"]), 10)
+        with DB.connection() as conn:
+            alert = conn.execute(
+                "SELECT message FROM telegram_outbox WHERE event_id=?",
+                ("aloha-queue-10:queue-ten-crossing",),
+            ).fetchone()
+        self.assertIsNotNone(alert)
+        self.assertIn("au rămas 10 meciuri", alert["message"])
 if __name__ == "__main__":
     unittest.main()
