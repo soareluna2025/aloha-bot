@@ -339,3 +339,17 @@ Cerințe-cheie:
 - Nu s-a instalat sau testat această versiune în TEST; nu s-a modificat STOCKHOLM Production.
 - Nu există ordine reale, API de cont/ordine, claim/redeem sau retrageri reale; nicio cheie/wallet nu este configurată.
 - AlohaScan nu a fost accesat sau modificat; CI a folosit payload-uri sintetice.
+
+
+## 12. PAPER dashboard controls — 15 decembrie 2026
+
+**Status implementare GitHub: GALBEN — interfață PAPER adăugată pe branch; validarea exact-HEAD CI și verificarea Safari/iPhone trebuie confirmate separat.**
+
+- Dashboard-ul are acum panou PAPER separat: balanță virtuală disponibilă/blocată, număr de tranzacții închise, stare și poziție virtuală deschisă.
+- Sunt expuse doar acțiunile protejate PAPER: verificare status, configurare sold virtual, START, STOP și resetarea manuală a loss latch-ului cu motiv.
+- Tokenul este introdus explicit și rămâne numai în memoria paginii curente; nu este salvat în browser. Comenzile mutative rămân dezactivate până la un status autentificat cu succes.
+- Interfața nu apelează endpointurile live /api/v1/bot/start sau /api/v1/bot/stop. Execuția reală rămâne dezactivată.
+- Nu s-au configurat tokenuri, Telegram, balanță virtuală și nu s-a făcut deploy în MEDIUL DE TEST sau în PRODUCȚIE.
+- Acceptanța vizuală Safari/iPhone rămâne neconfirmată și necesită verificare pe dispozitiv. TEST și Production rămân neatinse până la aprobarea explicită.
+- API-uri de cont/ordine reale, wallet, claim/redeem și retrageri reale: NEIMPLEMENTATE.
+- AlohaScan nu a fost accesat sau modificat.
