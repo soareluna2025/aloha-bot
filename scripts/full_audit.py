@@ -106,7 +106,7 @@ def static_audit() -> None:
 
     required_routes = [
         "/health", "/api/v1/dashboard", "/api/v1/integration/aloha/matches",
-        "/api/v1/polymarket/status", "/api/v1/polymarket/matches/{source_match_id}",
+        "/api/v1/polymarket/status", "/api/v1/telegram/status", "/api/v1/polymarket/matches/{source_match_id}",
         "/api/v1/bot/start", "/api/v1/bot/stop", "/ws/dashboard",
     ]
     absent = [route for route in required_routes if route not in main]
