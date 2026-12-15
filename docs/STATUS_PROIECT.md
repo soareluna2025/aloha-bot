@@ -155,7 +155,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 
 ## 6. Lambda field boundary — 15 decembrie 2026
 
-**Status: GALBEN — corecție implementată pe branch, CI final în curs.**
+**Status: GALBEN — corecție implementată, CI PASS; neverificată în Production.**
 
 - Este păstrat și expus exclusiv `lambda_total`, ca informație statică pre-match pe cardul meciului.
 - `lambda_v2_total`, `lambda_home` și `lambda_away` sunt eliminate din payload la validare; nu sunt persistate și nu apar în dashboard.
