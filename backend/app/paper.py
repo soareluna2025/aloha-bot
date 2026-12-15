@@ -651,7 +651,14 @@ class PaperEngine:
                 return {"ok": False, "reason": "duplicate_event"}
             average = fill.gross_amount / shares
             position_id = "paper:" + source_id
-            match_name = str(match.get("match_name") or match.get("name") or source_id)
+            home_team = match.get("home_team") if isinstance(match.get("home_team"), dict) else {}
+            away_team = match.get("away_team") if isinstance(match.get("away_team"), dict) else {}
+            team_pair = " vs ".join(
+                str(team.get("name") or "").strip() for team in (home_team, away_team)
+                if str(team.get("name") or "").strip()
+            )
+            match_name = str(match.get("match_name") or match.get("name") or team_pair or source_id)
+            match_minute = match.get("minute")
             conn.execute(
                 """INSERT INTO paper_positions(
                     id,source_match_id,match_name,match_payload_json,status,shares,invested_total,entry_gross,entry_fees,
@@ -668,8 +675,17 @@ class PaperEngine:
             self._decision(conn, source_id, True, "paper_entry_filled", {"shares": str(shares)}, at)
             self._audit(conn, "paper_entry_filled", {"source_match_id": source_id, "shares": str(shares),
                                                       "invested_total": str(fill.total_amount)}, at)
-        return {"ok": True, "position_id": position_id, "shares": str(shares),
-                "invested_total": str(fill.total_amount), "available_balance": str(new_available)}
+        return {
+            "ok": True,
+            "position_id": position_id,
+            "match_name": match_name,
+            "average_entry_price": str(average),
+            "minute": match_minute,
+            "shares": str(shares),
+            "invested_total": str(fill.total_amount),
+            "executed_at_utc": at,
+            "available_balance": str(new_available),
+        }
 
     def close_take_profit(
         self, source_match_id: str, market: dict[str, Any],
@@ -737,8 +753,19 @@ class PaperEngine:
             self._audit(conn, "paper_position_closed_by_take_profit",
                         {"source_match_id": source_match_id, "net_profit": str(profit), "loss": loss}, at)
         withdrawal = self.maybe_withdraw("paper-withdrawal-check:" + str(closed_count))
-        return {"ok": True, "net_profit": str(profit), "loss": loss, "state": new_state,
-                "withdrawal": withdrawal}
+        shares = Decimal(position["shares"])
+        average_exit_price = fill.gross_amount / shares if shares else Decimal("0")
+        return {
+            "ok": True,
+            "match_name": position["match_name"],
+            "shares": str(shares),
+            "average_exit_price": str(average_exit_price),
+            "sold_at_utc": at,
+            "net_profit": str(profit),
+            "loss": loss,
+            "state": new_state,
+            "withdrawal": withdrawal,
+        }
 
     def resolve_position(self, source_match_id: str, outcome: str, market_resolved: bool,
                          event_key: str) -> dict[str, Any]:
