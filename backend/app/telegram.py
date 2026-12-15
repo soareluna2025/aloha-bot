@@ -34,11 +34,16 @@ class TelegramService:
         )
         self._stop = asyncio.Event()
         self.command_handler = None
+        self._command_polling_healthy = False
 
     @property
     def authorized_user_id(self) -> str:
         value = os.getenv("TELEGRAM_AUTHORIZED_USER_ID", "").strip()
         return value if value.isdigit() else ""
+
+    @property
+    def command_control_ready(self) -> bool:
+        return bool(self.configured and self.authorized_user_id and self._command_polling_healthy)
 
     @property
     def bot_token(self) -> str:
@@ -166,7 +171,9 @@ class TelegramService:
         })
         updates = data.get("result") if isinstance(data, dict) else None
         if not isinstance(updates, list):
+            self._command_polling_healthy = False
             raise TelegramRequestError("Telegram getUpdates returned an invalid result.")
+        self._command_polling_healthy = True
         processed = 0
         for update in updates:
             if not isinstance(update, dict):
@@ -235,6 +242,7 @@ class TelegramService:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    self._command_polling_healthy = False
                     self._set_connectivity("degraded", f"Telegram command polling failed: {type(exc).__name__}")
                     LOGGER.warning("Telegram command polling failed: %s", exc)
                 last_command_poll = loop.time()

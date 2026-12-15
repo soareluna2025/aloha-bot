@@ -169,6 +169,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": "123456"}):
             processed = await self.service.poll_commands()
         self.assertEqual(processed, 2)
+        self.assertTrue(self.service.command_control_ready)
         command_handler.assert_awaited_once_with("/paper_status", "123456", "123456", 100)
         self.assertEqual(self.database.get_telegram_update_offset(), 102)
         self.assertEqual(requests, ["getUpdates", "sendMessage"])
@@ -184,6 +185,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.service.command_handler = command_handler
         with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": ""}):
             self.assertEqual(await self.service.poll_commands(), 0)
+        self.assertFalse(self.service.command_control_ready)
         command_handler.assert_not_awaited()
 
 
