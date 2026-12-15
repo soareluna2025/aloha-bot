@@ -312,3 +312,9 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - A later CSS-only desktop grid refinement was committed as a8c22e3eaeac4f6d8e8e6c29d0620a10e3ab349f; it is not covered by the preceding workflow run. No functional JS/Python changes followed the tested commit.
 - PR #1 body updated to describe the PAPER panel and remaining validation gates; PR remains Draft/open/unmerged.
 - No AlohaScan, TEST, STOCKHOLM Production, wallet, secrets, Telegram credentials, virtual balance, real order or withdrawal was accessed/configured/changed.
+## 2026-12-15 — PAPER UI command acknowledgement safety
+
+- Reviewed the PAPER dashboard action flow after implementation and identified a misleading edge case: a successful POST followed by a failed status GET was shown as an unconfirmed action.
+- Updated the UI to report POST acceptance separately from status refresh failure and disable all mutating controls until a new authenticated status check when state is unknown.
+- Commit d6bcfc191ce3b1a2c8f9bd1b6f175e73469e8a82. No new exact-commit CI result is available yet; the prior run 49472829189 covers the preceding dashboard code snapshot only.
+- No deployment, server configuration, AlohaScan access, wallet setup, real order or withdrawal.
