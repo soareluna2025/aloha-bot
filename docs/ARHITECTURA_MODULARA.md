@@ -44,6 +44,8 @@
 
 **Reguli:** WebSocket este fluxul principal; reconectarea cere resynchronizare completă a order book-ului. Datele expirate, lipsa snapshot-ului sau WebSocket deconectat ascund cota și blochează cumpărarea. Polling-ul REST este mecanism de reconciliere/fallback, nu justificare pentru a afișa o cotație veche drept actuală.
 
+**Implementare curentă:** reconciliere REST la fiecare ciclu de 10 secunde când WS este conectat; un update WS mai nou nu este suprascris de un răspuns REST început anterior. Quote mai vechi de 25 secunde sau fără confirmare este invalidat/ascuns.
+
 **Criteriu de acceptare:** teste pentru disconnect/reconnect, snapshot întârziat, update concurent, carte goală, quote stale, schimbare token și diferențe REST/WS.
 
 ### M4 — Tranzacționare și poziții
@@ -54,7 +56,7 @@
 
 **Reguli de eligibilitate cumpărare:** scor 0-0, fără roșu, date live valide, în limita minutului configurat, Over 0.5 YES la sau sub pragul configurat, fără poziție activă pe meci. Dacă prețul depășește pragul, meciul rămâne în coadă dacă celelalte condiții sunt îndeplinite. Maximum o poziție activă globală; toate celelalte meciuri eligibile continuă să fie monitorizate. Numai un fill confirmat mută meciul în „Poziție activă”; eliminarea din eligibilitate nu creează poziție.
 
-**Stare actuală:** execuția reală este dezactivată; endpoint-urile START/STOP răspund intenționat cu conflict. Tabelele de poziții/ordine/ledger existente nu reprezintă un motor complet de tranzacționare validat.
+**Stare curentă:** motor PAPER persistent implementat în `backend/app/paper_engine.py`, cu cont virtual 50 USDC, BUY maxim 85¢, SELL minim 99¢, comision sport calculat la nivel de fill, poziție unică globală, ledger, ordine/fill-uri simulate și settlement. START/STOP controlează numai intrările PAPER; STOP nu închide automat poziția, iar managerul continuă să o monitorizeze până la ieșire sau settlement. `PAPER_TRADING_ENABLED=true` numai în Render test. Nicio comandă reală nu este transmisă.
 
 **Criteriu de acceptare:** simulare deterministică fără bani reali, idempotency, ordine parțial executate, anulare, retry, reconciliere, comisioane, settlement, limită globală de poziție și teste de crash/restart. Activarea ordinelor reale este un proiect separat, cu aprobare explicită.
 
@@ -94,6 +96,8 @@ Ecrane: „Următorul meci”, „Poziție activă”, „Istoric”, capital ș
 - Testul extern al endpoint-urilor și validarea vizuală pe iPhone: încă necesare.
 - AlohaScan: neconectat la mediul de test; nu există token de ingestie de producție în Render.
 - Polymarket: numai citire; nicio execuție reală.
-- M1: client suplimentar pentru componente Lambda implementat și acoperit de teste pe ramura de test; endpointul public AlohaScan nu este încă configurat, deci integrarea live rămâne neconfirmată.
-- M1–M5: arhitectură și criterii documentate; implementarea completă și testele de acceptare rămân de realizat.
+- M1: limită de 20, Lambda enrichment opțional, eligibilitate persistentă și fereastră VAR de 5 minute implementate/testate; endpointul public AlohaScan nu este încă configurat, deci integrarea live rămâne neconfirmată.
+- M3: reconciliere quote și stale guard implementate/testate; validarea live cu order book real rămâne necesară.
+- M4: motor PAPER persistent și testat în CI; validarea completă end-to-end cu date de meci și order book reale rămâne necesară.
+- M5: persistență și control de bază există; watchdog/recovery/observabilitate end-to-end rămân de completat.
 - PRODUCȚIE/STOCKHOLM: neatinsă.
