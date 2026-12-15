@@ -511,7 +511,8 @@
       renderSynthetic(status);
       feedback.textContent = action === "start"
         ? "START confirmat de API. Cele cinci scenarii evoluează automat."
-        : "STOP confirmat de API. Rezultatele rămân vizibile pentru analiză.";
+        : action === "stop" ? "STOP confirmat de API. Rezultatele rămân vizibile pentru analiză."
+        : "Închiderea virtuală a fost confirmată. Soldul și profitul au fost reconciliate.";
       feedback.classList.remove("is-error");
     } catch (error) {
       feedback.textContent = "Acțiune sintetică neconfirmată: " + error.message;
