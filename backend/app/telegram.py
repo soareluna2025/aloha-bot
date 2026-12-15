@@ -37,7 +37,8 @@ class TelegramService:
 
     @property
     def authorized_user_id(self) -> str:
-        return os.getenv("TELEGRAM_AUTHORIZED_USER_ID", "").strip()
+        value = os.getenv("TELEGRAM_AUTHORIZED_USER_ID", "").strip()
+        return value if value.isdigit() else ""
 
     @property
     def bot_token(self) -> str:

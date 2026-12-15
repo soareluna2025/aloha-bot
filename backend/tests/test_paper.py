@@ -105,6 +105,29 @@ class PaperRulesTests(unittest.TestCase):
         quote["quote_connection"] = "rest"
         self.assertTrue(evaluate_entry_candidate(data, quote, current).eligible)
 
+
+    def test_telegram_paper_start_command_controls_paper_only(self):
+        import asyncio
+        from unittest.mock import patch
+        from backend.app import main
+        class FakePaper:
+            def __init__(self):
+                self.event_key = None
+            def start(self, event_key):
+                self.event_key = event_key
+                return {"ok": True, "state": "running"}
+        class FakeTelegram:
+            def __init__(self):
+                self.events = []
+            def enqueue(self, event_id, message):
+                self.events.append((event_id, message))
+        paper, telegram = FakePaper(), FakeTelegram()
+        with patch.object(main, "PAPER", paper), patch.object(main, "TELEGRAM", telegram):
+            reply = asyncio.run(main.handle_telegram_command("/paper_start", "123", "123", 700))
+        self.assertIn("monitorizarea simulată este activă", reply)
+        self.assertEqual(paper.event_key, "telegram-command:700")
+        self.assertEqual(telegram.events[0][0], "paper-start:700")
+
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
         self.assertTrue(decision.eligible)

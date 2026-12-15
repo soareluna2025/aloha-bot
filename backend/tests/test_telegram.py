@@ -186,6 +186,15 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.service.poll_commands(), 0)
         command_handler.assert_not_awaited()
 
+
+    async def test_poll_commands_ignores_non_numeric_authorized_id(self):
+        from unittest.mock import AsyncMock
+        command_handler = AsyncMock(return_value="must not run")
+        self.service.command_handler = command_handler
+        with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": "not-a-number"}):
+            self.assertEqual(await self.service.poll_commands(), 0)
+        command_handler.assert_not_awaited()
+
     async def test_missing_credentials_do_not_send(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}):
             self.assertFalse(self.service.configured)
