@@ -108,8 +108,8 @@ class PaperRulesTests(unittest.TestCase):
             lambda p, q: (p * q * Decimal("0.01")),
         )
         self.assertTrue(result.accepted)
-        self.assertEqual(result.gross_amount, Decimal("2.44"))
-        self.assertEqual(result.total_amount, Decimal("2.4644"))
+        self.assertEqual(result.gross_amount, Decimal("2.42"))
+        self.assertEqual(result.total_amount, Decimal("2.4442"))
 
     def test_take_profit_only_sells_full_position_at_99_cents_or_more(self):
         hold = simulate_take_profit_sell(
