@@ -437,6 +437,7 @@ async def broadcast_market_update() -> None:
 
 
 POLYMARKET._update_callback = broadcast_market_update
+TELEGRAM.set_update_callback(broadcast_market_update)
 
 
 def dashboard_snapshot() -> dict:

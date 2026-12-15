@@ -184,6 +184,19 @@
       els.count.textContent = reds > 1 ? String(reds) : "";
     };
 
+    const formatQuoteAge = (value, source) => {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "AȘTEPTARE";
+      const time = date.toLocaleTimeString("ro-RO", {
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      }) + "." + String(date.getMilliseconds()).padStart(3, "0");
+      const age = Math.max(0, Date.now() - date.getTime()) / 1000;
+      const sourceLabel = source === "websocket" ? "WS" :
+        (source === "rest" || source === "rest_reconciliation" ? "REST" :
+        (source === "stale" ? "STALE" : "OFF"));
+      return sourceLabel + " · " + time + " · " + age.toFixed(1).replace(".", ",") + " s";
+    };
+
     const createCard = () => {
       const card = make("article", "next-match");
       const meta = make("div", "match-meta");
@@ -196,6 +209,7 @@
       date.append(dateTime, dateDay);
       meta.append(competition, lambda, date);
       const teams = make("div", "match-teams");
+      const priceUpdated = make("span", "match-price-updated");
       const home = createTeam("home");
       const center = make("div", "match-center");
       const countdown = make("span", "match-countdown");
@@ -203,8 +217,8 @@
       center.append(countdown, score);
       const away = createTeam("away");
       teams.append(price, home, center, away);
-      card.append(meta, teams);
-      card._matchElements = { competition, price, lambda, dateTime, dateDay, home, away, countdown, score };
+      card.append(meta, teams, priceUpdated);
+      card._matchElements = { competition, price, priceUpdated, lambda, dateTime, dateDay, home, away, countdown, score };
       return card;
     };
 
@@ -230,8 +244,16 @@
         ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
       els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
         ? Number(bestAskCents).toFixed(1).replace(".", ",") + "¢" : "—";
-      els.price.title = marketState && marketState.quote_confirmed_at_utc
-        ? "Ultima confirmare Order Book: " + marketState.quote_confirmed_at_utc
+      const quoteTimestamp = marketState && marketState.quote_confirmed_at_utc;
+      const quoteSource = marketState && marketState.quote_connection;
+      els.priceUpdated.dataset.quoteTimestamp = quoteTimestamp || "";
+      els.priceUpdated.dataset.quoteSource = quoteSource || "";
+      els.priceUpdated.textContent = quoteTimestamp ? formatQuoteAge(quoteTimestamp, quoteSource) : "AȘTEPTARE PREȚ";
+      els.priceUpdated.title = quoteTimestamp
+        ? "Ora confirmării la server: " + quoteTimestamp
+        : "Nu a fost primită încă o confirmare de preț.";
+      els.price.title = quoteTimestamp
+        ? "Ultima confirmare Order Book la server: " + quoteTimestamp
         : "Preț indisponibil sau neconfirmat";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
@@ -263,6 +285,15 @@
     if (!window.__alohaMatchCountdownTimer) {
       window.__alohaMatchCountdownTimer = window.setInterval(() => {
         document.querySelectorAll(".match-countdown[data-kickoff]").forEach(updateMatchCountdown);
+      }, 1000);
+    }
+    if (!window.__alohaQuoteAgeTimer) {
+      window.__alohaQuoteAgeTimer = window.setInterval(() => {
+        document.querySelectorAll(".match-price-updated[data-quote-timestamp]").forEach((node) => {
+          if (node.dataset.quoteTimestamp) {
+            node.textContent = formatQuoteAge(node.dataset.quoteTimestamp, node.dataset.quoteSource);
+          }
+        });
       }, 1000);
     }
   }
@@ -306,6 +337,7 @@
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
+    if (snapshot.paper) renderPaper(snapshot.paper);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 

@@ -37,6 +37,17 @@ class TelegramService:
         self.command_handler = None
         self._command_polling_healthy = False
         self._last_command_poll_monotonic: float | None = None
+        self._update_callback = None
+
+    def set_update_callback(self, callback: Any) -> None:
+        self._update_callback = callback
+
+    def _emit_update(self) -> None:
+        if self._update_callback is not None:
+            try:
+                asyncio.get_running_loop().create_task(self._update_callback())
+            except RuntimeError:
+                pass
 
     @property
     def authorized_user_id(self) -> str:
@@ -80,7 +91,10 @@ class TelegramService:
     def enqueue(self, event_id: str, message: str) -> bool:
         if self.database is None:
             return False
-        return self.database.enqueue_telegram_notification(event_id, message, utc_now())
+        queued = self.database.enqueue_telegram_notification(event_id, message, utc_now())
+        if queued:
+            self._emit_update()
+        return queued
 
     def _set_connectivity(self, status: str, detail: str) -> None:
         if self.database is None:
@@ -95,6 +109,7 @@ class TelegramService:
                        detail=excluded.detail""",
                     (status, utc_now(), detail[:240]),
                 )
+            self._emit_update()
         except Exception:
             LOGGER.exception("Could not update Telegram connectivity state")
 

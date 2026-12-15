@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 import websockets
 
+from .match_eligibility import within_selection_window
+
 LOGGER = logging.getLogger(__name__)
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
@@ -22,6 +24,7 @@ MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
 CONNECTIVITY_STALE_SECONDS = 30
+QUOTE_STALE_SECONDS = 30
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
@@ -271,7 +274,6 @@ class PolymarketService:
         self._ws_task = None
 
     def notify_selection_changed(self) -> None:
-        """Wake market discovery after the AlohaScan selection changes."""
         self._wake.set()
 
     async def close(self) -> None:
@@ -301,12 +303,15 @@ class PolymarketService:
                        detail=excluded.detail""",
                     (status, checked_at, (detail or "")[:240]),
                 )
+            changed = previous is None or previous["status"] != status
             if previous and previous["status"] != status:
                 self.database.enqueue_telegram_notification(
                     f"service:polymarket:{previous['status']}:{status}:{checked_at}",
                     f"ALOHA-BOT — conexiunea Polymarket s-a schimbat: {previous['status']} → {status}. {detail or ''}".strip(),
                     checked_at,
                 )
+            if changed:
+                self._emit_update()
         except Exception:
             LOGGER.exception("Could not update Polymarket connectivity state")
 
@@ -337,7 +342,10 @@ class PolymarketService:
                        WHERE service='polymarket' AND status='connected' AND checked_at_utc=?""",
                     (checked_at,),
                 )
-                return cursor.rowcount == 1
+                changed = cursor.rowcount == 1
+                if changed:
+                    self._emit_update()
+                return changed
         except Exception:
             LOGGER.exception("Could not evaluate Polymarket connectivity freshness")
             return False
@@ -474,6 +482,18 @@ class PolymarketService:
         existing = self.store.get(source_id) or {}
         if existing.get("status") == "finished":
             return False
+        if self.database is not None:
+            try:
+                if hasattr(self.database, "active_position_match_ids"):
+                    if source_id in {str(value) for value in self.database.active_position_match_ids()}:
+                        return False
+                if hasattr(self.database, "paper_open_matches"):
+                    if any(str(item.get("source_match_id")) == source_id
+                           for item in self.database.paper_open_matches()):
+                        return False
+            except Exception:
+                LOGGER.exception("Could not verify open-position protection; preserving market state")
+                return False
         self.store.save(source_id, {
             "source_match_id": source_id,
             "status": "not_selected",
@@ -654,6 +674,21 @@ class PolymarketService:
         if not state:
             return None
         result = dict(state)
+        if result.get("status") == "matched" and result.get("quote_valid") is True:
+            quote_at = result.get("quote_confirmed_at_utc") or result.get("last_market_update_at_utc")
+            try:
+                parsed_quote_at = datetime.fromisoformat(str(quote_at).replace("Z", "+00:00"))
+                if parsed_quote_at.tzinfo is None:
+                    parsed_quote_at = parsed_quote_at.replace(tzinfo=timezone.utc)
+                quote_age = (datetime.now(timezone.utc) - parsed_quote_at.astimezone(timezone.utc)).total_seconds()
+                if quote_age > QUOTE_STALE_SECONDS:
+                    result["quote_valid"] = False
+                    result["quote_connection"] = "stale"
+                    result["quote_stale"] = True
+            except (TypeError, ValueError):
+                result["quote_valid"] = False
+                result["quote_connection"] = "stale"
+                result["quote_stale"] = True
         if result.get("status") == "matched" and (
             result.get("market_scope") != ALLOWED_MARKET_SCOPE
             or not _is_over_half_goals(result.get("question"))
@@ -684,7 +719,11 @@ class PolymarketService:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
         while not self._stop.is_set():
             try:
-                selected = self.database.selected_matches()
+                selected = [
+                    item for item in self.database.selected_matches()
+                    if item.get("eligibility_state", "eligible") != "disqualified"
+                    and within_selection_window(item)
+                ]
                 open_matches = self.database.paper_open_matches() if hasattr(self.database, "paper_open_matches") else []
                 open_by_id = {str(item.get("source_match_id")): item for item in open_matches if item.get("source_match_id")}
                 selected_by_id = {str(item.get("source_match_id")): item for item in selected if item.get("source_match_id")}
