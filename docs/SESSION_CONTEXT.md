@@ -6,7 +6,7 @@ This document is the handoff record for future work. Read it before changing cod
 
 ## CURRENT AUTHORITY — 2026-12-15
 
-The active branch is `fix/audit-critical-polymarket`, latest code-bearing commit `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`; documentation-only commits follow. The user's latest confirmed strategy is in section 29 and overrides all earlier strategy descriptions in sections 1–28. The only Lambda field permitted in Aloha-Bot is static, informational `lambda_total`; all `lambda_v2_total`, `lambda_home` and `lambda_away` references in older sections are historical and superseded. The entry minute rule is strictly below 70, not 50. Telegram's worker/outbox is implemented and CI-tested but is not configured or live-verified. Persistent PAPER account/position/ledger/decision tables and a tested `PaperEngine` state machine now exist in `backend/app/paper.py`; they are not yet connected to an automatic monitor loop or control API. Real account APIs, signed orders, claims and withdrawals remain unimplemented and disabled. No Production or TEST deployment, wallet setup, real order or withdrawal is authorized. AlohaScan is outside the work scope and must not be accessed or changed.
+The active branch is `fix/audit-critical-polymarket`, latest code-bearing commit `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`; documentation-only commits follow. The user's latest confirmed strategy is in section 29 and overrides all earlier strategy descriptions in sections 1–28. The only Lambda field permitted in Aloha-Bot is static, informational `lambda_total`; all `lambda_v2_total`, `lambda_home` and `lambda_away` references in older sections are historical and superseded. The entry minute rule is strictly below 70, not 50. Telegram's worker/outbox and authorized-ID inbound PAPER commands are implemented and CI-tested but are not configured or live-verified. The persistent PAPER state machine is wired to the automatic Aloha-selected-match monitor and token-protected control API; it remains idle until a virtual balance and a control credential are configured. Real account APIs, signed orders, claims and withdrawals remain unimplemented and disabled. No Production or TEST deployment, wallet setup, real order or withdrawal is authorized. AlohaScan is outside the work scope and must not be accessed or changed.
 
 ## 1. User's objective and system boundary
 
@@ -593,7 +593,7 @@ Live samples:
 
 ### Remaining gates
 - Telegram credentials were not configured in CI or on Stockholm, so real Telegram delivery remains unverified and dashboard Telegram connectivity remains unknown until configured.
-- Telegram trade/order reports are not implemented because no validated execution engine exists.
+- Real-money trade/order reports remain unimplemented because no real execution engine exists. PAPER event notifications are implemented in section 32; no real orders are possible.
 - Paper trading and real order execution are not complete. The user's strategy choices are now specified in section 29; remaining gates concern safe implementation, official fee/order/claim validation and operational configuration. Real order execution remains disabled.
 - No Aloha-Bot TEST or Production deployment was performed. No real orders were placed.
 - PR #1 remains Draft/open/unmerged. Do not merge or deploy to Stockholm without the required explicit approval.
@@ -705,6 +705,8 @@ Live samples:
 
 ## 31. PAPER engine — core persistent, isolated and CI-verified (15 December 2026)
 
+*Historical milestone: this section describes the core before monitor/API/Telegram wiring. Section 32 is the later authoritative integration state.*
+
 - Added separate SQLite tables: `paper_account`, `paper_positions`, `paper_ledger`, `paper_decisions`; database schema version is now 3. These tables are separate from the future/live `positions`, `orders` and `capital_ledger` tables.
 - Added a persistent paper state machine: configure virtual starting balance, start/stop, STOP-with-open-position management, explicit manual loss-latch reset, candidate evaluation, one global paper position, one entry per source match, paper FOK buy, take-profit sell simulation, YES/NO resolution, 10-closed-trade withdrawal simulation, and ledger reconciliation.
 - Startup requires successful reconciliation. A mismatch latches `reconciliation_required` and blocks start. Loss state is persistent and requires an explicit manual reset.
@@ -713,7 +715,7 @@ Live samples:
 - Fee metadata is read-only and sourced from the Gamma market fee schedule for both V1 and V2. The paper taker-fee calculator uses the market-specific rate/exponent and five-decimal rounding. Missing, disabled-flag-ambiguous or malformed fee metadata blocks simulation.
 - Latest code-bearing commit: `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`; exact code CI run `49467626676`: 91/91 backend tests PASS, full audit 14/14 PASS with zero findings, live public Polymarket smoke PASS. Documentation-only HEAD `523487797842804cd5b628ca8b83f0a0d2172998` also passed exact-HEAD CI run `49467853684` with 91/91 tests and 14/14 audit checks.
 - Live smoke still used synthetic Aloha payloads and public Polymarket data only. It did not contact AlohaScan, place orders, configure Telegram or access a wallet.
-- **Not complete:** PaperEngine is now wired to the automatic selected-match monitor loop, authenticated manual control API and optional authorized-ID Telegram commands/notifications. It is not installed/configured on TEST or Production, and no PAPER status/control UI or iPhone visual acceptance exists yet.
+- **Current boundary:** PaperEngine is now wired to the automatic selected-match monitor loop, authenticated manual control API and optional authorized-ID Telegram commands/notifications. It is not installed/configured on TEST or Production, and no PAPER status/control UI or iPhone visual acceptance exists yet.
 - No deploy, merge, wallet configuration, real order, claim, or withdrawal was performed.
 
 

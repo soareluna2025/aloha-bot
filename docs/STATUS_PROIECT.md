@@ -148,7 +148,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 - Nu s-a făcut deploy nici pe Aloha-Bot TEST, nici pe Production.
 - Nu a fost verificat încă un fixture real selectat în aplicația Aloha-Bot de la ingest până la piața Polymarket și nici interfața vizuală pe iPhone/Safari.
 - Execuția reală rămâne dezactivată: fără wallet, semnare, plasare/anulare ordine sau User WebSocket autentificat.
-- Telegram rămâne neimplementat.
+- La acest snapshot istoric, Telegram rămânea neimplementat. Secțiunea 11 consemnează starea actuală: worker/outbox, notificări PAPER și comenzi PAPER cu allowlist numeric implementate, dar neconfigurate și neverificate live.
 - AlohaScan este exclusiv sursă externă de date; repository-ul și infrastructura sa nu au fost accesate sau modificate.
 - Instalarea pe Stockholm/Production necesită aprobarea explicită a utilizatorului.
 
@@ -233,7 +233,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 
 ## 5. Specificația de tranzacționare primită de la utilizator — 15 decembrie 2026
 
-**Stare: ROȘU — PAPER core persistent implementat și testat, dar încă neintegrat într-un monitor automat/API; execuția reală nu este implementată și nu este activată.**
+**Stare: GALBEN — PAPER engine, monitor automat, API de control și comenzi Telegram cu allowlist implementate și testate; neconfigurate și neinstalate în TEST. Execuția reală nu este implementată și nu este activată.**
 
 Specificația de referință păstrează numerotarea pozițiilor completate din lista inițială; pozițiile goale 1, 4, 6 și 34 au fost eliminate fără renumerotarea celorlalte reguli. Referința completă și interpretările sunt în `docs/SESSION_CONTEXT.md`, secțiunea 29.
 
@@ -276,6 +276,8 @@ Cerințe-cheie:
 
 
 ## 10. SNAPSHOT AUTORITATIV CURENT — 15 decembrie 2026
+
+*Snapshot anterior; secțiunea 11 de mai jos este actualizarea ulterioară și are prioritate pentru integrarea PAPER/Telegram.*
 
 **Branch:** `fix/audit-critical-polymarket`  
 **Latest code-bearing commit:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
