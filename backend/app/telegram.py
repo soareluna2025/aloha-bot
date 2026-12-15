@@ -177,7 +177,10 @@ class TelegramService:
                     attempts = int(notification["attempts"])
                     status_code = exc.status_code if isinstance(exc, TelegramRequestError) else None
                     retry_after = exc.retry_after if isinstance(exc, TelegramRequestError) else None
-                    permanent = status_code in (400, 401, 403)
+                    permanent = (
+                        (status_code is not None and 400 <= status_code < 500 and status_code not in (408, 425, 429))
+                        or attempts >= 12
+                    )
                     delay = retry_after if retry_after is not None else min(300, 2 ** min(attempts, 8))
                     next_attempt = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat().replace("+00:00", "Z")
                     self.database.retry_telegram_notification(
@@ -185,3 +188,6 @@ class TelegramService:
                     )
                     self._set_connectivity("degraded", str(exc))
                     LOGGER.warning("Telegram notification %s failed: %s", notification["event_id"], exc)
+                    if not permanent and (status_code == 429 or status_code is None or status_code >= 500):
+                        await self._wait(delay)
+                        break
