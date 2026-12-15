@@ -8,7 +8,7 @@ from typing import Callable, Any
 
 MAX_ENTRY_PRICE = Decimal("0.85")
 MIN_EXIT_BID = Decimal("0.99")
-MAX_LIVE_MINUTE = 60
+MAX_LIVE_MINUTE = 70
 MAX_MATCH_AGE_SECONDS = 30
 MAX_QUOTE_AGE_SECONDS = 15
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"

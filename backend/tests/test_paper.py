@@ -128,18 +128,18 @@ class PaperRulesTests(unittest.TestCase):
         self.assertEqual(paper.event_key, "telegram-command:700")
         self.assertEqual(telegram.events[0][0], "paper-start:700")
 
-    def test_candidate_eligible_below_60(self):
-        decision = evaluate_entry_candidate(match(minute=59), market(), NOW)
+    def test_candidate_eligible_below_70(self):
+        decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
         self.assertTrue(decision.eligible)
 
-    def test_minute_60_is_not_eligible(self):
-        decision = evaluate_entry_candidate(match(minute=60), market(), NOW)
+    def test_minute_70_is_not_eligible(self):
+        decision = evaluate_entry_candidate(match(minute=70), market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
 
-    def test_added_time_counts_toward_sixty_minute_cutoff(self):
-        decision = evaluate_entry_candidate(match(minute=59, added_time=1), market(), NOW)
+    def test_added_time_counts_toward_seventy_minute_cutoff(self):
+        decision = evaluate_entry_candidate(match(minute=69, added_time=1), market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
-        below = evaluate_entry_candidate(match(minute=58, added_time=1), market(), NOW)
+        below = evaluate_entry_candidate(match(minute=68, added_time=1), market(), NOW)
         self.assertTrue(below.eligible)
 
     def test_score_or_red_card_blocks_entry(self):
