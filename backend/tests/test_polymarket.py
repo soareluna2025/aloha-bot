@@ -122,7 +122,8 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
                          "asks": [{"price": "0.80", "size": "100"}]},
             }
             fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
-            self.assertTrue(engine.open_position(live_match, market, fee, "paper-open-771", now)["ok"])
+            opened = engine.open_position(live_match, market, fee, "paper-open-771", now)
+            self.assertTrue(opened["ok"], opened)
             db.ingest_aloha_matches([match], "2026-12-15T12:00:00Z")
             service = PolymarketService(db.path, db)
             service.initialize()

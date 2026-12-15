@@ -40,10 +40,12 @@ class DatabaseFoundationTests(unittest.TestCase):
         from backend.app.paper import PaperEngine, polymarket_fee_calculator
         from decimal import Decimal
         from datetime import datetime, timezone
-        db = self.database
-        engine = PaperEngine(db)
-        engine.configure_balance(Decimal("20"), "paper-fund")
-        engine.start("paper-start")
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "paper-open.sqlite3")
+            db.initialize()
+            engine = PaperEngine(db)
+            engine.configure_balance(Decimal("20"), "paper-fund")
+            self.assertTrue(engine.start("paper-start")["ok"])
         now = datetime.now(timezone.utc)
         stamp = now.isoformat().replace("+00:00", "Z")
         match = {
@@ -58,8 +60,8 @@ class DatabaseFoundationTests(unittest.TestCase):
             "book": {"depth_valid": True, "best_ask": "0.80", "asks": [{"price": "0.80", "size": "100"}]},
         }
         fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
-        self.assertTrue(engine.open_position(match, market, fee, "paper-buy", now)["ok"])
-        self.assertEqual(db.paper_open_matches()[0]["source_match_id"], "991")
+            self.assertTrue(engine.open_position(match, market, fee, "paper-buy", now)["ok"])
+            self.assertEqual(db.paper_open_matches()[0]["source_match_id"], "991")
 
     def test_initialization_is_idempotent_and_adds_aloha_queue(self):
         with tempfile.TemporaryDirectory() as tmp:
