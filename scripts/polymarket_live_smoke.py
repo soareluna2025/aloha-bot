@@ -42,11 +42,14 @@ async def find_live_sample(
     events: list[dict[str, Any]],
     protocol: str,
     fixture_id: int,
+    excluded_slugs: set[str] | None = None,
 ) -> dict[str, Any]:
     now_ms = datetime.now(timezone.utc).timestamp() * 1000
+    excluded = excluded_slugs or set()
     protocol_events = [
         item for item in events
-        if item.get("version") == protocol or protocol in (item.get("market_versions") or [])
+        if (item.get("version") == protocol or protocol in (item.get("market_versions") or []))
+        and item.get("slug") not in excluded
     ]
     protocol_events.sort(key=lambda item: abs(item["timestamp_ms"] - now_ms))
     checked = 0
@@ -111,10 +114,12 @@ async def run() -> None:
             if not events:
                 raise RuntimeError("Gamma returned no active/upcoming soccer events.")
 
-            samples = []
-            for protocol, fixture_id in (("v1", 990001), ("v2", 990002)):
-                sample = await find_live_sample(probe_service, events, protocol, fixture_id)
-                samples.append(sample)
+            first_sample = await find_live_sample(probe_service, events, "v1", 990001)
+            second_sample = await find_live_sample(
+                probe_service, events, "v2", 990002,
+                excluded_slugs={str(first_sample["event"]["slug"])},
+            )
+            samples = [first_sample, second_sample]
 
             aloha_main.DB.initialize()
             aloha_main.POLYMARKET.initialize()
