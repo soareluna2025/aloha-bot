@@ -142,6 +142,7 @@ def normalise_book(raw: dict[str, Any]) -> dict[str, Any]:
         "tick_size": raw.get("tick_size", raw.get("tickSize")),
         "neg_risk": raw.get("neg_risk", raw.get("negRisk")),
         "received_at_utc": utc_now(),
+        "depth_valid": True,
     }
 
 
@@ -431,7 +432,13 @@ class PolymarketService:
             or not state.get("last_discovery_at_utc")
             or (
                 state.get("status") != "matched"
-                and (fixture_changed or self._discovery_retry_due(state))
+                and (
+                    fixture_changed
+                    or (
+                        state.get("status") != "market_resolved"
+                        and self._discovery_retry_due(state)
+                    )
+                )
             )
         )
         if should_discover:
@@ -545,7 +552,8 @@ class PolymarketService:
             amount = _decimal(budget_usdc)
             if amount is None or amount <= 0:
                 raise ValueError("budget_usdc must be a positive decimal.")
-            estimate_book = state.get("book") if state.get("status") == "matched" and state.get("quote_valid") is True else None
+            book = state.get("book") if state.get("status") == "matched" and state.get("quote_valid") is True else None
+            estimate_book = book if isinstance(book, dict) and book.get("depth_valid") is True else None
             result["paper_buy_estimate"] = estimate_buy(estimate_book, amount)
         return result
 
@@ -707,6 +715,34 @@ class PolymarketService:
 
     def _apply_market_event(self, event: dict[str, Any]) -> None:
         event_type = str(event.get("event_type") or event.get("type") or "")
+        if event_type == "market_resolved":
+            condition_id = str(event.get("market") or event.get("condition_id") or "")
+            if not condition_id:
+                return
+            for source_id, state in self.store.all().items():
+                if state.get("status") != "matched" or str(state.get("condition_id") or "") != condition_id:
+                    continue
+                asset_id = str(state.get("yes_asset_id") or "")
+                if asset_id:
+                    self._book_versions[asset_id] = self._book_versions.get(asset_id, 0) + 1
+                    self._books.pop(asset_id, None)
+                state.update({
+                    "status": "market_resolved",
+                    "market_active": False,
+                    "market_closed": True,
+                    "accepting_orders": False,
+                    "quote_valid": False,
+                    "quote_connection": "resolved",
+                    "over_05_yes_best_ask_cents": None,
+                    "over_05_yes_best_ask_cents_exact": None,
+                    "book": None,
+                    "reason": "Polymarket resolved this market; its quote is no longer usable.",
+                    "market_resolved_at_utc": utc_now(),
+                    "updated_at_utc": utc_now(),
+                })
+                self.store.save(source_id, state)
+            self._emit_update()
+            return
         changes = event.get("price_changes") if event_type == "price_change" else None
         if isinstance(changes, list):
             for change in changes:
@@ -726,10 +762,13 @@ class PolymarketService:
                 book = normalise_book(event)
             elif event_type == "best_bid_ask":
                 book.update({"best_bid": event.get("best_bid"), "best_ask": event.get("best_ask"), "spread": event.get("spread")})
+                # This event carries top-of-book prices, not full depth. Retain
+                # the quote but prohibit estimates from stale bid/ask levels.
+                book["depth_valid"] = False
             elif event_type == "price_change":
                 side = str(event.get("side") or "").casefold()
                 price, size = _decimal(event.get("price")), _decimal(event.get("size"))
-                if side in ("buy", "sell") and price is not None and size is not None:
+                if book.get("depth_valid") is True and side in ("buy", "sell") and price is not None and size is not None:
                     key = "bids" if side == "buy" else "asks"
                     levels = {str(x.get("price")): (_decimal(x.get("size")) or Decimal(0)) for x in book.get(key, [])}
                     if size <= 0:
