@@ -104,6 +104,7 @@ Keep project records synchronized:
 Document roles:
 - `docs/SESSION_CONTEXT.md`: current project boundaries, decisions, constraints and handoff context; read when resuming work.
 - `docs/STATUS_PROIECT.md`: authoritative component status, evidence, deployment state and next action.
+- `docs/AUDIT_TEHNIC_INITIAL.md`: initial technical audit, exact CI/Render evidence, known discrepancies and continuation sequence.
 - `docs/EXECUTION_LOG.md`: append-only chronological record of actual work, tests and deployments.
 - `PLANUL_PROIECTULUI.md`: scope, requirements, architecture, sequence and acceptance criteria.
 - `README.md`: project entry point, current architecture, safety boundaries and links to the records above.
