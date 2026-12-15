@@ -85,11 +85,45 @@ class MatchEligibilityTests(unittest.TestCase):
         state = advance_eligibility(dict(self.match, minute=59), None, "2026-12-15T10:00:00Z")
         self.assertEqual(state["state"], "eligible")
 
-    def test_explicit_goal_confirmation_disqualifies_immediately(self):
+    def test_explicit_goal_confirmation_does_not_bypass_five_minute_window(self):
         confirmed = dict(self.match, score={"home": 1, "away": 0}, goal_confirmation_status="confirmed")
-        state = advance_eligibility(confirmed, None, "2026-12-15T10:00:00Z")
-        self.assertEqual(state["state"], "disqualified")
-        self.assertEqual(state["reason"], "goal_confirmed")
+        first = advance_eligibility(confirmed, None, "2026-12-15T10:00:00Z")
+        self.assertEqual(first["state"], "goal_pending")
+        before_deadline = advance_eligibility(confirmed, first, "2026-12-15T10:04:59Z")
+        self.assertEqual(before_deadline["state"], "goal_pending")
+        at_deadline = advance_eligibility(confirmed, before_deadline, "2026-12-15T10:05:00Z")
+        self.assertEqual(at_deadline["state"], "disqualified")
+
+    def test_annulled_goal_can_restore_match_after_five_minute_disqualification(self):
+        goal = dict(self.match, score={"home": 1, "away": 0})
+        first = advance_eligibility(goal, None, "2026-12-15T10:00:00Z")
+        confirmed = advance_eligibility(goal, first, "2026-12-15T10:05:00Z")
+        annulled = dict(self.match, score={"home": 0, "away": 0})
+        restored = advance_eligibility(annulled, confirmed, "2026-12-15T10:05:10Z")
+        self.assertEqual(restored["state"], "eligible")
+
+    def test_second_goal_after_annulment_starts_a_fresh_five_minute_window(self):
+        first_goal = dict(self.match, score={"home": 1, "away": 0})
+        pending = advance_eligibility(first_goal, None, "2026-12-15T10:00:00Z")
+        annulled = advance_eligibility(dict(self.match, score={"home": 0, "away": 0}), pending, "2026-12-15T10:02:00Z")
+        second_goal = advance_eligibility(dict(self.match, score={"home": 0, "away": 1}), annulled, "2026-12-15T10:03:00Z")
+        self.assertEqual(second_goal["state"], "goal_pending")
+        self.assertEqual(second_goal["goal_detected_at_utc"], "2026-12-15T10:03:00Z")
+
+    def test_missing_score_does_not_clear_active_goal_timer(self):
+        goal = dict(self.match, score={"home": 1, "away": 0})
+        first = advance_eligibility(goal, None, "2026-12-15T10:00:00Z")
+        partial = dict(self.match, score={"home": None, "away": None})
+        result = advance_eligibility(partial, first, "2026-12-15T10:02:00Z")
+        self.assertEqual(result["state"], "goal_pending")
+        self.assertEqual(result["goal_detected_at_utc"], first["goal_detected_at_utc"])
+
+    def test_minute_seventy_with_goal_pending_keeps_five_minute_var_window(self):
+        goal = dict(self.match, score={"home": 1, "away": 0}, minute=69)
+        pending = advance_eligibility(goal, None, "2026-12-15T10:00:00Z")
+        at_seventy = dict(goal, minute=70)
+        result = advance_eligibility(at_seventy, pending, "2026-12-15T10:00:10Z")
+        self.assertEqual(result["state"], "goal_pending")
 
     def test_terminal_disqualification_is_not_reversed_by_later_snapshot(self):
         red = dict(self.match, cards={"home_red": 1, "away_red": 0})
