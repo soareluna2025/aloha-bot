@@ -800,3 +800,17 @@ Live samples:
 - Ultimul commit cu cod/teste: 8800450af0cf4fc18da4faf161604b944a72676f. Exact-head GitHub Actions run 49475789337 SUCCESS; audit 14/14, zero findings; compileall și testele backend au trecut; Polymarket live smoke PASS.
 - Smoke: 378 Soccer events, 369 cu metadata V2, două fixture-uri sintetice; V1/V2, CLOB YES book, WebSocket-ul aplicației, Data API v2 și dashboard projection verificate. Telegram neconfigurat; order execution disabled. Nicio transmitere nouă din AlohaScan nu a fost făcută.
 - Commiturile de documentație pot urma acest snapshot; când se pregătește instalarea, verifică PR head și CI exact-head cel mai recent.
+
+
+## CURRENT AUTHORITY UPDATE — 15 DECEMBER 2026 (POST-INSTALL AUDIT)
+
+This section supersedes earlier snapshots in this file that state no Production/TEST deployment has occurred.
+
+- Production STOCKHOLM is running user-installed commit `b63d0ebafb5e16a8662be01d01e54dbf197a7933` on `release/unified`. User-provided verification: systemd active, PID 53223; `/api/v1/polymarket/status` returned HTTP 200, `mode=read_only`, `order_execution_enabled=false`.
+- Render TEST service `aloha-bot-test-n2hj` is LIVE on branch `test-environment/render`, deploy commit `a3c556aa20945f810e5e8d629bb564d75740bd4b`.
+- Exact-commit CI: Production `b63d0eb` run 49589365955 SUCCESS (14/14 audit checks, 166 backend tests); TEST `a3c556a` run 49585593718 SUCCESS (14/14 audit checks, 161 backend tests).
+- TEST and Production branches diverge (131 ahead / 292 behind; merge base `bd4787e304edfeb778a439a4d3e16ebb442e4607`). Do not merge them mechanically.
+- Technical audit and evidence: [docs/AUDIT_TEHNIC_INITIAL.md](AUDIT_TEHNIC_INITIAL.md). Reuse it instead of repeating the full audit.
+- Priority findings: Render PAPER env settings are not consumed by the runtime module imported from `backend.app.main` (`backend.app.paper`); documentation still refers to Lambda V2 despite the current lambda_total-only contract; PAPER architecture docs name a different module; Render Free SQLite is stored under `/tmp` and is not durable.
+- AlohaScan real feed is not connected to TEST and AlohaScan was not accessed. Personal Polymarket account integration and real orders remain outside the current PAPER-only scope. TEST iPhone Safari acceptance remains open.
+- No changes were made to app code, Render settings, databases, AlohaScan, wallet/account credentials, or real order execution during the audit.
