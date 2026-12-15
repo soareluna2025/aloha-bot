@@ -17,6 +17,7 @@ from .aloha import AlohaMatchBatch
 from .aloha_lambda import fetch_lambda_components
 from .db import Database
 from .polymarket import PolymarketService
+from .paper_engine import initialize_paper_account, run_paper_worker, set_bot_state
 
 LOGGER = logging.getLogger(__name__)
 
@@ -24,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
+
+
+def paper_trading_enabled() -> bool:
+    return os.getenv("PAPER_TRADING_ENABLED", "").strip().casefold() in {"1", "true", "yes", "on"}
 
 
 def utc_now() -> datetime:
@@ -70,14 +75,29 @@ async def lifespan(_: FastAPI):
     DB.initialize()
     POLYMARKET.initialize()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
+    paper_stop = asyncio.Event()
+    paper_worker = None
+    if paper_trading_enabled():
+        initialize_paper_account(DB)
+        paper_worker = asyncio.create_task(
+            run_paper_worker(DB, POLYMARKET, paper_stop), name="paper-trading-only"
+        )
     try:
         yield
     finally:
+        paper_stop.set()
         worker.cancel()
+        if paper_worker:
+            paper_worker.cancel()
         try:
             await worker
         except asyncio.CancelledError:
             pass
+        if paper_worker:
+            try:
+                await paper_worker
+            except asyncio.CancelledError:
+                pass
         await POLYMARKET.close()
 
 
@@ -126,6 +146,10 @@ def dashboard_snapshot() -> dict:
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
+    enabled = paper_trading_enabled()
+    data["bot"]["mode"] = "paper" if enabled else "read_only"
+    data["bot"]["can_start"] = enabled and data["bot"]["state"] == "stopped"
+    data["bot"]["can_stop"] = enabled and data["bot"]["state"] == "running"
     states = POLYMARKET.store.all()
     data["polymarket"] = {
         "mode": "read_only",
@@ -252,15 +276,20 @@ async def refresh_polymarket_match(source_match_id: str) -> dict:
 
 @app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
-    raise HTTPException(
-        status_code=409,
-        detail="START este dezactivat. Motorul de tranzacționare nu este încă validat.",
-    )
+    if not paper_trading_enabled():
+        raise HTTPException(status_code=409, detail="Paper trading is not enabled in this test environment.")
+    set_bot_state(DB, "running", "Paper trading activ. Nicio comandă reală nu este transmisă.")
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return {"status": "running", "mode": "paper", "real_orders_enabled": False}
 
 
 @app.post("/api/v1/bot/stop")
 async def stop_bot() -> dict:
-    raise HTTPException(status_code=409, detail="Botul nu rulează; nu există o execuție activă.")
+    if not paper_trading_enabled():
+        raise HTTPException(status_code=409, detail="Paper trading is not enabled in this test environment.")
+    set_bot_state(DB, "stopped", "Intrările noi sunt oprite; poziția activă este monitorizată în continuare.")
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return {"status": "stopped", "mode": "paper", "active_position_management": True}
 
 
 @app.websocket("/ws/dashboard")
