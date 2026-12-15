@@ -22,7 +22,7 @@ Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-d
 - Real order placement, cancellation, settlement, or trading execution.
 - Polymarket account access, signing keys, wallet access, or authenticated account APIs.
 - START and STOP execution controls: both endpoints return HTTP 409 while no validated execution worker exists; dashboard flags remain false.
-- Telegram notifications and delivery.
+- Telegram Bot API notifications are implemented through a persistent SQLite outbox; delivery remains inactive until `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are configured.
 - No other Polymarket market types are accessible to the bot.
 
 ## API
@@ -39,6 +39,17 @@ Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-d
 - \`WS /ws/dashboard\` — initial dashboard snapshot and subsequent dashboard updates.
 
 See [docs/dashboard-api.md](docs/dashboard-api.md) for request/response behavior and safety rules.
+
+## Telegram notifications
+
+Telegram delivery is optional and disabled until both environment variables are configured:
+
+- `TELEGRAM_BOT_TOKEN` — token from the Telegram BotFather.
+- `TELEGRAM_CHAT_ID` — destination private chat or group ID.
+
+The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated by event ID, retried with bounded backoff, and recovered after a restart. Telegram delivery failures do not block match ingestion or Polymarket market-data processing. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
+
+Current notifications cover Aloha match-selection synchronization/removal, Aloha API connection recovery/loss, Polymarket connection transitions, market association changes and market resolution. Trade/order reports remain unavailable until a separately validated execution engine exists.
 
 ## Architecture
 
