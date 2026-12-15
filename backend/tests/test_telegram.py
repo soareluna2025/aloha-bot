@@ -1,0 +1,117 @@
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+from backend.app.db import Database
+from backend.app.telegram import TelegramRequestError, TelegramService
+
+
+class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.database = Database(Path(self.tmp.name) / "telegram.sqlite3")
+        self.database.initialize()
+        self.service = TelegramService(self.database)
+        self.env = patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-bot-token",
+            "TELEGRAM_CHAT_ID": "123456",
+        })
+        self.env.start()
+
+    async def asyncTearDown(self):
+        await self.service.close()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def use_transport(self, handler):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    def test_outbox_deduplicates_and_tracks_retry_delivery(self):
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat().replace("+00:00", "Z")
+        self.assertTrue(self.database.enqueue_telegram_notification("event-1", "hello", now_text))
+        self.assertFalse(self.database.enqueue_telegram_notification("event-1", "hello again", now_text))
+
+        claimed = self.database.claim_telegram_notifications(now_text, limit=10)
+        self.assertEqual(len(claimed), 1)
+        self.assertEqual(claimed[0]["attempts"], 1)
+
+        retry_at = (now + timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
+        self.database.retry_telegram_notification(claimed[0]["id"], retry_at, "temporary failure")
+        self.assertEqual(self.database.telegram_outbox_counts()["pending"], 1)
+        self.assertEqual(self.database.claim_telegram_notifications(now_text, limit=10), [])
+
+        claimed_again = self.database.claim_telegram_notifications(retry_at, limit=10)
+        self.assertEqual(claimed_again[0]["attempts"], 2)
+        self.database.mark_telegram_notification_sent(claimed_again[0]["id"], retry_at, "42")
+        self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
+        self.assertEqual(self.database.telegram_outbox_counts()["pending"], 0)
+
+    def test_restart_recovers_notifications_left_in_sending_state(self):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        self.database.enqueue_telegram_notification("event-restart", "resume me", now)
+        claimed = self.database.claim_telegram_notifications(now)
+        self.assertEqual(claimed[0]["attempts"], 1)
+        self.assertEqual(self.database.recover_telegram_outbox(), 1)
+        recovered = self.database.claim_telegram_notifications(now)
+        self.assertEqual(recovered[0]["attempts"], 2)
+
+    async def test_send_message_uses_configured_chat_and_returns_message_id(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(200, json={
+                "ok": True,
+                "result": {"message_id": 42},
+            }, request=request)
+
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        message_id = await self.service.send_message("Aloha-Bot test notification")
+        self.assertEqual(message_id, "42")
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(requests[0].url.path.endswith("/sendMessage"))
+        self.assertEqual(requests[0].read(), b'{"chat_id":"123456","text":"Aloha-Bot test notification","disable_web_page_preview":true}')
+
+    async def test_verify_checks_bot_token_and_destination_chat(self):
+        methods = []
+
+        def handler(request):
+            methods.append(request.url.path.rsplit("/", 1)[-1])
+            return httpx.Response(200, json={"ok": True, "result": {"id": 1}}, request=request)
+
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        await self.service.verify()
+        self.assertEqual(methods, ["getMe", "getChat"])
+
+    async def test_rate_limit_retry_after_is_preserved(self):
+        def handler(request):
+            return httpx.Response(429, json={
+                "ok": False,
+                "description": "Too Many Requests",
+                "parameters": {"retry_after": 17},
+            }, request=request)
+
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        with self.assertRaises(TelegramRequestError) as raised:
+            await self.service.send_message("rate limited")
+        self.assertEqual(raised.exception.status_code, 429)
+        self.assertEqual(raised.exception.retry_after, 17)
+
+    async def test_missing_credentials_do_not_send(self):
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}):
+            self.assertFalse(self.service.configured)
+            with self.assertRaisesRegex(TelegramRequestError, "not configured"):
+                await self.service.verify()
+
+
+if __name__ == "__main__":
+    unittest.main()
