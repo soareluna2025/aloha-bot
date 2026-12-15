@@ -278,11 +278,10 @@ Cerințe-cheie:
 ## 10. SNAPSHOT AUTORITATIV CURENT — 15 decembrie 2026
 
 **Branch:** `fix/audit-critical-polymarket`  
-**Latest code-bearing commit:** `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`  
+**Latest code-bearing commit:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
 **PR #1:** Draft, open, unmerged; fără merge/deploy.  
-**CI exact code HEAD:** run `49467626676` — SUCCESS.  
-**CI exact documentation HEAD:** run `49467853684` — SUCCESS.  
-**Latest audit artifact:** `16845063148` (14/14 checks, 91/91 tests).
+**CI exact code HEAD:** run `49470477636` — SUCCESS.  
+**Latest audit artifact:** `16846613293` (14/14 checks, 105/105 tests, zero findings, live public smoke PASS).
 
 ### Verificare exactă
 - Full audit: **14/14 PASS**, zero findings.
@@ -298,7 +297,7 @@ Cerințe-cheie:
 |---|---|---|
 | Polymarket public read-only V1/V2, matcher, CLOB, WebSocket, Data API | 🟡 Implementat și CI/live-smoke verificat | Nu este instalat/validat pe STOCKHOLM după această serie de modificări. |
 | Aloha-Bot ingestion, SQLite, dashboard projection, Lambda boundary | 🟡 CI/live-smoke verificat cu payload-uri sintetice | Nu există transmisie nouă din AlohaScan; AlohaScan este în afara scope-ului. |
-| Telegram worker/outbox | 🟡 Implementat și testat cu transport simulat | Fără token/chat ID configurate; fără livrare live sau control Telegram verificat. |
+| Telegram worker/outbox + inbound PAPER commands | 🟡 Implementat și testat cu transport simulat | Fără token/chat ID și fără ID autorizat configurate; fără livrare sau comandă live verificată. |
 | PAPER persistent core | 🟡 Core implementat și 91 teste trecute | Nu este legat de bucla automată de monitorizare, API/control UI sau dashboard; nu este activat în niciun mediu. |
 | Paper monitor loop + control/auth + UI | 🔴 Incomplet | Necesită implementare și validare în TEST. |
 | Cont Polymarket, ordine reale, claim/redeem, retrageri reale | 🔴 Neimplementat | Nicio cheie/wallet autorizată; nicio ordine permisă. |
@@ -306,8 +305,34 @@ Cerințe-cheie:
 | Aloha-Bot TEST / STOCKHOLM Production | ⚪ Nicio instalare nouă | Nu s-a făcut deploy; Production rămâne neatinsă în această etapă. |
 
 ### Limite și siguranță
-- Fee model: V2 citește rata și exponentul specifice pieței; V1 cu taxă nenulă rămâne blocat până la validarea formulei legacy. Lipsa metadatelor blochează simularea.
+- Fee model: V1/V2 citesc schedule-ul specific pieței din Gamma; lipsa sau invaliditatea metadatelor blochează simularea. Rezoluția este acceptată numai din piață Gamma închisă, cu outcome YES/NO exact 1/0.
 - Paper withdrawal este doar o mișcare virtuală în ledger; nu există apel către wallet sau rețea.
-- PaperEngine nu trimite ordine și nu are integrare cu API-uri autentificate.
+- PaperEngine nu trimite ordine reale și nu are integrare cu API-uri autentificate de cont/ordine. API-urile de control PAPER sunt protejate separat cu token.
 - Nu s-a accesat sau modificat AlohaScan, nu s-a configurat Telegram, nu s-a configurat wallet, nu s-au plasat ordine și nu s-au efectuat retrageri.
 - PR #1 rămâne Draft/open/unmerged. Niciun merge sau deploy nu este autorizat de această etapă.
+
+
+## 11. SNAPSHOT DE INTEGRARE PAPER + TELEGRAM — 15 decembrie 2026
+
+**Latest code-bearing commit:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
+**Exact-head CI:** `49470477636` SUCCESS — 105/105 teste, audit 14/14, live smoke PASS.  
+**PR #1:** Draft/open/unmerged.
+
+### Ce este implementat în cod
+- PAPER monitor loop în FastAPI lifespan, idle implicit.
+- Selecție exclusiv din meciurile trimise de Aloha; primul candidat eligibil observat câștigă, iar simultanele se departajează după kickoff și fixture ID.
+- Persistență și monitorizare a poziției după FT sau eliminarea meciului din lista Aloha.
+- Fee schedule Gamma V1/V2, simulare FOK cu balanța virtuală integrală și fee, vânzare completă la Bid ≥99¢, rezoluție Gamma YES/NO exactă.
+- Ledger PAPER separat, reconciliere la restart, loss latch, STOP care continuă gestionarea poziției deschise, verificarea retragerii virtuale la fiecare 10 tranzacții închise.
+- API PAPER protejat cu `ALOHABOT_PAPER_CONTROL_TOKEN`.
+- Comenzi Telegram PAPER acceptate doar de la ID numeric configurat prin `TELEGRAM_AUTHORIZED_USER_ID`; update offset persistent și refuzuri neautorizate auditate.
+- Notificări în outbox pentru buy/sell/result/withdrawal virtual/stop/errors și pragul de 10 meciuri.
+
+### Ce rămâne neconfigurat sau neverificat
+- `ALOHABOT_PAPER_CONTROL_TOKEN` nu este setat; `TELEGRAM_AUTHORIZED_USER_ID` nu este setat.
+- `TELEGRAM_BOT_TOKEN` și `TELEGRAM_CHAT_ID` nu sunt configurate; nu există livrare Telegram live.
+- Balanța virtuală PAPER nu este configurată; PAPER nu este pornit.
+- Dashboard UI pentru PAPER și validarea vizuală Safari/iPhone nu sunt finalizate.
+- Nu s-a instalat sau testat această versiune în TEST; nu s-a modificat STOCKHOLM Production.
+- Nu există ordine reale, API de cont/ordine, claim/redeem sau retrageri reale; nicio cheie/wallet nu este configurată.
+- AlohaScan nu a fost accesat sau modificat; CI a folosit payload-uri sintetice.

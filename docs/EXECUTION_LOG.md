@@ -260,3 +260,16 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Exact documentation HEAD `523487797842804cd5b628ca8b83f0a0d2172998` passed GitHub Actions run `49467853684`: full audit 14/14 PASS, backend tests 91/91 PASS, zero findings. The live public Polymarket smoke was skipped for this documentation-only commit; it had passed on exact code HEAD in run `49467626676`.
 - Updated PR #1 description to reflect the persistent PAPER core, current verification, and remaining integration/device/configuration gates. PR remains Draft/open/unmerged.
 - No code, AlohaScan, TEST, STOCKHOLM Production, wallet, secrets, Telegram credentials, orders or withdrawals were changed by this documentation update.
+
+
+## 2026-12-15 — PAPER monitor, authorized Telegram commands and first-eligible ordering
+
+- Wired the persistent PaperEngine into the FastAPI lifespan with an idle-by-default background monitor. Added authenticated PAPER configure/start/stop/status/manual-loss-reset API endpoints protected by `ALOHABOT_PAPER_CONTROL_TOKEN`.
+- Added token-loss fail-safe: if neither the API control token nor configured Telegram credentials plus authorized sender ID exists, new PAPER entries stop; any open paper position continues management in STOPPING.
+- Added exact numeric Telegram sender allowlist `TELEGRAM_AUTHORIZED_USER_ID`, persistent update offset, authorized command handler, unauthorized-command audit/refusal, and PAPER-only commands. No real-trading Telegram command exists.
+- Integrated Telegram outbox notifications for paper buy/sell/result/virtual withdrawal/stop/errors and notification when the Aloha selected-match queue crosses 10.
+- Added Gamma market-level fee schedule lookup for both V1 and V2, and final-resolution validation requiring a closed market with exact binary YES/NO outcome prices. Non-final/ambiguous resolution remains open.
+- Added persistent first-eligible-crossing ordering. The earliest observed eligible candidate is selected; kickoff and numeric fixture ID break simultaneous ties. Added regression tests.
+- Added persistence of the original match payload for each open paper position; Polymarket polling retains the fixture after FT or Aloha removal until final market resolution.
+- Exact code HEAD `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`, CI run `49470477636`: 105/105 backend tests PASS, full audit 14/14 PASS with zero findings, live public Polymarket smoke PASS.
+- No API control token, Telegram credentials, authorized Telegram ID or virtual starting balance configured. PAPER remains idle. No TEST/Production deployment, no live order, wallet, claim, withdrawal or AlohaScan access.
