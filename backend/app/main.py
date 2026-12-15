@@ -552,6 +552,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             **counts,
         }
     except Exception as exc:
+        LOGGER.exception("Aloha match batch persistence failed")
         raise HTTPException(status_code=503, detail="Could not persist Aloha matches.") from exc
 
 
