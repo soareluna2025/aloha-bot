@@ -145,7 +145,7 @@ class TelegramService:
                 await self._wait(30)
                 continue
 
-            if loop.time() - last_verified >= 60:
+            if last_verified == 0.0 or loop.time() - last_verified >= 60:
                 try:
                     await self.verify()
                     self._set_connectivity("connected", "Telegram bot token and destination chat verified.")
