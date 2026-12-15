@@ -88,6 +88,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         series_params = next(params for url, params in calls if url.endswith("/events") and params.get("series_id"))
         self.assertIn("start_time_min", series_params)
         self.assertIn("start_time_max", series_params)
+        self.assertEqual(series_params.get("version"), ("v1", "v2"))
         self.assertNotIn("end_date_min", series_params)
         self.assertNotIn("end_date_max", series_params)
 
@@ -348,6 +349,8 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.service._get_json = AsyncMock(side_effect=fake_get)
         result = await discover_soccer_market(self.service, self.match)
         self.assertEqual(result["status"], "matched")
+        tag_params = next(params for url, params in calls if url.endswith("/events") and params.get("tag_id"))
+        self.assertEqual(tag_params.get("version"), ("v1", "v2"))
         self.assertFalse(any(params and params.get("series_id") for _, params in calls))
 
     async def test_v2_uses_outcome_level_position_id_without_legacy_position_ids(self):
