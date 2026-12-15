@@ -82,14 +82,21 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.service.initialize()
         self.assertFalse(self.service.client.is_closed)
 
-    async def test_history_uses_public_data_api_and_validates_interval(self):
-        self.service._get_json = AsyncMock(return_value={"data": [{"price": 0.72}]})
-        state = {"status": "matched", "protocol_version": "v1", "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals", "yes_asset_id": "yes-asset"}
+    async def test_history_uses_public_clob_api_for_v1_and_v2_assets(self):
+        self.service._get_json = AsyncMock(return_value={"history": [{"t": 1, "p": 0.72}]})
+        state = {"status": "matched", "protocol_version": "v1", "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals", "yes_asset_id": "yes-token"}
         result = await self.service.fetch_history(state, "1d")
-        self.assertEqual(result["data"][0]["price"], 0.72)
+        self.assertEqual(result["history"][0]["p"], 0.72)
         self.service._get_json.assert_awaited_once_with(
-            "https://data-api.polymarket.com/v2/prices-history",
-            {"token_id": "yes-asset", "interval": "1d", "bucket_seconds": 3600},
+            "https://clob.polymarket.com/prices-history",
+            {"market": "yes-token", "interval": "1d", "fidelity": 60},
+        )
+
+        v2_state = dict(state, protocol_version="v2", yes_asset_id="yes-position")
+        await self.service.fetch_history(v2_state, "6h")
+        self.service._get_json.assert_awaited_with(
+            "https://clob.polymarket.com/prices-history",
+            {"market": "yes-position", "interval": "6h", "fidelity": 60},
         )
         with self.assertRaises(ValueError):
             await self.service.fetch_history(state, "unsupported")
@@ -464,6 +471,8 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(saved["quote_valid"])
         self.assertEqual(saved["over_05_yes_best_ask_cents_exact"], "55.00")
         self.assertFalse(saved["book"]["depth_valid"])
+        self.assertEqual(saved["book"]["asks"], [])
+        self.assertEqual(saved["book"]["bids"], [])
         public = self.service.get_match_state("fixture-depth", budget_usdc="10")
         self.assertEqual(public["paper_buy_estimate"]["estimated_shares"], "0")
         self.assertEqual(public["paper_buy_estimate"]["unfilled_budget_usdc"], "10")
