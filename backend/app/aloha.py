@@ -92,4 +92,4 @@ class AlohaMatchBatch(BaseModel):
     schema_version: str = Field(pattern=r"^1\.0$")
     batch_id: Optional[str] = Field(default=None, min_length=1, max_length=160)
     generated_at_utc: datetime
-    matches: list[AlohaMatch] = Field(max_length=20)
+    matches: list[AlohaMatch] = Field(max_length=50)
