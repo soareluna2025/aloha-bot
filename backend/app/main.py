@@ -257,8 +257,13 @@ def _paper_sell_message(result: dict) -> str:
         profit_text = f"+{profit_text}"
     elif profit < 0:
         profit_text = f"-{profit_text}"
-    status = "MECI CÂȘTIGAT" if result.get("outcome") == "yes" or profit > 0 else (
-        "MECI PIERDUT" if result.get("outcome") == "no" or profit < 0 else "POZIȚIE ÎNCHISĂ"
+    status = "MECI CÂȘTIGAT" if profit > 0 else (
+        "MECI PIERDUT" if profit < 0 else "POZIȚIE ÎNCHISĂ"
+    )
+    result_label = (
+        f"PROFIT: +{_paper_display_number(profit, 2)} USDC" if profit > 0 else
+        f"PIERDERE: {_paper_display_number(profit, 2)} USDC" if profit < 0 else
+        "REZULTAT NET: 0 USDC"
     )
     return (
         "ALOHA-BOT · PAPER | SELL\n"
@@ -267,7 +272,7 @@ def _paper_sell_message(result: dict) -> str:
         f"Shares vândute: {_paper_display_number(result['shares'], 6)}\n"
         f"Ora vânzării: {_paper_local_time(result['sold_at_utc'])}\n\n"
         f"{status}\n"
-        f"PROFIT: {profit_text} USDC"
+        f"{result_label}"
     )
 
 
@@ -293,11 +298,8 @@ async def paper_monitor_once() -> None:
                     source_id, str(resolution["outcome"]), True,
                     f"paper-resolution:{source_id}:{resolution['outcome']}",
                 )
-                if result.get("ok"):
-                    TELEGRAM.enqueue(
-                        f"paper-sell:v2:{source_id}",
-                        _paper_sell_message(result),
-                    )
+                # Market resolution closes the PAPER ledger, but it is not a sale.
+                # Telegram SELL alerts are reserved for a completed take-profit sale.
             return
         if market.get("status") != "matched":
             return
