@@ -48,6 +48,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         with DB.connection() as conn:
             conn.execute("DELETE FROM selected_matches")
             conn.execute("DELETE FROM match_feed_snapshots")
+            conn.execute("DELETE FROM match_eligibility")
             conn.execute("DELETE FROM audit_log")
 
     def tearDown(self):
