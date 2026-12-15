@@ -488,7 +488,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertIsNone(dashboard["next_match"])
         self.assertEqual(dashboard["selected_matches"], [])
-    def test_queue_alert_fires_when_visible_queue_falls_to_ten(self):
+    def test_queue_alert_is_suppressed_when_visible_queue_falls_to_ten(self):
         headers = {"Authorization": "Bearer test-only-secret"}
         batch = json.loads(json.dumps(PAYLOAD))
         batch["batch_id"] = "queue-ten-initial"
@@ -517,7 +517,6 @@ class AlohaIngestionApiTests(unittest.TestCase):
                 "SELECT message FROM telegram_outbox WHERE event_id=?",
                 ("aloha-queue-10:queue-ten-crossing",),
             ).fetchone()
-        self.assertIsNotNone(alert)
-        self.assertIn("au rămas 10 meciuri", alert["message"])
+        self.assertIsNone(alert)
 if __name__ == "__main__":
     unittest.main()
