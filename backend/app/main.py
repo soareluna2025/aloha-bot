@@ -196,6 +196,9 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
     normalized = []
     for match in batch.matches:
         item = match.model_dump(mode="json")
+        # Only the pre-match Lambda Total is part of the Bot's informational card contract.
+        for unused_lambda in ("lambda_home", "lambda_away", "lambda_v2_total"):
+            item.pop(unused_lambda, None)
         item["kickoff_utc"] = iso_utc(match.kickoff_utc)
         item["updated_at_utc"] = iso_utc(match.updated_at_utc)
         normalized.append(item)
