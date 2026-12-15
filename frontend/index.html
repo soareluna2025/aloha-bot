@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=synthetic-paper-v1">
-  <script src="/assets/js/app.js?v=synthetic-paper-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=synthetic-paper-close-v1">
+  <script src="/assets/js/app.js?v=synthetic-paper-close-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -52,7 +52,7 @@
         <h2 id="syntheticTitle">SIMULARE · DATE SINTETICE</h2>
         <span class="paper-state" id="syntheticState">OPRITĂ</span>
       </div>
-      <p class="synthetic-warning">Mediu izolat: 5 evenimente fictive, sold virtual separat de PAPER standard. Nu citește AlohaScan, nu accesează Polymarket și nu poate trimite ordine reale. Buget BUY: 10 USDC; comision sintetic: 0. Folosește tokenul PAPER de mai sus.</p>
+      <p class="synthetic-warning">Mediu izolat: 5 evenimente fictive, sold virtual separat de PAPER standard. Nu citește AlohaScan, nu accesează Polymarket și nu poate trimite ordine reale. Buget BUY: 10 USDC; comision sintetic: 0. Închiderea de test folosește o ofertă sintetică fixă de 99¢.</p>
       <div class="paper-summary synthetic-summary">
         <div><span class="metric-label">TIMP SIMULARE</span><strong id="syntheticElapsed">0:00 / 2:30</strong></div>
         <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="syntheticAvailable">50 USDC</strong></div>
@@ -61,7 +61,9 @@
       <div class="synthetic-actions">
         <button class="paper-button start" id="syntheticStart" type="button" disabled>START PAPER · DATE SINTETICE</button>
         <button class="paper-button stop" id="syntheticStop" type="button" disabled>STOP SIMULARE</button>
+        <button class="paper-button start" id="syntheticClose" type="button" disabled>ÎNCHIDE POZIȚIA · TEST 99¢</button>
       </div>
+      <div class="synthetic-settlement" id="syntheticSettlement" aria-live="polite">Rezultatul poziției: încă necalculat.</div>
       <div class="synthetic-events" id="syntheticEvents">
         <div class="empty-state"><span class="empty-mark">—</span><span>Scenariile vor apărea aici după verificarea statusului.</span></div>
       </div>

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from .paper import evaluate_entry_candidate, select_first_eligible, simulate_fok_buy_budget
+from .paper import evaluate_entry_candidate, select_first_eligible, simulate_fok_buy_budget, simulate_take_profit_sell
 
 
 def _utc(value: datetime) -> str:
@@ -19,6 +19,7 @@ class SyntheticPaperSimulator:
     INITIAL_BALANCE = Decimal("50")
     ENTRY_BUDGET = Decimal("10")
     DURATION_SECONDS = 150
+    SYNTHETIC_EXIT_BID = Decimal("0.99")
 
     SCENARIOS = (
         {"id": "90001", "name": "Northbridge FC vs Riverside United", "minute": 12, "kind": "odds_ladder"},
@@ -35,6 +36,8 @@ class SyntheticPaperSimulator:
         self._events: list[dict[str, Any]] = []
         self._logs: list[dict[str, Any]] = []
         self._position: dict[str, Any] | None = None
+        self._closed_position: dict[str, Any] | None = None
+        self._realized_profit = Decimal("0")
         self._available = self.INITIAL_BALANCE
         self._last_decisions: dict[str, str] = {}
         self._elapsed_final = 0
@@ -60,6 +63,8 @@ class SyntheticPaperSimulator:
         self._started_monotonic = time.monotonic()
         self._available = self.INITIAL_BALANCE
         self._position = None
+        self._closed_position = None
+        self._realized_profit = Decimal("0")
         self._logs = []
         self._last_decisions = {}
         self._elapsed_final = 0
@@ -206,6 +211,45 @@ class SyntheticPaperSimulator:
             self._log("SESSION_COMPLETED", "Scenariile au ajuns la finalul intervalului automat.")
         return self.status()
 
+
+    def close_position(self) -> dict[str, Any]:
+        """Close the synthetic position at a deterministic 99-cent test bid."""
+        if self.state == "running":
+            return {"ok": False, "reason": "synthetic_session_must_finish_before_close"}
+        if self._position is None:
+            return {"ok": False, "reason": "synthetic_open_position_not_found"}
+
+        shares = Decimal(self._position["shares"])
+        invested = Decimal(self._position["invested"])
+        fill = simulate_take_profit_sell(
+            shares,
+            [{"price": str(self.SYNTHETIC_EXIT_BID), "size": str(shares)}],
+            lambda _price, _quantity: Decimal("0"),
+        )
+        if not fill.accepted:
+            self._log("VIRTUAL_SELL_REFUSED", f"SELL virtual refuzat: {fill.reason}.")
+            return {"ok": False, "reason": fill.reason}
+
+        proceeds = fill.total_amount
+        profit = proceeds - invested
+        closed = {
+            **self._position,
+            "status": "closed",
+            "exit_price": str(self.SYNTHETIC_EXIT_BID),
+            "exit_proceeds": str(proceeds),
+            "realized_profit": str(profit),
+            "outcome": "synthetic_take_profit",
+        }
+        self._available += proceeds
+        self._realized_profit = profit
+        self._closed_position = closed
+        self._position = None
+        self._log(
+            "VIRTUAL_SELL",
+            f"SELL virtual: {closed['match_name']} la {self.SYNTHETIC_EXIT_BID}; încasare {proceeds} USDC; rezultat {profit} USDC.",
+        )
+        return {"ok": True, "closed_position": copy.deepcopy(closed)}
+
     def status(self) -> dict[str, Any]:
         elapsed = self._elapsed_final
         if self.state == "running" and self._started_monotonic is not None:
@@ -217,8 +261,12 @@ class SyntheticPaperSimulator:
             "duration_seconds": self.DURATION_SECONDS,
             "initial_balance": str(self.INITIAL_BALANCE),
             "available_balance": str(self._available),
-            "locked_balance": str(self.INITIAL_BALANCE - self._available),
+            "locked_balance": str(Decimal(self._position["invested"]) if self._position else Decimal("0")),
             "open_position": copy.deepcopy(self._position),
+            "closed_position": copy.deepcopy(self._closed_position),
+            "realized_profit": str(self._realized_profit),
+            "total_balance": str(self._available + (Decimal(self._position["invested"]) if self._position else Decimal("0"))),
+            "synthetic_exit_bid": str(self.SYNTHETIC_EXIT_BID),
             "events": copy.deepcopy(self._events),
             "logs": copy.deepcopy(self._logs[-30:]),
             "real_data_access": False,
