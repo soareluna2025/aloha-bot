@@ -222,4 +222,4 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .paper-feedback.is-error{color:#ff8790;border:1px solid rgba(255,102,114,.2)}
 @media(min-width:700px){.paper-card{grid-column:1/-1}.paper-actions{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
-.match-price-updated{display:block;margin-top:5px;text-align:center;color:var(--muted,#8b95a7);font-size:9px;line-height:1.25;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.match-price-updated{display:block;margin-top:5px;text-align:center;color:var(--mu2,#8b95a7);font-size:9px;line-height:1.25;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
