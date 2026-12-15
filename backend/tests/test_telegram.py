@@ -94,6 +94,19 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(requests[0].url.path.endswith("/sendMessage"))
         self.assertEqual(requests[0].read(), b'{"chat_id":"123456","text":"Aloha-Bot test notification","disable_web_page_preview":true}')
 
+    async def test_send_message_enables_html_parse_mode_for_styled_notifications(self):
+        payloads = []
+
+        def handler(request):
+            payloads.append(json.loads(request.read()))
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 43}}, request=request)
+
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        await self.service.send_message("🟢 <b>POZIȚIE DESCHISĂ</b>")
+        self.assertEqual(payloads[0]["parse_mode"], "HTML")
+        self.assertIn("<b>POZIȚIE DESCHISĂ</b>", payloads[0]["text"])
+
     async def test_verify_checks_bot_token_and_destination_chat(self):
         methods = []
 
