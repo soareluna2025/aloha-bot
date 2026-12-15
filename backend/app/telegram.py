@@ -280,7 +280,7 @@ class TelegramService:
                 if self._stop.is_set():
                     break
                 try:
-                    message_id = await self.send_message(notification["message"], notification["event_id"])
+                    message_id = await self.send_message(notification["message"])
                     self.database.mark_telegram_notification_sent(
                         notification["id"], utc_now(), message_id
                     )
