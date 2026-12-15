@@ -12,6 +12,7 @@ DEFAULT_MIN_SELL_PRICE = Decimal("0.99")
 DEFAULT_MAX_MATCH_MINUTE = 70
 POLYMARKET_FEE_RATE = Decimal("0.05")
 QUOTE_MAX_AGE_SECONDS = 25
+FEED_MAX_AGE_SECONDS = 90
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -57,6 +58,19 @@ def evaluate_entry(
         return {"eligible": False, "reason": "no_available_paper_capital"}
     if market.get("status") != "matched" or market.get("market_scope") != ALLOWED_MARKET_SCOPE:
         return {"eligible": False, "reason": "market_not_authorized"}
+    source_updated = match.get("updated_at_utc")
+    if not source_updated:
+        return {"eligible": False, "reason": "source_feed_timestamp_missing"}
+    try:
+        source_at = datetime.fromisoformat(str(source_updated).replace("Z", "+00:00"))
+        if source_at.tzinfo is None:
+            source_at = source_at.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        feed_age = (current - source_at).total_seconds()
+        if feed_age < 0 or feed_age > FEED_MAX_AGE_SECONDS:
+            return {"eligible": False, "reason": "source_feed_stale"}
+    except (TypeError, ValueError):
+        return {"eligible": False, "reason": "source_feed_timestamp_invalid"}
     if not _is_over_half_goals(market.get("question")):
         return {"eligible": False, "reason": "market_not_over_05_yes"}
     if market.get("quote_valid") is not True or not _quote_fresh(market, now):
