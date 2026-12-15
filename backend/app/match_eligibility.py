@@ -80,8 +80,10 @@ def advance_eligibility(
         return {"state": "disqualified", "reason": "red_card", "goal_detected_at_utc": None}
 
     minute = match.get("minute", match.get("elapsed_minute"))
+    added_time = match.get("added_time") or 0
     try:
-        if minute is not None and int(minute) > max_match_minute:
+        effective_minute = int(minute) + int(added_time) if minute is not None else None
+        if effective_minute is not None and effective_minute > max_match_minute:
             return {"state": "disqualified", "reason": "minute_limit_exceeded", "goal_detected_at_utc": None}
     except (TypeError, ValueError):
         return {"state": "disqualified", "reason": "invalid_match_minute", "goal_detected_at_utc": None}
