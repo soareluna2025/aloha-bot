@@ -20,6 +20,7 @@ class PaperTradingRulesTests(unittest.TestCase):
             "score": {"home": 0, "away": 0},
             "red_cards": {"home": 0, "away": 0},
             "elapsed_minute": None,
+            "updated_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         }
         self.market = {
             "status": "matched",
@@ -78,6 +79,15 @@ class PaperTradingRulesTests(unittest.TestCase):
         )
         self.assertFalse(result["eligible"])
         self.assertEqual(result["reason"], "minute_limit_exceeded")
+
+    def test_entry_blocks_stale_aloha_source_snapshot(self):
+        stale_match = dict(self.match, updated_at_utc="2020-01-01T00:00:00Z")
+        result = evaluate_entry(
+            stale_match, self.market, bot_running=True, active_position_exists=False,
+            available_capital=Decimal("50"), now=self.now,
+        )
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "source_feed_stale")
 
     def test_buy_simulation_applies_fee_and_never_uses_asks_above_85_cents(self):
         result = simulate_buy({
