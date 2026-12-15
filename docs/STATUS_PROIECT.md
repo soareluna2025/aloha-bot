@@ -250,6 +250,6 @@ Cerințe-cheie:
 - STOP blochează intrările și retragerile noi, dar continuă gestionarea poziției deschise;
 - Telegram limitat la ID-ul autorizat; notificări și jurnal cu timestamp și motiv.
 
-**Puncte deschise:** trebuie definit „ciclul” pentru regula 32; trebuie configurat securizat ID-ul Telegram și validate operațiunile de claim/redeem/retragere.
+**Puncte deschise:** trebuie configurat securizat ID-ul Telegram și validate operațiunile de claim/redeem/retragere. Regula 32 a fost eliminată la cererea utilizatorului și nu face parte din implementare.
 
 **Nu s-a schimbat codul, wallet-ul, configurația serverului sau Production.** Nu s-au plasat ordine și nu s-au efectuat retrageri. Execuția reală rămâne dezactivată.
