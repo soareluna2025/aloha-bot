@@ -93,9 +93,10 @@ def evaluate_entry(
     if int(red.get("home") or 0) > 0 or int(red.get("away") or 0) > 0:
         return {"eligible": False, "reason": "red_card"}
     minute = match.get("elapsed_minute", match.get("minute"))
+    added_time = match.get("added_time") or 0
     if status in {"1H", "2H", "LIVE", "ET", "P"} and minute is None:
         return {"eligible": False, "reason": "live_minute_unverified"}
-    if minute is not None and int(minute) > max_match_minute:
+    if minute is not None and int(minute) + int(added_time) > max_match_minute:
         return {"eligible": False, "reason": "minute_limit_exceeded"}
     book = market.get("book") or {}
     asks = book.get("asks") or []
