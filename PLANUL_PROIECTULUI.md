@@ -114,7 +114,9 @@ Aloha-Bot nu trebuie să calculeze Lambda sau să înlocuiască datele AlohaScan
 - Se preiau competiția, echipele, data/ora, starea, scorul și câmpurile sportive disponibile.
 - Se preia exact `lambda_total` furnizat de AlohaScan.
 - `lambda_total` este distinct de `pick.probability` și `p_cal`.
-- Valoarea Lambda primită trebuie păstrată la actualizările live. Un `null` ulterior nu trebuie să suprascrie o valoare validă deja primită.
+- Se păstrează exclusiv `lambda_total` ca informație statică pre-match. După prima valoare validă, actualizările live nu o pot modifica; un `null` ulterior nu o șterge.
+- `lambda_total` se afișează numai informativ pe cardul meciului și nu influențează eligibilitatea, cumpărarea, vânzarea sau deciziile botului.
+- `lambda_v2_total`, `lambda_home` și `lambda_away` sunt ignorate: nu se persistă și nu se expun.
 - Dacă prima actualizare are Lambda `null`, o valoare validă primită ulterior trebuie acceptată.
 - Datele lipsă rămân indisponibile; nu se inventează valori.
 - Retrimiterile aceluiași meci nu trebuie să creeze duplicate.
