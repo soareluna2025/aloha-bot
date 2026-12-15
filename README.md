@@ -1,5 +1,7 @@
 # Aloha-Bot
 
+**Authoritative continuation record:** [`ALOHA_MASTER_STATE.md`](ALOHA_MASTER_STATE.md) — current inventory, exact GitHub references, verified CI evidence, unknown production facts, hard boundaries and next delivery step. Read this first before resuming work.
+
 Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-data service. It receives the user's manually selected matches from an external API and displays the source-provided match data plus the static pre-match `lambda_total` value.
 
 ## Current implementation
