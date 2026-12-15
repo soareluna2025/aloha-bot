@@ -222,3 +222,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Contorul este tratat ca grupuri succesive de câte 10 tranzacții închise.
 - Actualizate docs/SESSION_CONTEXT.md și docs/STATUS_PROIECT.md.
 - Modificări exclusiv documentare; niciun cod, wallet, secret, server, TEST sau Production nu a fost modificat. Nu s-au efectuat ordine ori retrageri.
+
+
+## 2026-12-15 — Eliminarea regulii 32 din specificația de tranzacționare
+
+- Utilizatorul a decis explicit ștergerea completă a regulii 32; aceasta nu va fi implementată.
+- Eliminată regula 32 din lista de strategie și eliminată cerința de definire a noțiunii de „ciclu”.
+- Actualizat registrul de status pentru a elimina acest punct dintre blocajele rămase.
+- Numerotarea celorlalte reguli a fost păstrată; nicio altă regulă nu a fost modificată.
+- Modificări exclusiv documentare pe branch-ul `fix/audit-critical-polymarket`; fără modificări de cod, wallet, secrete, server, TEST sau Production. Fără ordine sau retrageri.
