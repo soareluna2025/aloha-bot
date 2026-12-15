@@ -354,3 +354,17 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - PR #8 is open/Draft/unmerged and not mergeable. PR #1 is closed/unmerged. Neither was merged or deployed.
 - Added `ALOHA_MASTER_STATE.md` as the authoritative handoff/inventory register and linked it from README. The register separates Production GitHub contents, candidate-only changes, CI evidence, unknown live-server facts and the single delivery sequence.
 - No server was accessed or changed. No deployment, database migration, service restart, credential change, AlohaScan access or Frankfurt operation occurred.
+
+
+## 2026-12-15 — PAPER Telegram notifications restricted to BUY/SELL
+
+- Reconciled the notification change directly onto a branch based on `production/stockholm`; did not promote the earlier branch based on `release/unified`.
+- Branch `hotfix/paper-buy-sell-notifications-stockholm`; PR #13 targets `production/stockholm`.
+- Outbox now accepts only versioned PAPER BUY/SELL events and suppresses legacy operational messages before delivery. Internal event IDs are no longer appended to Telegram text.
+- BUY message fields: teams, Over 0.5 Goals, average executed entry price, local execution time, match minute, shares and invested amount.
+- SELL message is queued only after the entire position has been sold; it includes teams, shares sold, local sale time and realized profit/loss. Resolution/settlement is not mislabeled as a sale.
+- Successful `/paper_start` is silent; monitor exceptions remain in server logs only.
+- First CI run exposed a test-only Decimal formatting expectation mismatch; corrected the assertion without changing runtime behavior.
+- Exact-head GitHub Actions run `49626140482` on `8b537a7e97939db33eed9d8f9f7a06c9878e82cc`: SUCCESS; audit 14/14, zero findings; backend unit tests 110/110 PASS.
+- No Production checkout, SQLite database, environment file, Nginx config, systemd unit or running service was accessed or changed. No backup/deploy/restart. No AlohaScan change and no real-order functionality.
+- User explicitly authorized installation. The next required gate is one read-only inventory of STOCKHOLM; after confirming live SHA/state, prepare verified backup and rollback, then install and health-check.
