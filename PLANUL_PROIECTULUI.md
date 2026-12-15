@@ -277,7 +277,17 @@ Telegram nu înlocuiește dashboard-ul. Cele două trebuie să prezinte date coe
 
 ## 22. Starea cunoscută a pilonului 4
 
-În dashboard există o secțiune/stare prevăzută pentru conectivitatea Telegram. Integrarea completă de trimitere, notificare și raportare nu este demonstrată ca implementată și funcțională. Trebuie construită și testată.
+**Telegram Bot API — implementat în cod, dar neconfigurat și neverificat live.**
+
+- Backend-ul are un worker Telegram opțional, cu verificare `getMe` și `getChat`.
+- Notificările sunt persistate înainte de trimitere într-un SQLite outbox cu `event_id` unic.
+- Outbox-ul recuperează înregistrările rămase în `sending` după restart, aplică retry cu backoff, respectă `retry_after` la HTTP 429 și marchează erorile permanente 400/401/403 ca `failed`.
+- Sunt conectate notificări pentru adăugarea/eliminarea meciurilor, schimbările conexiunii Aloha API, schimbările conexiunii Polymarket, schimbările stării asocierii și rezolvarea pieței.
+- Endpointul `GET /api/v1/telegram/status` expune configurarea, conectivitatea și numărul notificărilor din outbox.
+- Configurația necesită `TELEGRAM_BOT_TOKEN` și `TELEGRAM_CHAT_ID`, păstrate numai în environment-ul serverului. Aceste credențiale nu au fost furnizate/configurate în această etapă; prin urmare, Telegram rămâne `unknown` și nu a fost verificată livrarea reală.
+- Livrarea este at-least-once: ID-urile unice previn dublarea la enqueue; o întrerupere ambiguă după acceptarea mesajului de către Telegram, dar înainte de confirmarea locală, poate produce o retrimitere. Referința evenimentului este inclusă în mesaj pentru identificarea unei eventuale duplicate.
+- Rapoartele de cumpărare/vânzare și notificările de ordin rămân neimplementate până la validarea motorului de tranzacționare.
+
 
 ---
 
