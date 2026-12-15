@@ -401,12 +401,20 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         market_data = self._market(now)
         opened = self.engine.open_position(match_data, market_data, self.fee, "buy-21", now)
         self.assertTrue(opened["ok"])
+        self.assertEqual(opened["match_name"], "Home 21 vs Away 21")
+        self.assertEqual(opened["minute"], 15)
+        self.assertEqual(opened["average_entry_price"], "0.8")
+        self.assertEqual(opened["executed_at_utc"], now.isoformat().replace("+00:00", "Z"))
         self.assertEqual(self.engine.stop("stop-2")["state"], "stopping")
         self.assertFalse(self.engine.open_position(
             self._match(22, now), self._market(now), self.fee, "buy-22", now
         )["ok"])
         closed = self.engine.close_take_profit("21", market_data, self.fee, "sell-21")
         self.assertTrue(closed["ok"])
+        self.assertEqual(closed["match_name"], "Home 21 vs Away 21")
+        self.assertEqual(closed["shares"], opened["shares"])
+        self.assertEqual(closed["sold_at_utc"][-1], "Z")
+        self.assertGreaterEqual(Decimal(closed["average_exit_price"]), Decimal("0.99"))
         self.assertEqual(self.engine.status()["state"], "stopped")
         self.assertIsNone(self.engine.status()["open_position"])
 
