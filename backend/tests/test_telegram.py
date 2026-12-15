@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import tempfile
 import unittest
@@ -112,10 +113,13 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         self.database.enqueue_telegram_notification("worker-event-1", "worker delivery", now)
         calls = []
+        sent_payloads = []
 
         def handler(request):
             method = request.url.path.rsplit("/", 1)[-1]
             calls.append(method)
+            if method == "sendMessage":
+                sent_payloads.append(json.loads(request.read()))
             result = {"message_id": 88} if method == "sendMessage" else {"id": 1}
             return httpx.Response(200, json={"ok": True, "result": result}, request=request)
 
@@ -130,6 +134,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
             self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
             self.assertEqual(calls, ["getMe", "getChat", "sendMessage"])
+            self.assertIn("Ref: worker-event-1", sent_payloads[0]["text"])
             with self.database.connection() as conn:
                 row = conn.execute(
                     "SELECT status FROM service_checks WHERE service='telegram'"
