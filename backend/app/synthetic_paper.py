@@ -261,7 +261,7 @@ class SyntheticPaperSimulator:
             "duration_seconds": self.DURATION_SECONDS,
             "initial_balance": str(self.INITIAL_BALANCE),
             "available_balance": str(self._available),
-            "locked_balance": str(self.INITIAL_BALANCE - self._available),
+            "locked_balance": str(Decimal(self._position["invested"]) if self._position else Decimal("0")),
             "open_position": copy.deepcopy(self._position),
             "closed_position": copy.deepcopy(self._closed_position),
             "realized_profit": str(self._realized_profit),
