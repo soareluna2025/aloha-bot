@@ -65,3 +65,16 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - These code changes are committed on `fix/audit-critical-polymarket`.
 - CI for the Lambda boundary correction was triggered after the code/test commits; final result must be read from the latest GitHub Actions run before this item is marked verified.
 - No deployment was performed. No AlohaScan repository or infrastructure was accessed or changed.
+
+
+## 2026-12-15 — Final verification of Lambda boundary correction
+
+**Code/test commit:** `8c78019a`  
+**GitHub Actions run:** `49451879221` — completed successfully  
+**Audit artifact:** `16837798883`
+
+- Full audit completed: 14 checks, 54 backend tests passed, 0 CRITICAL/HIGH/MEDIUM/LOW findings, one INFO item for Telegram not implemented.
+- Regression tests confirmed `lambda_v2_total`, `lambda_home` and `lambda_away` are absent from stored match payloads and dashboard output.
+- Regression tests confirmed the first valid `lambda_total` remains unchanged across subsequent live snapshots.
+- The same run's public Polymarket smoke passed against V2: Gamma discovery, CLOB book, market WebSocket `book` event and Data API v2 history (24 points).
+- No deployment was performed; Production remains unchanged.
