@@ -252,3 +252,11 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - CI history: initial PAPER schema commit exposed an outdated schema-version assertion (expected 2); updated it to schema version 3. The next exact-HEAD CI run `49467411065` passed with 90 tests; the final reconciliation-gate commit `da3d4ef...` passed CI run `49467626676` with 91 tests.
 - Final exact-HEAD verification: 14/14 full audit checks PASS, 91/91 backend tests PASS, zero audit findings, live public Polymarket smoke PASS (377 Soccer events, 368 V2 metadata, two synthetic fixtures).
 - The PAPER core is not connected to an automatic monitor loop, control API/UI, Telegram command handler or dashboard. It is not running on TEST/Production. No AlohaScan access, no Telegram credentials, no wallet, no real order, no claim or withdrawal, no merge or deploy.
+
+
+## 2026-12-15 — Final documentation-head verification
+
+- Updated the authoritative status to distinguish the latest code-bearing commit `da3d4ef12cffa6efbfea7563e4e2a017eb25e964` from the subsequent documentation-only snapshot.
+- Exact documentation HEAD `523487797842804cd5b628ca8b83f0a0d2172998` passed GitHub Actions run `49467853684`: full audit 14/14 PASS, backend tests 91/91 PASS, zero findings. The live public Polymarket smoke was skipped for this documentation-only commit; it had passed on exact code HEAD in run `49467626676`.
+- Updated PR #1 description to reflect the persistent PAPER core, current verification, and remaining integration/device/configuration gates. PR remains Draft/open/unmerged.
+- No code, AlohaScan, TEST, STOCKHOLM Production, wallet, secrets, Telegram credentials, orders or withdrawals were changed by this documentation update.

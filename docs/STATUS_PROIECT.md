@@ -278,10 +278,11 @@ Cerințe-cheie:
 ## 10. SNAPSHOT AUTORITATIV CURENT — 15 decembrie 2026
 
 **Branch:** `fix/audit-critical-polymarket`  
-**HEAD:** `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`  
+**Latest code-bearing commit:** `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`  
 **PR #1:** Draft, open, unmerged; fără merge/deploy.  
-**CI exact-HEAD:** run `49467626676` — SUCCESS.  
-**Audit artifact:** `16845277558`.
+**CI exact code HEAD:** run `49467626676` — SUCCESS.  
+**CI exact documentation HEAD:** run `49467853684` — SUCCESS.  
+**Latest audit artifact:** `16845063148` (14/14 checks, 91/91 tests).
 
 ### Verificare exactă
 - Full audit: **14/14 PASS**, zero findings.
