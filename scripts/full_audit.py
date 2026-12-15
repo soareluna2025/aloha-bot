@@ -470,7 +470,7 @@ def main() -> int:
         "findings": FINDINGS,
         "limitations": [
             "Un script nu poate demonstra absența tuturor bugurilor.",
-            "Testele automate nu înlocuiesc testarea Polymarket live, AlohaScan live, Safari/iPhone și Telegram.",
+            "Testele automate nu înlocuiesc testarea Polymarket live, a traseului de ingestie din sursa externă, a interfeței Safari/iPhone și a Telegram. AlohaScan rămâne exclusiv sursă externă; repository-ul și infrastructura sa nu sunt modificate.",
             "Nu se execută ordine și nu se modifică datele aplicației.",
         ],
     }
