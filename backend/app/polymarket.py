@@ -563,7 +563,7 @@ class PolymarketService:
             status = str(state.get("status") or "unknown")
             teams = f"{current_aloha_match.get('home') or '—'} vs {current_aloha_match.get('away') or '—'}"
             market = str(state.get("question") or "")
-            event_id = f"polymarket-match:{match_id}:{status}:{state.get('market_id') or state.get('event_slug') or ''}"
+            event_id = f"polymarket-match:{match_id}:{status}:{state.get('market_id') or state.get('event_slug') or ''}:{state['updated_at_utc']}"
             message = f"ALOHA-BOT — Polymarket {teams}: {status}."
             if market and status == "matched":
                 message += f" Piață: {market}."
