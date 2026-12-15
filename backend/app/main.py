@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import os
@@ -16,11 +17,13 @@ from fastapi.staticfiles import StaticFiles
 from .aloha import AlohaMatchBatch
 from .db import Database
 from .polymarket import PolymarketService
+from .telegram import TelegramService
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
+TELEGRAM = TelegramService(DB)
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 30
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
@@ -89,7 +92,14 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
                WHERE service='aloha_api' AND status='connected' AND checked_at_utc=?""",
             (checked_at,),
         )
-        return cursor.rowcount == 1
+        changed = cursor.rowcount == 1
+    if changed:
+        DB.enqueue_telegram_notification(
+            f"service:aloha_api:disconnected:{checked_at}",
+            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 30 de secunde.",
+            iso_utc(current),
+        )
+    return changed
 
 
 async def monitor_aloha_api() -> None:
@@ -108,14 +118,21 @@ async def monitor_aloha_api() -> None:
 async def lifespan(_: FastAPI):
     DB.initialize()
     POLYMARKET.initialize()
+    TELEGRAM.initialize()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
+    telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
         aloha_monitor.cancel()
+        telegram_worker.cancel()
         try:
             await aloha_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await telegram_worker
         except asyncio.CancelledError:
             pass
         worker.cancel()
@@ -123,6 +140,7 @@ async def lifespan(_: FastAPI):
             await worker
         except asyncio.CancelledError:
             pass
+        await TELEGRAM.close()
         await POLYMARKET.close()
 
 
@@ -211,7 +229,28 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
         item["updated_at_utc"] = iso_utc(match.updated_at_utc)
         normalized.append(item)
     try:
+        with DB.connection() as conn:
+            previous_aloha = conn.execute(
+                "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
+            ).fetchone()
         counts = DB.ingest_aloha_matches(normalized, received_at)
+        if counts["inserted"] or counts["updated"]:
+            fingerprint_source = "|".join(sorted(
+                f"{item['source_match_id']}:{item['updated_at_utc']}" for item in normalized
+            ))
+            fingerprint = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()[:24]
+            event_id = f"aloha-ingest:{batch.batch_id or fingerprint}"
+            TELEGRAM.enqueue(
+                event_id,
+                "ALOHA-BOT — selecția de meciuri a fost sincronizată. "
+                f"Noi: {counts['inserted']}; actualizate: {counts['updated']}; "
+                f"duplicate: {counts['duplicates']}; învechite: {counts['stale']}.",
+            )
+        if previous_aloha and previous_aloha["status"] != "connected":
+            TELEGRAM.enqueue(
+                f"service:aloha_api:connected:{received_at}",
+                "ALOHA-BOT — conexiunea Aloha API a fost RESTABILITĂ.",
+            )
         await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
         return {
             "status": "accepted",
@@ -230,6 +269,10 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
     removed = DB.remove_selected_match(source_match_id, iso_utc(utc_now()))
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
+    TELEGRAM.enqueue(
+        f"aloha-match-removed:{source_match_id}",
+        f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
+    )
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"status": "removed", "source_match_id": source_match_id}
 
