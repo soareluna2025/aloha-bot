@@ -213,3 +213,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Au fost consemnate ca cerințe explicite: intrare live numai, O/U 0.5 YES, scor 0-0, fără roșu, minut sub 70, intrare max 85¢ FOK, o poziție globală, capital integral cu fee inclus, vânzare la Bid ≥99¢, păstrare până la rezolvare dacă nu se vinde, oprire după pierdere, retragere surplus peste 100 USDC după 10 închideri, STOP cu managementul poziției deschise, reconciliere la restart, Telegram allowlist și jurnal complet.
 - Nu s-au modificat fișiere de cod, secrete, wallet, setări server, AlohaScan, Aloha-Bot TEST sau Production. Nu s-au trimis ordine și nu s-au efectuat retrageri.
 - Această operațiune a fost exclusiv documentară pe branch-ul `fix/audit-critical-polymarket`; nu s-a făcut merge sau deploy.
+
+
+## 2026-12-15 — Clarificarea retragerilor și curățarea regulilor goale
+
+- Utilizatorul a cerut eliminarea pozițiilor de reguli necompletate 1, 4, 6 și 34. Aceste intrări goale au fost scoase din specificație; numerotarea regulilor rămase a fost păstrată pentru stabilitatea referințelor.
+- Utilizatorul a confirmat retragerea după fiecare 10 tranzacții închise: numai dacă balanța este strict peste 100 USDC și nu există poziții deschise, se retrage surplusul peste 100 USDC, lăsând exact 100 USDC pentru compunere. La balanță ≤100 USDC nu se retrage nimic.
+- Contorul este tratat ca grupuri succesive de câte 10 tranzacții închise.
+- Actualizate docs/SESSION_CONTEXT.md și docs/STATUS_PROIECT.md.
+- Modificări exclusiv documentare; niciun cod, wallet, secret, server, TEST sau Production nu a fost modificat. Nu s-au efectuat ordine ori retrageri.
