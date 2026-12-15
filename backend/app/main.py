@@ -22,6 +22,7 @@ from .aloha import AlohaMatchBatch
 from .db import Database
 from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
+from .synthetic_paper import SyntheticPaperSimulator
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
 
@@ -36,6 +37,7 @@ DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
+SYNTHETIC_PAPER = SyntheticPaperSimulator()
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
@@ -371,6 +373,22 @@ async def monitor_paper() -> None:
         await asyncio.sleep(1)
 
 
+async def monitor_synthetic_paper() -> None:
+    previous = json.dumps(SYNTHETIC_PAPER.status(), sort_keys=True, separators=(",", ":"))
+    while True:
+        try:
+            current_status = SYNTHETIC_PAPER.tick()
+            current = json.dumps(current_status, sort_keys=True, separators=(",", ":"))
+            if current != previous:
+                previous = current
+                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("Synthetic PAPER monitor cycle failed")
+        await asyncio.sleep(1)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
@@ -389,12 +407,14 @@ async def lifespan(_: FastAPI):
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
+    synthetic_paper_monitor = asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
         aloha_monitor.cancel()
         paper_monitor.cancel()
+        synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
         try:
             await aloha_monitor
@@ -402,6 +422,10 @@ async def lifespan(_: FastAPI):
             pass
         try:
             await paper_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await synthetic_paper_monitor
         except asyncio.CancelledError:
             pass
         try:
@@ -475,6 +499,7 @@ def dashboard_snapshot() -> dict:
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
     data["paper"] = PAPER.status()
+    data["synthetic_paper"] = SYNTHETIC_PAPER.status()
     states = POLYMARKET.store.all()
     data["polymarket"] = {
         "mode": "read_only",
@@ -649,6 +674,32 @@ def reset_paper_loss(payload: dict, x_paper_control_token: str | None = Header(d
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "PAPER loss reset refused."))
     TELEGRAM.enqueue(f"paper-loss-reset:{iso_utc(utc_now())}", "PAPER — loss latch resetat manual; motorul este oprit și necesită START separat.")
+    return result
+
+
+@app.get("/api/v1/synthetic-paper/status")
+def get_synthetic_paper_status(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    return SYNTHETIC_PAPER.status()
+
+
+@app.post("/api/v1/synthetic-paper/start")
+async def start_synthetic_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    result = SYNTHETIC_PAPER.start()
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER start refused."))
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return result
+
+
+@app.post("/api/v1/synthetic-paper/stop")
+async def stop_synthetic_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    result = SYNTHETIC_PAPER.stop()
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER stop refused."))
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return result
 
 
