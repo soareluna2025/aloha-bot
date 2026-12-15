@@ -73,3 +73,12 @@ For every subsequent work session, append:
 - unresolved checks and the exact evidence needed next.
 
 Never include API tokens, passwords, private keys, signed payloads, or other secrets in this log.
+
+## 2026-12-15 — Persistent documentation correction
+
+- Updated `docs/SESSION_CONTEXT.md` on `test-environment/render` to add an authoritative current-state section, verified TEST deployment details, strict session-start procedure, and rules distinguishing CI, deployment health, and real end-to-end proof.
+- Context documentation commit: `aa3d2710894b69f96ad5fca6f70cc3aac11c4276`.
+- Created this append-only factual record at `docs/EXECUTION_LOG.md`.
+- Execution-log creation commit: `1ca1705ab8c4070e19e1f7a3640682ca10af35d1`.
+- These are documentation-only commits. The Render application deployment remains the separately verified app commit `8476d467765d2210a650afa934b6c83d7c4ee95e`; documentation commits were not claimed as deployed application code.
+- At the time of this documentation update, no AlohaScan action and no production deployment was performed.
