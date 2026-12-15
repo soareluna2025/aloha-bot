@@ -672,7 +672,6 @@ Live samples:
 29. Comanda STOP blochează intrările noi și retragerile noi, dar continuă gestionarea poziției deja deschise până la închiderea/rezolvarea ei conform regulilor.
 30. La fiecare restart, botul reconciliază baza de date cu soldul și pozițiile reale Polymarket. Dacă există orice neconcordanță, intrările și retragerile rămân blocate, iar botul intră în stare de oprire care necesită investigare.
 31. Comenzile Telegram sunt acceptate numai de la ID-ul Telegram autorizat al utilizatorului. Nicio comandă de alt ID nu poate controla botul.
-32. Regulile de strategie și capital nu se modifică în timpul unui ciclu de tranzacționare. Modificările se aplică numai după oprirea și încheierea ciclului, cu confirmare manuală.
 
 ### NOTIFICĂRI ȘI JURNAL
 33. Telegram notifică: cumpărarea, vânzarea, rezultatul tranzacției, retragerea, oprirea și erorile.
@@ -680,7 +679,7 @@ Live samples:
 36. Orice acțiune și orice refuz sunt înregistrate cu timestamp și motiv.
 
 ### Interpretări tehnice obligatorii și puncte de confirmat
-- Pozițiile goale 1, 4, 6 și 34 au fost eliminate la cererea utilizatorului; numerotarea celorlalte reguli a fost păstrată pentru a nu schimba identificatorii la care se referă regulile.
+- Pozițiile goale 1, 4, 6 și 34 au fost eliminate, iar regula 32 a fost ștearsă ulterior la cererea explicită a utilizatorului; numerotarea celorlalte reguli a fost păstrată pentru stabilitatea referințelor.
 - Regula 9 + 10 înseamnă că monitorizarea live se aplică tuturor fixture-urilor selectate de utilizator prin AlohaScan; Botul nu descoperă și nu adaugă meciuri independent.
 - Regula 13 se implementează ca ordonare deterministă a candidaților care ating pragul: timestamp-ul de start, apoi `fixture_id`. Dacă evenimentele nu pot fi ordonate sigur sau datele nu sunt sincronizate, se blochează intrarea.
 - Regula 12 elimină meciul din eligibilitatea pentru o intrare nouă; nu lichidează o poziție deja deschisă, deoarece regulile 21–22 cer păstrarea ei până la rezolvare și interzic stop-loss-ul.
@@ -693,7 +692,6 @@ Live samples:
 
 ### Elemente rămase neconfirmate
 - Trebuie confirmat ID-ul Telegram autorizat (nu se stochează în documentație publică; se configurează securizat pe server).
-- Trebuie definită exact noțiunea de „ciclu” din regula 32 și când se poate schimba configurația.
 - Trebuie validat mecanismul de claim/redeem al câștigurilor și retragerea USDC, inclusiv rețeaua, fee-urile și confirmarea tranzacției.
 - Trebuie definit comportamentul la piață rezolvat cu rezultat pierzător: regula 24 cere oprire, dar implementarea trebuie să distingă pierderea confirmată de o rezolvare încă nereconciliată.
 - Nu este autorizată încă activarea wallet-ului, semnarea, tranzacționarea reală sau retragerea automată.
