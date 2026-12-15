@@ -36,8 +36,8 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
     def test_outbox_deduplicates_and_tracks_retry_delivery(self):
         now = datetime.now(timezone.utc)
         now_text = now.isoformat().replace("+00:00", "Z")
-        self.assertTrue(self.database.enqueue_telegram_notification("event-1", "hello", now_text))
-        self.assertFalse(self.database.enqueue_telegram_notification("event-1", "hello again", now_text))
+        self.assertTrue(self.database.enqueue_telegram_notification("paper-buy:v2:event-1", "hello", now_text))
+        self.assertFalse(self.database.enqueue_telegram_notification("paper-buy:v2:event-1", "hello again", now_text))
 
         claimed = self.database.claim_telegram_notifications(now_text, limit=10)
         self.assertEqual(len(claimed), 1)
@@ -56,7 +56,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
 
     def test_restart_recovers_notifications_left_in_sending_state(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        self.database.enqueue_telegram_notification("event-restart", "resume me", now)
+        self.database.enqueue_telegram_notification("paper-sell:v2:event-restart", "resume me", now)
         claimed = self.database.claim_telegram_notifications(now)
         self.assertEqual(claimed[0]["attempts"], 1)
         self.assertEqual(self.database.recover_telegram_outbox(), 1)
@@ -111,7 +111,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_worker_verifies_and_delivers_persisted_notification(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        self.database.enqueue_telegram_notification("worker-event-1", "worker delivery", now)
+        self.database.enqueue_telegram_notification("paper-sell:v2:worker-event-1", "worker delivery", now)
         calls = []
         sent_payloads = []
 
@@ -134,7 +134,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
             self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
             self.assertEqual(calls, ["getMe", "getChat", "sendMessage"])
-            self.assertIn("Ref: worker-event-1", sent_payloads[0]["text"])
+            self.assertNotIn("Ref:", sent_payloads[0]["text"])
             with self.database.connection() as conn:
                 row = conn.execute(
                     "SELECT status FROM service_checks WHERE service='telegram'"
