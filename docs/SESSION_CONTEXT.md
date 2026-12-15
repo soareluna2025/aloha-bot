@@ -615,3 +615,15 @@ Live samples:
 - Telegram code and mocked worker tests pass; `telegram_configured=false`, so live Telegram delivery remains unverified.
 - No external AlohaScan access/modification, no Aloha-Bot TEST/Production deployment, no wallet/account API use and no real order execution.
 - PR #1 remains Draft/open/unmerged. The code and docs are ready for review, not for unapproved deployment.
+
+
+## 28. Latest exact-branch verification — 15 December 2026
+
+- Branch HEAD before this documentation-only entry: `11fd5319edc2dcd43af6834def865eb06259ae9b`.
+- GitHub Actions run `49455914478` passed on that exact HEAD.
+- Audit artifact `16838529665`: 14/14 checks PASS; 66 backend tests PASS in 3.753 seconds; zero findings at every severity, including INFO.
+- Live end-to-end test passed: authenticated synthetic Aloha ingestion, SQLite persistence, actual Gamma V1/V2 discovery, actual CLOB book reads, the application's own Market WebSocket book events, Data API v2 history and dashboard projection.
+- Live V1 quote: Adelaide United–Brisbane Roar, best ask 0.96, WebSocket-backed dashboard quote valid, 25 history points.
+- Live V2 quote: Al Hazem–Al Qadisiyah, best ask 0.989, WebSocket-backed dashboard quote valid, 25 history points.
+- Telegram is implemented and tested but not configured (`telegram_configured=false`).
+- No AlohaScan access/modification, no Aloha-Bot deployment, no wallet/account access and no real orders.
