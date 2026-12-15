@@ -28,11 +28,11 @@
 
 ## Arhitectură și progres
 - Contractele și criteriile de acceptare pentru M1–M5 sunt documentate în [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
-- M1 Integrare AlohaScan: schema Bot modelează și expune acum lambda_home/lambda_away; testele de ingestie și păstrare imuabilă sunt SUCCESS. Senderul AlohaScan nu trimite încă aceste două valori. Clientul suplimentar read-only către `/api/pre-lambda?ids=...` este implementat opțional în Bot (`ALOHASCAN_API_BASE_URL`, HTTPS obligatoriu, `ALOHASCAN_API_TOKEN` opțional); completează numai valorile home/away lipsă și nu le suprascrie. Conectarea reală rămâne blocată până există un endpoint public HTTPS accesibil din Render și configurarea lui. Testele dedicate au fost adăugate; rezultatul CI pentru ultimul commit este în așteptare.
+- M1 Integrare AlohaScan: schema Bot modelează și expune acum lambda_home/lambda_away; testele de ingestie și păstrare imuabilă sunt SUCCESS. Senderul AlohaScan nu trimite încă aceste două valori. Clientul read-only `/api/pre-lambda?ids=...` completează numai Lambda home/away lipsă, fără suprascriere. Batch-ul este limitat la maximum 20 de meciuri; eligibilitatea persistentă aplică fereastra VAR de 5 minute și eliminările pentru gol confirmat, roșu, FT sau minut peste 70. Galbenele sunt păstrate intern. Testele backend M1 au trecut în CI run `49424686645`. Conectarea live rămâne neconfirmată până la configurarea unui endpoint public HTTPS accesibil din Render.
 - M2 Identificare piețe: logică existentă; trebuie demonstrată asocierea exclusivă pe meciurile primite și testate cazurile ambigue.
-- M3 Preț/order book: WebSocket și polling există; reconectarea, resynchronizarea și prospețimea quote necesită audit/teste complete.
-- M4 Tranzacționare/poziții: motorul de execuție nu este implementat/validat; START/STOP sunt intenționat blocate.
-- M5 Control/siguranță: există bază de persistență și health checks; watchdog/recovery/audit end-to-end rămân de completat.
+- M3 Preț/order book: reconciliere REST periodică la ciclul de 10 secunde cât timp WebSocket este conectat; un eveniment WS mai nou câștigă în fața unui răspuns REST întârziat. Cotațiile mai vechi de 25 secunde sau neconfirmate sunt ascunse. Testele au trecut în CI run `49423700892`.
+- M4 Tranzacționare/poziții: motor PAPER persistent implementat în test; capital virtual 50 USDC, intrare maximă 85¢, ieșire simulată la bid de minimum 99¢, comision sport inclus, o singură poziție globală. STOP oprește intrările noi, dar poziția activă este administrată în continuare. START/STOP controlează numai PAPER; ordinele reale rămân dezactivate. Testele au trecut în CI run `49425293952`.
+- M5 Control/siguranță: SQLite, audit log și health checks există; recuperarea după restart, feed heartbeat/stale guards și alertele end-to-end rămân de completat.
 - Interfața: servită de aplicație; validarea vizuală reală pe iPhone nu a fost încă făcută.
 
 ## Următoarele acțiuni
@@ -43,4 +43,4 @@
 5. Nicio promovare în STOCKHOLM fără aprobarea explicită a utilizatorului.
 
 ## Ultima actualizare
-15 decembrie 2026. Clientul opțional de îmbogățire Lambda M1 și persistența imuabilă au fost adăugate pe ramura de test; verificarea CI pentru aceste modificări este în curs. Deploy-ul Render live curent include commitul documentației `ae1b7c62`; modificările ulterioare așteaptă CI și deploy. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
+15 decembrie 2026. M1 (fereastră VAR și eligibilitate), M3 (reconciliere quote/prospețime) și M4 (motor PAPER persistent) au implementări și teste backend verzi în GitHub Actions. Ultimul commit de configurare PAPER este `9556234e`; deploy-ul Render aferent este în verificare. Feed-ul AlohaScan nu este încă conectat la Render. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
