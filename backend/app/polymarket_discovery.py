@@ -242,7 +242,7 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
         start = (current.timestamp() - 4 * 3600)
         finish = (current.timestamp() + 11 * 86400)
         window = {
-            "active": "true", "closed": "false",
+            "closed": "false",
             "start_time_min": datetime.fromtimestamp(start, timezone.utc).isoformat().replace("+00:00", "Z"),
             "start_time_max": datetime.fromtimestamp(finish, timezone.utc).isoformat().replace("+00:00", "Z"),
         }
@@ -255,21 +255,29 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
         raw_events, seen = [], set()
 
         async def collect(params: dict[str, Any], size: int, maximum: int) -> None:
-            for offset in range(0, maximum, size):
-                page = await service._get_json(
-                    f"{GAMMA_BASE}/events", {**params, "limit": size, "offset": offset}
-                )
-                if not isinstance(page, list):
-                    raise ValueError("Gamma /events returned a non-list response.")
-                if not page:
+            cursor = None
+            total = 0
+            while total < maximum:
+                limit = min(100, size, maximum - total)
+                query = {**params, "limit": limit}
+                if cursor:
+                    query["after_cursor"] = cursor
+                page = await service._get_json(f"{GAMMA_BASE}/events/keyset", query)
+                if not isinstance(page, dict) or not isinstance(page.get("events"), list):
+                    raise ValueError("Gamma /events/keyset returned an invalid response.")
+                events_page = page["events"]
+                if not events_page:
                     break
-                for event in page:
+                for event in events_page:
                     slug = str(event.get("slug") or "") if isinstance(event, dict) else ""
                     if slug and slug not in seen:
                         seen.add(slug)
                         raw_events.append(event)
-                if len(page) < size:
+                total += len(events_page)
+                next_cursor = page.get("next_cursor")
+                if not next_cursor or next_cursor == cursor:
                     break
+                cursor = next_cursor
 
         tag_query_succeeded = False
         series_query_succeeded = False
