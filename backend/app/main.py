@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
+import hashlib
 import json
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -19,9 +21,9 @@ from pydantic import ValidationError
 from .aloha import AlohaMatchBatch
 from .db import Database
 from .polymarket import PolymarketService
-from .paper_engine import initialize_paper_account, run_paper_worker, set_bot_state
-
-LOGGER = logging.getLogger(__name__)
+from .paper import PaperEngine, polymarket_fee_calculator
+from .telegram import TelegramService
+from .match_eligibility import within_selection_window
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -30,13 +32,13 @@ with ALOHA_SCHEMA_PATH.open("r", encoding="utf-8") as schema_file:
     ALOHA_SCHEMA = json.load(schema_file)
 Draft202012Validator.check_schema(ALOHA_SCHEMA)
 ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=FormatChecker())
-
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
-
-
-def paper_trading_enabled() -> bool:
-    return os.getenv("PAPER_TRADING_ENABLED", "").strip().casefold() in {"1", "true", "yes", "on"}
+TELEGRAM = TelegramService(DB)
+PAPER = PaperEngine(DB)
+LOGGER = logging.getLogger(__name__)
+ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
+ALOHA_HEARTBEAT_CHECK_SECONDS = 10
 
 
 def utc_now() -> datetime:
@@ -92,6 +94,8 @@ def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
     for match in batch.matches:
         values.extend([match.kickoff_utc, match.updated_at_utc])
         if match.source_match_id != str(match.source.fixture_id):
+            raise HTTPException(status_code=422, detail="source_match_id must match source.fixture_id from AlohaScan.")
+        if match.source_match_id != str(match.source.fixture_id):
             raise HTTPException(
                 status_code=422,
                 detail="source_match_id must match source.fixture_id from AlohaScan.",
@@ -100,34 +104,298 @@ def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
         raise HTTPException(status_code=422, detail="All timestamps must include an explicit timezone (UTC recommended).")
 
 
+def mark_aloha_api_stale(now: datetime | None = None) -> bool:
+    current = now or utc_now()
+    with DB.connection() as conn:
+        row = conn.execute(
+            "SELECT status, checked_at_utc FROM service_checks WHERE service='aloha_api'"
+        ).fetchone()
+        if not row or row["status"] != "connected" or not row["checked_at_utc"]:
+            return False
+        checked_at = row["checked_at_utc"]
+        try:
+            last = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            expired = (current - last).total_seconds() >= ALOHA_HEARTBEAT_TIMEOUT_SECONDS
+        except (TypeError, ValueError):
+            expired = True
+        if not expired:
+            return False
+        cursor = conn.execute(
+            """UPDATE service_checks SET status='disconnected',
+               detail='No authenticated AlohaScan ingestion received within heartbeat timeout.'
+               WHERE service='aloha_api' AND status='connected' AND checked_at_utc=?""",
+            (checked_at,),
+        )
+        changed = cursor.rowcount == 1
+    if changed:
+        DB.enqueue_telegram_notification(
+            f"service:aloha_api:disconnected:{checked_at}",
+            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 90 de secunde.",
+            iso_utc(current),
+        )
+    return changed
+
+
+async def monitor_aloha_api() -> None:
+    while True:
+        try:
+            if mark_aloha_api_stale():
+                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("Aloha API heartbeat monitor failed")
+        await asyncio.sleep(ALOHA_HEARTBEAT_CHECK_SECONDS)
+
+
+
+def require_paper_control_token(supplied: str | None) -> None:
+    expected = os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="PAPER control is not configured.")
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Invalid PAPER control credentials.")
+
+
+def _paper_fee_calculator(info: dict) -> Any:
+    if not isinstance(info, dict) or info.get("supported") is not True:
+        return None
+    try:
+        return polymarket_fee_calculator(Decimal(str(info["rate"])), Decimal(str(info["exponent"])))
+    except (KeyError, InvalidOperation, TypeError, ValueError):
+        return None
+
+
+
+async def handle_telegram_command(command_text: str, user_id: str, chat_id: str, update_id: int) -> str:
+    parts = command_text.strip().split(maxsplit=1)
+    command = parts[0].split("@", 1)[0].casefold()
+    argument = parts[1].strip() if len(parts) > 1 else ""
+    event_key = f"telegram-command:{update_id}"
+
+    if command in {"/paper_help", "/help"}:
+        return "Comenzi PAPER: /paper_status, /paper_configure <USDC>, /paper_start, /paper_stop, /paper_reset_loss <motiv>. Nu există comenzi pentru ordine reale."
+    if command == "/paper_status":
+        status = PAPER.status()
+        position = status.get("open_position")
+        position_text = (
+            f"Poziție: {position['source_match_id']} ({position['shares']} shares)."
+            if position else "Poziție deschisă: nu."
+        )
+        return (
+            f"PAPER: {status['state']}\nBalanță disponibilă: {status['available_balance']} USDC\n"
+            f"Blocată: {status['locked_balance']} USDC\nRetrageri virtuale: {status['withdrawn_balance']} USDC\n"
+            f"Tranzacții închise: {status['closed_trade_count']}\n{position_text}"
+        )
+    if command == "/paper_configure":
+        try:
+            amount = Decimal(argument)
+        except (InvalidOperation, ValueError):
+            return "Format invalid. Folosește /paper_configure 200"
+        result = PAPER.configure_balance(amount, event_key)
+        if not result.get("ok"):
+            return f"Configurare refuzată: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
+        return f"Balanța virtuală PAPER a fost configurată la {amount} USDC. Motorul este încă oprit."
+    if command == "/paper_start":
+        result = PAPER.start(event_key)
+        if not result.get("ok"):
+            return f"START refuzat: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-start:{update_id}", "PAPER — START manual primit prin Telegram.")
+        return "PAPER START: monitorizarea simulată este activă."
+    if command == "/paper_stop":
+        result = PAPER.stop(event_key)
+        if not result.get("ok"):
+            return f"STOP refuzat: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-stop:{update_id}", f"PAPER — STOP manual; stare: {result['state']}.")
+        return f"PAPER STOP: stare {result['state']}. Poziția deschisă va fi gestionată până la închidere/rezoluție."
+    if command == "/paper_reset_loss":
+        if not argument:
+            return "Reset refuzat: adaugă motivul manual, de exemplu /paper_reset_loss verificare finalizată."
+        result = PAPER.manual_reset_loss_latch(event_key, argument, operator_confirmed=True)
+        if not result.get("ok"):
+            return f"Reset refuzat: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-loss-reset:{update_id}", "PAPER — loss latch resetat manual prin Telegram.")
+        return "Loss latch resetat manual. PAPER rămâne oprit; folosește /paper_start separat."
+    return "Comandă necunoscută. Folosește /paper_help."
+
+
+TELEGRAM.command_handler = handle_telegram_command
+
+
+async def paper_monitor_once() -> None:
+    account = PAPER.status()
+    state = account.get("state")
+    if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip() and not TELEGRAM.command_control_ready:
+        PAPER.stop(f"paper-control-token-missing:{iso_utc(utc_now())}")
+        account = PAPER.status()
+        state = account.get("state")
+    if state not in {"running", "stopping"}:
+        return
+    open_position = account.get("open_position")
+    if open_position:
+        source_id = str(open_position.get("source_match_id") or "")
+        market = POLYMARKET.get_match_state(source_id)
+        if not market:
+            return
+        if market.get("status") == "market_resolved" or market.get("market_closed") is True:
+            resolution = await POLYMARKET.fetch_resolution(market)
+            if resolution.get("resolved") is True:
+                result = PAPER.resolve_position(
+                    source_id, str(resolution["outcome"]), True,
+                    f"paper-resolution:{source_id}:{resolution['outcome']}",
+                )
+                if result.get("ok"):
+                    TELEGRAM.enqueue(
+                        f"paper-result:{source_id}:{resolution['outcome']}",
+                        f"PAPER — rezultat {resolution['outcome'].upper()} pentru meciul {source_id}. "
+                        f"Payout: {result['payout']} USDC; rezultat net: {result['net_profit']} USDC.",
+                    )
+                    if result.get("loss"):
+                        TELEGRAM.enqueue(
+                            f"paper-loss-stop:{source_id}",
+                            f"PAPER — pierdere confirmată pentru {source_id}; motorul este blocat până la reset manual.",
+                        )
+            return
+        if market.get("status") != "matched":
+            return
+        book = market.get("book") if isinstance(market.get("book"), dict) else {}
+        bids = book.get("bids") if isinstance(book.get("bids"), list) else []
+        best_bid = max(
+            (Decimal(str(level.get("price"))) for level in bids if isinstance(level, dict)
+             and level.get("price") is not None),
+            default=Decimal("0"),
+        )
+        if best_bid < Decimal("0.99"):
+            return
+        fee_info = await POLYMARKET.fetch_fee_info(market)
+        result = PAPER.close_take_profit(
+            source_id, market, _paper_fee_calculator(fee_info), f"paper-sell:{source_id}",
+        )
+        if result.get("ok"):
+            TELEGRAM.enqueue(
+                f"paper-sell:{source_id}",
+                f"PAPER — vânzare simulată pentru {source_id}; rezultat net: {result['net_profit']} USDC.",
+            )
+            TELEGRAM.enqueue(
+                f"paper-result-sell:{source_id}",
+                f"PAPER — tranzacție închisă prin pragul Bid 99¢ pentru {source_id}.",
+            )
+            withdrawal = result.get("withdrawal") or {}
+            if Decimal(str(withdrawal.get("withdrawn", "0"))) > 0:
+                TELEGRAM.enqueue(
+                    f"paper-withdrawal:{source_id}",
+                    f"PAPER — retragere virtuală simulată: {withdrawal['withdrawn']} USDC; balanță păstrată: 100 USDC.",
+                )
+            if result.get("loss"):
+                TELEGRAM.enqueue(
+                    f"paper-loss-stop:{source_id}",
+                    f"PAPER — pierdere netă după vânzare pentru {source_id}; motorul este blocat până la reset manual.",
+                )
+        return
+
+    if state != "running":
+        return
+    selected = DB.selected_matches()
+    eligible_selected = [
+        match for match in selected
+        if match.get("eligibility_state", "eligible") == "eligible"
+        and match.get("purchase_suspended") is not True
+        and within_selection_window(match)
+    ]
+    markets = {
+        str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
+        for match in eligible_selected if match.get("source_match_id")
+    }
+    queue = PAPER.evaluate_queue(eligible_selected, markets)
+    source_id = queue.get("selected")
+    if not source_id:
+        return
+    match = next((item for item in eligible_selected if str(item.get("source_match_id")) == source_id), None)
+    market = markets.get(source_id)
+    if not match or not market:
+        return
+    fee_info = await POLYMARKET.fetch_fee_info(market)
+    result = PAPER.open_position(
+        match, market, _paper_fee_calculator(fee_info), f"paper-buy:{source_id}",
+    )
+    if result.get("ok"):
+        TELEGRAM.enqueue(
+            f"paper-buy:{source_id}",
+            f"PAPER — intrare simulată pentru {source_id}; {result['shares']} shares; "
+            f"cost total: {result['invested_total']} USDC.",
+        )
+
+
+def _paper_status_signature() -> str:
+    return json.dumps(PAPER.status(), sort_keys=True, separators=(",", ":"))
+
+
+async def monitor_paper() -> None:
+    previous = _paper_status_signature()
+    while True:
+        try:
+            await paper_monitor_once()
+            current = _paper_status_signature()
+            if current != previous:
+                previous = current
+                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.exception("PAPER monitor cycle failed")
+            TELEGRAM.enqueue(
+                f"paper-monitor-error:{iso_utc(utc_now())[:16]}",
+                f"PAPER — eroare în monitorul automat ({type(exc).__name__}); verifică logurile serverului.",
+            )
+        await asyncio.sleep(1)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
     POLYMARKET.initialize()
+    TELEGRAM.initialize()
+    if TELEGRAM.configured and TELEGRAM.authorized_user_id:
+        try:
+            if await TELEGRAM.verify():
+                await TELEGRAM.poll_commands()
+            else:
+                TELEGRAM._command_polling_healthy = False
+        except Exception:
+            TELEGRAM._command_polling_healthy = False
+            LOGGER.exception("Initial Telegram command-control verification failed")
+    PAPER.reconcile()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
-    paper_stop = asyncio.Event()
-    paper_worker = None
-    if paper_trading_enabled():
-        initialize_paper_account(DB)
-        paper_worker = asyncio.create_task(
-            run_paper_worker(DB, POLYMARKET, paper_stop), name="paper-trading-only"
-        )
+    aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
+    paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
+    telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
-        paper_stop.set()
+        aloha_monitor.cancel()
+        paper_monitor.cancel()
+        telegram_worker.cancel()
+        try:
+            await aloha_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await paper_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await telegram_worker
+        except asyncio.CancelledError:
+            pass
         worker.cancel()
-        if paper_worker:
-            paper_worker.cancel()
         try:
             await worker
         except asyncio.CancelledError:
             pass
-        if paper_worker:
-            try:
-                await paper_worker
-            except asyncio.CancelledError:
-                pass
+        await TELEGRAM.close()
         await POLYMARKET.close()
 
 
@@ -169,6 +437,7 @@ async def broadcast_market_update() -> None:
 
 
 POLYMARKET._update_callback = broadcast_market_update
+TELEGRAM.set_update_callback(broadcast_market_update)
 
 
 def dashboard_snapshot() -> dict:
@@ -176,21 +445,7 @@ def dashboard_snapshot() -> dict:
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
-    enabled = paper_trading_enabled()
-    data["bot"]["mode"] = "paper" if enabled else "read_only"
-    data["bot"]["can_start"] = enabled and data["bot"]["state"] == "stopped"
-    data["bot"]["can_stop"] = enabled and data["bot"]["state"] == "running"
-    aloha_check = data.get("connectivity", {}).get("aloha_api", {})
-    checked_at = aloha_check.get("checked_at_utc")
-    if checked_at:
-        try:
-            checked = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
-            if checked.tzinfo is None:
-                checked = checked.replace(tzinfo=timezone.utc)
-            if (now - checked.astimezone(timezone.utc)).total_seconds() > 90:
-                aloha_check["status"] = "stale"
-        except (TypeError, ValueError):
-            aloha_check["status"] = "unknown"
+    data["paper"] = PAPER.status()
     states = POLYMARKET.store.all()
     data["polymarket"] = {
         "mode": "read_only",
@@ -228,20 +483,47 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
     normalized = []
     for match in batch.matches:
         item = match.model_dump(mode="json")
-        # Only the pre-match Lambda Total is part of the Bot's informational card contract.
-        for unused_lambda in ("lambda_home", "lambda_away", "lambda_v2_total"):
-            item.pop(unused_lambda, None)
         item["kickoff_utc"] = iso_utc(match.kickoff_utc)
         item["updated_at_utc"] = iso_utc(match.updated_at_utc)
         normalized.append(item)
     try:
-        counts = DB.ingest_aloha_matches(normalized, received_at)
         with DB.connection() as conn:
-            conn.execute(
-                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
-                   VALUES('aloha_api','connected',?,?) ON CONFLICT(service) DO UPDATE SET
-                   status=excluded.status,checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
-                (received_at, f"Latest AlohaScan batch accepted: {len(normalized)} matches."),
+            previous_aloha = conn.execute(
+                "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
+            ).fetchone()
+            previous_match_ids = {
+                str(row["source_match_id"])
+                for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
+            }
+        counts = DB.ingest_aloha_matches(normalized, received_at)
+        if counts["inserted"] or counts["updated"]:
+            POLYMARKET.notify_selection_changed()
+        current_queue_count = len(DB.selected_matches())
+        if len(previous_match_ids) < 10 <= current_queue_count:
+            TELEGRAM.enqueue(
+                f"aloha-queue-10:{batch.batch_id or received_at}",
+                f"ALOHA-BOT — lista „Următorul meci” a ajuns la {current_queue_count} meciuri.",
+            )
+        if counts["inserted"] > 0:
+            inserted_matches = [
+                item for item in normalized
+                if str(item["source_match_id"]) not in previous_match_ids
+            ]
+            fingerprint_source = "|".join(sorted(
+                f"{item['source_match_id']}:{item['updated_at_utc']}" for item in inserted_matches
+            ))
+            fingerprint = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()[:24]
+            event_id = f"aloha-ingest:{batch.batch_id or fingerprint}"
+            TELEGRAM.enqueue(
+                event_id,
+                "ALOHA-BOT — selecția de meciuri a fost sincronizată. "
+                f"Noi: {counts['inserted']}; actualizate: {counts['updated']}; "
+                f"duplicate: {counts['duplicates']}; învechite: {counts['stale']}.",
+            )
+        if previous_aloha and previous_aloha["status"] != "connected":
+            TELEGRAM.enqueue(
+                f"service:aloha_api:connected:{received_at}",
+                "ALOHA-BOT — conexiunea Aloha API a fost RESTABILITĂ.",
             )
         await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
         return {
@@ -258,11 +540,83 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
 @app.delete("/api/v1/integration/aloha/matches/{source_match_id}")
 async def remove_aloha_match(source_match_id: str, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
-    removed = DB.remove_selected_match(source_match_id, iso_utc(utc_now()))
+    removed_at = iso_utc(utc_now())
+    removed = DB.remove_selected_match(source_match_id, removed_at)
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
+    POLYMARKET.notify_selection_changed()
+    TELEGRAM.enqueue(
+        f"aloha-match-removed:{source_match_id}:{removed_at}",
+        f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
+    )
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"status": "removed", "source_match_id": source_match_id}
+
+
+
+@app.get("/api/v1/paper/status")
+def get_paper_status(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    return PAPER.status()
+
+
+@app.post("/api/v1/paper/configure")
+def configure_paper(payload: dict, x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    try:
+        initial_balance = Decimal(str(payload.get("initial_balance_usdc")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="initial_balance_usdc must be a positive decimal.")
+    result = PAPER.configure_balance(initial_balance, f"paper-configure:{initial_balance}")
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER configuration refused."))
+    TELEGRAM.enqueue(
+        f"paper-configured:{initial_balance}",
+        f"PAPER — balanță virtuală configurată: {initial_balance} USDC. Motorul rămâne oprit până la START manual.",
+    )
+    return result
+
+
+@app.post("/api/v1/paper/start")
+def start_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    result = PAPER.start(f"paper-start:{iso_utc(utc_now())}")
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER start refused."))
+    TELEGRAM.enqueue(f"paper-start:{iso_utc(utc_now())}", "PAPER — monitorizarea simulată a fost pornită manual.")
+    return result
+
+
+@app.post("/api/v1/paper/stop")
+def stop_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    result = PAPER.stop(f"paper-stop:{iso_utc(utc_now())}")
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER stop refused."))
+    TELEGRAM.enqueue(f"paper-stop:{iso_utc(utc_now())}", f"PAPER — STOP manual; stare: {result['state']}.")
+    return result
+
+
+@app.post("/api/v1/paper/reset-loss")
+def reset_paper_loss(payload: dict, x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    reason = str(payload.get("reason") or "").strip()
+    result = PAPER.manual_reset_loss_latch(
+        f"paper-manual-reset:{iso_utc(utc_now())}", reason, operator_confirmed=bool(reason)
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER loss reset refused."))
+    TELEGRAM.enqueue(f"paper-loss-reset:{iso_utc(utc_now())}", "PAPER — loss latch resetat manual; motorul este oprit și necesită START separat.")
+    return result
+
+
+@app.get("/api/v1/telegram/status")
+def get_telegram_status() -> dict:
+    return {
+        "configured": TELEGRAM.configured,
+        "connectivity": DB.dashboard()["connectivity"]["telegram"],
+        "outbox": DB.telegram_outbox_counts(),
+    }
 
 
 @app.get("/api/v1/polymarket/status")
@@ -315,20 +669,15 @@ async def refresh_polymarket_match(source_match_id: str) -> dict:
 
 @app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
-    if not paper_trading_enabled():
-        raise HTTPException(status_code=409, detail="Paper trading is not enabled in this test environment.")
-    set_bot_state(DB, "running", "Paper trading activ. Nicio comandă reală nu este transmisă.")
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
-    return {"status": "running", "mode": "paper", "real_orders_enabled": False}
+    raise HTTPException(
+        status_code=409,
+        detail="START este dezactivat. Motorul de tranzacționare nu este încă validat.",
+    )
 
 
 @app.post("/api/v1/bot/stop")
 async def stop_bot() -> dict:
-    if not paper_trading_enabled():
-        raise HTTPException(status_code=409, detail="Paper trading is not enabled in this test environment.")
-    set_bot_state(DB, "stopped", "Intrările noi sunt oprite; poziția activă este monitorizată în continuare.")
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
-    return {"status": "stopped", "mode": "paper", "active_position_management": True}
+    raise HTTPException(status_code=409, detail="Botul nu rulează; nu există o execuție activă.")
 
 
 @app.websocket("/ws/dashboard")
