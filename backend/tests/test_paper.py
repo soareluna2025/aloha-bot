@@ -248,6 +248,39 @@ class PaperRulesTests(unittest.TestCase):
         self.assertEqual(withdrawal_due(10, Decimal("150"), False, False), Decimal("50"))
 
 
+class PaperTransactionNotificationFormatTests(unittest.TestCase):
+    def test_buy_and_sell_messages_show_only_requested_transaction_fields(self):
+        from backend.app.main import _paper_buy_message, _paper_sell_message
+
+        buy = _paper_buy_message("Cartagena vs Sevilla", {
+            "average_entry_price": "0.85",
+            "executed_at_utc": "2026-12-15T20:35:12Z",
+            "minute": 67,
+            "shares": "50",
+            "invested_total": "42.50",
+        })
+        self.assertIn("Cartagena vs Sevilla", buy)
+        self.assertIn("Piață: Over 0.5 Goals", buy)
+        self.assertIn("85¢", buy)
+        self.assertIn("67'", buy)
+        self.assertIn("Shares cumpărate: 50", buy)
+        self.assertIn("Sumă investită: 42.5 USDC", buy)
+
+        sell = _paper_sell_message({
+            "match_name": "Cartagena vs Sevilla",
+            "shares": "50",
+            "sold_at_utc": "2026-12-15T21:18:42Z",
+            "net_profit": "5.00",
+        })
+        self.assertIn("Cartagena vs Sevilla", sell)
+        self.assertIn("Piață: Over 0.5 Goals", sell)
+        self.assertIn("Shares vândute: 50", sell)
+        self.assertIn("PROFIT: +5 USDC", sell)
+        self.assertIn("MECI CÂȘTIGAT", sell)
+        self.assertNotIn("Ref:", sell)
+        self.assertNotIn("rezultat net", sell)
+
+
 if __name__ == "__main__":
     unittest.main()
 
