@@ -81,6 +81,29 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertEqual(ledger, 5)
         self.assertEqual(operations, 3)
 
+    def test_purchased_fixture_moves_from_upcoming_queue_to_active_position(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        match = {
+            "source_match_id": "fixture-moved",
+            "home_team": {"name": "Home FC"}, "away_team": {"name": "Away FC"},
+            "kickoff_utc": (now + timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+            "status": "scheduled", "status_short": "NS",
+            "score": {"home": 0, "away": 0}, "minute": None,
+            "cards": {"home_red": 0, "away_red": 0},
+            "updated_at_utc": now.isoformat().replace("+00:00", "Z"),
+        }
+        self.db.ingest_aloha_matches([match], now.isoformat().replace("+00:00", "Z"))
+        open_paper_position(self.db, match, {
+            "shares": "2", "gross_cost": "1.6", "fees": "0.02", "invested": "1.62",
+            "average_entry_price": "0.8", "fills": [],
+        })
+        dashboard = self.db.dashboard()
+        self.assertEqual(dashboard["selected_matches"], [])
+        self.assertIsNone(dashboard["next_match"])
+        self.assertEqual(dashboard["active_position"]["source_match_id"], "fixture-moved")
+
     def test_open_position_and_paper_capital_recover_after_database_reinitialization(self):
         match = {
             "source_match_id": "fixture-restart",
