@@ -332,7 +332,8 @@ class Database:
             )
 
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
-        if not event_id or not message:
+        # Telegram is reserved exclusively for completed PAPER BUY/SELL transactions.
+        if not event_id or not message or not event_id.startswith(("paper-buy:v2:", "paper-sell:v2:")):
             return False
         with self.connection() as conn:
             cursor = conn.execute(
@@ -353,9 +354,18 @@ class Database:
     def claim_telegram_notifications(self, now_utc: str, limit: int = 10) -> list[dict[str, Any]]:
         claimed = []
         with self.connection() as conn:
+            # Drop queued legacy operational alerts so they cannot leak after upgrade.
+            conn.execute(
+                """UPDATE telegram_outbox SET status='failed',
+                   last_error='suppressed_by_transaction_only_notification_policy'
+                   WHERE status IN ('pending','sending')
+                     AND event_id NOT LIKE 'paper-buy:v2:%'
+                     AND event_id NOT LIKE 'paper-sell:v2:%'"""
+            )
             rows = conn.execute(
                 """SELECT id,event_id,message,attempts FROM telegram_outbox
                    WHERE status='pending' AND next_attempt_at_utc<=?
+                     AND (event_id LIKE 'paper-buy:v2:%' OR event_id LIKE 'paper-sell:v2:%')
                    ORDER BY id LIMIT ?""",
                 (now_utc, max(1, min(int(limit), 50))),
             ).fetchall()
