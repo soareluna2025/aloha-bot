@@ -128,3 +128,16 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - V1: Adelaide United FC–Brisbane Roar FC, `O/U 0.5`; CLOB best ask 0.96; market WebSocket `book`; Data API v2 history returned 25 points.
 - V2: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`; CLOB best ask 0.99; market WebSocket `book`; Data API v2 history returned 25 points.
 - Order execution remained disabled. No order was placed, no TEST/Production deployment was performed, and no external source infrastructure was changed.
+
+
+## 2026-12-15 — Final CI and dual-protocol live verification
+
+**GitHub Actions run:** `49453034993` — success  
+**Audit artifact:** `16838084192`
+
+- Full audit: 14 checks; 54 backend tests passed in 2.022 seconds; 0 CRITICAL/HIGH/MEDIUM/LOW findings; one INFO for Telegram not implemented.
+- The 200-fixture matching regression passed in one shared matcher invocation (1.511 seconds).
+- One live public probe validated both V1 and V2 across 375 soccer events (366 with V2 metadata).
+- V1: Adelaide United FC–Brisbane Roar FC, `O/U 0.5`; CLOB best ask 0.96; market WebSocket `book`; Data API v2 history returned 25 points.
+- V2: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`; CLOB best ask 0.99; market WebSocket `book`; Data API v2 history returned 25 points.
+- Order execution remained disabled. No order was placed, no TEST/Production deployment was performed, and no external source infrastructure was changed.
