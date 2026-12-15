@@ -127,3 +127,13 @@ Never include API tokens, passwords, private keys, signed payloads, or other sec
 - Exact-head CI run `49545976061` passed: 156 backend tests, 14 full-audit checks, JavaScript syntax, compileall, secret scan, and read-only Polymarket public API smoke.
 - No AlohaScan source/configuration, Render service configuration, or Stockholm Production files were modified. The AlohaScan sender still targets Production; no real source-to-TEST receipt is confirmed. Telegram/PAPER credentials remain unconfigured.
 - Next action: open a PR from this branch to `test-environment/render`, merge only to the TEST branch after PR checks pass, verify Render deployment, then request iPhone Safari visual acceptance. Production remains untouched.
+
+
+## 2026-12-15 — VAR logic corrected against the current TEST baseline
+
+- Inspected current TEST deployment configuration: Render service `aloha-bot-test-n2hj`, Frankfurt, branch `test-environment/render`, auto-deploy after checks pass; deployed TEST baseline commit `e8b37d83009d13f4add973e55d485c9794be0c02`.
+- Compared the prior correction candidate with TEST and found major branch divergence (297 commits ahead / 130 behind in GitHub comparison). Did not merge or deploy that stale Production-based candidate.
+- Created `fix/goal-var-confirmation-test` directly from TEST baseline and ported only the eligibility correction and regression tests.
+- Exact behavior now covered: 300-second goal observation; visible/purchase-suspended `goal_pending`; persistent non-zero score after five minutes disqualifies; 0-0 VAR return restores eligibility; next goal gets a new timer; missing score cannot clear a pending timer; red card and finished status remain terminal; minute 70 excludes only a 0-0 fixture, not a goal still inside its VAR window.
+- Exact-head CI run `49584979887` completed successfully. Full audit artifact `16902710301`: 14/14 checks PASS, 161 backend tests PASS, zero findings.
+- This commit is only a TEST candidate. It has not yet been merged into `test-environment/render` or deployed. No AlohaScan configuration/source or Stockholm Production was modified. Next: open PR to TEST branch, require PR checks, merge only to TEST, verify Render health/dashboard and then request iPhone Safari visual acceptance. No Production promotion before that acceptance and separate explicit approval.
