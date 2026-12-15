@@ -1,0 +1,26 @@
+name: Polymarket live read-only smoke
+
+on:
+  push:
+    branches:
+      - fix/audit-critical-polymarket
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-api-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Probe public Gamma, CLOB REST, CLOB history and market WebSocket
+        run: python scripts/polymarket_live_smoke.py
