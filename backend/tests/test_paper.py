@@ -233,6 +233,16 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertEqual(restarted.status()["available_balance"], "125")
         self.assertEqual(restarted.start("start-1")["state"], "running")
 
+
+    def test_start_reconciles_ledger_and_latches_on_any_mismatch(self):
+        self.engine.configure_balance(Decimal("125"), "funding-mismatch")
+        with self.database.connection() as conn:
+            conn.execute("UPDATE paper_account SET available_balance='124' WHERE id=1")
+        result = self.engine.start("start-mismatch")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "reconciliation_required")
+        self.assertEqual(self.engine.status()["state"], "reconciliation_required")
+
     def test_stop_keeps_open_paper_position_managed_until_exit(self):
         self.engine.configure_balance(Decimal("20"), "funding-2")
         self.engine.start("start-2")

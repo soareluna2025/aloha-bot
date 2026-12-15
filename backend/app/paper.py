@@ -467,6 +467,11 @@ class PaperEngine:
         return {"ok": True, "state": "stopped", "available_balance": str(amount)}
 
     def start(self, event_key: str) -> dict[str, Any]:
+        if not event_key:
+            return {"ok": False, "reason": "event_key_required"}
+        reconciliation = self.reconcile()
+        if not reconciliation["ok"]:
+            return {"ok": False, "reason": "reconciliation_required"}
         at = self._now()
         with self.database.connection() as conn:
             account = self._account(conn)
@@ -490,6 +495,8 @@ class PaperEngine:
         return {"ok": True, "state": "running"}
 
     def stop(self, event_key: str) -> dict[str, Any]:
+        if not event_key:
+            return {"ok": False, "reason": "event_key_required"}
         at = self._now()
         with self.database.connection() as conn:
             account = self._account(conn)
@@ -510,6 +517,8 @@ class PaperEngine:
 
     def manual_reset_loss_latch(self, event_key: str, reason: str, operator_confirmed: bool = False) -> dict[str, Any]:
         at = self._now()
+        if not event_key:
+            return {"ok": False, "reason": "event_key_required"}
         if not operator_confirmed or not reason.strip():
             return {"ok": False, "reason": "explicit_manual_confirmation_and_reason_required"}
         with self.database.connection() as conn:
@@ -542,8 +551,10 @@ class PaperEngine:
                 self._decision(conn, decision.source_match_id, decision.eligible, decision.reason,
                                {"fixture_id": decision.fixture_id, "best_ask": str(decision.best_ask) if decision.best_ask is not None else None}, at)
             if account["state"] != "running":
+                self._audit(conn, "paper_queue_refused", {"reason": "paper_account_not_running"}, at)
                 return {"selected": None, "reason": "paper_account_not_running", "decisions": len(decisions)}
             if open_position:
+                self._audit(conn, "paper_queue_refused", {"reason": "global_position_already_open", "source_match_id": open_position["source_match_id"]}, at)
                 return {"selected": None, "reason": "global_position_already_open", "decisions": len(decisions)}
             if selected:
                 prior = conn.execute("SELECT 1 FROM paper_positions WHERE source_match_id=?", (selected.source_match_id,)).fetchone()
@@ -746,6 +757,8 @@ class PaperEngine:
                 "withdrawal": withdrawal}
 
     def maybe_withdraw(self, event_key: str) -> dict[str, Any]:
+        if not event_key:
+            return {"checked": False, "reason": "event_key_required"}
         at = self._now()
         with self.database.connection() as conn:
             account = self._account(conn)
