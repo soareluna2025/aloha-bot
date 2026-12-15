@@ -23,7 +23,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             "source_match_id": "fixture-101",
             "home_team": {"name": "FC Zlin"},
             "away_team": {"name": "Viktoria Plzen"},
-            "kickoff_utc": "2026-12-14T16:00:00Z",
+            "kickoff_utc": "2026-12-15T16:00:00Z",
         }
         self.service = PolymarketService(
             self.path, FakeDatabase([self.match])
@@ -36,9 +36,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     def event(self):
         return {
             "id": "event-101",
-            "slug": "cze1-fcz-fvp-2026-12-14",
+            "slug": "cze1-fcz-fvp-2026-12-15",
             "title": "FC Zlín vs. FC Viktoria Plzeň",
-            "endDate": "2026-12-14T16:00:00Z",
+            "endDate": "2026-12-15T16:00:00Z",
             "active": True,
             "closed": False,
             "teams": [
@@ -69,7 +69,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             if url.endswith("/events") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
-                self.assertEqual(params["slug"], "cze1-fcz-fvp-2026-12-14-more-markets")
+                self.assertEqual(params["slug"], "cze1-fcz-fvp-2026-12-15-more-markets")
                 return [{"id": "event-101-more", "markets": [self.market()]}]
             raise AssertionError((url, params))
 
