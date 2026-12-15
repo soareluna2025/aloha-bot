@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 import websockets
 
+from .match_eligibility import within_selection_window
+
 LOGGER = logging.getLogger(__name__)
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
@@ -554,8 +556,19 @@ class PolymarketService:
                                 "updated_at_utc": utc_now(),
                             })
                             self.store.save(source_id, state)
+                    elif not has_position and not within_selection_window(match):
+                        if source_id:
+                            state = self.store.get(source_id) or {"source_match_id": source_id}
+                            state.update({
+                                "status": "outside_window", "quote_valid": False,
+                                "over_05_yes_best_ask_cents": None,
+                                "over_05_yes_best_ask_cents_exact": None,
+                                "book": None, "reason": "Fixture is outside the live/next-36-hour Aloha selection window.",
+                                "updated_at_utc": utc_now(),
+                            })
+                            self.store.save(source_id, state)
                     else:
-                        # Keep a disqualified fixture subscribed only while an open paper position needs management.
+                        # Keep a disqualified or out-of-window fixture subscribed only while an open paper position needs management.
                         active_selected.append(match)
                 selected = active_selected
                 semaphore = asyncio.Semaphore(8)
