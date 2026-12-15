@@ -36,8 +36,8 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
     def test_outbox_deduplicates_and_tracks_retry_delivery(self):
         now = datetime.now(timezone.utc)
         now_text = now.isoformat().replace("+00:00", "Z")
-        self.assertTrue(self.database.enqueue_telegram_notification("event-1", "hello", now_text))
-        self.assertFalse(self.database.enqueue_telegram_notification("event-1", "hello again", now_text))
+        self.assertTrue(self.database.enqueue_telegram_notification("paper-buy:v2:event-1", "hello", now_text))
+        self.assertFalse(self.database.enqueue_telegram_notification("paper-buy:v2:event-1", "hello again", now_text))
 
         claimed = self.database.claim_telegram_notifications(now_text, limit=10)
         self.assertEqual(len(claimed), 1)
@@ -56,7 +56,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
 
     def test_restart_recovers_notifications_left_in_sending_state(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        self.database.enqueue_telegram_notification("event-restart", "resume me", now)
+        self.database.enqueue_telegram_notification("paper-sell:v2:event-restart", "resume me", now)
         claimed = self.database.claim_telegram_notifications(now)
         self.assertEqual(claimed[0]["attempts"], 1)
         self.assertEqual(self.database.recover_telegram_outbox(), 1)
@@ -111,7 +111,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_worker_verifies_and_delivers_persisted_notification(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        self.database.enqueue_telegram_notification("worker-event-1", "worker delivery", now)
+        self.database.enqueue_telegram_notification("paper-sell:v2:worker-event-1", "worker delivery", now)
         calls = []
         sent_payloads = []
 
@@ -134,7 +134,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
             self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
             self.assertEqual(calls, ["getMe", "getChat", "sendMessage"])
-            self.assertIn("Ref: worker-event-1", sent_payloads[0]["text"])
+            self.assertNotIn("Ref:", sent_payloads[0]["text"])
             with self.database.connection() as conn:
                 row = conn.execute(
                     "SELECT status FROM service_checks WHERE service='telegram'"
@@ -215,6 +215,44 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.service.configured)
             with self.assertRaisesRegex(TelegramRequestError, "not configured"):
                 await self.service.verify()
+
+
+class TelegramTransactionOnlyPolicyTests(unittest.TestCase):
+    def test_only_versioned_paper_buy_and_sell_events_can_be_enqueued(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "policy.sqlite3")
+            database.initialize()
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            self.assertTrue(database.enqueue_telegram_notification("paper-buy:v2:fixture", "BUY", now))
+            self.assertTrue(database.enqueue_telegram_notification("paper-sell:v2:fixture", "SELL", now))
+            self.assertFalse(database.enqueue_telegram_notification("paper-start:1", "START", now))
+            self.assertFalse(database.enqueue_telegram_notification("service:telegram:offline", "OFFLINE", now))
+            self.assertFalse(database.enqueue_telegram_notification("market:associated:1", "MARKET", now))
+            claimed = database.claim_telegram_notifications(now)
+            self.assertEqual(
+                [item["event_id"] for item in claimed],
+                ["paper-buy:v2:fixture", "paper-sell:v2:fixture"],
+            )
+
+    def test_legacy_pending_messages_are_suppressed_before_delivery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "legacy.sqlite3")
+            database.initialize()
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            with database.connection() as conn:
+                conn.execute(
+                    """INSERT INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES('old-network-alert','offline','pending',0,?,?)""",
+                    (now, now),
+                )
+            self.assertEqual(database.claim_telegram_notifications(now), [])
+            with database.connection() as conn:
+                row = conn.execute(
+                    "SELECT status,last_error FROM telegram_outbox WHERE event_id='old-network-alert'"
+                ).fetchone()
+            self.assertEqual(row["status"], "failed")
+            self.assertIn("suppressed_by_transaction_only", row["last_error"])
 
 
 if __name__ == "__main__":

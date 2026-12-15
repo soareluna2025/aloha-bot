@@ -192,6 +192,9 @@ class AlohaIngestionApiTests(unittest.TestCase):
                 "SELECT status FROM service_checks WHERE service='aloha_api'"
             ).fetchone()
         self.assertEqual(row["status"], "disconnected")
+        with DB.connection() as conn:
+            alerts = conn.execute("SELECT COUNT(*) FROM telegram_outbox WHERE event_id LIKE 'service:%'").fetchone()[0]
+        self.assertEqual(alerts, 0)
 
 
     def test_rejects_mismatched_match_identifier(self):

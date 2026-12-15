@@ -124,9 +124,9 @@ class PaperRulesTests(unittest.TestCase):
         paper, telegram = FakePaper(), FakeTelegram()
         with patch.object(main, "PAPER", paper), patch.object(main, "TELEGRAM", telegram):
             reply = asyncio.run(main.handle_telegram_command("/paper_start", "123", "123", 700))
-        self.assertIn("monitorizarea simulată este activă", reply)
+        self.assertEqual(reply, "")
         self.assertEqual(paper.event_key, "telegram-command:700")
-        self.assertEqual(telegram.events[0][0], "paper-start:700")
+        self.assertEqual(telegram.events, [])
 
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
@@ -246,6 +246,39 @@ class PaperRulesTests(unittest.TestCase):
         self.assertEqual(withdrawal_due(10, Decimal("150"), True, False), Decimal("0"))
         self.assertEqual(withdrawal_due(10, Decimal("150"), False, True), Decimal("0"))
         self.assertEqual(withdrawal_due(10, Decimal("150"), False, False), Decimal("50"))
+
+
+class PaperTransactionNotificationFormatTests(unittest.TestCase):
+    def test_buy_and_sell_messages_show_only_requested_transaction_fields(self):
+        from backend.app.main import _paper_buy_message, _paper_sell_message
+
+        buy = _paper_buy_message("Cartagena vs Sevilla", {
+            "average_entry_price": "0.85",
+            "executed_at_utc": "2026-12-15T20:35:12Z",
+            "minute": 67,
+            "shares": "50",
+            "invested_total": "42.50",
+        })
+        self.assertIn("Cartagena vs Sevilla", buy)
+        self.assertIn("Piață: Over 0.5 Goals", buy)
+        self.assertIn("85¢", buy)
+        self.assertIn("67'", buy)
+        self.assertIn("Shares cumpărate: 50", buy)
+        self.assertIn("Sumă investită: 42.5 USDC", buy)
+
+        sell = _paper_sell_message({
+            "match_name": "Cartagena vs Sevilla",
+            "shares": "50",
+            "sold_at_utc": "2026-12-15T21:18:42Z",
+            "net_profit": "5.00",
+        })
+        self.assertIn("Cartagena vs Sevilla", sell)
+        self.assertIn("Piață: Over 0.5 Goals", sell)
+        self.assertIn("Shares vândute: 50", sell)
+        self.assertIn("PROFIT: +5 USDC", sell)
+        self.assertIn("MECI CÂȘTIGAT", sell)
+        self.assertNotIn("Ref:", sell)
+        self.assertNotIn("rezultat net", sell)
 
 
 if __name__ == "__main__":
@@ -368,12 +401,20 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         market_data = self._market(now)
         opened = self.engine.open_position(match_data, market_data, self.fee, "buy-21", now)
         self.assertTrue(opened["ok"])
+        self.assertEqual(opened["match_name"], "Home 21 vs Away 21")
+        self.assertEqual(opened["minute"], 15)
+        self.assertEqual(opened["average_entry_price"], "0.80")
+        self.assertEqual(opened["executed_at_utc"], now.isoformat().replace("+00:00", "Z"))
         self.assertEqual(self.engine.stop("stop-2")["state"], "stopping")
         self.assertFalse(self.engine.open_position(
             self._match(22, now), self._market(now), self.fee, "buy-22", now
         )["ok"])
         closed = self.engine.close_take_profit("21", market_data, self.fee, "sell-21")
         self.assertTrue(closed["ok"])
+        self.assertEqual(closed["match_name"], "Home 21 vs Away 21")
+        self.assertEqual(closed["shares"], opened["shares"])
+        self.assertEqual(closed["sold_at_utc"][-1], "Z")
+        self.assertGreaterEqual(Decimal(closed["average_exit_price"]), Decimal("0.99"))
         self.assertEqual(self.engine.status()["state"], "stopped")
         self.assertIsNone(self.engine.status()["open_position"])
 

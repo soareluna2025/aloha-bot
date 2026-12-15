@@ -170,8 +170,8 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
         result = PAPER.start(event_key)
         if not result.get("ok"):
             return f"START refuzat: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-start:{update_id}", "PAPER — START manual primit prin Telegram.")
-        return "PAPER START: monitorizarea simulată este activă."
+        # No Telegram acknowledgement: the only outbound alerts are completed BUY/SELL.
+        return ""
     if command == "/paper_stop":
         result = PAPER.stop(event_key)
         if not result.get("ok"):
@@ -190,6 +190,55 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
 
 
 TELEGRAM.command_handler = handle_telegram_command
+
+
+def _paper_display_number(value: object, places: int = 2) -> str:
+    rendered = f"{Decimal(str(value)):.{places}f}"
+    return rendered.rstrip("0").rstrip(".") if "." in rendered else rendered
+
+
+def _paper_local_time(value: str) -> str:
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return local_timestamp(parsed)[11:19]
+
+
+def _paper_buy_message(match_name: str, result: dict) -> str:
+    price_cents = Decimal(str(result["average_entry_price"])) * Decimal("100")
+    minute = result.get("minute")
+    minute_text = f"{minute}'" if minute is not None else "—"
+    return (
+        "ALOHA-BOT · PAPER | BUY\n"
+        f"{match_name}\n"
+        "Piață: Over 0.5 Goals\n"
+        f"Preț cumpărare: {_paper_display_number(price_cents, 2)}¢\n"
+        f"Ora cumpărării: {_paper_local_time(result['executed_at_utc'])}\n"
+        f"Minutul meciului: {minute_text}\n"
+        f"Shares cumpărate: {_paper_display_number(result['shares'], 6)}\n"
+        f"Sumă investită: {_paper_display_number(result['invested_total'], 2)} USDC"
+    )
+
+
+def _paper_sell_message(result: dict) -> str:
+    profit = Decimal(str(result["net_profit"]))
+    amount = _paper_display_number(abs(profit), 2)
+    if profit > 0:
+        profit_text = f"+{amount} USDC"
+        status = "MECI CÂȘTIGAT"
+    elif profit < 0:
+        profit_text = f"-{amount} USDC"
+        status = "PIERDERE"
+    else:
+        profit_text = "0 USDC"
+        status = "POZIȚIE ÎNCHISĂ"
+    return (
+        "ALOHA-BOT · PAPER | SELL\n"
+        f"{result.get('match_name') or 'Meci'}\n"
+        "Piață: Over 0.5 Goals\n"
+        f"Shares vândute: {_paper_display_number(result['shares'], 6)}\n"
+        f"Ora vânzării: {_paper_local_time(result['sold_at_utc'])}\n\n"
+        f"{status}\n"
+        f"PROFIT: {profit_text}"
+    )
 
 
 async def paper_monitor_once() -> None:
@@ -215,16 +264,8 @@ async def paper_monitor_once() -> None:
                     f"paper-resolution:{source_id}:{resolution['outcome']}",
                 )
                 if result.get("ok"):
-                    TELEGRAM.enqueue(
-                        f"paper-result:{source_id}:{resolution['outcome']}",
-                        f"PAPER — rezultat {resolution['outcome'].upper()} pentru meciul {source_id}. "
-                        f"Payout: {result['payout']} USDC; rezultat net: {result['net_profit']} USDC.",
-                    )
-                    if result.get("loss"):
-                        TELEGRAM.enqueue(
-                            f"paper-loss-stop:{source_id}",
-                            f"PAPER — pierdere confirmată pentru {source_id}; motorul este blocat până la reset manual.",
-                        )
+                    # Resolution closes/settles the position; it is not a SELL execution.
+                    pass
             return
         if market.get("status") != "matched":
             return
@@ -243,24 +284,9 @@ async def paper_monitor_once() -> None:
         )
         if result.get("ok"):
             TELEGRAM.enqueue(
-                f"paper-sell:{source_id}",
-                f"PAPER — vânzare simulată pentru {source_id}; rezultat net: {result['net_profit']} USDC.",
+                f"paper-sell:v2:{source_id}",
+                _paper_sell_message(result),
             )
-            TELEGRAM.enqueue(
-                f"paper-result-sell:{source_id}",
-                f"PAPER — tranzacție închisă prin pragul Bid 99¢ pentru {source_id}.",
-            )
-            withdrawal = result.get("withdrawal") or {}
-            if Decimal(str(withdrawal.get("withdrawn", "0"))) > 0:
-                TELEGRAM.enqueue(
-                    f"paper-withdrawal:{source_id}",
-                    f"PAPER — retragere virtuală simulată: {withdrawal['withdrawn']} USDC; balanță păstrată: 100 USDC.",
-                )
-            if result.get("loss"):
-                TELEGRAM.enqueue(
-                    f"paper-loss-stop:{source_id}",
-                    f"PAPER — pierdere netă după vânzare pentru {source_id}; motorul este blocat până la reset manual.",
-                )
         return
 
     if state != "running":
@@ -284,9 +310,8 @@ async def paper_monitor_once() -> None:
     )
     if result.get("ok"):
         TELEGRAM.enqueue(
-            f"paper-buy:{source_id}",
-            f"PAPER — intrare simulată pentru {source_id}; {result['shares']} shares; "
-            f"cost total: {result['invested_total']} USDC.",
+            f"paper-buy:v2:{source_id}",
+            _paper_buy_message(result.get("match_name") or source_id, result),
         )
 
 
@@ -298,10 +323,8 @@ async def monitor_paper() -> None:
             raise
         except Exception as exc:
             LOGGER.exception("PAPER monitor cycle failed")
-            TELEGRAM.enqueue(
-                f"paper-monitor-error:{iso_utc(utc_now())[:16]}",
-                f"PAPER — eroare în monitorul automat ({type(exc).__name__}); verifică logurile serverului.",
-            )
+            # Operational failures stay in server logs; Telegram is transaction-only.
+            pass
         await asyncio.sleep(1)
 
 

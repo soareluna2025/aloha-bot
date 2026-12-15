@@ -56,7 +56,7 @@ PAPER control uses a separate `ALOHABOT_PAPER_CONTROL_TOKEN`. It is independent 
 
 The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated at enqueue by event ID, retried with bounded backoff, and recovered after a restart. Delivery is at-least-once: a process/network interruption after Telegram accepts a message but before local acknowledgement can cause a retry; the event reference is included in each message to make such duplicates identifiable. Telegram delivery failures do not block match ingestion or Polymarket market-data processing. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
 
-Current notifications cover Aloha match-selection synchronization/removal, Aloha API connection recovery/loss, Polymarket connection transitions, market association changes and market resolution. Trade/order reports remain unavailable until a separately validated execution engine exists.
+Telegram outbox delivery is restricted to exactly two PAPER transaction alerts: one BUY after a confirmed full PAPER entry and one SELL after the entire position has been sold. BUY includes teams, Over 0.5 Goals, average executed entry price, local time, match minute, shares and invested amount. SELL includes teams, shares sold, local time and realized profit/loss. No connection, disconnection, sync, market-association, match-state, monitor-error, start/stop, withdrawal or resolution notifications are sent. Legacy queued operational alerts are suppressed before delivery. Successful /paper_start returns no Telegram acknowledgement. Command replies remain available when a user explicitly sends a command.
 
 ## Architecture
 

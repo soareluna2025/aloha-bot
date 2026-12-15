@@ -149,3 +149,15 @@ Evenimentul GitHub arată că PR #1 a fost închis pe 15 decembrie de proprietar
 - închiderea PR-ului nu demonstrează instalarea acelui cod pe serverul Stockholm.
 
 Aceasta a fost o administrare neclară a PR-ului din partea mea; trebuia să documentez că referința Production fusese avansată direct și să nu las impresia că schimbările PR #1 au fost abandonate.
+
+
+## 12. PAPER Telegram BUY/SELL notification hotfix — 15 December 2026
+
+- Production-base branch: `hotfix/paper-buy-sell-notifications-stockholm`, based directly on `production/stockholm` SHA `6b2249851c49ba3fc50f1b88af93737a52bacd2e`.
+- PR #13: https://github.com/soareluna2025/aloha-bot/pull/13, target `production/stockholm`, Draft/open/unmerged.
+- Exact HEAD: `8b537a7e97939db33eed9d8f9f7a06c9878e82cc`.
+- CI run `49626140482`: SUCCESS; audit 14/14 PASS, zero findings; backend unit tests 110/110 PASS.
+- Telegram outbound outbox accepts only versioned PAPER BUY and SELL transaction events. Legacy operational notifications are suppressed before delivery. Successful `/paper_start` is silent; internal event references are not shown to the user.
+- BUY includes teams, Over 0.5 Goals, average executed entry price, local execution time, match minute, shares and invested amount. SELL is sent only after full-position sale and includes teams, shares sold, sale time and realized profit/loss. Resolution/settlement is not described as a sale.
+- No PAPER trading logic, real-order execution, AlohaScan or Lambda integration was changed.
+- No live Stockholm inspection or deployment has occurred. The user explicitly authorized installation on 15 December; the next necessary action is a single read-only Stockholm inventory confirming actual checkout SHA/status, systemd unit/overrides, SQLite integrity/schema and API health. Only after that can a verified backup and rollback be prepared and the deployment performed.
