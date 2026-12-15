@@ -110,8 +110,14 @@ async def run() -> None:
                 print(json.dumps({
                     "result": "PASS",
                     "gamma_soccer_events": len(events),
-                    "gamma_event_versions": sorted({str(item.get("version") or "unspecified") for item in events}),
-                    "gamma_v2_events": sum(1 for item in events if item.get("version") == "v2"),
+                    "gamma_market_versions": sorted({
+                        str(market.get("version") or "unspecified")
+                        for item in events for market in (item.get("markets") or [])
+                    }),
+                    "gamma_v2_markets": sum(
+                        1 for item in events for market in (item.get("markets") or [])
+                        if str(market.get("version") or "").casefold() == "v2"
+                    ),
                     "events_checked": attempts,
                     "event_slug": result.get("event_slug"),
                     "market_question": result.get("question"),
