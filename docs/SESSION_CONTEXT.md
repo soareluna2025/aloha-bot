@@ -792,3 +792,11 @@ Live samples:
 - Păstrează secretele existente Aloha ingest din /etc/aloha-bot/aloha-bot.env; nu le afișa și nu le înlocui. Backup SQLite și rollback obligatorii înainte de orice instalare.
 - Configurația verificată în candidatul actual: systemd rulează Uvicorn pe IP-ul privat Tailscale 100.119.133.60:8081; Nginx servește dashboard-ul public pe portul 8080. Nu înlocui această configurare cu bind wildcard 0.0.0.0; fișierul unitate din vechiul branch production/stockholm este învechit față de configurația documentată curent.
 - PR #1 a fost retargetat pe production/stockholm și istoricul a fost reconciliat cu acel branch fără schimbarea codului funcțional. Head curent de pregătire: f03c42e4bdd64c817931903decd8b58976d9e35c; CI exact-head run 49475464621 SUCCESS, audit 14/14 cu zero findings, Polymarket live smoke PASS cu payload-uri Aloha sintetice și API-uri publice. Nu este dovadă a transmiterii reale AlohaScan.
+
+
+## 38. Ultima verificare candidat — 15 decembrie 2026
+
+- După reconcilierea Production și păstrarea bind-ului Tailscale, a fost adăugat un test de regresie pentru upgrade-ul bazei SQLite din schema Stockholm v2 la schema Aloha-Bot v4. Testul verifică păstrarea selecțiilor existente și a lambda_total, plus crearea tabelelor PAPER și Telegram.
+- Ultimul commit cu cod/teste: 8800450af0cf4fc18da4faf161604b944a72676f. Exact-head GitHub Actions run 49475789337 SUCCESS; audit 14/14, zero findings; compileall și testele backend au trecut; Polymarket live smoke PASS.
+- Smoke: 378 Soccer events, 369 cu metadata V2, două fixture-uri sintetice; V1/V2, CLOB YES book, WebSocket-ul aplicației, Data API v2 și dashboard projection verificate. Telegram neconfigurat; order execution disabled. Nicio transmitere nouă din AlohaScan nu a fost făcută.
+- Commiturile de documentație pot urma acest snapshot; când se pregătește instalarea, verifică PR head și CI exact-head cel mai recent.
