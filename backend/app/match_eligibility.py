@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 GOAL_CONFIRMATION_SECONDS = 300
-DEFAULT_MAX_MATCH_MINUTE = 70
+DEFAULT_MAX_MATCH_MINUTE = 60
 FINISHED_STATUSES = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
 FINISHED_SHORTS = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
 

@@ -61,8 +61,8 @@ class MatchEligibilityTests(unittest.TestCase):
         self.assertEqual(state["state"], "disqualified")
         self.assertEqual(state["reason"], "red_card")
 
-    def test_minute_seventy_and_full_time_disqualify(self):
-        late = dict(self.match, minute=70)
+    def test_minute_sixty_and_full_time_disqualify(self):
+        late = dict(self.match, minute=60)
         self.assertEqual(
             advance_eligibility(late, None, "2026-12-15T10:00:00Z")["reason"],
             "minute_limit_exceeded",
@@ -73,11 +73,15 @@ class MatchEligibilityTests(unittest.TestCase):
             "match_finished",
         )
 
-    def test_stoppage_time_counts_toward_seventy_minute_limit(self):
-        stoppage = dict(self.match, minute=70, added_time=3)
+    def test_stoppage_time_counts_toward_sixty_minute_limit(self):
+        stoppage = dict(self.match, minute=59, added_time=1)
         state = advance_eligibility(stoppage, None, "2026-12-15T10:00:00Z")
         self.assertEqual(state["state"], "disqualified")
         self.assertEqual(state["reason"], "minute_limit_exceeded")
+
+    def test_minute_fifty_nine_remains_eligible(self):
+        state = advance_eligibility(dict(self.match, minute=59), None, "2026-12-15T10:00:00Z")
+        self.assertEqual(state["state"], "eligible")
 
     def test_explicit_goal_confirmation_disqualifies_immediately(self):
         confirmed = dict(self.match, score={"home": 1, "away": 0}, goal_confirmation_status="confirmed")
