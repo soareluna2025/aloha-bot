@@ -307,6 +307,55 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
         return result
 
 
+def _market_outcome_identifiers(
+    market: dict[str, Any],
+) -> tuple[list[str], list[str | None], list[str | None]]:
+    import json
+    from .polymarket import _json_array
+
+    raw = market.get("outcomes")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            raw = []
+    entries: list[tuple[str | None, Any]] = []
+    if isinstance(raw, dict):
+        if "yes" in raw or "no" in raw:
+            for key in ("yes", "no"):
+                if key in raw:
+                    entries.append((key, raw[key]))
+        else:
+            entries = [(str(key), value) for key, value in raw.items()]
+    elif isinstance(raw, list):
+        entries = [(None, value) for value in raw]
+
+    labels: list[str] = []
+    token_ids: list[str | None] = []
+    position_ids: list[str | None] = []
+    for key, entry in entries:
+        if isinstance(entry, dict):
+            label = entry.get("label") or entry.get("outcome") or key or ""
+            token_id = entry.get("tokenId") or entry.get("token_id")
+            position_id = entry.get("positionId") or entry.get("position_id")
+        else:
+            label = entry if entry is not None else key or ""
+            token_id = None
+            position_id = None
+        labels.append(str(label))
+        token_ids.append(str(token_id) if token_id else None)
+        position_ids.append(str(position_id) if position_id else None)
+
+    legacy_tokens = _json_array(market.get("clobTokenIds"))
+    legacy_positions = _json_array(market.get("positionIds"))
+    for index in range(len(labels)):
+        if index < len(legacy_tokens) and not token_ids[index] and legacy_tokens[index]:
+            token_ids[index] = str(legacy_tokens[index])
+        if index < len(legacy_positions) and not position_ids[index] and legacy_positions[index]:
+            position_ids[index] = str(legacy_positions[index])
+    return labels, token_ids, position_ids
+
+
 async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, Any]:
     import json
     from .polymarket import ALLOWED_MARKET_SCOPE, _json_array
@@ -333,11 +382,14 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
             or market.get("enableOrderBook") is False
         ):
             continue
-        outcomes = _json_array(market.get("outcomes"))
+        outcomes, token_ids, position_ids = _market_outcome_identifiers(market)
         over_indexes = [
             i for i, outcome in enumerate(outcomes)
             if re.search(r"\bover\b", str(outcome or ""), re.I)
         ]
+        if not over_indexes and [str(item).strip().casefold() for item in outcomes] == ["yes", "no"]:
+            # For the strictly validated O/U 0.5 question, YES is the Over side.
+            over_indexes = [0]
         if len(over_indexes) != 1:
             continue
         index = over_indexes[0]
@@ -347,15 +399,15 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
             unsupported_protocols += 1
             continue
         version = market_version or event_version
-        position_ids = _json_array(market.get("positionIds"))
-        token_ids = _json_array(market.get("clobTokenIds"))
+        has_positions = any(position_ids)
+        has_tokens = any(token_ids)
         if version == "v2":
             protocol, assets = "v2", position_ids
         elif version == "v1":
             protocol, assets = "v1", token_ids
-        elif not version and position_ids and not token_ids:
+        elif not version and has_positions and not has_tokens:
             protocol, assets = "v2", position_ids
-        elif not version and token_ids and not position_ids:
+        elif not version and has_tokens and not has_positions:
             protocol, assets = "v1", token_ids
         else:
             # Unknown or conflicting protocol metadata must never silently
