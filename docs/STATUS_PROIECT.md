@@ -406,3 +406,19 @@ Cerințe-cheie:
 - Smoke-ul CI a folosit payload-uri Aloha sintetice și API-uri Polymarket publice; nu a testat încă o transmitere nouă din AlohaScan. Safari/iPhone visual acceptance rămâne de făcut după instalare.
 
 **Stare:** cod candidat GALBEN (CI exact-head PASS); instalarea Production, fluxul Aloha real și acceptanța iPhone rămân NEVERIFICATE.
+
+
+## 14. Test de migrare SQLite și ultima validare a candidatului — 15 decembrie 2026
+
+**Ultimul commit cu cod/teste:** 8800450af0cf4fc18da4faf161604b944a72676f  
+**Exact-head CI:** run 49475789337 — SUCCESS  
+**Audit:** 14/14 PASS, zero findings  
+**Polymarket live smoke:** PASS; două fixture-uri sintetice V1/V2, 378 Soccer events, 369 cu metadata V2; CLOB, Market WebSocket, Data API v2 și dashboard projection verificate.
+
+- Adăugat test de migrare care reproduce schema Stockholm v2, păstrează o selecție existentă cu lambda_total și confirmă upgrade-ul către schema v4 cu tabelele PAPER și Telegram.
+- Candidatul continuă să păstreze serviciul pe 100.119.133.60:8081 privat Tailscale; Nginx public rămâne pe 8080.
+- PR #1 este open/Draft/unmerged, target production/stockholm; compare: ahead 260, behind 0; GitHub raportează mergeable.
+- Codul PAPER rămâne izolat și idle implicit. Control token și sold virtual neconfigurate. Telegram, ID autorizat, wallet, cheia/adresa retragerii și orice execuție reală sunt amânate conform instrucțiunii utilizatorului.
+- Nicio instalare Production, nicio repornire de serviciu, nicio modificare AlohaScan și nicio operațiune reală.
+
+**Stare actuală:** candidatul de cod este GALBEN și verificat la nivel GitHub/CI. Instalarea și verificarea fluxului real AlohaScan trebuie făcute împreună cu utilizatorul pe STOCKHOLM Production, cu backup și rollback înainte de restart. Acceptanța vizuală Safari/iPhone rămâne după instalare.
