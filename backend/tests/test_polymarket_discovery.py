@@ -350,5 +350,65 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "matched")
         self.assertFalse(any(params and params.get("series_id") for _, params in calls))
 
+    async def test_v2_uses_outcome_level_position_id_without_legacy_position_ids(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                event = self.event()
+                event["version"] = "v2"
+                return [event]
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                market = self.market()
+                market.update({
+                    "version": "v2",
+                    "outcomes": {
+                        "yes": {"label": "Over", "positionId": "over-position"},
+                        "no": {"label": "Under", "positionId": "under-position"},
+                    },
+                })
+                market.pop("positionIds", None)
+                market.pop("clobTokenIds", None)
+                return [{"id": "event-more", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v2")
+        self.assertEqual(result["yes_asset_id"], "over-position")
+
+    async def test_v1_uses_outcome_level_token_id_without_legacy_token_array(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                event = self.event()
+                event["version"] = "v1"
+                return [event]
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                market = self.market()
+                market.update({
+                    "version": "v1",
+                    "outcomes": [
+                        {"label": "Under", "tokenId": "under-token"},
+                        {"label": "Over", "tokenId": "over-token"},
+                    ],
+                })
+                market.pop("positionIds", None)
+                market.pop("clobTokenIds", None)
+                return [{"id": "event-more", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v1")
+        self.assertEqual(result["yes_asset_id"], "over-token")
+
 if __name__ == "__main__":
     unittest.main()
