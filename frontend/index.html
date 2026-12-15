@@ -35,7 +35,7 @@
       <div class="paper-actions">
         <button class="paper-button secondary" id="paperCheck" type="button">VERIFICĂ STATUS</button>
         <button class="paper-button secondary" id="paperConfigure" type="button" disabled>CONFIGUREAZĂ SOLD VIRTUAL</button>
-        <button class="paper-button start" id="paperStart" type="button" disabled>START PAPER</button>
+        <button class="paper-button start" id="paperStart" type="button" disabled>START PAPER · DATE REALE</button>
         <button class="paper-button stop" id="paperStop" type="button" disabled>STOP PAPER</button>
       </div>
       <label class="paper-field" for="paperBalance">Sold inițial virtual (USDC)</label>
@@ -45,6 +45,29 @@
       <button class="paper-button secondary" id="paperResetLoss" type="button" disabled>RESETARE MANUALĂ LOSS LATCH</button>
       <p class="paper-note">Mod exclusiv virtual. Nu trimite ordine, nu accesează wallet-ul și nu efectuează retrageri reale. Tokenul este folosit doar în memoria paginii curente.</p>
       <p class="paper-feedback" id="paperFeedback" role="status" aria-live="polite">PAPER este inactiv până la configurarea explicită a soldului virtual și START manual.</p>
+    </section>
+
+    <section class="card synthetic-card" aria-labelledby="syntheticTitle">
+      <div class="section-top compact">
+        <h2 id="syntheticTitle">SIMULARE · DATE SINTETICE</h2>
+        <span class="paper-state" id="syntheticState">OPRITĂ</span>
+      </div>
+      <p class="synthetic-warning">Mediu izolat: 5 evenimente fictive, sold virtual separat de PAPER standard. Nu citește AlohaScan, nu accesează Polymarket și nu poate trimite ordine reale. Folosește tokenul PAPER de mai sus.</p>
+      <div class="paper-summary synthetic-summary">
+        <div><span class="metric-label">TIMP SIMULARE</span><strong id="syntheticElapsed">0:00 / 2:30</strong></div>
+        <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="syntheticAvailable">50 USDC</strong></div>
+        <div><span class="metric-label">POZIȚIE VIRTUALĂ</span><strong id="syntheticPosition">NICIUNA</strong></div>
+      </div>
+      <div class="synthetic-actions">
+        <button class="paper-button start" id="syntheticStart" type="button" disabled>START PAPER · DATE SINTETICE</button>
+        <button class="paper-button stop" id="syntheticStop" type="button" disabled>STOP SIMULARE</button>
+      </div>
+      <div class="synthetic-events" id="syntheticEvents">
+        <div class="empty-state"><span class="empty-mark">—</span><span>Scenariile vor apărea aici după verificarea statusului.</span></div>
+      </div>
+      <div class="synthetic-log-title">JURNAL DECIZII</div>
+      <div class="synthetic-logs" id="syntheticLogs"><span class="synthetic-log-empty">Așteaptă pornirea simulării.</span></div>
+      <p class="paper-feedback" id="syntheticFeedback" role="status" aria-live="polite">Nu apăsa START PAPER · DATE REALE pentru acest test.</p>
     </section>
 
     <section class="card capital-card" aria-labelledby="capitalTitle">
