@@ -323,9 +323,32 @@ class PolymarketService:
             return False
 
     async def _get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
-        response = await self.client.get(url, params=params)
-        response.raise_for_status()
-        return response.json()
+        retryable_statuses = {429, 500, 502, 503, 504}
+        for attempt in range(3):
+            try:
+                response = await self.client.get(url, params=params)
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in retryable_statuses or attempt == 2:
+                    raise
+                retry_after = exc.response.headers.get("Retry-After")
+                try:
+                    delay = min(5.0, max(0.0, float(retry_after))) if retry_after is not None else 0.5 * (2 ** attempt)
+                except (TypeError, ValueError):
+                    delay = 0.5 * (2 ** attempt)
+                LOGGER.warning(
+                    "Polymarket HTTP %s from %s; retry %s/2 in %.2fs",
+                    exc.response.status_code, url, attempt + 1, delay,
+                )
+                await asyncio.sleep(delay)
+            except httpx.TransportError:
+                if attempt == 2:
+                    raise
+                delay = 0.5 * (2 ** attempt)
+                LOGGER.warning("Polymarket transport error from %s; retry %s/2 in %.2fs", url, attempt + 1, delay)
+                await asyncio.sleep(delay)
+        raise RuntimeError("Polymarket request exhausted its retry budget.")
 
     async def discover(self, match: dict[str, Any]) -> dict[str, Any]:
         # Discovery follows AlohaScan's Soccer series/tag -> fixture matcher ->
