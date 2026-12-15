@@ -27,7 +27,7 @@ Request: \`POST /api/v1/integration/aloha/matches\`
 - Every timestamp must include a timezone.
 - \`source_match_id\` must equal \`source.fixture_id\`.
 - The bot accepts only the manually selected AlohaScan queue; it does not discover or add fixtures independently.
-- Source-provided \`lambda_total\` and \`lambda_v2_total\` are stored as supplied. The bot does not calculate or substitute Lambda.
+- Only source-provided \`lambda_total\` is retained as static pre-match information. \`lambda_v2_total\`, \`lambda_home\` and \`lambda_away\` are ignored and are not persisted or exposed.
 - A successful persisted batch updates \`service_checks.aloha_api\` to \`connected\` in the same SQLite transaction.
 - If no successful authenticated ingestion arrives for 30 seconds, the heartbeat monitor changes the status to \`disconnected\`.
 
