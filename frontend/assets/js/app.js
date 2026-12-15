@@ -53,7 +53,12 @@
     for (const [key, id] of map) {
       const item = connections && connections[key];
       const status = item && typeof item === "object" ? item.status : item;
-      const label = status ? String(status).replaceAll("_", " ").toUpperCase() : "NEVERIFICAT";
+      const labels = {
+        waiting: key === "aloha_api" ? "AȘTEAPTĂ FEED" : "AȘTEAPTĂ MECI",
+        not_configured: "NECONFIGURAT",
+        unknown: "NEVERIFICAT"
+      };
+      const label = labels[status] || (status ? String(status).replaceAll("_", " ").toUpperCase() : "NEVERIFICAT");
       text(id, label);
       $(id).className = "connection-status " + statusClass(status);
       if (statusClass(status) === "online") online++;
