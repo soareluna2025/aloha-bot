@@ -368,3 +368,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Exact-head GitHub Actions run `49626140482` on `8b537a7e97939db33eed9d8f9f7a06c9878e82cc`: SUCCESS; audit 14/14, zero findings; backend unit tests 110/110 PASS.
 - No Production checkout, SQLite database, environment file, Nginx config, systemd unit or running service was accessed or changed. No backup/deploy/restart. No AlohaScan change and no real-order functionality.
 - User explicitly authorized installation. The next required gate is one read-only inventory of STOCKHOLM; after confirming live SHA/state, prepare verified backup and rollback, then install and health-check.
+
+
+## 2026-12-15 — PAPER notification hotfix merged to Production branch
+
+- PR #13 merged into `production/stockholm` using squash. Merge commit: `0fa71659e9d81f3dc6209983de3dbf981632d535`.
+- Exact merge-commit GitHub Actions run `49626596990`: SUCCESS; full audit 14/14 PASS, zero findings; backend unit tests 110/110 PASS.
+- Superseded PR #12 (based on `release/unified`) closed without merge to prevent accidental promotion of unrelated commits.
+- This is a GitHub Production-branch merge only. No live Stockholm checkout, SQLite database, environment, service, Nginx or server state has been changed. No deployment/restart has occurred.
+- User authorization to install has been received. Waiting for the one read-only inventory output from the actual Stockholm Termius session before preparing backup/rollback and deploying.
