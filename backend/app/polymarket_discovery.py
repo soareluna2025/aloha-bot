@@ -410,11 +410,14 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
             continue
         index = over_indexes[0]
         market_version = str(market.get("version") or "").casefold()
-        event_version = str(secondary_event.get("version") or event.get("version") or "").casefold()
-        if market_version and event_version and market_version != event_version:
+        secondary_version = str(secondary_event.get("version") or "").casefold()
+        primary_version = str(event.get("version") or "").casefold()
+        if market_version and secondary_version and market_version != secondary_version:
             unsupported_protocols += 1
             continue
-        version = market_version or event_version
+        # The child market's explicit version is the most specific signal.
+        # Fall back to the secondary event, then the matched primary event.
+        version = market_version or secondary_version or primary_version
         has_positions = any(position_ids)
         has_tokens = any(token_ids)
         if version == "v2":
