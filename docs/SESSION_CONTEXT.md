@@ -781,3 +781,14 @@ Live samples:
 - This run includes the PAPER dashboard and the command-acknowledgement/status-refresh safety correction. The current branch may receive later documentation-only commits; verify PR head separately.
 - PR #1 remains Draft/open/unmerged. No TEST/Production deployment, no wallet, no real order, claim, redeem or actual withdrawal. AlohaScan remains untouched.
 - Safari/iPhone visual acceptance and actual TEST environment validation remain outstanding.
+
+## 37. Decizia curentă de instalare — 15 decembrie 2026
+
+- Utilizatorul a confirmat direcția de a instala primul pachet complet direct pe Aloha-Bot STOCKHOLM Production pentru validarea fluxului real AlohaScan. Motivul operațional: AlohaScan transmite în prezent numai către endpoint-ul Production; MEDIUL DE TEST are altă destinație/IP și nu primește selecțiile reale. Nu modifica AlohaScan și nu adăuga o a doua destinație.
+- Aceasta este o excepție explicită față de ordinea istorică TEST-înainte-de-Production. MEDIUL DE TEST rămâne separat și stabilit, dar nu poate valida fluxul extern real în configurația actuală.
+- Starea curentă: pregătirea codului și a pachetului este în lucru; instalarea pe Production NU a fost efectuată. După încheierea pregătirii și revenirea cu raportul, instalarea se face împreună cu utilizatorul.
+- Prima instalare trebuie să ruleze numai ingestia Aloha, datele publice Polymarket read-only și motorul PAPER cu sold virtual. order_execution_enabled=false trebuie păstrat; nicio semnare, cumpărare, vânzare, wallet, claim/redeem sau retragere reală.
+- Telegram (bot token, chat ID, ID autorizat) și orice cheie/adresă pentru retrageri se configurează ulterior, după ce aplicația este instalată și funcționează, la cererea utilizatorului. Retragerile reale și integrarea wallet nu sunt implementate; PAPER simulează doar transferul virtual. Tokenul de control PAPER este separat de Telegram și va fi configurat securizat când utilizatorul dorește să activeze controlul PAPER.
+- Păstrează secretele existente Aloha ingest din /etc/aloha-bot/aloha-bot.env; nu le afișa și nu le înlocui. Backup SQLite și rollback obligatorii înainte de orice instalare.
+- Configurația verificată în candidatul actual: systemd rulează Uvicorn pe IP-ul privat Tailscale 100.119.133.60:8081; Nginx servește dashboard-ul public pe portul 8080. Nu înlocui această configurare cu bind wildcard 0.0.0.0; fișierul unitate din vechiul branch production/stockholm este învechit față de configurația documentată curent.
+- PR #1 a fost retargetat pe production/stockholm și istoricul a fost reconciliat cu acel branch fără schimbarea codului funcțional. Head curent de pregătire: f03c42e4bdd64c817931903decd8b58976d9e35c; CI exact-head run 49475464621 SUCCESS, audit 14/14 cu zero findings, Polymarket live smoke PASS cu payload-uri Aloha sintetice și API-uri publice. Nu este dovadă a transmiterii reale AlohaScan.
