@@ -6,7 +6,7 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 ## Izolare
 - Codul este publicat din ramura `test-environment/render`.
 - Configurația Render este definită în `render.yaml`.
-- Baza SQLite de test folosește `/tmp/aloha-bot-test.sqlite3`; datele se pot pierde la restart sau înlocuirea instanței.
+- Baza SQLite de test folosește `/tmp/aloha-bot-test.sqlite3`; datele se pot pierde la restart/redeploy sau înlocuirea instanței. Testele verifică recuperarea poziției în SQLite, dar planul Free nu oferă stocare persistentă garantată.
 - Nu se copiază secretele, tokenurile sau datele bazei de producție.
 - `PAPER_TRADING_ENABLED=true`; contul virtual pornește cu 50 USDC, BUY maxim 0.85, SELL minim 0.99 și minut maxim 70.
 - START/STOP controlează exclusiv PAPER; pozițiile deschise sunt administrate și după STOP.
@@ -35,12 +35,14 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Teste cu date fixture anonimizate și fără conectare la AlohaScan de producție.
 
 ## Limitări ale planului gratuit
-Instanța gratuită poate intra în repaus după o perioadă fără trafic și poate necesita timp pentru repornire. Sistemul de fișiere este temporar; această instanță este pentru dezvoltare și validare, nu pentru producție.
+Instanța gratuită poate intra în repaus după o perioadă fără trafic și poate necesita timp pentru repornire. Sistemul de fișiere este temporar; capitalul PAPER și pozițiile pot fi resetate la redeploy/restart. Recuperarea după restart este testată la nivel SQLite, dar persistența garantată în Render necesită o opțiune de stocare persistentă, care poate implica un cost și nu va fi activată fără aprobare.
 
 ## Stare
 - Serviciul Render: LIVE.
 - URL public: alocat și serviciul pornit; validarea HTTP/browser și iPhone rămâne în curs.
 - Feed AlohaScan: neconectat; clientul suplimentar Lambda este implementat, dar neconfigurat.
+- Selecție: maximum 20 de fixture-uri, live sau kickoff în următoarele 36 de ore.
+- Heartbeat: AlohaScan marcat stale după 90 secunde; intrările PAPER sunt blocate dacă snapshotul fixture-ului este stale.
 - PAPER: activat, dar botul pornește în stare STOPPED; capitalul virtual este inițializat la 50 USDC.
 - Ordine reale: dezactivate.
 - Producția STOCKHOLM: neatinsă.
