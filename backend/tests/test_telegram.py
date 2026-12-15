@@ -197,6 +197,19 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.service.poll_commands(), 0)
         command_handler.assert_not_awaited()
 
+
+    async def test_paper_command_control_readiness_expires_without_recent_poll(self):
+        from unittest.mock import patch
+        self.service.command_handler = lambda *args: "unused"
+        self.service._command_polling_healthy = True
+        with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": "123456"}), \
+             patch("backend.app.telegram.time.monotonic", return_value=100.0):
+            self.service._last_command_poll_monotonic = 100.0
+            self.assertTrue(self.service.command_control_ready)
+        with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": "123456"}), \
+             patch("backend.app.telegram.time.monotonic", return_value=116.0):
+            self.assertFalse(self.service.command_control_ready)
+
     async def test_missing_credentials_do_not_send(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}):
             self.assertFalse(self.service.configured)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -35,6 +36,7 @@ class TelegramService:
         self._stop = asyncio.Event()
         self.command_handler = None
         self._command_polling_healthy = False
+        self._last_command_poll_monotonic: float | None = None
 
     @property
     def authorized_user_id(self) -> str:
@@ -43,7 +45,11 @@ class TelegramService:
 
     @property
     def command_control_ready(self) -> bool:
-        return bool(self.configured and self.authorized_user_id and self._command_polling_healthy)
+        return bool(
+            self.configured and self.authorized_user_id and self._command_polling_healthy
+            and self._last_command_poll_monotonic is not None
+            and time.monotonic() - self._last_command_poll_monotonic < 15
+        )
 
     @property
     def bot_token(self) -> str:
@@ -172,8 +178,10 @@ class TelegramService:
         updates = data.get("result") if isinstance(data, dict) else None
         if not isinstance(updates, list):
             self._command_polling_healthy = False
+            self._last_command_poll_monotonic = None
             raise TelegramRequestError("Telegram getUpdates returned an invalid result.")
         self._command_polling_healthy = True
+        self._last_command_poll_monotonic = time.monotonic()
         processed = 0
         for update in updates:
             if not isinstance(update, dict):
@@ -243,6 +251,7 @@ class TelegramService:
                     raise
                 except Exception as exc:
                     self._command_polling_healthy = False
+                    self._last_command_poll_monotonic = None
                     self._set_connectivity("degraded", f"Telegram command polling failed: {type(exc).__name__}")
                     LOGGER.warning("Telegram command polling failed: %s", exc)
                 last_command_poll = loop.time()
