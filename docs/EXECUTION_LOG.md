@@ -336,3 +336,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Exact-head push CI run 49475464621 on f03c42e4bdd64c817931903decd8b58976d9e35c completed SUCCESS. Full audit 14/14 PASS, zero findings. Live public Polymarket smoke PASS: 378 Soccer events, 369 V2 metadata events, two synthetic Aloha fixtures, V1/V2 Gamma, CLOB, application Market WebSocket, Data API v2 and dashboard projection. order_execution remained disabled; no AlohaScan external transmission was used.
 - Updated SESSION_CONTEXT.md and STATUS_PROIECT.md with the user's current decision: first complete package is to be installed directly on STOCKHOLM Production for real Aloha feed validation because TEST does not receive the current AlohaScan destination. This is a rollout decision only; no Production deploy, PR merge, service restart or AlohaScan modification was performed.
 - Telegram credentials/authorized ID, PAPER control token, wallet, withdrawal key/address, claim/redeem and real withdrawal remain unconfigured/deferred as instructed. The current PAPER withdrawal is virtual only.
+
+
+## 2026-12-15 — SQLite Production v2 migration regression test
+
+- Reviewed the candidate's SQLite initialization against the Stockholm Production v2 schema. Existing production tables are created with IF NOT EXISTS; the candidate adds the PAPER schema and Telegram outbox, then advances user_version to 4. The live production database was not accessed.
+- Added test_upgrade_from_stockholm_schema_v2_preserves_selected_matches to backend/tests/test_db.py. It simulates the v2 shape, keeps a selected fixture and lambda_total, removes only newly introduced PAPER/Telegram tables, initializes the candidate schema and verifies the existing selection survives and the new tables are created.
+- Exact-head push CI run 49475789337 on 8800450af0cf4fc18da4faf161604b944a72676f completed SUCCESS. Full audit 14/14 PASS, zero findings; Python compileall and backend unit tests passed; live public Polymarket smoke PASS (378 Soccer events, 369 V2 metadata, two synthetic Aloha fixtures, V1/V2, CLOB, Market WebSocket, Data API v2, dashboard projection).
+- The smoke used synthetic Aloha payloads only. It did not contact the external AlohaScan service. Real feed validation and Safari/iPhone acceptance remain post-install tasks.
+- No Production deployment, merge, server access, restart, AlohaScan modification, Telegram configuration, PAPER token/balance, wallet, real order or withdrawal.
