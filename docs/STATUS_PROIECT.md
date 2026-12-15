@@ -54,3 +54,17 @@
 - A fost identificată și corectată în Bot o neconcordanță independentă: AlohaScan trimite loturi de până la 50 de meciuri, în timp ce schema Bot accepta maximum 20. Limita Bot a fost ridicată la 50, cu teste pentru acceptarea a 50 și respingerea a 51. Commituri: f1a422e, cbf5126, c551eec, 02c1f6f; CI run 49430113228 în curs la ultima verificare.
 - Nu este autorizată încă modificarea senderului sau a configurației FRANKFURT. Pentru a termina integrarea, este necesară autorizarea explicită pentru adăugarea unei a doua destinații exclusiv de test (Render), cu token separat, păstrând destinația de producție neschimbată. Nicio schimbare nu trebuie să redirecționeze sau să întrerupă feedul de producție.
 - Nu declara integrarea verde până când un meci selectat este recepționat în Render, persistat în SQLite și afișat în dashboard, iar un update live ulterior actualizează același fixture.
+
+## 2026-12-15 — Integrated stack prepared for TEST
+
+- Integration branch: `work/complete-test-integration`, commit `c9b3360b3ca9b71be36a4dd1756eb4b803c2d89d`.
+- Exact-head CI: 156/156 backend tests passed; full audit 14/14 checks passed with zero findings; read-only Polymarket public API smoke test passed. GitHub Actions run: `49545976061`.
+- Aloha receiver: strict JSON Schema 1.0, batches up to 50, empty authenticated heartbeat supported, 90-second heartbeat timeout. Existing 5-minute VAR lifecycle retained. Per-match stale data is rejected by PAPER entry evaluation.
+- Polymarket: Gamma V1/V2 discovery, keyset pagination, public CLOB, Market WebSocket primary stream, REST reconciliation every 10 seconds, discovery retry every 60 seconds, 30-second quote staleness, immediate discovery wake after Aloha selection changes.
+- Dashboard: event-driven WebSocket pushes, 15-second keepalive/fallback, PAPER state updates, visible server quote-confirmation timestamp to milliseconds and live age estimate.
+- PAPER: isolated tables and ledger, schema v5, token-protected controls; real order execution remains disabled.
+- Telegram: durable outbox, delivery worker and authorized command polling are implemented; credentials remain unconfigured.
+- Production Stockholm has not been modified. AlohaScan source/configuration has not been modified.
+- The real AlohaScan-to-TEST feed remains unconfirmed because the sender currently targets Production and TEST has no separate ingest token. Do not mark the source integration operational until a selected fixture and a subsequent live update are received by TEST.
+- Render TEST uses ephemeral local storage; isolated SQLite tests prove migration/restart behavior, but the free Render filesystem is not durable across redeploys.
+- Next: merge this branch into `test-environment/render`, verify the Render deployment and public health/dashboard endpoints, then obtain iPhone Safari visual acceptance. No Production promotion before that acceptance and explicit approval.
