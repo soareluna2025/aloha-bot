@@ -77,6 +77,34 @@ class PaperRulesTests(unittest.TestCase):
             import asyncio
             asyncio.run(main.paper_monitor_once())
 
+
+    def test_paper_monitor_stops_new_entries_when_control_token_is_missing(self):
+        import os
+        import asyncio
+        from unittest.mock import patch
+        from backend.app import main
+        class RunningPaper:
+            def __init__(self):
+                self.stopped = False
+            def status(self):
+                return {"state": "running" if not self.stopped else "stopped", "open_position": None}
+            def stop(self, event_key):
+                self.stopped = True
+                self.event_key = event_key
+                return {"ok": True, "state": "stopped"}
+        fake = RunningPaper()
+        with patch.object(main, "PAPER", fake), patch.dict(os.environ, {}, clear=True):
+            asyncio.run(main.paper_monitor_once())
+        self.assertTrue(fake.stopped)
+        self.assertTrue(fake.event_key.startswith("paper-control-token-missing:"))
+
+    def test_rest_snapshot_is_allowed_when_quote_is_valid_and_fresh(self):
+        current = datetime.now(timezone.utc)
+        data = match(minute=20, updated=current)
+        quote = market(updated=current)
+        quote["quote_connection"] = "rest"
+        self.assertTrue(evaluate_entry_candidate(data, quote, current).eligible)
+
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
         self.assertTrue(decision.eligible)

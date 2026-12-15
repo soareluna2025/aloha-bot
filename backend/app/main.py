@@ -138,6 +138,10 @@ def _paper_fee_calculator(info: dict) -> Any:
 async def paper_monitor_once() -> None:
     account = PAPER.status()
     state = account.get("state")
+    if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip():
+        PAPER.stop(f"paper-control-token-missing:{iso_utc(utc_now())}")
+        account = PAPER.status()
+        state = account.get("state")
     if state not in {"running", "stopping"}:
         return
     open_position = account.get("open_position")
