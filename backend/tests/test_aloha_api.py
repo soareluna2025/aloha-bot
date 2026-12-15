@@ -204,6 +204,14 @@ class AlohaIngestionApiTests(unittest.TestCase):
         pending = DB.dashboard()["next_match"]
         self.assertIsNotNone(pending)
         self.assertTrue(pending["purchase_suspended"])
+        self.assertEqual(pending["eligibility_state"], "goal_pending")
+
+        before_deadline = json.loads(json.dumps(match))
+        before_deadline["updated_at_utc"] = "2026-12-15T10:04:59Z"
+        DB.ingest_aloha_matches([before_deadline], "2026-12-15T10:04:59Z")
+        dashboard = DB.dashboard()
+        self.assertIsNotNone(dashboard["next_match"])
+        self.assertTrue(dashboard["next_match"]["purchase_suspended"])
 
         later = json.loads(json.dumps(match))
         later["updated_at_utc"] = "2026-12-15T10:05:00Z"
@@ -212,6 +220,17 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertIsNone(dashboard["next_match"])
         self.assertEqual(dashboard["selected_matches"], [])
         self.assertEqual(DB.selected_matches()[0]["eligibility_state"], "disqualified")
+
+    def test_minute_seventy_without_a_goal_removes_match_from_dashboard(self):
+        match = json.loads(json.dumps(PAYLOAD["matches"][0]))
+        match["score"] = {"home": 0, "away": 0}
+        match["minute"] = 70
+        match["updated_at_utc"] = "2026-12-15T10:00:00Z"
+        DB.ingest_aloha_matches([match], "2026-12-15T10:00:00Z")
+        dashboard = DB.dashboard()
+        self.assertIsNone(dashboard["next_match"])
+        self.assertEqual(dashboard["selected_matches"], [])
+        self.assertEqual(DB.selected_matches()[0]["eligibility_reason"], "minute_limit_exceeded")
 
     def test_annulled_goal_restores_match_to_eligible_queue(self):
         match = json.loads(json.dumps(PAYLOAD["matches"][0]))
