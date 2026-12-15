@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -149,7 +150,7 @@ class TelegramService:
             with self.database.connection() as conn:
                 conn.execute(
                     "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES(?,?,?)",
-                    (event_type, __import__("json").dumps(detail, sort_keys=True, separators=(",", ":")), utc_now()),
+                    (event_type, json.dumps(detail, sort_keys=True, separators=(",", ":")), utc_now()),
                 )
         except Exception:
             LOGGER.exception("Could not audit Telegram command")

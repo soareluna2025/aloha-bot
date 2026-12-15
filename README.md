@@ -48,6 +48,7 @@ Telegram delivery is optional and disabled until both environment variables are 
 
 - `TELEGRAM_BOT_TOKEN` — token from the Telegram BotFather.
 - `TELEGRAM_CHAT_ID` — destination private chat or group ID.
+- `TELEGRAM_AUTHORIZED_USER_ID` — optional exact numeric Telegram sender ID allowed to issue PAPER commands. If blank, inbound commands are disabled; all unauthorized command updates are audited and ignored.
 
 PAPER control uses a separate `ALOHABOT_PAPER_CONTROL_TOKEN`. It is independent of the Aloha ingestion token and must be set as a long random server-side secret. No token is committed. A virtual balance is configured explicitly through the authenticated PAPER API; there is no default amount. The PAPER monitor does nothing while the account is unconfigured or stopped.
 

@@ -148,6 +148,44 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
             except asyncio.CancelledError:
                 pass
 
+
+    async def test_poll_commands_dispatches_only_the_authorized_user(self):
+        from unittest.mock import AsyncMock
+        requests = []
+        updates = [
+            {"update_id": 100, "message": {"from": {"id": 123456}, "chat": {"id": 123456}, "text": "/paper_status"}},
+            {"update_id": 101, "message": {"from": {"id": 999999}, "chat": {"id": 999999}, "text": "/paper_stop"}},
+        ]
+        def handler(request):
+            method = request.url.path.rsplit("/", 1)[-1]
+            requests.append(method)
+            if method == "getUpdates":
+                return httpx.Response(200, json={"ok": True, "result": updates}, request=request)
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 77}}, request=request)
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        command_handler = AsyncMock(return_value="PAPER status: stopped")
+        self.service.command_handler = command_handler
+        with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": "123456"}):
+            processed = await self.service.poll_commands()
+        self.assertEqual(processed, 2)
+        command_handler.assert_awaited_once_with("/paper_status", "123456", "123456", 100)
+        self.assertEqual(self.database.get_telegram_update_offset(), 102)
+        self.assertEqual(requests, ["getUpdates", "sendMessage"])
+        with self.database.connection() as conn:
+            refused = conn.execute(
+                "SELECT detail FROM audit_log WHERE event_type='telegram_command_refused'"
+            ).fetchone()
+        self.assertIn("unauthorized_user", refused["detail"])
+
+    async def test_poll_commands_is_disabled_without_authorized_user_id(self):
+        from unittest.mock import AsyncMock
+        command_handler = AsyncMock(return_value="must not run")
+        self.service.command_handler = command_handler
+        with patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": ""}):
+            self.assertEqual(await self.service.poll_commands(), 0)
+        command_handler.assert_not_awaited()
+
     async def test_missing_credentials_do_not_send(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}):
             self.assertFalse(self.service.configured)

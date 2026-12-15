@@ -135,6 +135,63 @@ def _paper_fee_calculator(info: dict) -> Any:
         return None
 
 
+
+async def handle_telegram_command(command_text: str, user_id: str, chat_id: str, update_id: int) -> str:
+    parts = command_text.strip().split(maxsplit=1)
+    command = parts[0].split("@", 1)[0].casefold()
+    argument = parts[1].strip() if len(parts) > 1 else ""
+    event_key = f"telegram-command:{update_id}"
+
+    if command in {"/paper_help", "/help"}:
+        return "Comenzi PAPER: /paper_status, /paper_configure <USDC>, /paper_start, /paper_stop, /paper_reset_loss <motiv>. Nu există comenzi pentru ordine reale."
+    if command == "/paper_status":
+        status = PAPER.status()
+        position = status.get("open_position")
+        position_text = (
+            f"Poziție: {position['source_match_id']} ({position['shares']} shares)."
+            if position else "Poziție deschisă: nu."
+        )
+        return (
+            f"PAPER: {status['state']}\nBalanță disponibilă: {status['available_balance']} USDC\n"
+            f"Blocată: {status['locked_balance']} USDC\nRetrageri virtuale: {status['withdrawn_balance']} USDC\n"
+            f"Tranzacții închise: {status['closed_trade_count']}\n{position_text}"
+        )
+    if command == "/paper_configure":
+        try:
+            amount = Decimal(argument)
+        except (InvalidOperation, ValueError):
+            return "Format invalid. Folosește /paper_configure 200"
+        result = PAPER.configure_balance(amount, event_key)
+        if not result.get("ok"):
+            return f"Configurare refuzată: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
+        return f"Balanța virtuală PAPER a fost configurată la {amount} USDC. Motorul este încă oprit."
+    if command == "/paper_start":
+        result = PAPER.start(event_key)
+        if not result.get("ok"):
+            return f"START refuzat: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-start:{update_id}", "PAPER — START manual primit prin Telegram.")
+        return "PAPER START: monitorizarea simulată este activă."
+    if command == "/paper_stop":
+        result = PAPER.stop(event_key)
+        if not result.get("ok"):
+            return f"STOP refuzat: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-stop:{update_id}", f"PAPER — STOP manual; stare: {result['state']}.")
+        return f"PAPER STOP: stare {result['state']}. Poziția deschisă va fi gestionată până la închidere/rezoluție."
+    if command == "/paper_reset_loss":
+        if not argument:
+            return "Reset refuzat: adaugă motivul manual, de exemplu /paper_reset_loss verificare finalizată."
+        result = PAPER.manual_reset_loss_latch(event_key, argument, operator_confirmed=True)
+        if not result.get("ok"):
+            return f"Reset refuzat: {result.get('reason')}."
+        TELEGRAM.enqueue(f"paper-loss-reset:{update_id}", "PAPER — loss latch resetat manual prin Telegram.")
+        return "Loss latch resetat manual. PAPER rămâne oprit; folosește /paper_start separat."
+    return "Comandă necunoscută. Folosește /paper_help."
+
+
+TELEGRAM.command_handler = handle_telegram_command
+
+
 async def paper_monitor_once() -> None:
     account = PAPER.status()
     state = account.get("state")
