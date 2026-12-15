@@ -125,6 +125,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(engine.open_position(live_match, market, fee, "paper-open-771", now)["ok"])
             db.ingest_aloha_matches([match], "2026-12-15T12:00:00Z")
             service = PolymarketService(db.path, db)
+            service.initialize()
             refreshed = []
             async def fake_ws():
                 await service._stop.wait()
