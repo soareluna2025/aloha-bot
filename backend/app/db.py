@@ -59,6 +59,20 @@ CREATE INDEX IF NOT EXISTS idx_operations_time ON operations(timestamp_utc DESC)
 CREATE TABLE IF NOT EXISTS service_checks (
     service TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unknown', checked_at_utc TEXT, detail TEXT
 );
+CREATE TABLE IF NOT EXISTS telegram_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sending','sent','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_utc TEXT NOT NULL,
+    last_error TEXT,
+    telegram_message_id TEXT,
+    created_at_utc TEXT NOT NULL,
+    sent_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_outbox_pending
+    ON telegram_outbox(status, next_attempt_at_utc, id);
 CREATE TABLE IF NOT EXISTS match_feed_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, source_match_id TEXT NOT NULL,
     payload_json TEXT NOT NULL, source_updated_at_utc TEXT, received_at_utc TEXT NOT NULL,
@@ -208,6 +222,77 @@ class Database:
                     ("aloha_match_removed", source_match_id, removed_at),
                 )
             return cursor.rowcount > 0
+
+    def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
+        if not event_id or not message:
+            return False
+        with self.connection() as conn:
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?,'pending',0,?,?)""",
+                (event_id[:240], message[:4000], created_at, created_at),
+            )
+        return cursor.rowcount == 1
+
+    def recover_telegram_outbox(self) -> int:
+        with self.connection() as conn:
+            cursor = conn.execute(
+                "UPDATE telegram_outbox SET status='pending' WHERE status='sending'"
+            )
+        return cursor.rowcount
+
+    def claim_telegram_notifications(self, now_utc: str, limit: int = 10) -> list[dict[str, Any]]:
+        claimed = []
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT id,event_id,message,attempts FROM telegram_outbox
+                   WHERE status='pending' AND next_attempt_at_utc<=?
+                   ORDER BY id LIMIT ?""",
+                (now_utc, max(1, min(int(limit), 50))),
+            ).fetchall()
+            for row in rows:
+                cursor = conn.execute(
+                    """UPDATE telegram_outbox SET status='sending',attempts=attempts+1
+                       WHERE id=? AND status='pending'""",
+                    (row["id"],),
+                )
+                if cursor.rowcount == 1:
+                    claimed.append({
+                        "id": row["id"], "event_id": row["event_id"],
+                        "message": row["message"], "attempts": row["attempts"] + 1,
+                    })
+        return claimed
+
+    def mark_telegram_notification_sent(
+        self, notification_id: int, sent_at: str, message_id: str | None = None
+    ) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """UPDATE telegram_outbox SET status='sent',sent_at_utc=?,
+                   telegram_message_id=?,last_error=NULL WHERE id=? AND status='sending'""",
+                (sent_at, message_id, notification_id),
+            )
+
+    def retry_telegram_notification(
+        self, notification_id: int, next_attempt_at: str, error: str,
+        permanent: bool = False,
+    ) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """UPDATE telegram_outbox SET status=?,next_attempt_at_utc=?,last_error=?
+                   WHERE id=? AND status='sending'""",
+                ("failed" if permanent else "pending", next_attempt_at, error[:500], notification_id),
+            )
+
+    def telegram_outbox_counts(self) -> dict[str, int]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT status,COUNT(*) AS count FROM telegram_outbox GROUP BY status"
+            ).fetchall()
+        counts = {"pending": 0, "sending": 0, "sent": 0, "failed": 0}
+        counts.update({str(row["status"]): int(row["count"]) for row in rows})
+        return counts
 
     @staticmethod
     def _dashboard_match(payload: dict[str, Any], selection_order: int) -> dict[str, Any]:
