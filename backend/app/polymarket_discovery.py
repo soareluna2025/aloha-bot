@@ -259,7 +259,9 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
                 page = await service._get_json(
                     f"{GAMMA_BASE}/events", {**params, "limit": size, "offset": offset}
                 )
-                if not isinstance(page, list) or not page:
+                if not isinstance(page, list):
+                    raise ValueError("Gamma /events returned a non-list response.")
+                if not page:
                     break
                 for event in page:
                     slug = str(event.get("slug") or "") if isinstance(event, dict) else ""
@@ -269,16 +271,24 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
                 if len(page) < size:
                     break
 
+        successful_queries = 0
+        query_errors = []
         for series_id in series_ids:
             try:
                 await collect({"series_id": series_id, **window}, 200, 4000)
-            except Exception:
-                # Match AlohaScan: continue with other Soccer series and the tag query.
+                successful_queries += 1
+            except Exception as exc:
+                query_errors.append(exc)
+                # Continue with other Soccer series and the tag query.
                 continue
         try:
             await collect({"tag_id": SOCCER_TAG_ID, **window}, 100, 3000)
-        except Exception:
-            pass
+            successful_queries += 1
+        except Exception as exc:
+            query_errors.append(exc)
+        if successful_queries == 0:
+            detail = "; ".join(f"{type(error).__name__}: {error}" for error in query_errors[-3:])
+            raise RuntimeError("All Gamma soccer event queries failed. " + detail)
         result = _records(raw_events)
         service._aloha_soccer_events_cache = result
         service._aloha_soccer_events_cache_at = asyncio.get_running_loop().time()
@@ -343,7 +353,11 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
         if index >= len(assets) or not assets[index]:
             unsupported_protocols += 1
             continue
-        identity = str(market.get("id") or market.get("conditionId") or market.get("slug") or "")
+        condition_id = str(market.get("conditionId") or market.get("condition_id") or "")
+        if not condition_id:
+            unsupported_protocols += 1
+            continue
+        identity = str(market.get("id") or condition_id or market.get("slug") or "")
         if identity:
             candidates[identity] = (market, protocol, str(assets[index]))
     if len(candidates) != 1:
@@ -369,7 +383,7 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
         "status": "matched", "reason": None, "protocol_version": protocol,
         "event_id": event["id"], "event_title": event["title"], "event_slug": slug,
         "market_id": str(market.get("id") or ""),
-        "condition_id": market.get("conditionId"),
+        "condition_id": market.get("conditionId") or market.get("condition_id"),
         "question": market.get("question") or market.get("groupItemTitle") or "",
         "market_slug": market.get("slug"), "market_scope": ALLOWED_MARKET_SCOPE,
         "yes_asset_id": yes_asset_id, "market_active": market.get("active"),
