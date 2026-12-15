@@ -763,3 +763,10 @@ Live samples:
 - Static frontend consistency check: 54 HTML IDs, no duplicates, no statically referenced JS IDs missing.
 - The PAPER panel does not create live order capability. Token, virtual balance and Telegram remain unconfigured; no deployment to TEST or Production, no wallet, no real order, claim, redeem or withdrawal. AlohaScan remains untouched.
 - Safari/iPhone visual acceptance and TEST deployment remain outstanding and require the separate environment/approval process.
+## 35. PAPER UI command acknowledgement hardening — 15 December 2026
+
+- Corrected the dashboard action flow so a successful POST is not mislabeled as unconfirmed merely because the subsequent status refresh fails.
+- If the POST succeeds but status refresh fails, the UI explicitly reports that the command was accepted while the status is unavailable; all mutating controls are disabled until a fresh authenticated status check.
+- If the POST itself fails, the UI reports that the action was not confirmed. This prevents a user from treating an ambiguous follow-up GET failure as proof that the original command failed.
+- Code commit: d6bcfc191ce3b1a2c8f9bd1b6f175e73469e8a82. This commit is newer than the successful workflow run 49472829189 and has not yet been covered by a new exact-commit CI run.
+- No backend, wallet, server, TEST, Production, Telegram, AlohaScan or real execution changes.
