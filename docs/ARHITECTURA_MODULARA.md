@@ -20,7 +20,7 @@
 
 **Ieșire:** snapshot normalizat și versionat al fiecărui meci; păstrează ordinea selecției; ignoră actualizările mai vechi; păstrează Lambda pre-meci imuabilă; expune prospețimea datelor și starea feed-ului.
 
-**Reguli:** golul detectat inițial intră în confirmare VAR de 5 minute și suspendă cumpărarea; dacă este anulat și scorul revine la 0-0, meciul poate redeveni eligibil. Gol confirmat, cartonaș roșu sau FT elimină meciul din coada eligibilă. Cartonașele galbene se păstrează intern, fără afișare pe card. Cartonașele roșii se păstrează per echipă și se afișează ca marcaj roșu cu număr.
+**Reguli:** golul detectat inițial intră în confirmare VAR de 5 minute și suspendă cumpărarea; dacă este anulat și scorul revine la 0-0, meciul poate redeveni eligibil. Gol confirmat, cartonaș roșu sau FT elimină meciul din coada eligibilă. Cartonașele galbene se păstrează intern, fără afișare pe card. Cartonașele roșii se păstrează per echipă și se afișează ca marcaj roșu cu număr inclusiv la un singur cartonaș.
 
 **Contract curent observat:** `AlohaMatchBatch` include fixture ID, competiție, echipe, kickoff, status, scor, minut, added_time, cartonașe și goluri. Schema Aloha-Bot modelează acum explicit `lambda_home`, `lambda_away`, `lambda_total` și `lambda_v2_total`; componentele home/away sunt păstrate imuabile la actualizările live și expuse în dashboard API. Testele de ingestie verifică păstrarea lor. Senderul AlohaScan existent transmite prin POST periodic, dar `fromPick()` trimite momentan doar `lambda_total`; endpoint-ul său suplimentar read-only `/api/pre-lambda?ids=...` furnizează perechile Lambda. Clientul suplimentar din Bot către acest endpoint este implementat în `backend/app/aloha_lambda.py`. Este activat numai când `ALOHASCAN_API_BASE_URL` este configurat cu un URL public HTTPS; poate transmite `ALOHASCAN_API_TOKEN` dacă endpointul îl cere. Completează numai componentele lipsă, păstrează valorile imuabile și eșecul enrichment-ului nu anulează ingestia principală. Testele de integrare verifică umplerea valorilor lipsă și protecția la suprascriere. Conectarea live rămâne neefectuată până la disponibilitatea/configurarea URL-ului public accesibil din Render. Nu se modifică senderul Frankfurt fără aprobare explicită.
 
@@ -44,7 +44,7 @@
 
 **Reguli:** WebSocket este fluxul principal; reconectarea cere resynchronizare completă a order book-ului. Datele expirate, lipsa snapshot-ului sau WebSocket deconectat ascund cota și blochează cumpărarea. Polling-ul REST este mecanism de reconciliere/fallback, nu justificare pentru a afișa o cotație veche drept actuală.
 
-**Implementare curentă:** reconciliere REST la fiecare ciclu de 10 secunde când WS este conectat; un update WS mai nou nu este suprascris de un răspuns REST început anterior. Quote mai vechi de 25 secunde sau fără confirmare este invalidat/ascuns.
+**Implementare curentă:** reconciliere REST la fiecare ciclu de 10 secunde când WS este conectat; un update WS mai nou nu este suprascris de un răspuns REST început anterior. Quote mai vechi de 25 secunde sau fără confirmare este invalidat/ascuns. Reconectarea WS folosește backoff exponențial cu plafon de 30 secunde.
 
 **Criteriu de acceptare:** teste pentru disconnect/reconnect, snapshot întârziat, update concurent, carte goală, quote stale, schimbare token și diferențe REST/WS.
 
@@ -67,6 +67,10 @@
 **Ieșire:** stare coerentă persistentă, audit log, health/readiness, alerte și blocări fail-safe.
 
 **Reguli:** stale-data guard, retry cu backoff, reconnect/resync, protecție la duplicate, recuperare după restart și oprire sigură. Dacă oricare condiție critică nu este verificată, cumpărarea este blocată.
+
+**Implementare curentă:** heartbeat AlohaScan înregistrat la fiecare batch acceptat; starea devine stale după 90 secunde. Intrările PAPER sunt blocate dacă timestamp-ul fixture-ului este mai vechi de 90 secunde. Backoff WS exponențial (1–30 secunde), tranzacții SQLite, chei de idempotency pentru ordine/fill/ledger și teste de recuperare a poziției/capitalului după redeschiderea DB.
+
+**Limitare test:** Render Free folosește filesystem temporar (`/tmp`), deci persistența după redeploy/înlocuirea instanței nu este garantată; stocarea persistentă poate implica cost și necesită aprobare.
 
 **Criteriu de acceptare:** teste de restart, indisponibilitate API, DB indisponibilă, feed întârziat, websocket căzut, mesaje duplicate și contradicții de stare.
 
