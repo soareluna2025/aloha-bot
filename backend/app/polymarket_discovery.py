@@ -206,13 +206,13 @@ def _full_match_line(market: dict[str, Any]) -> str | None:
     found = re.search(r"(.*?)O\s*/\s*U\s+(\d+(?:[.,]\d+)?)\s*$", label, re.I)
     if not found:
         return None
-    prefix = found.group(1)
+    prefix = found.group(1).strip()
     if re.search(r"1st|2nd|first|second|half|\b[12]h\b", prefix, re.I):
         return None
-    # Accept only the match-total label: "Home vs. Away: O/U 0.5".
-    # Team totals also contain "Home vs. Away", but add a team name after
-    # the colon and must never pass this full-match check.
-    if not re.fullmatch(r"\s*.+?\s+vs\.?\s+.+?\s*:\s*", prefix, re.I):
+    # Polymarket's secondary soccer event labels the match total simply
+    # "O/U 0.5". Some older events include "Home vs. Away: O/U 0.5".
+    # Team totals add a team name after the colon and are always rejected.
+    if prefix and not re.fullmatch(r".+?\s+vs\.?\s+.+?\s*:\s*", prefix, re.I):
         return None
     try:
         return f"{float(found.group(2).replace(',', '.')):.1f}"
