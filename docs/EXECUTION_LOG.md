@@ -45,3 +45,23 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Safari/iPhone visual validation remains outstanding.
 - Telegram integration remains unimplemented.
 - Production installation requires the user's explicit approval.
+
+
+## 2026-12-15 — Enforce Lambda field boundary
+
+**Commits:** `cac22423` (payload validation), `0f828443` (database persistence/projection), `8c78019a` (ingestion regression tests), followed by documentation updates.
+
+### Actions performed
+
+- Removed `lambda_v2_total` from the declared Aloha match model.
+- Added pre-validation filtering for `lambda_v2_total`, `lambda_home` and `lambda_away`, so these incoming extra fields are discarded rather than retained by the permissive payload model.
+- Removed `lambda_v2_total` preservation from SQLite updates and removed it from the dashboard projection.
+- Updated ingestion tests to send the forbidden fields deliberately and assert that they are absent from both stored payloads and dashboard responses.
+- Preserved the existing immutable pre-match behavior for `lambda_total`: first non-null value wins; a later null or changed live value cannot replace it.
+- Corrected README, dashboard API contract, project plan, session context and status register.
+
+### Verification state
+
+- These code changes are committed on `fix/audit-critical-polymarket`.
+- CI for the Lambda boundary correction was triggered after the code/test commits; final result must be read from the latest GitHub Actions run before this item is marked verified.
+- No deployment was performed. No AlohaScan repository or infrastructure was accessed or changed.
