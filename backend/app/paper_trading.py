@@ -61,7 +61,9 @@ def evaluate_entry(
         return {"eligible": False, "reason": "market_not_over_05_yes"}
     if market.get("quote_valid") is not True or not _quote_fresh(market, now):
         return {"eligible": False, "reason": "quote_missing_or_stale"}
-    if match.get("purchase_suspended"):
+    if match.get("eligibility_state") == "disqualified":
+        return {"eligible": False, "reason": "match_disqualified"}
+    if match.get("purchase_suspended") or match.get("eligibility_state") == "goal_pending":
         return {"eligible": False, "reason": "goal_confirmation_pending"}
     status = str(match.get("status_short") or "").upper()
     if status in {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}:
@@ -69,7 +71,8 @@ def evaluate_entry(
     score = match.get("score") or {}
     if score.get("home") != 0 or score.get("away") != 0:
         return {"eligible": False, "reason": "score_not_zero_zero"}
-    red = match.get("red_cards") or {}
+    cards = match.get("cards") or {}
+    red = match.get("red_cards") or {"home": cards.get("home_red", 0), "away": cards.get("away_red", 0)}
     if int(red.get("home") or 0) > 0 or int(red.get("away") or 0) > 0:
         return {"eligible": False, "reason": "red_card"}
     minute = match.get("elapsed_minute", match.get("minute"))
