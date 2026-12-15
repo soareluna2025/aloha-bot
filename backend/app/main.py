@@ -692,14 +692,12 @@ def require_synthetic_paper_enabled() -> None:
         raise HTTPException(status_code=404, detail="Synthetic PAPER is disabled.")
 
 
-@app.get("/api/v1/synthetic-paper/status")
 def get_synthetic_paper_status(x_paper_control_token: str | None = Header(default=None)) -> dict:
     require_synthetic_paper_enabled()
     require_paper_control_token(x_paper_control_token)
     return SYNTHETIC_PAPER.status()
 
 
-@app.post("/api/v1/synthetic-paper/start")
 async def start_synthetic_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
     require_synthetic_paper_enabled()
     require_paper_control_token(x_paper_control_token)
@@ -710,7 +708,6 @@ async def start_synthetic_paper(x_paper_control_token: str | None = Header(defau
     return result
 
 
-@app.post("/api/v1/synthetic-paper/stop")
 async def stop_synthetic_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
     require_synthetic_paper_enabled()
     require_paper_control_token(x_paper_control_token)
@@ -719,6 +716,12 @@ async def stop_synthetic_paper(x_paper_control_token: str | None = Header(defaul
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER stop refused."))
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return result
+
+
+if SYNTHETIC_PAPER_ENABLED:
+    app.add_api_route("/api/v1/synthetic-paper/status", get_synthetic_paper_status, methods=["GET"], name="get_synthetic_paper_status")
+    app.add_api_route("/api/v1/synthetic-paper/start", start_synthetic_paper, methods=["POST"], name="start_synthetic_paper")
+    app.add_api_route("/api/v1/synthetic-paper/stop", stop_synthetic_paper, methods=["POST"], name="stop_synthetic_paper")
 
 
 @app.get("/api/v1/telegram/status")
