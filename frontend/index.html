@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=market-quote-age-20261215">
-  <script src="/assets/js/app.js?v=market-quote-age-20261215" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=synthetic-paper-v1">
+  <script src="/assets/js/app.js?v=synthetic-paper-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -35,7 +35,7 @@
       <div class="paper-actions">
         <button class="paper-button secondary" id="paperCheck" type="button">VERIFICĂ STATUS</button>
         <button class="paper-button secondary" id="paperConfigure" type="button" disabled>CONFIGUREAZĂ SOLD VIRTUAL</button>
-        <button class="paper-button start" id="paperStart" type="button" disabled>START PAPER · DATE REALE</button>
+        <button class="paper-button start" id="paperStart" type="button" disabled>START PAPER · FLUX REAL</button>
         <button class="paper-button stop" id="paperStop" type="button" disabled>STOP PAPER</button>
       </div>
       <label class="paper-field" for="paperBalance">Sold inițial virtual (USDC)</label>
@@ -43,7 +43,7 @@
       <label class="paper-field" for="paperResetReason">Motiv pentru resetarea manuală a opririi după pierdere</label>
       <input id="paperResetReason" type="text" maxlength="240" autocomplete="off" placeholder="Motiv documentat; resetarea nu pornește motorul">
       <button class="paper-button secondary" id="paperResetLoss" type="button" disabled>RESETARE MANUALĂ LOSS LATCH</button>
-      <p class="paper-note">Mod exclusiv virtual. Nu trimite ordine, nu accesează wallet-ul și nu efectuează retrageri reale. Tokenul este folosit doar în memoria paginii curente.</p>
+      <p class="paper-note">Flux PAPER standard: folosește meciurile reale selectate în AlohaScan și cotele Polymarket, dar tranzacțiile sunt virtuale. Nu trimite ordine reale și nu accesează wallet-ul. Pentru testul fictiv folosește secțiunea separată de mai jos.</p>
       <p class="paper-feedback" id="paperFeedback" role="status" aria-live="polite">PAPER este inactiv până la configurarea explicită a soldului virtual și START manual.</p>
     </section>
 
@@ -67,7 +67,7 @@
       </div>
       <div class="synthetic-log-title">JURNAL DECIZII</div>
       <div class="synthetic-logs" id="syntheticLogs"><span class="synthetic-log-empty">Așteaptă pornirea simulării.</span></div>
-      <p class="paper-feedback" id="syntheticFeedback" role="status" aria-live="polite">Nu apăsa START PAPER · DATE REALE pentru acest test.</p>
+      <p class="paper-feedback" id="syntheticFeedback" role="status" aria-live="polite">Pentru testul cu evenimente fictive, folosește numai START PAPER · DATE SINTETICE.</p>
     </section>
 
     <section class="card capital-card" aria-labelledby="capitalTitle">
