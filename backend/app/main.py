@@ -233,10 +233,18 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
             previous_aloha = conn.execute(
                 "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
             ).fetchone()
+            previous_match_ids = {
+                str(row["source_match_id"])
+                for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
+            }
         counts = DB.ingest_aloha_matches(normalized, received_at)
         if counts["inserted"] > 0:
+            inserted_matches = [
+                item for item in normalized
+                if str(item["source_match_id"]) not in previous_match_ids
+            ]
             fingerprint_source = "|".join(sorted(
-                f"{item['source_match_id']}:{item['updated_at_utc']}" for item in normalized
+                f"{item['source_match_id']}:{item['updated_at_utc']}" for item in inserted_matches
             ))
             fingerprint = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()[:24]
             event_id = f"aloha-ingest:{batch.batch_id or fingerprint}"
