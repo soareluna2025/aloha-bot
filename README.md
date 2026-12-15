@@ -8,7 +8,7 @@ Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-d
 - Dashboard served by the FastAPI application.
 - Authenticated AlohaScan ingestion at \`POST /api/v1/integration/aloha/matches\`.
 - Match queue is controlled by the user's AlohaScan selection; the bot does not select fixtures independently.
-- Source-provided \`lambda_total\` and \`lambda_v2_total\` are stored and displayed without recalculation.
+- Only source-provided \`lambda_total\` is retained as static pre-match information and displayed on the match card; forbidden Lambda variants are ignored.
 - Dashboard HTTP API and WebSocket snapshots.
 - Public Polymarket Gamma discovery and CLOB order-book data for selected fixtures.
 - Polymarket access is restricted in the backend to **Over 0.5 Goals YES only**, for supported V1 and V2 markets.
