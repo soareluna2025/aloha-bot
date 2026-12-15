@@ -37,6 +37,20 @@ This section supersedes older status statements below where dates or environment
 - Production Aloha-Bot on STOCKHOLM has not been changed by this work. Do not promote TEST changes to production without the user's explicit approval and the agreed full validation.
 - Do not say that the TEST environment is missing or non-functional without first checking the existing Render service and its latest deployment/health evidence.
 
+### Mandatory working standard — deep and precise (level 3)
+
+The user's explicit default for all Aloha-Bot work is **deep and precise**, not speed-oriented. Treat this as the normal operating mode in every session.
+
+- Read and understand the relevant source and current project context before acting.
+- Verify the active branch, commit, target environment, and deployment state before describing or changing them.
+- Trace dependencies, data flow, edge cases, and likely side effects before changing code.
+- Make the smallest justified change; do not broaden scope or introduce extra services/workarounds without a demonstrated need.
+- Run the relevant tests and inspect their actual results. Add or adjust tests where the change warrants it.
+- Verify the outcome at the correct level: source change, automated tests, deployed service, or real end-to-end behavior. Never treat one level as proof of another.
+- Clearly label confirmed facts, assumptions, and unverified items. If evidence is missing or requires a user action, state the exact missing evidence and ask for the smallest necessary action.
+- Prefer correctness, traceability, and reproducibility over response or implementation speed. Do not skip checks to finish faster.
+- Record completed actions and observed outcomes in `docs/EXECUTION_LOG.md`; update this context when the authoritative state materially changes.
+
 ### Mandatory continuity procedure
 1. At the start of every new Aloha-Bot session, read `docs/SESSION_CONTEXT.md` and the latest entries in `docs/EXECUTION_LOG.md` before proposing or performing work.
 2. Check the actual repository branch and latest commit; check the current TEST service/deployment state before describing installation status.
