@@ -436,19 +436,24 @@ async def monitor_synthetic_paper() -> None:
             current_status = SYNTHETIC_PAPER.tick()
             opened = current_status.get("open_position")
             previous_opened = previous_status.get("open_position")
+            session_id = str(current_status.get("session_id") or "unknown")
             if opened and not previous_opened:
                 source_id = str(opened.get("source_match_id") or "unknown")
-                TELEGRAM.enqueue(
-                    f"synthetic-paper-buy:{source_id}",
+                event_id = f"synthetic-paper-buy:{session_id}:{source_id}"
+                if not TELEGRAM.enqueue(
+                    event_id,
                     _synthetic_paper_buy_message(opened, current_status),
-                )
+                ):
+                    LOGGER.warning("Synthetic PAPER BUY notification was not queued: %s", event_id)
             closed = current_status.get("closed_position")
             if closed and not previous_status.get("closed_position"):
                 source_id = str(closed.get("source_match_id") or "unknown")
-                TELEGRAM.enqueue(
-                    f"synthetic-paper-sell:{source_id}",
+                event_id = f"synthetic-paper-sell:{session_id}:{source_id}"
+                if not TELEGRAM.enqueue(
+                    event_id,
                     _synthetic_paper_sell_message(closed, current_status),
-                )
+                ):
+                    LOGGER.warning("Synthetic PAPER SELL notification was not queued: %s", event_id)
             current = json.dumps(current_status, sort_keys=True, separators=(",", ":"))
             if current != previous:
                 previous = current
