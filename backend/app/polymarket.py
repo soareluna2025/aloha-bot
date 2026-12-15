@@ -379,6 +379,29 @@ class PolymarketService:
         raw = await self._get_json(f"{CLOB_BASE}/book", {"token_id": asset_id})
         return normalise_book(raw)
 
+    async def fetch_resolution(self, state: dict[str, Any]) -> dict[str, Any]:
+        """Resolve only a closed binary market with an exact 1/0 outcome-price pair."""
+        market_id = str(state.get("market_id") or "")
+        if not market_id:
+            return {"resolved": False, "reason": "gamma_market_id_missing"}
+        market = await self._get_json(f"{GAMMA_BASE}/markets/{market_id}")
+        if not isinstance(market, dict):
+            return {"resolved": False, "reason": "gamma_market_details_invalid"}
+        if market.get("closed") is not True or market.get("acceptingOrders") is not False:
+            return {"resolved": False, "reason": "market_not_closed"}
+        labels = _json_array(market.get("outcomes"))
+        prices = _json_array(market.get("outcomePrices"))
+        yes_index = _yes_outcome_index(labels)
+        if len(labels) != 2 or len(prices) != 2 or yes_index is None:
+            return {"resolved": False, "reason": "binary_outcome_mapping_invalid"}
+        no_index = 1 - yes_index
+        yes_price, no_price = _decimal(prices[yes_index]), _decimal(prices[no_index])
+        if yes_price == Decimal("1") and no_price == Decimal("0"):
+            return {"resolved": True, "outcome": "yes", "source": "gamma_closed_market"}
+        if yes_price == Decimal("0") and no_price == Decimal("1"):
+            return {"resolved": True, "outcome": "no", "source": "gamma_closed_market"}
+        return {"resolved": False, "reason": "market_not_final_binary_yes_no"}
+
     async def fetch_fee_info(self, state: dict[str, Any]) -> dict[str, Any]:
         """Read-only fee metadata. Non-zero legacy V1 fees fail closed until their exact formula is verified."""
         if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE:

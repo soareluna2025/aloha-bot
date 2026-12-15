@@ -88,6 +88,35 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.service.client.is_closed)
 
 
+
+    async def test_resolution_requires_closed_market_and_exact_binary_prices(self):
+        state = {"market_id": "gamma-123"}
+        self.service._get_json = AsyncMock(return_value={
+            "closed": True, "acceptingOrders": False, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["1","0"]',
+        })
+        yes = await self.service.fetch_resolution(state)
+        self.assertEqual(yes, {"resolved": True, "outcome": "yes", "source": "gamma_closed_market"})
+        self.service._get_json = AsyncMock(return_value={
+            "closed": True, "acceptingOrders": False, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["0","1"]',
+        })
+        no = await self.service.fetch_resolution(state)
+        self.assertEqual(no["outcome"], "no")
+
+    async def test_resolution_refuses_open_ambiguous_or_partial_market_outcomes(self):
+        state = {"market_id": "gamma-123"}
+        self.service._get_json = AsyncMock(return_value={
+            "closed": False, "acceptingOrders": True, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["1","0"]',
+        })
+        self.assertEqual((await self.service.fetch_resolution(state))["reason"], "market_not_closed")
+        self.service._get_json = AsyncMock(return_value={
+            "closed": True, "acceptingOrders": False, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["0.5","0.5"]',
+        })
+        self.assertEqual((await self.service.fetch_resolution(state))["reason"], "market_not_final_binary_yes_no")
+
     async def test_v2_fee_metadata_uses_market_level_dynamic_schedule(self):
         self.service._get_json = AsyncMock(return_value={"fd": {"r": "0.05", "e": "1"}, "t": [{"t": "yes-position"}]})
         result = await self.service.fetch_fee_info({
