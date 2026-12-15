@@ -99,10 +99,16 @@ class PaperEnginePersistenceTests(unittest.TestCase):
             "shares": "2", "gross_cost": "1.6", "fees": "0.02", "invested": "1.62",
             "average_entry_price": "0.8", "fills": [],
         })
+        red_update = dict(match)
+        red_update["cards"] = {"home_red": 1, "away_red": 0}
+        red_update["updated_at_utc"] = (now + timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
+        self.db.ingest_aloha_matches([red_update], (now + timedelta(seconds=10)).isoformat().replace("+00:00", "Z"))
         dashboard = self.db.dashboard()
         self.assertEqual(dashboard["selected_matches"], [])
         self.assertIsNone(dashboard["next_match"])
         self.assertEqual(dashboard["active_position"]["source_match_id"], "fixture-moved")
+        self.assertEqual(dashboard["active_position"]["home_team"]["name"], "Home FC")
+        self.assertEqual(dashboard["active_position"]["red_cards"], {"home": 1, "away": 0})
 
     def test_open_position_and_paper_capital_recover_after_database_reinitialization(self):
         match = {
