@@ -234,7 +234,7 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
                 "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
             ).fetchone()
         counts = DB.ingest_aloha_matches(normalized, received_at)
-        if counts["inserted"] or counts["updated"]:
+        if counts["inserted"] > 0:
             fingerprint_source = "|".join(sorted(
                 f"{item['source_match_id']}:{item['updated_at_utc']}" for item in normalized
             ))
