@@ -1,80 +1,60 @@
 # Dashboard API contract (v1)
 
-This contract is the backend target for the interface. It does not imply that these endpoints or integrations are already implemented.
+This document describes the current implementation and its operational limits.
 
-## HTTP endpoints
+## HTTP and WebSocket routes
 
-- `GET /api/v1/dashboard` — return a complete, internally consistent dashboard snapshot, including the manually selected Aloha match queue (`selected_matches`) and its first non-finished item (`next_match`).
-- `POST /api/v1/integration/aloha/matches` — receive an authenticated batch of user-selected Aloha matches; persist before acknowledging.
-- `DELETE /api/v1/integration/aloha/matches/{source_match_id}` — explicitly remove one queued Aloha match; never clears the rest of the queue.
-- `POST /api/v1/bot/start` — request START. Return success only after the backend has accepted the state transition.
-- `POST /api/v1/bot/stop` — request STOP. STOP prevents new entries; it must not abandon safe management of an already-open position.
-- `WS /ws/dashboard` — push `{ "type": "dashboard", "data": <snapshot> }` after meaningful state changes.
+| Route | Status | Behavior |
+|---|---|---|
+| `GET /health` | Implemented | FastAPI and SQLite health. |
+| `GET /api/v1/dashboard` | Implemented | Dashboard snapshot, connectivity, selected queue, Polymarket state and PAPER summary. |
+| `POST /api/v1/integration/aloha/matches` | Implemented | Bearer-authenticated AlohaScan JSON Schema 1.0 batch; maximum 50 matches; empty batch is a heartbeat. |
+| `DELETE /api/v1/integration/aloha/matches/{source_match_id}` | Implemented | Removes only the named selected fixture. |
+| `GET /api/v1/polymarket/status` | Implemented | Public read-only connectivity and tracked market status. |
+| `GET /api/v1/polymarket/matches/{source_match_id}` | Implemented | Read-only market match state. |
+| `GET /api/v1/polymarket/matches/{source_match_id}/history` | Implemented | Public price history. |
+| `POST /api/v1/polymarket/matches/{source_match_id}/refresh` | Implemented | Requests read-only market refresh. |
+| `GET /api/v1/paper/status` | Implemented | PAPER account and position state; protected by the PAPER control token. |
+| `POST /api/v1/paper/configure` | Implemented | Configures virtual starting balance; protected. |
+| `POST /api/v1/paper/start` | Implemented | Starts only the virtual PAPER engine; protected. |
+| `POST /api/v1/paper/stop` | Implemented | Stops new PAPER entries while preserving open-position management; protected. |
+| `POST /api/v1/paper/reset-loss` | Implemented | Explicitly resets the PAPER loss latch; protected and reason required. |
+| `GET /api/v1/telegram/status` | Implemented | Telegram configuration, worker and outbox status. |
+| `POST /api/v1/bot/start` | Disabled | Returns HTTP 409; no real execution worker exists. |
+| `POST /api/v1/bot/stop` | Disabled | Returns HTTP 409; legacy execution controls remain disabled. |
+| `WS /ws/dashboard` | Implemented | Pushes snapshots after relevant events and sends a 15-second keepalive. |
 
-All timestamps should include an explicit timezone or be provided in both UTC and the configured local timezone. Money and share quantities must come from persisted, reconciled values, never estimates presented as executions.
+## AlohaScan ingestion and eligibility
+
+- Every request requires the configured bearer token and passes JSON Schema 1.0 plus model validation.
+- A batch may contain 0–50 fixtures. An empty authenticated batch refreshes the Aloha heartbeat without changing the selection queue.
+- The dashboard reports the Aloha connection as stale after 90 seconds without an authenticated update.
+- The selection queue remains controlled by AlohaScan; the bot never discovers or adds fixtures.
+- A detected goal enters a five-minute VAR confirmation window. A disallowed goal returning to 0-0 restores eligibility. A confirmed goal, red card, finished match or minute limit disqualifies new entries.
+- PAPER entry evaluation accepts only matches in the eligible state. Open positions continue to be monitored after the fixture leaves the selection queue.
+
+## Polymarket data flow
+
+- Gamma discovery supports V1 and V2 market identifiers and keyset pagination.
+- CLOB access is public/read-only; Market WebSocket is the primary event source for all order-book and price changes.
+- REST polling runs every 10 seconds for bootstrap, recovery and consistency; discovery retries are bounded to 60 seconds.
+- New or changed Aloha selections wake the Polymarket discovery loop immediately.
+- WebSocket reconnect triggers asset resynchronization. A quote older than 30 seconds is invalidated until refreshed.
+- Only the Over 0.5 Goals YES market is exposed. No authenticated account, order placement or cancellation is enabled.
+- `quote_confirmed_at_utc` is the server receipt/confirmation time. The match card renders local time to milliseconds and a live age estimate; this is a freshness indicator, not a guarantee of upstream clock synchronization.
+
+## PAPER and Telegram
+
+PAPER uses isolated `paper_account`, `paper_positions`, `paper_ledger`, `paper_decisions` and `telegram_outbox` persistence. Its controls require `ALOHABOT_PAPER_CONTROL_TOKEN`. It never places real orders.
+
+Telegram uses a durable outbox and an authorized-user command worker. It requires `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `TELEGRAM_AUTHORIZED_USER_ID`; absent credentials leave it unconfigured.
 
 ## Dashboard snapshot
 
-```json
-{
-  "updated_at_utc": "ISO-8601",
-  "updated_at_local": "ISO-8601",
-  "bot": {
-    "state": "stopped",
-    "can_start": false,
-    "can_stop": false,
-    "message": "Backend status message"
-  },
-  "capital": {
-    "currency": "USDC",
-    "available": null,
-    "locked": null,
-    "net_profit": null
-  },
-  "active_position": null,
-  "next_match": null,\n  "selected_matches": [],
-  "operations": [],
-  "connectivity": {
-    "polymarket": { "status": "unknown", "checked_at_utc": null },
-    "aloha_api": { "status": "unknown", "checked_at_utc": null },
-    "telegram": { "status": "unknown", "checked_at_utc": null },
-    "sqlite": { "status": "unknown", "checked_at_utc": null }
-  }
-}
-```
+The snapshot includes `updated_at_utc`, `updated_at_local`, `bot`, `capital`, `active_position`, `next_match`, `selected_matches`, `operations`, `connectivity`, `polymarket` and `paper`.
 
-The example is a schema illustration, not live account data. Monetary values may be JSON numbers or decimal strings; `null` means not available and must render as an em dash.
+`bot.can_start` and `bot.can_stop` remain false while real execution is disabled. PAPER state and controls are represented separately.
 
-## Active position
+## Environment boundary
 
-When present, `active_position` contains:
-
-- `status`, `match_name` (or `home` and `away`)
-- `market` (the selected market, expected to be OVER 0.5 YES)
-- `average_entry_price`
-- `filled_shares`
-- `invested`
-- `entry_minute`
-
-Filled quantities must be separated from unfilled order quantities in the backend ledger. The dashboard should never describe an unfilled order as a filled position.
-
-## Next manually selected match
-
-When present, `next_match` contains `home`, `away`, `competition`, `kickoff_local` or `kickoff_utc`, and `status_label` or `eligibility_status`. The source is the user's Aloha-selected list; the bot must not discover or add events independently.
-
-## Operations
-
-Each item in `operations` may contain `match_name`, `description`, `type`, `timestamp_local` or `timestamp_utc`, `status`, `amount`, and `net_profit`. Only confirmed fills, sales, fees and official settlements belong in realized financial totals.
-
-## Connectivity states
-
-Each service status is one of `connected`, `disconnected`, `degraded`, or `unknown`. `unknown` is not equivalent to connected. Stale data must be reported as degraded/stale rather than healthy.
-
-## Safety requirements
-
-- The backend, not the browser, is authoritative for `can_start` and `can_stop`.
-- A failed or uncertain Polymarket order must be reconciled before any retry to avoid duplicate orders.
-- If the required Aloha match state cannot be verified, no new entry may be opened.
-- SQLite persistence errors suspend new trading.
-- STOP blocks new entries but continues monitoring and managing an existing position.
-- The frontend is a control surface only; no private API keys or signing secrets are sent to the browser.
+TEST is deployed separately from the original Vultr Stockholm Production. The Render TEST service currently uses ephemeral local storage; database persistence is tested with isolated SQLite migrations but is not durable across Render restarts. The AlohaScan sender still targets Production, so live sender-to-TEST confirmation requires a separate TEST destination and token. No AlohaScan or Production changes are made by this branch.
