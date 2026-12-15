@@ -11,6 +11,7 @@ This document describes the current backend routes and their actual behavior. A 
 | POST | \`/api/v1/integration/aloha/matches\` | Implemented | Requires the existing Bearer integration token; validates timestamps and fixture identity; persists the batch before acknowledging. |
 | DELETE | \`/api/v1/integration/aloha/matches/{source_match_id}\` | Implemented | Requires the Bearer token and removes only the named selected fixture. |
 | GET | \`/api/v1/polymarket/status\` | Implemented, read-only | Returns tracked selected fixtures and Over 0.5 YES market state only. |
+| GET | \`/api/v1/telegram/status\` | Implemented, read-only | Reports Telegram configuration, connection state and persistent outbox counts. |
 | GET | \`/api/v1/polymarket/matches/{source_match_id}\` | Implemented, read-only | Returns one selected fixture's authorized market state. |
 | GET | \`/api/v1/polymarket/matches/{source_match_id}/history\` | Implemented, read-only | Public history uses Data API v2 `/v2/prices-history` for supported V1 and V2 Over 0.5 YES outcome asset IDs. |
 | POST | \`/api/v1/polymarket/matches/{source_match_id}/refresh\` | Implemented, read-only | Refreshes discovery and the authorized YES order book; does not place orders. |
@@ -98,9 +99,20 @@ Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 - \`aloha_api\`: successful authenticated ingestion writes \`connected\`; 30 seconds without ingestion changes it to \`disconnected\`.
 - \`polymarket\`: updated only after successful Gamma/CLOB network requests. A separate stale timeout remains a tracked follow-up.
 - \`sqlite\`: written during initialization and after successful health checks; dashboard reads the persisted service check.
-- \`telegram\`: remains \`unknown\` until the integration is implemented.
+- \`telegram\`: remains \`unknown\` while credentials are absent; when configured, the worker verifies the bot and destination chat and records \`connected\`/\`degraded\` from actual API results. Delivery is asynchronous through the persistent SQLite outbox.
 
 \`unknown\` is not equivalent to connected. A status must not be refreshed without an actual successful check.
+
+## Telegram delivery
+
+- Optional configuration: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`; neither value is stored in the repository or sent to the browser.
+- The worker verifies `getMe` and `getChat` before delivery.
+- Notifications are written to a SQLite outbox with a unique event ID before sending.
+- Pending messages are claimed transactionally; messages left in `sending` during a restart are returned to `pending`.
+- Telegram 429 responses honor `retry_after`; transient errors use bounded exponential backoff; permanent 400/401/403 failures are marked failed.
+- Delivery failures never block Aloha ingestion or Polymarket market-data processing.
+- Current operational alerts cover Aloha selection changes, Aloha API connection changes, Polymarket connectivity transitions, market association changes and market resolution.
+- Trading/order notifications remain unimplemented until a validated execution engine exists; no message may imply an order was executed when no execution system is active.
 
 ## START / STOP and trading safety
 
