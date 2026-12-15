@@ -209,6 +209,10 @@ class SyntheticPaperSimulator:
             self._elapsed_final = self.DURATION_SECONDS
             self.state = "completed"
             self._log("SESSION_COMPLETED", "Scenariile au ajuns la finalul intervalului automat.")
+            if self._position is not None:
+                close_result = self.close_position()
+                if not close_result.get("ok"):
+                    self._log("AUTO_CLOSE_FAILED", f"Închiderea automată a eșuat: {close_result.get('reason', 'unknown')}.")
         return self.status()
 
 
