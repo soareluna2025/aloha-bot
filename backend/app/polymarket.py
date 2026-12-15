@@ -278,6 +278,8 @@ class PolymarketService:
         await self.client.aclose()
 
     def _set_connectivity(self, status: str, detail: str | None = None) -> None:
+        if self.database is None:
+            return
         try:
             with self.database.connection() as conn:
                 conn.execute(
