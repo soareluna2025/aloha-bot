@@ -308,6 +308,29 @@ class Database:
                 )
             return cursor.rowcount > 0
 
+
+    def get_telegram_update_offset(self) -> int:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT detail FROM service_checks WHERE service='telegram_updates'"
+            ).fetchone()
+        try:
+            return max(0, int(row["detail"])) if row else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def set_telegram_update_offset(self, offset: int, checked_at_utc: str) -> None:
+        value = max(0, int(offset))
+        with self.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('telegram_updates','connected',?,?)
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status,checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (checked_at_utc, str(value)),
+            )
+
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
         if not event_id or not message:
             return False

@@ -32,6 +32,11 @@ class TelegramService:
             headers={"User-Agent": "Aloha-Bot/1.0 Telegram notifications"},
         )
         self._stop = asyncio.Event()
+        self.command_handler = None
+
+    @property
+    def authorized_user_id(self) -> str:
+        return os.getenv("TELEGRAM_AUTHORIZED_USER_ID", "").strip()
 
     @property
     def bot_token(self) -> str:
@@ -136,8 +141,73 @@ class TelegramService:
         except asyncio.TimeoutError:
             pass
 
+
+    def _audit_command(self, event_type: str, detail: dict[str, Any]) -> None:
+        if self.database is None:
+            return
+        try:
+            with self.database.connection() as conn:
+                conn.execute(
+                    "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES(?,?,?)",
+                    (event_type, __import__("json").dumps(detail, sort_keys=True, separators=(",", ":")), utc_now()),
+                )
+        except Exception:
+            LOGGER.exception("Could not audit Telegram command")
+
+    async def poll_commands(self) -> int:
+        """Poll commands only when a specific authorized Telegram user ID is configured."""
+        if not self.configured or not self.authorized_user_id or self.command_handler is None:
+            return 0
+        offset = self.database.get_telegram_update_offset()
+        data = await self._request("getUpdates", {
+            "offset": offset, "timeout": 0, "allowed_updates": ["message"],
+        })
+        updates = data.get("result") if isinstance(data, dict) else None
+        if not isinstance(updates, list):
+            raise TelegramRequestError("Telegram getUpdates returned an invalid result.")
+        processed = 0
+        for update in updates:
+            if not isinstance(update, dict):
+                continue
+            try:
+                update_id = int(update["update_id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            message = update.get("message") if isinstance(update.get("message"), dict) else {}
+            sender = message.get("from") if isinstance(message.get("from"), dict) else {}
+            sender_id = str(sender.get("id") or "")
+            command_text = str(message.get("text") or "").strip()
+            chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
+            chat_id = str(chat.get("id") or "")
+            if command_text.startswith("/"):
+                command = command_text.split(maxsplit=1)[0].split("@", 1)[0].casefold()
+                if sender_id != self.authorized_user_id:
+                    self._audit_command("telegram_command_refused", {
+                        "update_id": update_id, "command": command, "reason": "unauthorized_user",
+                    })
+                else:
+                    self._audit_command("telegram_command_received", {
+                        "update_id": update_id, "command": command, "authorized": True,
+                    })
+                    try:
+                        reply = await self.command_handler(command_text, sender_id, chat_id, update_id)
+                    except Exception as exc:
+                        self._audit_command("telegram_command_error", {
+                            "update_id": update_id, "command": command, "error_type": type(exc).__name__,
+                        })
+                        reply = "Comanda nu a putut fi executată. Verifică logurile serverului."
+                    self.database.set_telegram_update_offset(update_id + 1, utc_now())
+                    processed += 1
+                    if reply:
+                        await self.send_message(str(reply), event_id=f"command:{update_id}")
+                    continue
+            self.database.set_telegram_update_offset(update_id + 1, utc_now())
+            processed += 1
+        return processed
+
     async def run(self) -> None:
         last_verified = 0.0
+        last_command_poll = 0.0
         loop = asyncio.get_running_loop()
         while not self._stop.is_set():
             if not self.configured:
@@ -156,6 +226,16 @@ class TelegramService:
                     self._set_connectivity("degraded", str(exc))
                     await self._wait(15)
                     continue
+
+            if self.authorized_user_id and self.command_handler and loop.time() - last_command_poll >= 5:
+                try:
+                    await self.poll_commands()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self._set_connectivity("degraded", f"Telegram command polling failed: {type(exc).__name__}")
+                    LOGGER.warning("Telegram command polling failed: %s", exc)
+                last_command_poll = loop.time()
 
             notifications = self.database.claim_telegram_notifications(utc_now(), limit=10)
             if not notifications:
