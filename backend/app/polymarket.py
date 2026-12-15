@@ -24,6 +24,7 @@ MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
 CONNECTIVITY_STALE_SECONDS = 30
+QUOTE_STALE_SECONDS = 30
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
@@ -481,6 +482,18 @@ class PolymarketService:
         existing = self.store.get(source_id) or {}
         if existing.get("status") == "finished":
             return False
+        if self.database is not None:
+            try:
+                if hasattr(self.database, "active_position_match_ids"):
+                    if source_id in {str(value) for value in self.database.active_position_match_ids()}:
+                        return False
+                if hasattr(self.database, "paper_open_matches"):
+                    if any(str(item.get("source_match_id")) == source_id
+                           for item in self.database.paper_open_matches()):
+                        return False
+            except Exception:
+                LOGGER.exception("Could not verify open-position protection; preserving market state")
+                return False
         self.store.save(source_id, {
             "source_match_id": source_id,
             "status": "not_selected",
@@ -661,6 +674,21 @@ class PolymarketService:
         if not state:
             return None
         result = dict(state)
+        if result.get("status") == "matched" and result.get("quote_valid") is True:
+            quote_at = result.get("quote_confirmed_at_utc") or result.get("last_market_update_at_utc")
+            try:
+                parsed_quote_at = datetime.fromisoformat(str(quote_at).replace("Z", "+00:00"))
+                if parsed_quote_at.tzinfo is None:
+                    parsed_quote_at = parsed_quote_at.replace(tzinfo=timezone.utc)
+                quote_age = (datetime.now(timezone.utc) - parsed_quote_at.astimezone(timezone.utc)).total_seconds()
+                if quote_age > QUOTE_STALE_SECONDS:
+                    result["quote_valid"] = False
+                    result["quote_connection"] = "stale"
+                    result["quote_stale"] = True
+            except (TypeError, ValueError):
+                result["quote_valid"] = False
+                result["quote_connection"] = "stale"
+                result["quote_stale"] = True
         if result.get("status") == "matched" and (
             result.get("market_scope") != ALLOWED_MARKET_SCOPE
             or not _is_over_half_goals(result.get("question"))
