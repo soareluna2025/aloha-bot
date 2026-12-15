@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from backend.app.paper import (
+    PaperEngine,
     evaluate_entry_candidate,
     select_first_eligible,
     simulate_fok_buy,
@@ -172,3 +173,139 @@ class PaperRulesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaperEnginePersistenceTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from backend.app.db import Database
+        self.temp = tempfile.TemporaryDirectory()
+        self.database = Database(Path(self.temp.name) / "paper.sqlite3")
+        self.database.initialize()
+        self.engine = PaperEngine(self.database)
+        self.fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    @staticmethod
+    def _match(fixture_id, now):
+        stamp = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        return {
+            "source_match_id": str(fixture_id),
+            "source": {"fixture_id": fixture_id},
+            "kickoff_utc": "2026-12-15T10:00:00Z",
+            "updated_at_utc": stamp,
+            "status": "live",
+            "status_short": "1H",
+            "minute": 15,
+            "score": {"home": 0, "away": 0},
+            "cards": {"home_red": 0, "away_red": 0},
+            "match_name": f"Home {fixture_id} vs Away {fixture_id}",
+        }
+
+    @staticmethod
+    def _market(now, asks=True):
+        stamp = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        book = {
+            "depth_valid": True,
+            "best_ask": "0.80",
+            "asks": [{"price": "0.80", "size": "10000"}] if asks else [],
+            "bids": [{"price": "0.99", "size": "10000"}],
+        }
+        return {
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "quote_valid": True,
+            "quote_connection": "websocket",
+            "quote_confirmed_at_utc": stamp,
+            "book": book,
+        }
+
+    def test_paper_schema_and_balance_survive_restart_and_reconcile(self):
+        from backend.app.db import Database
+        configured = self.engine.configure_balance(Decimal("125"), "funding-1")
+        self.assertTrue(configured["ok"])
+        self.assertEqual(self.database.health()["schema_version"], 3)
+        restarted = PaperEngine(Database(self.database.path))
+        self.assertTrue(restarted.reconcile()["ok"])
+        self.assertEqual(restarted.status()["available_balance"], "125")
+        self.assertEqual(restarted.start("start-1")["state"], "running")
+
+    def test_stop_keeps_open_paper_position_managed_until_exit(self):
+        self.engine.configure_balance(Decimal("20"), "funding-2")
+        self.engine.start("start-2")
+        now = datetime.now(timezone.utc)
+        match_data = self._match(21, now)
+        market_data = self._market(now)
+        opened = self.engine.open_position(match_data, market_data, self.fee, "buy-21", now)
+        self.assertTrue(opened["ok"])
+        self.assertEqual(self.engine.stop("stop-2")["state"], "stopping")
+        self.assertFalse(self.engine.open_position(
+            self._match(22, now), self._market(now), self.fee, "buy-22", now
+        )["ok"])
+        closed = self.engine.close_take_profit("21", market_data, self.fee, "sell-21")
+        self.assertTrue(closed["ok"])
+        self.assertEqual(self.engine.status()["state"], "stopped")
+        self.assertIsNone(self.engine.status()["open_position"])
+
+    def test_loss_latch_survives_restart_and_requires_manual_reset(self):
+        from backend.app.db import Database
+        self.engine.configure_balance(Decimal("20"), "funding-3")
+        self.engine.start("start-3")
+        now = datetime.now(timezone.utc)
+        opened = self.engine.open_position(
+            self._match(31, now), self._market(now), self.fee, "buy-31", now
+        )
+        self.assertTrue(opened["ok"])
+        lost = self.engine.resolve_position("31", "no", True, "resolve-31")
+        self.assertTrue(lost["loss"])
+        restarted = PaperEngine(Database(self.database.path))
+        self.assertEqual(restarted.status()["state"], "loss_latched")
+        self.assertFalse(restarted.start("start-blocked")["ok"])
+        self.assertTrue(restarted.manual_reset_loss_latch(
+            "manual-reset-31", "manual review completed", operator_confirmed=True
+        )["ok"])
+        self.assertEqual(restarted.start("start-after-reset")["state"], "running")
+
+    def test_tenth_closed_trade_simulates_excess_withdrawal_and_leaves_100(self):
+        self.engine.configure_balance(Decimal("200"), "funding-4")
+        self.engine.start("start-4")
+        for fixture_id in range(40, 50):
+            now = datetime.now(timezone.utc)
+            match_data = self._match(fixture_id, now)
+            market_data = self._market(now)
+            opened = self.engine.open_position(
+                match_data, market_data, self.fee, f"buy-{fixture_id}", now
+            )
+            self.assertTrue(opened["ok"], opened)
+            closed = self.engine.close_take_profit(
+                str(fixture_id), market_data, self.fee, f"sell-{fixture_id}"
+            )
+            self.assertTrue(closed["ok"], closed)
+        status = self.engine.status()
+        self.assertEqual(status["closed_trade_count"], 10)
+        self.assertEqual(status["closed_since_checkpoint"], 0)
+        self.assertEqual(status["available_balance"], "100")
+        self.assertGreater(Decimal(status["withdrawn_balance"]), Decimal("0"))
+        self.assertIsNone(status["open_position"])
+        self.assertTrue(self.engine.reconcile()["ok"])
+
+    def test_paper_entry_refuses_unsupported_fee_model_and_records_decision(self):
+        self.engine.configure_balance(Decimal("20"), "funding-5")
+        self.engine.start("start-5")
+        now = datetime.now(timezone.utc)
+        result = self.engine.open_position(
+            self._match(51, now), self._market(now), None, "buy-51", now
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "fee_model_unverified")
+        self.assertEqual(self.engine.status()["available_balance"], "20")
+        with self.database.connection() as conn:
+            decision = conn.execute(
+                "SELECT reason FROM paper_decisions WHERE source_match_id='51' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(decision["reason"], "fee_model_unverified")
+
+

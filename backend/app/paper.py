@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -633,6 +634,9 @@ class PaperEngine:
             if account["state"] not in {"running", "stopping"}:
                 return {"ok": False, "reason": "position_management_not_allowed_in_current_state"}
             quote_time = market.get("quote_confirmed_at_utc") or market.get("last_market_update_at_utc")
+            if market.get("status") != "matched" or market.get("market_scope") != ALLOWED_MARKET_SCOPE:
+                self._decision(conn, source_match_id, False, "exit_market_not_authorized", {}, at)
+                return {"ok": False, "reason": "exit_market_not_authorized"}
             if market.get("quote_valid") is not True or market.get("quote_connection") != "websocket" or not _fresh(quote_time, datetime.now(timezone.utc), MAX_QUOTE_AGE_SECONDS):
                 self._decision(conn, source_match_id, False, "exit_quote_stale_or_invalid", {}, at)
                 return {"ok": False, "reason": "exit_quote_stale_or_invalid"}
@@ -690,6 +694,8 @@ class PaperEngine:
         normalized = str(outcome or "").casefold()
         if market_resolved is not True or normalized not in {"yes", "no"}:
             return {"ok": False, "reason": "market_resolution_unconfirmed"}
+        if not event_key:
+            return {"ok": False, "reason": "event_key_required"}
         with self.database.connection() as conn:
             account = self._account(conn)
             position = conn.execute("SELECT * FROM paper_positions WHERE source_match_id=? AND status='open'",
