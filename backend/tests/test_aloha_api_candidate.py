@@ -31,13 +31,11 @@ PAYLOAD = {
         "lambda_away": 1.2,
         "status": "live",
         "status_short": "1H",
-        "score": {"home": 1, "away": 0},
+        "score": {"home": 0, "away": 0},
         "minute": 32,
         "added_time": 2,
-        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 1},
-        "goals": [
-            {"team": "home", "player": "Jan Kuchta", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
-        ],
+        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 0},
+        "goals": [],
         "updated_at_utc": "2026-12-14T23:32:10Z"
     }]
 }
@@ -49,8 +47,16 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.client = self.client_context.__enter__()
         with DB.connection() as conn:
             conn.execute("DELETE FROM selected_matches")
+            conn.execute("DELETE FROM match_eligibility")
             conn.execute("DELETE FROM match_feed_snapshots")
             conn.execute("DELETE FROM audit_log")
+            conn.execute("DELETE FROM paper_ledger")
+            conn.execute("DELETE FROM paper_positions")
+            conn.execute("DELETE FROM paper_decisions")
+            conn.execute("""UPDATE paper_account SET state='unconfigured',initial_balance=NULL,
+                available_balance=NULL,locked_balance='0',withdrawn_balance='0',
+                closed_trade_count=0,closed_since_checkpoint=0,loss_latch=0,
+                stop_reason=NULL WHERE id=1""")
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
