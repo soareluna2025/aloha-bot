@@ -8,7 +8,11 @@
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
     if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
-    return Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + currency;
+    const amount = Number(value);
+    return amount.toLocaleString("ro-RO", {
+      minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+      maximumFractionDigits: 2
+    }) + " " + currency;
   };
   const safeArray = (value) => Array.isArray(value) ? value : [];
 
@@ -34,7 +38,7 @@
     const value = String(status || "").toLowerCase();
     if (["connected", "online", "ok", "healthy", "ready"].includes(value)) return "online";
     if (["disconnected", "offline", "error", "failed"].includes(value)) return "offline";
-    if (["degraded", "stale", "warning"].includes(value)) return "warning";
+    if (["degraded", "stale", "warning", "waiting", "not_configured"].includes(value)) return "warning";
     return "";
   }
 
