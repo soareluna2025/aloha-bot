@@ -339,6 +339,87 @@
     }
   }
 
+  function paperToken() { return $("paperToken").value.trim(); }
+
+  function paperFeedback(message, error = false) {
+    const node = $("paperFeedback");
+    node.textContent = message;
+    node.classList.toggle("is-error", error);
+  }
+
+  function renderPaper(status) {
+    if (!status || typeof status !== "object") return;
+    const stateName = String(status.state || "unknown");
+    const label = {
+      unconfigured: "NECONFIGURAT",
+      stopped: status.loss_latch ? "OPRIT · PIERDERE" : "OPRIT",
+      running: "ACTIV · PAPER",
+      stopping: "STOPPING · POZIȚIE GESTIONATĂ",
+      reconciliation_required: "BLOCAT · RECONCILIERE"
+    }[stateName] || stateName.replaceAll("_", " ").toUpperCase();
+    text("paperState", label);
+    $("paperState").className = "paper-state " + (stateName === "running" ? "online" : (status.loss_latch || stateName === "reconciliation_required" ? "offline" : ""));
+    text("paperAvailable", money(status.available_balance));
+    text("paperLocked", money(status.locked_balance));
+    text("paperClosed", status.closed_trade_count == null ? "—" : status.closed_trade_count);
+    const position = status.open_position;
+    text("paperPosition", position
+      ? "Poziție PAPER deschisă: " + (position.match_name || position.source_match_id) + " · " + position.shares + " shares."
+      : "Nu există poziție PAPER deschisă.");
+    $("paperStart").disabled = stateName !== "stopped" || Boolean(status.loss_latch);
+    $("paperStop").disabled = !["running", "stopping"].includes(stateName);
+    $("paperResetLoss").disabled = !status.loss_latch;
+    $("paperConfigure").disabled = stateName !== "unconfigured";
+    $("paperBalance").disabled = stateName !== "unconfigured";
+  }
+
+  async function paperRequest(path, method = "GET", body = null) {
+    const token = paperToken();
+    if (!token) throw new Error("Introdu tokenul de control PAPER configurat pe server.");
+    const headers = { Accept: "application/json", "X-Paper-Control-Token": token };
+    if (body !== null) headers["Content-Type"] = "application/json";
+    const response = await fetch(API_BASE + path, {
+      method, headers, cache: "no-store",
+      ...(body !== null ? { body: JSON.stringify(body) } : {})
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || result.message || ("HTTP " + response.status));
+    return result;
+  }
+
+  async function paperAction(action) {
+    const buttons = ["paperCheck", "paperConfigure", "paperStart", "paperStop", "paperResetLoss"];
+    buttons.forEach(id => { $(id).disabled = true; });
+    try {
+      if (action === "check") {
+        renderPaper(await paperRequest("/api/v1/paper/status"));
+        paperFeedback("Status PAPER verificat de API.");
+        return;
+      }
+      if (action === "configure") {
+        const amount = Number($("paperBalance").value);
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error("Introdu un sold virtual pozitiv.");
+        await paperRequest("/api/v1/paper/configure", "POST", { initial_balance_usdc: String(amount) });
+      } else if (action === "start") {
+        await paperRequest("/api/v1/paper/start", "POST", {});
+      } else if (action === "stop") {
+        await paperRequest("/api/v1/paper/stop", "POST", {});
+      } else if (action === "reset-loss") {
+        const reason = $("paperResetReason").value.trim();
+        if (!reason) throw new Error("Resetarea loss latch necesită un motiv explicit.");
+        await paperRequest("/api/v1/paper/reset-loss", "POST", { reason });
+        $("paperResetReason").value = "";
+      }
+      renderPaper(await paperRequest("/api/v1/paper/status"));
+      paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată de API.");
+    } catch (error) {
+      paperFeedback("Acțiune PAPER neconfirmată: " + error.message, true);
+    } finally {
+      buttons.forEach(id => { $(id).disabled = false; });
+      if (state.snapshot) render(state.snapshot);
+    }
+  }
+
   function connectSocket() {
     if (!("WebSocket" in window)) return;
     let retryDelay = 1000;
@@ -387,6 +468,11 @@
     state.connectivityExpanded = !state.connectivityExpanded;
     if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
+  $("paperCheck").addEventListener("click", () => paperAction("check"));
+  $("paperConfigure").addEventListener("click", () => paperAction("configure"));
+  $("paperStart").addEventListener("click", () => paperAction("start"));
+  $("paperStop").addEventListener("click", () => paperAction("stop"));
+  $("paperResetLoss").addEventListener("click", () => paperAction("reset-loss"));
   $("startButton").addEventListener("click", () => command("start"));
   $("stopButton").addEventListener("click", () => command("stop"));
   refresh();
