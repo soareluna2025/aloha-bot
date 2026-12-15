@@ -62,7 +62,13 @@ def advance_eligibility(
     *,
     max_match_minute: int = DEFAULT_MAX_MATCH_MINUTE,
 ) -> dict[str, Any]:
-    """Advance the persisted eligibility state from one AlohaScan snapshot."""
+    """Advance eligibility from successive AlohaScan snapshots.
+
+    A first non-zero score starts a five-minute VAR observation window. The
+    match remains visible but purchase-suspended during that window. Only a
+    later snapshot still showing a non-zero score after 300 seconds confirms
+    the goal and disqualifies the match. A 0-0 snapshot resets the window.
+    """
     previous = previous or {}
     previous_state = str(previous.get("state") or "eligible")
     now = _parse_utc(now_utc) or datetime.now(timezone.utc)
@@ -75,6 +81,7 @@ def advance_eligibility(
     status_short = str(match.get("status_short") or "").upper()
     if status in FINISHED_STATUSES or status_short in FINISHED_SHORTS:
         return {"state": "disqualified", "reason": "match_finished", "goal_detected_at_utc": None}
+
     home_red, away_red = _card_counts(match)
     if home_red + away_red > 0:
         return {"state": "disqualified", "reason": "red_card", "goal_detected_at_utc": None}
@@ -88,23 +95,45 @@ def advance_eligibility(
     except (TypeError, ValueError):
         return {"state": "disqualified", "reason": "invalid_match_minute", "goal_detected_at_utc": None}
 
-    score = match.get("score") or {}
-    try:
-        home_score = int(score.get("home") or 0)
-        away_score = int(score.get("away") or 0)
-    except (TypeError, ValueError):
+    score = match.get("score")
+    if not isinstance(score, dict):
+        score = {}
+    if score.get("home") is None or score.get("away") is None:
+        # A partial snapshot must never erase an active VAR timer or re-enable a purchase.
+        if previous_state == "goal_pending":
+            return {
+                "state": "goal_pending",
+                "reason": "goal_confirmation_pending",
+                "goal_detected_at_utc": previous.get("goal_detected_at_utc"),
+            }
+        live_statuses = {"live", "in_play", "inplay", "first_half", "second_half", "halftime", "extra_time", "penalties"}
+        live_codes = {"1H", "2H", "LIVE", "ET", "P", "HT", "BT"}
+        if (
+            score.get("home") is None
+            and score.get("away") is None
+            and status not in live_statuses
+            and status_short not in live_codes
+        ):
+            # Upcoming fixtures commonly have no score yet; treat that as 0-0.
+            return {"state": "eligible", "reason": None, "goal_detected_at_utc": None}
         return {"state": "disqualified", "reason": "invalid_score", "goal_detected_at_utc": None}
 
-    goal_status = str(
-        match.get("goal_confirmation_status")
-        or match.get("goal_status")
-        or ""
-    ).casefold()
-    if goal_status in {"confirmed", "standing", "valid"}:
-        return {"state": "disqualified", "reason": "goal_confirmed", "goal_detected_at_utc": previous.get("goal_detected_at_utc")}
-    if goal_status in {"annulled", "disallowed", "cancelled"} and home_score == 0 and away_score == 0:
-        return {"state": "eligible", "reason": None, "goal_detected_at_utc": None}
+    try:
+        home_score = int(score["home"])
+        away_score = int(score["away"])
+        if home_score < 0 or away_score < 0:
+            raise ValueError("negative score")
+    except (TypeError, ValueError):
+        if previous_state == "goal_pending":
+            return {
+                "state": "goal_pending",
+                "reason": "goal_confirmation_pending",
+                "goal_detected_at_utc": previous.get("goal_detected_at_utc"),
+            }
+        return {"state": "disqualified", "reason": "invalid_score", "goal_detected_at_utc": None}
 
+    # A confirmed 0-0 score means the provisional goal was annulled; clear the
+    # timer and allow the match to be considered again if all other rules pass.
     if home_score == 0 and away_score == 0:
         return {"state": "eligible", "reason": None, "goal_detected_at_utc": None}
 
@@ -116,5 +145,10 @@ def advance_eligibility(
 
     elapsed = (now - detected_at).total_seconds()
     if elapsed >= GOAL_CONFIRMATION_SECONDS:
-        return {"state": "disqualified", "reason": "goal_confirmed_after_grace_period", "goal_detected_at_utc": detected}
+        return {
+            "state": "disqualified",
+            "reason": "goal_confirmed_after_grace_period",
+            "goal_detected_at_utc": detected,
+        }
+
     return {"state": "goal_pending", "reason": "goal_confirmation_pending", "goal_detected_at_utc": detected}

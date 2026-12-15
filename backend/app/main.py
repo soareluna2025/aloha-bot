@@ -37,7 +37,7 @@ POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
 LOGGER = logging.getLogger(__name__)
-ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
+ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 30
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
 
 
@@ -132,10 +132,29 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
     if changed:
         DB.enqueue_telegram_notification(
             f"service:aloha_api:disconnected:{checked_at}",
-            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 90 de secunde.",
+            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 30 de secunde.",
             iso_utc(current),
         )
     return changed
+
+
+def aloha_ingestion_is_fresh(now: datetime | None = None) -> bool:
+    """Return true only while authenticated AlohaScan batches are arriving on time."""
+    current = now or utc_now()
+    with DB.connection() as conn:
+        row = conn.execute(
+            "SELECT status, checked_at_utc FROM service_checks WHERE service='aloha_api'"
+        ).fetchone()
+    if not row or row["status"] != "connected" or not row["checked_at_utc"]:
+        return False
+    try:
+        checked = datetime.fromisoformat(str(row["checked_at_utc"]).replace("Z", "+00:00"))
+        if checked.tzinfo is None:
+            checked = checked.replace(tzinfo=timezone.utc)
+        age_seconds = (current.astimezone(timezone.utc) - checked.astimezone(timezone.utc)).total_seconds()
+        return 0 <= age_seconds < ALOHA_HEARTBEAT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return False
 
 
 async def monitor_aloha_api() -> None:
@@ -291,6 +310,9 @@ async def paper_monitor_once() -> None:
         return
 
     if state != "running":
+        return
+    # Never open a new position from stale match data; an existing position above is still managed.
+    if not aloha_ingestion_is_fresh():
         return
     selected = DB.selected_matches()
     eligible_selected = [
