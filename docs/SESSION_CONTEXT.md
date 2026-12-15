@@ -551,3 +551,8 @@ Tests:
 - No server deployment or browser/dashboard visual test has been performed.
 
 Deployment must be a controlled update on STOCKHOLM only after inspecting the live working tree and backups. Never run reset/checkout/pull or overwrite local changes without inspecting them. Real account integration remains a later, separately authorized stage.
+
+### Documentation revision identifiers
+- Authoritative context refresh commit: `aa3d2710894b69f96ad5fca6f70cc3aac11c4276`.
+- Append-only execution log created and its documentation update recorded through commit: `09d7cdd4c5bf90cb8c9664244816b8cb3e39ce60`.
+- These are documentation-only commits; the app code currently running in Render TEST remains the separately verified deployment commit `8476d467765d2210a650afa934b6c83d7c4ee95e`.
