@@ -71,6 +71,16 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(stored_again["lambda_home"], 1.42)
             self.assertEqual(stored_again["lambda_away"], 1.05)
 
+    def test_dashboard_reports_waiting_external_connectivity_before_first_feed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "connectivity.sqlite3")
+            db.initialize()
+            connectivity = db.dashboard()["connectivity"]
+            self.assertEqual(connectivity["aloha_api"]["status"], "waiting")
+            self.assertEqual(connectivity["polymarket"]["status"], "waiting")
+            self.assertEqual(connectivity["telegram"]["status"], "not_configured")
+            self.assertEqual(connectivity["sqlite"]["status"], "connected")
+
     def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "legacy.sqlite3")
