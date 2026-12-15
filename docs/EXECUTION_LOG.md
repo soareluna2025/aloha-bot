@@ -188,3 +188,17 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - V2: Al Hazem SC–Al Qadisiyah Saudi Club; best ask 0.989; Data API history 24 points.
 - Telegram worker tests passed, but live Telegram is not configured (`telegram_configured=false`).
 - No AlohaScan access or modification, no Aloha-Bot TEST/Production deployment, no account API access and no real orders.
+
+
+## 2026-12-15 — Latest exact-branch audit and live end-to-end pass
+
+**Verified HEAD before this log update:** `11fd5319edc2dcd43af6834def865eb06259ae9b`  
+**GitHub Actions run:** `49455914478` — success on exact HEAD  
+**Audit artifact:** `16838529665`
+
+- Full audit: 14/14 checks PASS; 66 backend tests PASS in 3.753 seconds; zero findings including INFO.
+- Live end-to-end flow passed through the Aloha-Bot application: authenticated synthetic Aloha ingestion → SQLite → actual Gamma V1/V2 association → CLOB YES book → application's Market WebSocket book events → Data API v2 history → dashboard.
+- V1: Adelaide United FC–Brisbane Roar FC; best ask 0.96; dashboard quote valid through WebSocket; 25 Data API history points.
+- V2: Al Hazem SC–Al Qadisiyah Saudi Club; best ask 0.989; dashboard quote valid through WebSocket; 25 Data API history points.
+- Telegram worker remains optional and unconfigured; tests use mocked Bot API transport. No real Telegram message was sent.
+- No AlohaScan access/modification, no Aloha-Bot TEST/Production deployment, no wallet/account access and no real orders.
