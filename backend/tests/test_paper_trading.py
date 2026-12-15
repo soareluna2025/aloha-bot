@@ -21,6 +21,7 @@ class PaperTradingRulesTests(unittest.TestCase):
             "red_cards": {"home": 0, "away": 0},
             "elapsed_minute": None,
             "updated_at_utc": self.now.isoformat().replace("+00:00", "Z"),
+            "kickoff_utc": (self.now.replace(microsecond=0) + __import__("datetime").timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
         }
         self.market = {
             "status": "matched",
