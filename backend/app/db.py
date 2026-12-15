@@ -91,6 +91,70 @@ CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, detail TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS paper_account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL DEFAULT 'unconfigured'
+        CHECK (state IN ('unconfigured','stopped','running','stopping','loss_latched','reconciliation_required')),
+    initial_balance TEXT,
+    available_balance TEXT,
+    locked_balance TEXT NOT NULL DEFAULT '0',
+    withdrawn_balance TEXT NOT NULL DEFAULT '0',
+    closed_trade_count INTEGER NOT NULL DEFAULT 0,
+    closed_since_checkpoint INTEGER NOT NULL DEFAULT 0,
+    loss_latch INTEGER NOT NULL DEFAULT 0 CHECK (loss_latch IN (0,1)),
+    stop_reason TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO paper_account (id, updated_at_utc)
+VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+CREATE TABLE IF NOT EXISTS paper_positions (
+    id TEXT PRIMARY KEY,
+    source_match_id TEXT NOT NULL UNIQUE,
+    match_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open','closed')),
+    shares TEXT NOT NULL,
+    invested_total TEXT NOT NULL,
+    entry_gross TEXT NOT NULL,
+    entry_fees TEXT NOT NULL,
+    entry_average_price TEXT NOT NULL,
+    exit_gross TEXT,
+    exit_fees TEXT,
+    payout TEXT,
+    net_profit TEXT,
+    outcome TEXT,
+    created_at_utc TEXT NOT NULL,
+    closed_at_utc TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_one_open_position
+    ON paper_positions(status) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_paper_positions_status
+    ON paper_positions(status, created_at_utc);
+CREATE TABLE IF NOT EXISTS paper_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL,
+    delta_available TEXT NOT NULL,
+    delta_locked TEXT NOT NULL,
+    delta_withdrawn TEXT NOT NULL,
+    available_after TEXT NOT NULL,
+    locked_after TEXT NOT NULL,
+    withdrawn_after TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_paper_ledger_time ON paper_ledger(created_at_utc DESC);
+CREATE TABLE IF NOT EXISTS paper_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_match_id TEXT NOT NULL,
+    eligible INTEGER NOT NULL CHECK (eligible IN (0,1)),
+    reason TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
+    ON paper_decisions(created_at_utc DESC);
+
 """
 
 
@@ -102,7 +166,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as conn:
             conn.executescript(SCHEMA)
-            conn.execute("PRAGMA user_version = 2")
+            conn.execute("PRAGMA user_version = 3")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)

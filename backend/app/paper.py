@@ -374,3 +374,457 @@ def withdrawal_due(
     if has_open_position or bot_stopped or balance <= Decimal("100"):
         return Decimal("0")
     return balance - Decimal("100")
+
+
+class PaperEngine:
+    """Persistent, isolated paper ledger. This class has no live-order or wallet methods."""
+
+    def __init__(self, database: Any) -> None:
+        self.database = database
+
+    @staticmethod
+    def _now(value: datetime | None = None) -> str:
+        current = value or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("timestamp_must_be_timezone_aware")
+        return current.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    @staticmethod
+    def _account(conn: Any) -> Any:
+        row = conn.execute("SELECT * FROM paper_account WHERE id=1").fetchone()
+        if row is None:
+            raise RuntimeError("paper_account_not_initialized")
+        return row
+
+    @staticmethod
+    def _audit(conn: Any, event_type: str, detail: dict[str, Any], at: str) -> None:
+        conn.execute(
+            "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES(?,?,?)",
+            (event_type, json.dumps(detail, sort_keys=True, separators=(",", ":")), at),
+        )
+
+    @staticmethod
+    def _ledger(
+        conn: Any,
+        event_key: str,
+        event_type: str,
+        delta_available: Decimal,
+        delta_locked: Decimal,
+        delta_withdrawn: Decimal,
+        available: Decimal,
+        locked: Decimal,
+        withdrawn: Decimal,
+        detail: dict[str, Any],
+        at: str,
+    ) -> bool:
+        if conn.execute("SELECT 1 FROM paper_ledger WHERE idempotency_key=?", (event_key,)).fetchone():
+            return False
+        conn.execute(
+            """INSERT INTO paper_ledger(
+                idempotency_key,event_type,delta_available,delta_locked,delta_withdrawn,
+                available_after,locked_after,withdrawn_after,detail_json,created_at_utc
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (
+                event_key, event_type, str(delta_available), str(delta_locked), str(delta_withdrawn),
+                str(available), str(locked), str(withdrawn),
+                json.dumps(detail, sort_keys=True, separators=(",", ":")), at,
+            ),
+        )
+        return True
+
+    @staticmethod
+    def _decision(conn: Any, source_match_id: str, eligible: bool, reason: str,
+                  detail: dict[str, Any], at: str) -> None:
+        conn.execute(
+            """INSERT INTO paper_decisions(source_match_id,eligible,reason,detail_json,created_at_utc)
+               VALUES(?,?,?,?,?)""",
+            (source_match_id, int(eligible), reason,
+             json.dumps(detail, sort_keys=True, separators=(",", ":")), at),
+        )
+
+    def configure_balance(self, initial_balance: Decimal, event_key: str) -> dict[str, Any]:
+        amount = _decimal(initial_balance)
+        if amount is None or amount <= 0 or not event_key:
+            return {"ok": False, "reason": "initial_balance_or_event_key_invalid"}
+        at = self._now()
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            if account["state"] != "unconfigured":
+                self._audit(conn, "paper_configure_refused", {"reason": "account_already_configured"}, at)
+                return {"ok": False, "reason": "paper_account_already_configured"}
+            available, zero = amount, Decimal("0")
+            if not self._ledger(conn, event_key, "paper_initial_balance", amount, zero, zero,
+                                available, zero, zero, {"initial_balance": str(amount)}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            conn.execute(
+                """UPDATE paper_account SET state='stopped',initial_balance=?,available_balance=?,
+                   locked_balance='0',withdrawn_balance='0',closed_trade_count=0,
+                   closed_since_checkpoint=0,loss_latch=0,stop_reason=NULL,updated_at_utc=? WHERE id=1""",
+                (str(amount), str(amount), at),
+            )
+            self._audit(conn, "paper_account_configured", {"initial_balance": str(amount)}, at)
+        return {"ok": True, "state": "stopped", "available_balance": str(amount)}
+
+    def start(self, event_key: str) -> dict[str, Any]:
+        at = self._now()
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            if not event_key:
+                return {"ok": False, "reason": "event_key_required"}
+            if account["state"] != "stopped" or account["loss_latch"]:
+                self._audit(conn, "paper_start_refused", {"state": account["state"], "loss_latch": account["loss_latch"]}, at)
+                return {"ok": False, "reason": "paper_account_not_restartable"}
+            open_count = conn.execute("SELECT COUNT(*) FROM paper_positions WHERE status='open'").fetchone()[0]
+            if open_count:
+                self._audit(conn, "paper_start_refused", {"reason": "open_position_exists"}, at)
+                return {"ok": False, "reason": "open_position_exists"}
+            available = Decimal(account["available_balance"] or "0")
+            locked = Decimal(account["locked_balance"])
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if not self._ledger(conn, event_key, "paper_start", Decimal("0"), Decimal("0"), Decimal("0"),
+                                available, locked, withdrawn, {}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            conn.execute("UPDATE paper_account SET state='running',stop_reason=NULL,updated_at_utc=? WHERE id=1", (at,))
+            self._audit(conn, "paper_started", {}, at)
+        return {"ok": True, "state": "running"}
+
+    def stop(self, event_key: str) -> dict[str, Any]:
+        at = self._now()
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            if account["state"] != "running":
+                self._audit(conn, "paper_stop_refused", {"state": account["state"]}, at)
+                return {"ok": False, "reason": "paper_account_not_running"}
+            open_position = conn.execute("SELECT 1 FROM paper_positions WHERE status='open' LIMIT 1").fetchone()
+            new_state = "stopping" if open_position else "stopped"
+            available = Decimal(account["available_balance"] or "0")
+            locked = Decimal(account["locked_balance"])
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if not self._ledger(conn, event_key, "paper_stop", Decimal("0"), Decimal("0"), Decimal("0"),
+                                available, locked, withdrawn, {"state": new_state}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            conn.execute("UPDATE paper_account SET state=?,stop_reason='user_stop',updated_at_utc=? WHERE id=1", (new_state, at))
+            self._audit(conn, "paper_stop_requested", {"state": new_state}, at)
+        return {"ok": True, "state": new_state}
+
+    def manual_reset_loss_latch(self, event_key: str, reason: str, operator_confirmed: bool = False) -> dict[str, Any]:
+        at = self._now()
+        if not operator_confirmed or not reason.strip():
+            return {"ok": False, "reason": "explicit_manual_confirmation_and_reason_required"}
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            if account["state"] != "loss_latched" or not account["loss_latch"]:
+                return {"ok": False, "reason": "loss_latch_not_active"}
+            available = Decimal(account["available_balance"] or "0")
+            locked = Decimal(account["locked_balance"])
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if not self._ledger(conn, event_key, "paper_manual_loss_reset", Decimal("0"), Decimal("0"), Decimal("0"),
+                                available, locked, withdrawn, {"reason": reason}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            conn.execute(
+                """UPDATE paper_account SET state='stopped',loss_latch=0,stop_reason=NULL,updated_at_utc=? WHERE id=1""",
+                (at,),
+            )
+            self._audit(conn, "paper_loss_latch_manually_reset", {"reason": reason}, at)
+        return {"ok": True, "state": "stopped"}
+
+    def evaluate_queue(
+        self, matches: list[dict[str, Any]], markets_by_match: dict[str, dict[str, Any]],
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        at = self._now(now)
+        selected, decisions = select_first_eligible(matches, markets_by_match, now)
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            open_position = conn.execute("SELECT source_match_id FROM paper_positions WHERE status='open' LIMIT 1").fetchone()
+            for decision in decisions:
+                self._decision(conn, decision.source_match_id, decision.eligible, decision.reason,
+                               {"fixture_id": decision.fixture_id, "best_ask": str(decision.best_ask) if decision.best_ask is not None else None}, at)
+            if account["state"] != "running":
+                return {"selected": None, "reason": "paper_account_not_running", "decisions": len(decisions)}
+            if open_position:
+                return {"selected": None, "reason": "global_position_already_open", "decisions": len(decisions)}
+            if selected:
+                prior = conn.execute("SELECT 1 FROM paper_positions WHERE source_match_id=?", (selected.source_match_id,)).fetchone()
+                if prior:
+                    return {"selected": None, "reason": "match_already_traded", "decisions": len(decisions)}
+        return {"selected": selected.source_match_id if selected else None,
+                "reason": "eligible" if selected else "no_eligible_match", "decisions": len(decisions)}
+
+    def open_position(
+        self, match: dict[str, Any], market: dict[str, Any],
+        fee_calculator: Callable[[Decimal, Decimal], Decimal] | None, event_key: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        at = self._now(now)
+        source_id = str(match.get("source_match_id") or "")
+        decision = evaluate_entry_candidate(match, market, now)
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            if account["state"] != "running":
+                reason = "paper_account_not_running"
+                self._decision(conn, source_id, False, reason, {}, at)
+                return {"ok": False, "reason": reason}
+            if not decision.eligible:
+                self._decision(conn, source_id, False, decision.reason, {}, at)
+                self._audit(conn, "paper_entry_refused", {"source_match_id": source_id, "reason": decision.reason}, at)
+                return {"ok": False, "reason": decision.reason}
+            if conn.execute("SELECT 1 FROM paper_positions WHERE status='open'").fetchone():
+                self._decision(conn, source_id, False, "global_position_already_open", {}, at)
+                return {"ok": False, "reason": "global_position_already_open"}
+            if conn.execute("SELECT 1 FROM paper_positions WHERE source_match_id=?", (source_id,)).fetchone():
+                self._decision(conn, source_id, False, "match_already_traded", {}, at)
+                return {"ok": False, "reason": "match_already_traded"}
+            if not event_key:
+                return {"ok": False, "reason": "event_key_required"}
+            available = Decimal(account["available_balance"] or "0")
+            fill = simulate_fok_buy_budget(available, market.get("book", {}).get("asks", []), fee_calculator)
+            if not fill.accepted:
+                self._decision(conn, source_id, False, fill.reason, {}, at)
+                self._audit(conn, "paper_entry_refused", {"source_match_id": source_id, "reason": fill.reason}, at)
+                return {"ok": False, "reason": fill.reason}
+            if fill.total_amount > available or fill.total_amount <= 0:
+                self._decision(conn, source_id, False, "paper_fill_cost_out_of_balance", {}, at)
+                return {"ok": False, "reason": "paper_fill_cost_out_of_balance"}
+            shares = sum((item["shares"] for item in fill.fills), Decimal("0"))
+            if shares <= 0:
+                return {"ok": False, "reason": "paper_fill_has_no_shares"}
+            locked = Decimal(account["locked_balance"]) + fill.total_amount
+            new_available = available - fill.total_amount
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if not self._ledger(conn, event_key, "paper_buy_fill", -fill.total_amount, fill.total_amount,
+                                Decimal("0"), new_available, locked, withdrawn,
+                                {"source_match_id": source_id, "shares": str(shares), "gross": str(fill.gross_amount),
+                                 "fees": str(fill.fees), "fills": [{k: str(v) for k, v in x.items()} for x in fill.fills]}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            average = fill.gross_amount / shares
+            position_id = "paper:" + source_id
+            match_name = str(match.get("match_name") or match.get("name") or source_id)
+            conn.execute(
+                """INSERT INTO paper_positions(
+                    id,source_match_id,match_name,status,shares,invested_total,entry_gross,entry_fees,
+                    entry_average_price,created_at_utc
+                ) VALUES(?,?,?,'open',?,?,?,?,?,?)""",
+                (position_id, source_id, match_name, str(shares), str(fill.total_amount),
+                 str(fill.gross_amount), str(fill.fees), str(average), at),
+            )
+            conn.execute(
+                "UPDATE paper_account SET available_balance=?,locked_balance=?,updated_at_utc=? WHERE id=1",
+                (str(new_available), str(locked), at),
+            )
+            self._decision(conn, source_id, True, "paper_entry_filled", {"shares": str(shares)}, at)
+            self._audit(conn, "paper_entry_filled", {"source_match_id": source_id, "shares": str(shares),
+                                                      "invested_total": str(fill.total_amount)}, at)
+        return {"ok": True, "position_id": position_id, "shares": str(shares),
+                "invested_total": str(fill.total_amount), "available_balance": str(new_available)}
+
+    def close_take_profit(
+        self, source_match_id: str, market: dict[str, Any],
+        fee_calculator: Callable[[Decimal, Decimal], Decimal] | None, event_key: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        at = self._now(now)
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            position = conn.execute("SELECT * FROM paper_positions WHERE source_match_id=? AND status='open'",
+                                    (source_match_id,)).fetchone()
+            if position is None:
+                return {"ok": False, "reason": "open_paper_position_not_found"}
+            if account["state"] not in {"running", "stopping"}:
+                return {"ok": False, "reason": "position_management_not_allowed_in_current_state"}
+            quote_time = market.get("quote_confirmed_at_utc") or market.get("last_market_update_at_utc")
+            if market.get("quote_valid") is not True or market.get("quote_connection") != "websocket" or not _fresh(quote_time, datetime.now(timezone.utc), MAX_QUOTE_AGE_SECONDS):
+                self._decision(conn, source_match_id, False, "exit_quote_stale_or_invalid", {}, at)
+                return {"ok": False, "reason": "exit_quote_stale_or_invalid"}
+            book = market.get("book") if isinstance(market.get("book"), dict) else {}
+            if book.get("depth_valid") is not True:
+                self._decision(conn, source_match_id, False, "exit_depth_missing", {}, at)
+                return {"ok": False, "reason": "exit_depth_missing"}
+            fill = simulate_take_profit_sell(Decimal(position["shares"]), book.get("bids", []), fee_calculator)
+            if not fill.accepted:
+                self._decision(conn, source_match_id, False, fill.reason, {}, at)
+                return {"ok": False, "reason": fill.reason}
+            if not event_key:
+                return {"ok": False, "reason": "event_key_required"}
+            invested = Decimal(position["invested_total"])
+            available = Decimal(account["available_balance"] or "0")
+            locked = Decimal(account["locked_balance"])
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if locked < invested:
+                conn.execute("UPDATE paper_account SET state='reconciliation_required',updated_at_utc=? WHERE id=1", (at,))
+                self._audit(conn, "paper_exit_reconciliation_failure", {"reason": "locked_balance_below_position_cost"}, at)
+                return {"ok": False, "reason": "locked_balance_below_position_cost"}
+            proceeds = fill.total_amount
+            profit = proceeds - invested
+            new_available, new_locked = available + proceeds, locked - invested
+            closed_count = int(account["closed_trade_count"]) + 1
+            batch_count = int(account["closed_since_checkpoint"]) + 1
+            loss = profit < 0
+            new_state = "loss_latched" if loss else ("stopped" if account["state"] == "stopping" else "running")
+            if not self._ledger(conn, event_key, "paper_sell_fill", proceeds, -invested, Decimal("0"),
+                                new_available, new_locked, withdrawn,
+                                {"source_match_id": source_match_id, "proceeds": str(proceeds),
+                                 "invested": str(invested), "net_profit": str(profit)}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            conn.execute(
+                """UPDATE paper_positions SET status='closed',exit_gross=?,exit_fees=?,payout=?,
+                   net_profit=?,outcome='sold',closed_at_utc=? WHERE source_match_id=? AND status='open'""",
+                (str(fill.gross_amount), str(fill.fees), str(proceeds), str(profit), at, source_match_id),
+            )
+            conn.execute(
+                """UPDATE paper_account SET state=?,available_balance=?,locked_balance=?,
+                   closed_trade_count=?,closed_since_checkpoint=?,loss_latch=?,stop_reason=?,updated_at_utc=?
+                   WHERE id=1""",
+                (new_state, str(new_available), str(new_locked), closed_count, batch_count,
+                 int(loss), "loss" if loss else ("user_stop" if new_state == "stopped" else None), at),
+            )
+            self._audit(conn, "paper_position_closed_by_take_profit",
+                        {"source_match_id": source_match_id, "net_profit": str(profit), "loss": loss}, at)
+        withdrawal = self.maybe_withdraw("paper-withdrawal-check:" + str(closed_count))
+        return {"ok": True, "net_profit": str(profit), "loss": loss, "state": new_state,
+                "withdrawal": withdrawal}
+
+    def resolve_position(self, source_match_id: str, outcome: str, market_resolved: bool,
+                         event_key: str) -> dict[str, Any]:
+        at = self._now()
+        normalized = str(outcome or "").casefold()
+        if market_resolved is not True or normalized not in {"yes", "no"}:
+            return {"ok": False, "reason": "market_resolution_unconfirmed"}
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            position = conn.execute("SELECT * FROM paper_positions WHERE source_match_id=? AND status='open'",
+                                    (source_match_id,)).fetchone()
+            if position is None:
+                return {"ok": False, "reason": "open_paper_position_not_found"}
+            if account["state"] not in {"running", "stopping"}:
+                return {"ok": False, "reason": "position_management_not_allowed_in_current_state"}
+            invested = Decimal(position["invested_total"])
+            shares = Decimal(position["shares"])
+            payout = shares if normalized == "yes" else Decimal("0")
+            profit = payout - invested
+            available = Decimal(account["available_balance"] or "0")
+            locked = Decimal(account["locked_balance"])
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if locked < invested:
+                conn.execute("UPDATE paper_account SET state='reconciliation_required',updated_at_utc=? WHERE id=1", (at,))
+                self._audit(conn, "paper_resolution_reconciliation_failure", {"reason": "locked_balance_below_position_cost"}, at)
+                return {"ok": False, "reason": "locked_balance_below_position_cost"}
+            new_available, new_locked = available + payout, locked - invested
+            closed_count = int(account["closed_trade_count"]) + 1
+            batch_count = int(account["closed_since_checkpoint"]) + 1
+            loss = profit < 0
+            new_state = "loss_latched" if loss else ("stopped" if account["state"] == "stopping" else "running")
+            if not self._ledger(conn, event_key, "paper_resolution", payout, -invested, Decimal("0"),
+                                new_available, new_locked, withdrawn,
+                                {"source_match_id": source_match_id, "outcome": normalized,
+                                 "payout": str(payout), "net_profit": str(profit)}, at):
+                return {"ok": False, "reason": "duplicate_event"}
+            conn.execute(
+                """UPDATE paper_positions SET status='closed',payout=?,net_profit=?,outcome=?,
+                   closed_at_utc=? WHERE source_match_id=? AND status='open'""",
+                (str(payout), str(profit), normalized, at, source_match_id),
+            )
+            conn.execute(
+                """UPDATE paper_account SET state=?,available_balance=?,locked_balance=?,
+                   closed_trade_count=?,closed_since_checkpoint=?,loss_latch=?,stop_reason=?,updated_at_utc=?
+                   WHERE id=1""",
+                (new_state, str(new_available), str(new_locked), closed_count, batch_count,
+                 int(loss), "loss" if loss else ("user_stop" if new_state == "stopped" else None), at),
+            )
+            self._audit(conn, "paper_position_resolved",
+                        {"source_match_id": source_match_id, "outcome": normalized,
+                         "net_profit": str(profit), "loss": loss}, at)
+        withdrawal = self.maybe_withdraw("paper-withdrawal-check:" + str(closed_count))
+        return {"ok": True, "outcome": normalized, "payout": str(payout),
+                "net_profit": str(profit), "loss": loss, "state": new_state,
+                "withdrawal": withdrawal}
+
+    def maybe_withdraw(self, event_key: str) -> dict[str, Any]:
+        at = self._now()
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            if account["state"] != "running":
+                return {"checked": False, "reason": "withdrawals_blocked_by_stop_state"}
+            if int(account["closed_since_checkpoint"]) != 10:
+                return {"checked": False, "reason": "ten_trade_checkpoint_not_reached"}
+            if conn.execute("SELECT 1 FROM paper_positions WHERE status='open'").fetchone():
+                return {"checked": False, "reason": "open_position_exists"}
+            available = Decimal(account["available_balance"] or "0")
+            locked = Decimal(account["locked_balance"])
+            withdrawn = Decimal(account["withdrawn_balance"])
+            if available <= Decimal("100"):
+                if not self._ledger(conn, event_key, "paper_withdrawal_check_no_excess",
+                                    Decimal("0"), Decimal("0"), Decimal("0"),
+                                    available, locked, withdrawn, {"balance": str(available)}, at):
+                    return {"checked": False, "reason": "duplicate_event"}
+                conn.execute("UPDATE paper_account SET closed_since_checkpoint=0,updated_at_utc=? WHERE id=1", (at,))
+                self._audit(conn, "paper_withdrawal_check_no_excess", {"balance": str(available)}, at)
+                return {"checked": True, "withdrawn": "0", "balance": str(available)}
+            excess = available - Decimal("100")
+            new_available, new_withdrawn = Decimal("100"), withdrawn + excess
+            if not self._ledger(conn, event_key, "paper_withdrawal_simulated",
+                                -excess, Decimal("0"), excess,
+                                new_available, locked, new_withdrawn,
+                                {"simulated_withdrawal": str(excess), "retained_balance": "100"}, at):
+                return {"checked": False, "reason": "duplicate_event"}
+            conn.execute(
+                "UPDATE paper_account SET available_balance=?,withdrawn_balance=?,closed_since_checkpoint=0,updated_at_utc=? WHERE id=1",
+                (str(new_available), str(new_withdrawn), at),
+            )
+            self._audit(conn, "paper_withdrawal_simulated",
+                        {"amount": str(excess), "retained_balance": "100"}, at)
+        return {"checked": True, "withdrawn": str(excess), "balance": "100"}
+
+    def reconcile(self) -> dict[str, Any]:
+        at = self._now()
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            rows = conn.execute(
+                "SELECT delta_available,delta_locked,delta_withdrawn FROM paper_ledger"
+            ).fetchall()
+            ledger_available = sum((Decimal(row["delta_available"]) for row in rows), Decimal("0"))
+            ledger_locked = sum((Decimal(row["delta_locked"]) for row in rows), Decimal("0"))
+            ledger_withdrawn = sum((Decimal(row["delta_withdrawn"]) for row in rows), Decimal("0"))
+            open_rows = conn.execute("SELECT invested_total FROM paper_positions WHERE status='open'").fetchall()
+            position_locked = sum((Decimal(row["invested_total"]) for row in open_rows), Decimal("0"))
+            actual_available = Decimal(account["available_balance"] or "0")
+            actual_locked = Decimal(account["locked_balance"])
+            actual_withdrawn = Decimal(account["withdrawn_balance"])
+            ok = (
+                ledger_available == actual_available
+                and ledger_locked == actual_locked
+                and ledger_withdrawn == actual_withdrawn
+                and position_locked == actual_locked
+                and len(open_rows) <= 1
+            )
+            if not ok:
+                conn.execute(
+                    "UPDATE paper_account SET state='reconciliation_required',stop_reason='ledger_mismatch',updated_at_utc=? WHERE id=1",
+                    (at,),
+                )
+            self._audit(conn, "paper_restart_reconciliation",
+                        {"ok": ok, "ledger_available": str(ledger_available),
+                         "account_available": str(actual_available), "ledger_locked": str(ledger_locked),
+                         "account_locked": str(actual_locked), "position_locked": str(position_locked),
+                         "ledger_withdrawn": str(ledger_withdrawn),
+                         "account_withdrawn": str(actual_withdrawn)}, at)
+        return {"ok": ok, "state": "reconciled" if ok else "reconciliation_required"}
+
+    def status(self) -> dict[str, Any]:
+        with self.database.connection() as conn:
+            account = self._account(conn)
+            open_position = conn.execute(
+                "SELECT source_match_id,match_name,shares,invested_total,created_at_utc FROM paper_positions WHERE status='open' LIMIT 1"
+            ).fetchone()
+            return {
+                "state": account["state"],
+                "initial_balance": account["initial_balance"],
+                "available_balance": account["available_balance"],
+                "locked_balance": account["locked_balance"],
+                "withdrawn_balance": account["withdrawn_balance"],
+                "closed_trade_count": account["closed_trade_count"],
+                "closed_since_checkpoint": account["closed_since_checkpoint"],
+                "loss_latch": bool(account["loss_latch"]),
+                "open_position": dict(open_position) if open_position else None,
+            }
+
