@@ -176,36 +176,55 @@ def _match_events(events: list[dict[str, Any]], fixtures: list[dict[str, Any]]) 
             kind = None
             if minimum >= 0.8:
                 kind = "certain"
-            elif distance <= 600_000 and max(scores) >= 0.85:
+            elif distance <= 600_000 and minimum >= 0.6 and total >= 1.4 and max(scores) >= 0.85:
+                # A kickoff coincidence plus only one recognizable team is
+                # insufficient evidence to bind a market to a fixture.
                 kind = "time"
             elif distance <= WEAK_MS and total >= 1.3 and minimum >= 0.4 and max(scores) >= 0.85:
                 kind = "weak"
-            ranked.append({
-                "event": event, "fixture_id": fid, "total": total, "kind": kind,
-                "score": total - 0.05 * (distance / 3_600_000),
-            })
+            if kind:
+                ranked.append({
+                    "event": event, "fixture_id": fid, "total": total, "kind": kind,
+                    "score": total - 0.05 * (distance / 3_600_000),
+                })
         ranked.sort(key=lambda item: item["score"], reverse=True)
-        best = ranked[0] if ranked else None
-        if not best or not best["kind"]:
+        if not ranked:
             continue
-        second = next((item for item in ranked if item["fixture_id"] != best["fixture_id"]), None)
-        if best["kind"] == "weak" and second and second["total"] >= best["total"] - 0.2:
+        best = ranked[0]
+        competing = [
+            item for item in ranked[1:]
+            if item["score"] >= best["score"] - 0.2
+        ]
+        if competing:
             ambiguous.add(best["fixture_id"])
+            ambiguous.update(item["fixture_id"] for item in competing)
             continue
         candidates.append(best)
 
-    candidates.sort(key=lambda item: item["score"], reverse=True)
-    matched, used_fixtures, used_events = {}, set(), set()
+    # A single Aloha fixture must not silently choose between two Gamma events
+    # that are equally plausible (for example, duplicate/alternate event rows).
+    by_fixture: dict[str, list[dict[str, Any]]] = {}
     for candidate in candidates:
-        fid, slug = candidate["fixture_id"], candidate["event"]["slug"]
-        if fid in used_fixtures or slug in used_events:
-            ambiguous.add(fid)
+        by_fixture.setdefault(candidate["fixture_id"], []).append(candidate)
+    unique_candidates = []
+    for fixture_id, options in by_fixture.items():
+        options.sort(key=lambda item: item["score"], reverse=True)
+        if len(options) > 1 and options[1]["score"] >= options[0]["score"] - 0.2:
+            ambiguous.add(fixture_id)
             continue
-        used_fixtures.add(fid)
+        unique_candidates.append(options[0])
+
+    unique_candidates.sort(key=lambda item: item["score"], reverse=True)
+    matched, used_events = {}, set()
+    for candidate in unique_candidates:
+        fid, slug = candidate["fixture_id"], candidate["event"]["slug"]
+        if fid in ambiguous or slug in used_events:
+            ambiguous.add(fid)
+            matched.pop(fid, None)
+            continue
         used_events.add(slug)
         matched[fid] = candidate["event"]
     return matched, ambiguous
-
 
 def _full_match_line(market: dict[str, Any]) -> str | None:
     label = str(market.get("question") or market.get("groupItemTitle") or "")
