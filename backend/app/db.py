@@ -538,7 +538,11 @@ class Database:
                 "status": row["status"] if row else default_status,
                 "checked_at_utc": row["checked_at_utc"] if row else None,
             }
-        services["sqlite"] = {"status": "connected", "checked_at_utc": None}
+        sqlite_row = checks.get("sqlite")
+        services["sqlite"] = {
+            "status": sqlite_row["status"] if sqlite_row else "connected",
+            "checked_at_utc": sqlite_row["checked_at_utc"] if sqlite_row else None,
+        }
         selected = [
             self._dashboard_match(
                 json.loads(row["payload_json"]), row["selection_order"],
@@ -577,7 +581,7 @@ class Database:
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
-                    "can_stop": bot["state"] in ("running", "stopping"), "message": bot["message"]},
+                    "can_stop": False, "message": bot["message"]},
             "capital": {"currency": capital["currency"], "available": capital["available"],
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
             "active_position": active_position,
