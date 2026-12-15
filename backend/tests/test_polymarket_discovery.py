@@ -72,9 +72,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [self.event()], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 self.assertEqual(params["slug"], "cze1-fcz-fvp-2026-12-14-more-markets")
-                return [{"id": "event-101-more", "markets": [self.market()]}]
+                return {"events": [{"id": "event-101-more", "markets": [self.market()]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -103,14 +103,14 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [self.event()], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
-                return [{"id": "event-more", "markets": [
+            if url.endswith("/events/keyset") and params.get("slug"):
+                return {"events": [{"id": "event-more", "markets": [
                     self.market("FC Zlín: O/U 0.5"),
                     self.market("FC Zlín vs. FC Viktoria Plzeň: FC Zlín O/U 0.5"),
                     self.market("FC Zlín vs. FC Viktoria Plzeň: FC Viktoria Plzeň O/U 0.5"),
                     self.market("1st Half O/U 0.5"),
                     self.market("FC Zlín vs. FC Viktoria Plzeň: O/U 2.5"),
-                ]}]
+                ]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -126,7 +126,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [self.event()], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 market = self.market()
                 market.update({
                     "version": "V2",
@@ -134,7 +134,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                     "positionIds": ["over-position", "under-position"],
                 })
                 market.pop("clobTokenIds")
-                return [{"id": "event-more", "markets": [market]}]
+                return {"events": [{"id": "event-more", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -151,10 +151,10 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [self.event()], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 second = self.market()
                 second["id"] = "market-102"
-                return [{"id": "event-more", "markets": [self.market(), second]}]
+                return {"events": [{"id": "event-more", "markets": [self.market(), second]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -190,10 +190,10 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [event], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 market = self.market()
                 market.update({"version": "v2", "clobTokenIds": '["under-token", "over-token"]'})
-                return [{"id": "event-more", "markets": [market]}]
+                return {"events": [{"id": "event-more", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -211,14 +211,14 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [event], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 market = self.market()
                 market.update({
                     "version": "v1",
                     "positionIds": ["under-position", "over-position"],
                     "clobTokenIds": '["under-token", "over-token"]',
                 })
-                return [{"id": "event-more", "markets": [market]}]
+                return {"events": [{"id": "event-more", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -276,13 +276,13 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": events[:100], "next_cursor": "cursor-100"}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return {"events": [], "next_cursor": None}
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 slug = params["slug"]
                 market = self.market()
                 market["id"] = f"market-{slug}"
                 market["conditionId"] = f"condition-{slug}"
                 market["clobTokenIds"] = f'["under-{slug}", "over-{slug}"]'
-                return [{"id": f"more-{slug}", "markets": [market]}]
+                return {"events": [{"id": f"more-{slug}", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -310,10 +310,10 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [self.event()], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 market = self.market()
                 market.pop("conditionId", None)
-                return [{"id": "event-more", "markets": [market]}]
+                return {"events": [{"id": "event-more", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -344,8 +344,8 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [self.event()], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("series_id"):
                 raise AssertionError("series fallback should not run when tag index has events")
-            if url.endswith("/events") and params.get("slug"):
-                return [{"id": "event-more", "markets": [self.market()]}]
+            if url.endswith("/events/keyset") and params.get("slug"):
+                return {"events": [{"id": "event-more", "markets": [self.market()]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -365,7 +365,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [event], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 market = self.market()
                 market.update({
                     "version": "v2",
@@ -376,7 +376,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 })
                 market.pop("positionIds", None)
                 market.pop("clobTokenIds", None)
-                return [{"id": "event-more", "markets": [market]}]
+                return {"events": [{"id": "event-more", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -395,7 +395,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return {"events": [event], "next_cursor": None}
             if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
-            if url.endswith("/events") and params.get("slug"):
+            if url.endswith("/events/keyset") and params.get("slug"):
                 market = self.market()
                 market.update({
                     "version": "v1",
@@ -406,7 +406,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 })
                 market.pop("positionIds", None)
                 market.pop("clobTokenIds", None)
-                return [{"id": "event-more", "markets": [market]}]
+                return {"events": [{"id": "event-more", "markets": [market]}], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
