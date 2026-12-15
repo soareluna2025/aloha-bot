@@ -68,9 +68,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             calls.append((url, params))
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
-                return [self.event()]
-            if url.endswith("/events") and params.get("tag_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [self.event()], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 self.assertEqual(params["slug"], "cze1-fcz-fvp-2026-12-14-more-markets")
@@ -85,7 +85,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["question"], self.market()["question"])
         self.assertFalse(any(url.endswith("/public-search") for url, _ in calls))
         self.assertTrue(any(params and params.get("tag_id") == "100350" for _, params in calls))
-        series_params = next(params for url, params in calls if url.endswith("/events") and params.get("series_id"))
+        series_params = next(params for url, params in calls if url.endswith("/events/keyset") and params.get("series_id"))
         self.assertIn("start_time_min", series_params)
         self.assertIn("start_time_max", series_params)
         self.assertEqual(series_params.get("version"), ("v1", "v2"))
@@ -99,9 +99,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             calls.append((url, params))
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
-                return [self.event()]
-            if url.endswith("/events") and params.get("tag_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [self.event()], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 return [{"id": "event-more", "markets": [
@@ -122,9 +122,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
-                return [self.event()]
-            if url.endswith("/events") and params.get("tag_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [self.event()], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 market = self.market()
@@ -147,9 +147,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
-                return [self.event()]
-            if url.endswith("/events") and params.get("tag_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [self.event()], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 second = self.market()
@@ -169,8 +169,8 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return []
-            if url.endswith("/events"):
-                return []
+            if url.endswith("/events/keyset"):
+                return {"events": [], "next_cursor": None}
             raise AssertionError((url, params))
 
         self.service._get_json = AsyncMock(side_effect=fake_get)
@@ -184,11 +184,11 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
                 event = self.event()
                 event["version"] = "v2"
-                return [event]
-            if url.endswith("/events") and params.get("tag_id"):
+                return {"events": [event], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 market = self.market()
@@ -205,11 +205,11 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
                 event = self.event()
                 event["version"] = "v1"
-                return [event]
-            if url.endswith("/events") and params.get("tag_id"):
+                return {"events": [event], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 market = self.market()
@@ -270,10 +270,12 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
-                return events if params.get("offset", 0) == 0 else []
-            if url.endswith("/events") and params.get("tag_id"):
-                return []
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                if params.get("after_cursor"):
+                    return {"events": events[100:], "next_cursor": None}
+                return {"events": events[:100], "next_cursor": "cursor-100"}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
+                return {"events": [], "next_cursor": None}
             if url.endswith("/events") and params.get("slug"):
                 slug = params["slug"]
                 market = self.market()
@@ -304,9 +306,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
-                return [self.event()]
-            if url.endswith("/events") and params.get("tag_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [self.event()], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 market = self.market()
@@ -323,7 +325,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events"):
+            if url.endswith("/events/keyset"):
                 raise RuntimeError("Gamma events unavailable")
             raise AssertionError((url, params))
 
@@ -338,9 +340,9 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             calls.append((url, params))
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("tag_id"):
-                return [self.event()]
-            if url.endswith("/events") and params.get("series_id"):
+            if url.endswith("/events/keyset") and params.get("tag_id"):
+                return {"events": [self.event()], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("series_id"):
                 raise AssertionError("series fallback should not run when tag index has events")
             if url.endswith("/events") and params.get("slug"):
                 return [{"id": "event-more", "markets": [self.market()]}]
@@ -349,7 +351,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.service._get_json = AsyncMock(side_effect=fake_get)
         result = await discover_soccer_market(self.service, self.match)
         self.assertEqual(result["status"], "matched")
-        tag_params = next(params for url, params in calls if url.endswith("/events") and params.get("tag_id"))
+        tag_params = next(params for url, params in calls if url.endswith("/events/keyset") and params.get("tag_id"))
         self.assertEqual(tag_params.get("version"), ("v1", "v2"))
         self.assertFalse(any(params and params.get("series_id") for _, params in calls))
 
@@ -357,11 +359,11 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
                 event = self.event()
                 event["version"] = "v2"
-                return [event]
-            if url.endswith("/events") and params.get("tag_id"):
+                return {"events": [event], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 market = self.market()
@@ -387,11 +389,11 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(url, params=None):
             if url.endswith("/sports"):
                 return [{"tags": "100350", "series": "soccer-series"}]
-            if url.endswith("/events") and params.get("series_id"):
+            if url.endswith("/events/keyset") and params.get("series_id"):
                 event = self.event()
                 event["version"] = "v1"
-                return [event]
-            if url.endswith("/events") and params.get("tag_id"):
+                return {"events": [event], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("tag_id"):
                 return []
             if url.endswith("/events") and params.get("slug"):
                 market = self.market()
