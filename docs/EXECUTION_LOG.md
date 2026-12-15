@@ -82,3 +82,12 @@ Never include API tokens, passwords, private keys, signed payloads, or other sec
 - Execution-log creation commit: `1ca1705ab8c4070e19e1f7a3640682ca10af35d1`.
 - These are documentation-only commits. The Render application deployment remains the separately verified app commit `8476d467765d2210a650afa934b6c83d7c4ee95e`; documentation commits were not claimed as deployed application code.
 - At the time of this documentation update, no AlohaScan action and no production deployment was performed.
+
+## 2026-12-15 — Standard de lucru: aprofundat și precis
+
+- Userul a stabilit explicit că ritmul standard pentru toate activitățile Aloha-Bot este **aprofundat și precis** (nivelul 3), nu rapid sau superficial.
+- Aplicare obligatorie: înainte de modificări, recitește contextul și sursele relevante; verifică branch-ul, commit-ul și mediul țintă; analizează dependențele și efectele secundare; execută testele relevante; verifică rezultatele efective; separă faptele confirmate de ipoteze și verificări restante.
+- Nu considera o sarcină finalizată doar pentru că patch-ul a fost scris, comanda a fost lansată sau CI a trecut. Confirmă starea rezultată la nivelul potrivit (cod, teste, deploy, integrare end-to-end), fără a pretinde verificări care nu au fost făcute.
+- Precizia are prioritate față de viteză. Nu grăbi pașii, nu sări peste verificări și nu reduce analiza doar pentru a răspunde mai repede. Dacă o verificare depinde de utilizator sau de acces neautorizat, oprește-te, explică exact ce dovadă lipsește și cere doar acțiunea necesară.
+- Păstrează regula de siguranță existentă: nu modifica AlohaScan/Frankfurt sau Aloha-Bot Production/STOCKHOLM fără autorizarea explicită a utilizatorului.
+
