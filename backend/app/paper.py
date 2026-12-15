@@ -639,7 +639,13 @@ class PaperEngine:
                 return {"ok": False, "reason": "duplicate_event"}
             average = fill.gross_amount / shares
             position_id = "paper:" + source_id
-            match_name = str(match.get("match_name") or match.get("name") or source_id)
+            home_value = match.get("home_team") or match.get("home") or {}
+            away_value = match.get("away_team") or match.get("away") or {}
+            home_name = str(home_value.get("name") if isinstance(home_value, dict) else home_value or "").strip()
+            away_name = str(away_value.get("name") if isinstance(away_value, dict) else away_value or "").strip()
+            match_name = str(match.get("match_name") or match.get("name") or (
+                f"{home_name} vs {away_name}" if home_name and away_name else source_id
+            ))
             conn.execute(
                 """INSERT INTO paper_positions(
                     id,source_match_id,match_name,match_payload_json,status,shares,invested_total,entry_gross,entry_fees,
@@ -656,8 +662,17 @@ class PaperEngine:
             self._decision(conn, source_id, True, "paper_entry_filled", {"shares": str(shares)}, at)
             self._audit(conn, "paper_entry_filled", {"source_match_id": source_id, "shares": str(shares),
                                                       "invested_total": str(fill.total_amount)}, at)
-        return {"ok": True, "position_id": position_id, "shares": str(shares),
-                "invested_total": str(fill.total_amount), "available_balance": str(new_available)}
+        return {
+            "ok": True,
+            "position_id": position_id,
+            "match_name": match_name,
+            "shares": str(shares),
+            "average_entry_price": str(average),
+            "invested_total": str(fill.total_amount),
+            "executed_at_utc": at,
+            "minute": match.get("minute", match.get("elapsed_minute")),
+            "available_balance": str(new_available),
+        }
 
     def close_take_profit(
         self, source_match_id: str, market: dict[str, Any],
@@ -724,7 +739,20 @@ class PaperEngine:
             )
             self._audit(conn, "paper_position_closed_by_take_profit",
                         {"source_match_id": source_match_id, "net_profit": str(profit), "loss": loss}, at)
-        return {"ok": True, "net_profit": str(profit), "loss": loss, "state": new_state}
+        shares = Decimal(position["shares"])
+        average_exit_price = fill.gross_amount / shares if shares else Decimal("0")
+        return {
+            "ok": True,
+            "match_name": position["match_name"],
+            "shares": str(shares),
+            "proceeds": str(proceeds),
+            "average_exit_price": str(average_exit_price),
+            "sold_at_utc": at,
+            "net_profit": str(profit),
+            "loss": loss,
+            "outcome": "sold",
+            "state": new_state,
+        }
 
     def resolve_position(self, source_match_id: str, outcome: str, market_resolved: bool,
                          event_key: str) -> dict[str, Any]:
@@ -778,8 +806,19 @@ class PaperEngine:
             self._audit(conn, "paper_position_resolved",
                         {"source_match_id": source_match_id, "outcome": normalized,
                          "net_profit": str(profit), "loss": loss}, at)
-        return {"ok": True, "outcome": normalized, "payout": str(payout),
-                "net_profit": str(profit), "loss": loss, "state": new_state}
+        average_exit_price = payout / shares if shares else Decimal("0")
+        return {
+            "ok": True,
+            "match_name": position["match_name"],
+            "shares": str(shares),
+            "payout": str(payout),
+            "average_exit_price": str(average_exit_price),
+            "sold_at_utc": at,
+            "net_profit": str(profit),
+            "loss": loss,
+            "outcome": normalized,
+            "state": new_state,
+        }
 
     def maybe_withdraw(self, event_key: str) -> dict[str, Any]:
         """Automatic withdrawals are intentionally outside the implemented scope."""
