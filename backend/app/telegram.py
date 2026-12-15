@@ -154,11 +154,14 @@ class TelegramService:
 
     async def send_message(self, message: str, event_id: str | None = None) -> str | None:
         text = f"{message}\nRef: {event_id}" if event_id else message
-        result = await self._request("sendMessage", {
+        payload = {
             "chat_id": self.chat_id,
             "text": text[:4000],
             "disable_web_page_preview": True,
-        })
+        }
+        if "<b>" in text and "</b>" in text:
+            payload["parse_mode"] = "HTML"
+        result = await self._request("sendMessage", payload)
         sent = result.get("result") if isinstance(result, dict) else None
         message_id = sent.get("message_id") if isinstance(sent, dict) else None
         return str(message_id) if message_id is not None else None
