@@ -246,6 +246,7 @@ class PolymarketService:
         self._books: dict[str, dict[str, Any]] = {}
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
+        self._wake = asyncio.Event()
         self._book_versions: dict[str, int] = {}
 
     def set_update_callback(self, callback: Any) -> None:
@@ -266,10 +267,16 @@ class PolymarketService:
                 "Accept": "application/json",
             })
         self._stop = asyncio.Event()
+        self._wake = asyncio.Event()
         self._ws_task = None
+
+    def notify_selection_changed(self) -> None:
+        """Wake market discovery after the AlohaScan selection changes."""
+        self._wake.set()
 
     async def close(self) -> None:
         self._stop.set()
+        self._wake.set()
         if self._ws_task:
             self._ws_task.cancel()
             try:
@@ -734,7 +741,8 @@ class PolymarketService:
                 LOGGER.exception("Polymarket polling cycle failed")
                 self._set_connectivity("degraded", "Background market-data polling failed.")
             try:
-                await asyncio.wait_for(self._stop.wait(), timeout=POLL_SECONDS)
+                await asyncio.wait_for(self._wake.wait(), timeout=POLL_SECONDS)
+                self._wake.clear()
             except asyncio.TimeoutError:
                 pass
 
