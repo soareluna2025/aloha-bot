@@ -405,9 +405,15 @@
     text("syntheticElapsed", clock(Math.min(elapsed, duration)) + " / " + clock(duration));
     text("syntheticAvailable", money(status.available_balance));
     const position = status.open_position;
-    text("syntheticPosition", position ? position.match_name : "NICIUNA");
+    text("syntheticPosition", position ? position.match_name : (status.closed_position ? status.closed_position.match_name + " · ÎNCHISĂ" : "NICIUNA"));
     $("syntheticStart").disabled = stateName === "running";
     $("syntheticStop").disabled = stateName !== "running";
+    $("syntheticClose").disabled = !position || stateName === "running";
+    const closed = status.closed_position;
+    text("syntheticSettlement", closed
+      ? "POZIȚIE ÎNCHISĂ la " + Math.round(Number(closed.exit_price) * 100) + "¢ · Încasare " + money(closed.exit_proceeds) + " · Profit net " + money(closed.realized_profit)
+      : position ? "Poziție deschisă · " + money(position.invested) + " blocați · ieșire de test disponibilă după finalizarea sesiunii."
+      : "Rezultatul poziției: încă necalculat.");
 
     const eventsRoot = $("syntheticEvents");
     eventsRoot.replaceChildren();
@@ -625,6 +631,7 @@
   $("paperResetLoss").addEventListener("click", () => paperAction("reset-loss"));
   $("syntheticStart").addEventListener("click", () => syntheticAction("start"));
   $("syntheticStop").addEventListener("click", () => syntheticAction("stop"));
+  $("syntheticClose").addEventListener("click", () => syntheticAction("close"));
   refresh();
   connectSocket();
   window.setInterval(refresh, 15000);
