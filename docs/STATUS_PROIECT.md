@@ -197,3 +197,20 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 - Niciun deploy Aloha-Bot TEST/Production nu a fost efectuat. Stockholm/Production a rămas neatins.
 - Nicio tranzacție reală nu a fost executată.
 - PR #1 rămâne Draft/open/unmerged. Instalarea și activarea necesită aprobarea explicită a utilizatorului.
+
+
+## 8. Reconfirmare finală a branch-ului — 15 decembrie 2026
+
+**HEAD verificat înaintea actualizărilor exclusiv documentare:** `45a150b86292680d95dae97089755a54077378e5`  
+**GitHub Actions:** `49455702262` — success pe exact HEAD  
+**Audit artifact:** `16838963751`
+
+- Audit complet: **14/14 PASS**.
+- Teste backend: **66/66 PASS**, 3,774 secunde.
+- Findings: **0**, inclusiv INFO.
+- Test live integrat: două fixture-uri sintetice Aloha-Bot, asociere Gamma V1/V2, CLOB, WebSocket-ul aplicației, Data API v2 și dashboard.
+- V1: best ask 0.96, 24 puncte Data API.
+- V2: best ask 0.989, 24 puncte Data API.
+- Telegram: cod și teste MockTransport PASS; `telegram_configured=false`, livrarea reală nu este verificată.
+- Nu s-a accesat/modificat AlohaScan; nu s-a făcut deploy Aloha-Bot TEST/Production; nu s-au plasat ordine.
+- PR #1 rămâne Draft/open/unmerged. Orice instalare pe Stockholm necesită aprobare explicită.
