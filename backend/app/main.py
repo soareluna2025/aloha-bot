@@ -150,6 +150,17 @@ def dashboard_snapshot() -> dict:
     data["bot"]["mode"] = "paper" if enabled else "read_only"
     data["bot"]["can_start"] = enabled and data["bot"]["state"] == "stopped"
     data["bot"]["can_stop"] = enabled and data["bot"]["state"] == "running"
+    aloha_check = data.get("connectivity", {}).get("aloha_api", {})
+    checked_at = aloha_check.get("checked_at_utc")
+    if checked_at:
+        try:
+            checked = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+            if checked.tzinfo is None:
+                checked = checked.replace(tzinfo=timezone.utc)
+            if (now - checked.astimezone(timezone.utc)).total_seconds() > 90:
+                aloha_check["status"] = "stale"
+        except (TypeError, ValueError):
+            aloha_check["status"] = "unknown"
     states = POLYMARKET.store.all()
     data["polymarket"] = {
         "mode": "read_only",
@@ -191,6 +202,13 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
         normalized.append(item)
     try:
         counts = DB.ingest_aloha_matches(normalized, received_at)
+        with DB.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected',?,?) ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status,checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
+                (received_at, f"Latest AlohaScan batch accepted: {len(normalized)} matches."),
+            )
         lambda_enrichment = {"status": "disabled", "matches_updated": 0}
         if os.getenv("ALOHASCAN_API_BASE_URL", "").strip():
             try:
