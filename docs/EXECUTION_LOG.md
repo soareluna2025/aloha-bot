@@ -141,3 +141,35 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - V1: Adelaide United FC–Brisbane Roar FC, `O/U 0.5`; CLOB best ask 0.96; market WebSocket `book`; Data API v2 history returned 25 points.
 - V2: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`; CLOB best ask 0.99; market WebSocket `book`; Data API v2 history returned 25 points.
 - Order execution remained disabled. No order was placed, no TEST/Production deployment was performed, and no external source infrastructure was changed.
+
+
+## 2026-12-15 — Integrated Aloha-Bot live path, matcher safety and Telegram outbox
+
+**Verified code HEAD:** `37a1ac85a3f8d74170df5d574ea5bd661e00824f`  
+**GitHub Actions run:** `49455438057` — success on exact HEAD  
+**Audit artifact:** `16838969536`
+
+### Code changes
+- Added a FastAPI integration regression covering authenticated Aloha ingestion → SQLite → Polymarket refresh → dashboard quote projection → Data API history route.
+- Tightened fixture matching: same kickoff plus only one recognizable team no longer produces a match; equally plausible competing fixtures/events are marked ambiguous and no market is selected.
+- Added regression tests for one-team mismatch, duplicate Aloha fixture candidates and duplicate Gamma event candidates.
+- Added SQLite `telegram_outbox` with unique event IDs, transactional claim, sent/failed states, attempt counts, restart recovery, retry schedule and message references.
+- Added optional Telegram Bot API worker. It verifies `getMe` and `getChat`, sends persisted notifications, respects 429 `retry_after`, uses bounded exponential backoff (maximum 12 attempts), marks permanent non-retryable 4xx failures, and records connectivity.
+- Wired operational notifications for newly inserted Aloha selections, match removals, Aloha API connectivity transitions, Polymarket connectivity transitions, market association state changes and market resolution.
+- Added `GET /api/v1/telegram/status`; documented optional `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. No credentials were added to Git.
+- Corrected dashboard API documentation to describe Data API v2 history support for both V1 and V2.
+
+### Verification
+- Full audit: 14/14 checks PASS; 66 backend tests PASS; 0 CRITICAL/HIGH/MEDIUM/LOW findings; 0 INFO findings.
+- Live end-to-end smoke used the actual Aloha-Bot FastAPI routes and application Polymarket service with a temporary isolated SQLite database.
+- Two synthetic Aloha fixtures were ingested; actual Gamma discovery mapped one V1 and one V2 market; actual CLOB order books were read; the application's own Market WebSocket delivered book events; Data API v2 history was read; dashboard showed valid WebSocket-backed quotes for both.
+- V1: Adelaide United FC–Brisbane Roar FC; best ask 0.96; Data API history 25 points.
+- V2: Al Hazem SC–Al Qadisiyah Saudi Club; best ask 0.989; Data API history 25 points.
+- Gamma returned 375 soccer events, including 366 with V2 metadata.
+- The smoke explicitly verified `order_execution_enabled=false`. No order was placed.
+
+### Scope and remaining work
+- Synthetic Aloha payloads were used for this CI test; it did not originate from a new external AlohaScan transmission. AlohaScan infrastructure was not accessed or modified.
+- Telegram code and mocked Bot API tests pass, but no real Telegram token/chat were configured; live delivery remains unverified.
+- Trade/order reports, paper-trading engine and authenticated account/order APIs remain outside this read-only milestone. Strategy decisions still require user confirmation.
+- No Aloha-Bot TEST or Production deployment was performed. No real orders were placed. PR #1 remains Draft/open/unmerged.
