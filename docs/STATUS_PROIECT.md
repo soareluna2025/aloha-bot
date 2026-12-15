@@ -280,14 +280,14 @@ Cerințe-cheie:
 *Snapshot anterior; secțiunea 11 de mai jos este actualizarea ulterioară și are prioritate pentru integrarea PAPER/Telegram.*
 
 **Branch:** `fix/audit-critical-polymarket`  
-**Latest code-bearing commit:** `4e33ff55e11395651cc907f81015901bee874305`  
+**Latest code-bearing commit at this historical snapshot:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
 **PR #1:** Draft, open, unmerged; fără merge/deploy.  
 **CI exact code HEAD:** run `49470477636` — SUCCESS.  
-**Latest audit artifact:** `16846613293` (14/14 checks, 105/105 tests, zero findings, live public smoke PASS).
+**Audit artifact:** `16846613293` (14/14 checks, 105/105 tests, zero findings, live public smoke PASS).
 
 ### Verificare exactă
 - Full audit: **14/14 PASS**, zero findings.
-- Backend tests: **91/91 PASS**.
+- Backend tests: **105/105 PASS**.
 - Live public Polymarket smoke: **PASS**; 377 evenimente Soccer, 368 cu metadate V2, două fixture-uri sintetice V1/V2 procesate prin ingestion SQLite, Gamma, CLOB, WebSocket-ul aplicației, Data API v2 și dashboard.
 - V1 sample: Adelaide United–Brisbane Roar, best ask 0.96, 24 puncte Data API.
 - V2 sample: Al Hazem SC–Al Qadisiyah, best ask 0.979, 24 puncte Data API.
@@ -316,8 +316,9 @@ Cerințe-cheie:
 
 ## 11. SNAPSHOT DE INTEGRARE PAPER + TELEGRAM — 15 decembrie 2026
 
-**Latest code-bearing commit:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
+**Latest code-bearing commit:** `4e33ff55e11395651cc907f81015901bee874305`  
 **Exact-head CI:** `49471494429` SUCCESS — 106/106 teste, audit 14/14, live smoke PASS.  
+**Audit artifact:** `16847406844`.  
 **PR #1:** Draft/open/unmerged.
 
 ### Ce este implementat în cod
@@ -327,7 +328,7 @@ Cerințe-cheie:
 - Fee schedule Gamma V1/V2, simulare FOK cu balanța virtuală integrală și fee, vânzare completă la Bid ≥99¢, rezoluție Gamma YES/NO exactă.
 - Ledger PAPER separat, reconciliere la restart, loss latch, STOP care continuă gestionarea poziției deschise, verificarea retragerii virtuale la fiecare 10 tranzacții închise.
 - API PAPER protejat cu `ALOHABOT_PAPER_CONTROL_TOKEN`.
-- Comenzi Telegram PAPER acceptate doar de la ID numeric configurat prin `TELEGRAM_AUTHORIZED_USER_ID`; update offset persistent și refuzuri neautorizate auditate.
+- Comenzi Telegram PAPER acceptate doar de la ID numeric configurat prin `TELEGRAM_AUTHORIZED_USER_ID`; update offset persistent și refuzuri neautorizate auditate. Controlul Telegram este considerat activ numai după un poll reușit în ultimele 15 secunde.
 - Notificări în outbox pentru buy/sell/result/withdrawal virtual/stop/errors și pragul de 10 meciuri.
 
 ### Ce rămâne neconfigurat sau neverificat
