@@ -770,3 +770,14 @@ Live samples:
 - If the POST itself fails, the UI reports that the action was not confirmed. This prevents a user from treating an ambiguous follow-up GET failure as proof that the original command failed.
 - Code commit: d6bcfc191ce3b1a2c8f9bd1b6f175e73469e8a82. This commit is newer than the successful workflow run 49472829189 and has not yet been covered by a new exact-commit CI run.
 - No backend, wallet, server, TEST, Production, Telegram, AlohaScan or real execution changes.
+## 36. Final PAPER dashboard exact-head verification — 15 December 2026
+
+- Verified tested commit: 8ae7b01b139597c88634cf1f0d97adca723b51cd.
+- GitHub Actions run 49473179185 — SUCCESS on that exact commit.
+- Audit artifact 16847852794: 14/14 checks PASS, zero findings. HTML IDs/assets, JavaScript syntax, Python compileall, backend unit tests and hardcoded-secret scan all PASS.
+- Backend unit tests: 106/106 PASS in 4.357 seconds.
+- Live public Polymarket smoke: PASS; 378 Soccer events, 369 with V2 metadata, two synthetic Aloha fixtures; Gamma V1/V2, CLOB, Aloha-Bot Market WebSocket, Data API v2 and dashboard projection verified.
+- order_execution remained disabled; Telegram remained unconfigured. Smoke used synthetic Aloha payloads and public Polymarket APIs only; no external AlohaScan transmission.
+- This run includes the PAPER dashboard and the command-acknowledgement/status-refresh safety correction. The current branch may receive later documentation-only commits; verify PR head separately.
+- PR #1 remains Draft/open/unmerged. No TEST/Production deployment, no wallet, no real order, claim, redeem or actual withdrawal. AlohaScan remains untouched.
+- Safari/iPhone visual acceptance and actual TEST environment validation remain outstanding.
