@@ -553,7 +553,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
         }
     except Exception as exc:
         LOGGER.exception("Aloha match batch persistence failed")
-        raise HTTPException(status_code=503, detail="Could not persist Aloha matches.") from exc
+        raise HTTPException(status_code=503, detail=f"Could not persist Aloha matches ({type(exc).__name__}: {exc}).") from exc
 
 
 @app.delete("/api/v1/integration/aloha/matches/{source_match_id}")
