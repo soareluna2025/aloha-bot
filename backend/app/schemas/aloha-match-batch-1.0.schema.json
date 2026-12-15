@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aloha-scan.local/schemas/aloha-match-batch-1.0.schema.json",
+  "title": "AlohaScan Match Batch",
+  "description": "Canonical AlohaScan to Aloha-Bot integration payload, schema version 1.0.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "generated_at_utc",
+    "matches"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "batch_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "generated_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "matches": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "source_match_id",
+          "source",
+          "competition",
+          "home_team",
+          "away_team",
+          "kickoff_utc",
+          "status",
+          "updated_at_utc"
+        ],
+        "properties": {
+          "source_match_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "provider",
+              "fixture_id"
+            ],
+            "properties": {
+              "provider": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "fixture_id": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          "competition": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": [
+                  "integer",
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 160
+              },
+              "country": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 120
+              }
+            }
+          },
+          "home_team": {
+            "$ref": "#/$defs/team"
+          },
+          "away_team": {
+            "$ref": "#/$defs/team"
+          },
+          "kickoff_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pick": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "market": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 120
+              },
+              "probability": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "lambda_total": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 20
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "status_short": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "score": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "home": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 99
+              },
+              "away": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 99
+              }
+            }
+          },
+          "minute": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 150
+          },
+          "added_time": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 30
+          },
+          "cards": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "home_yellow": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "away_yellow": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "home_red": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "away_red": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              }
+            }
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "team"
+              ],
+              "properties": {
+                "team": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20
+                },
+                "player": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 120
+                },
+                "minute": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 150
+                },
+                "extra_minute": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 120
+                }
+              }
+            }
+          },
+          "updated_at_utc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "team": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        },
+        "country": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        },
+        "country_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 2,
+          "maxLength": 2
+        }
+      }
+    }
+  }
+}
