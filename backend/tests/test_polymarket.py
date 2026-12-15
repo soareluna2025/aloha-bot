@@ -377,5 +377,95 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.asset_ids(), {"yes"})
 
 
+    def test_market_resolved_event_invalidates_the_yes_quote(self):
+        self.store.save("fixture-resolved", {
+            "source_match_id": "fixture-resolved",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "condition_id": "condition-resolved",
+            "yes_asset_id": "yes-resolved",
+            "quote_valid": True,
+            "over_05_yes_best_ask_cents": 52,
+            "over_05_yes_best_ask_cents_exact": "52.00",
+            "book": {"bids": [], "asks": [{"price": "0.52", "size": "5"}], "best_ask": "0.52", "depth_valid": True},
+        })
+        self.service._ws_connected = True
+
+        self.service._apply_market_event({
+            "event_type": "market_resolved",
+            "market": "condition-resolved",
+            "winning_asset_id": "yes-resolved",
+            "winning_outcome": "Over",
+        })
+
+        saved = self.store.get("fixture-resolved")
+        self.assertEqual(saved["status"], "market_resolved")
+        self.assertFalse(saved["quote_valid"])
+        self.assertIsNone(saved["over_05_yes_best_ask_cents"])
+        self.assertIsNone(saved["over_05_yes_best_ask_cents_exact"])
+        self.assertIsNone(saved["book"])
+        public = self.service.get_match_state("fixture-resolved")
+        self.assertNotIn("yes_asset_id", public)
+        self.assertFalse(public["quote_valid"])
+
+    async def test_resolved_market_is_not_rediscovered_during_same_fixture(self):
+        self.store.save("fixture-resolved", {
+            "source_match_id": "fixture-resolved",
+            "status": "market_resolved",
+            "last_discovery_at_utc": utc_now(),
+            "aloha_match": {
+                "home": "Home", "away": "Away",
+                "kickoff_utc": "2026-12-15T12:00:00Z", "fixture_id": 123,
+            },
+        })
+        self.service.discover = AsyncMock(return_value={"status": "matched"})
+        self.service.fetch_book = AsyncMock()
+        await self.service.refresh_match({
+            "source_match_id": "fixture-resolved",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "source": {"fixture_id": 123},
+        })
+        self.service.discover.assert_not_awaited()
+        self.service.fetch_book.assert_not_awaited()
+
+    def test_best_bid_ask_event_invalidates_depth_for_paper_estimates(self):
+        self.store.save("fixture-depth", {
+            "source_match_id": "fixture-depth",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-depth",
+            "quote_valid": True,
+            "over_05_yes_best_ask_cents": 54,
+            "over_05_yes_best_ask_cents_exact": "54.00",
+            "book": {
+                "bids": [{"price": "0.50", "size": "10"}],
+                "asks": [{"price": "0.54", "size": "100"}],
+                "best_bid": "0.50",
+                "best_ask": "0.54",
+                "depth_valid": True,
+            },
+        })
+        self.service._ws_connected = True
+
+        self.service._apply_market_event({
+            "event_type": "best_bid_ask",
+            "asset_id": "yes-depth",
+            "best_bid": "0.51",
+            "best_ask": "0.55",
+            "spread": "0.04",
+        })
+
+        saved = self.store.get("fixture-depth")
+        self.assertTrue(saved["quote_valid"])
+        self.assertEqual(saved["over_05_yes_best_ask_cents_exact"], "55.00")
+        self.assertFalse(saved["book"]["depth_valid"])
+        public = self.service.get_match_state("fixture-depth", budget_usdc="10")
+        self.assertEqual(public["paper_buy_estimate"]["estimated_shares"], "0")
+        self.assertEqual(public["paper_buy_estimate"]["unfilled_budget_usdc"], "10")
+
 if __name__ == "__main__":
     unittest.main()
