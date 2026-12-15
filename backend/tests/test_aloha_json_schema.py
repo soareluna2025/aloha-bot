@@ -81,5 +81,54 @@ class AlohaJsonSchemaContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
 
+
+    def test_updates_existing_match_with_newer_full_snapshot(self):
+        payload = json.loads(json.dumps(VALID_PAYLOAD))
+        payload["matches"][0]["source_match_id"] = "12346"
+        payload["matches"][0]["source"]["fixture_id"] = 12346
+        first = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=payload,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+
+        updated = json.loads(json.dumps(payload))
+        updated["generated_at_utc"] = "2026-12-15T10:05:00Z"
+        updated["matches"][0]["updated_at_utc"] = "2026-12-15T10:05:00Z"
+        updated["matches"][0]["status"] = "1H"
+        updated["matches"][0]["minute"] = 5
+        second = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=updated,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(second.json()["updated"], 1)
+
+    def test_deletes_selected_match_and_rejects_second_delete(self):
+        payload = json.loads(json.dumps(VALID_PAYLOAD))
+        payload["matches"][0]["source_match_id"] = "12347"
+        payload["matches"][0]["source"]["fixture_id"] = 12347
+        created = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=payload,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+
+        deleted = self.client.delete(
+            "/api/v1/integration/aloha/matches/12347",
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(deleted.json()["status"], "removed")
+
+        deleted_again = self.client.delete(
+            "/api/v1/integration/aloha/matches/12347",
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(deleted_again.status_code, 404)
+
 if __name__ == "__main__":
     unittest.main()
