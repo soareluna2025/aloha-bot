@@ -503,3 +503,42 @@ Tests:
 - No server deployment or browser/dashboard visual test has been performed.
 
 Deployment must be a controlled update on STOCKHOLM only after inspecting the live working tree and backups. Never run reset/checkout/pull or overwrite local changes without inspecting them. Real account integration remains a later, separately authorized stage.
+
+
+## 23. Polymarket public market-data integration — 15 December 2026
+
+This section supersedes the earlier statements in section 22 that Protocol V2 was unsupported and that no live Polymarket API request had been executed. Those statements described the earlier implementation and are no longer current.
+
+### Scope boundary
+
+- Work is limited to the Aloha-Bot repository and its own application code.
+- AlohaScan is only an external source of selected-match data. Its repository, server, database, configuration, deployments and infrastructure are outside the work scope and were not accessed or modified.
+- All changes in this section are on branch `fix/audit-critical-polymarket`; no Stockholm/Production deployment was performed.
+
+### Implemented read-only Polymarket path
+
+- Gamma discovery now uses `/events/keyset` cursor pagination, queries the Soccer tag first, and requests both protocol versions (`v1`, `v2`). League-series queries are fallback-only when the tag query is empty or unavailable.
+- The same keyset/version handling is used for the `-more-markets` secondary event.
+- Kickoff matching uses sporting `startTime`/game-start fields and Gamma `start_time_min`/`start_time_max` filters; it does not use event expiry `endDate`.
+- Full-match `O/U 0.5` is accepted in the current generic Polymarket label as well as the older team-pair label. Team totals, halves and other goal lines are rejected.
+- Outcome-level `tokenId`/`positionId` fields are preferred when present; legacy `clobTokenIds`/`positionIds` arrays remain supported. Protocol selection is strict: V1 uses CTF token IDs, V2 uses PolyV2 position IDs. Child-market metadata takes precedence over parent event metadata; conflicting or missing identifiers and missing condition IDs fail closed.
+- CLOB REST `/book` supplies the YES order book; the public market WebSocket supplies live book/best-bid-ask/price-change events; Data API v2 `/prices-history` supplies historical prices for V1 and V2 asset identifiers.
+- A `market_resolved` WebSocket event invalidates the associated quote. A `best_bid_ask` event clears stale depth levels; paper estimates require a full depth snapshot.
+- Public HTTP calls retry bounded transient 429/5xx and transport failures. The 200-fixture matching pass is cached once per event/fixture snapshot.
+
+### Verification evidence
+
+- GitHub Actions run `49451498745` completed successfully on commit `505487f0`; audit artifact `16838192215`.
+- Full audit: 14 checks; 54 backend tests passed; 0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW; one INFO item remains for Telegram, which is not implemented.
+- The 200-selected-fixture matching regression completed in approximately 2.0 seconds in CI and invoked the shared matcher once.
+- Live read-only API smoke from a GitHub Actions runner found 375 soccer events and both V1/V2 markets. V1 sample: Adelaide United–Brisbane Roar, `O/U 0.5`, CLOB best ask 0.96, market WebSocket `book` event, 24 Data API history points. V2 sample: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`, CLOB best ask 0.989, market WebSocket `book` event, 24 Data API history points.
+- These live probes validate public Polymarket endpoints from the GitHub runner. They do not prove a real Aloha-selected fixture flowing through the Aloha-Bot service, nor do they constitute Stockholm deployment or iPhone visual validation.
+
+### Current status and remaining gates
+
+- Public Polymarket market-data integration: **YELLOW — implemented and CI/live-public-API verified, not installed on Stockholm**.
+- No Aloha-Bot TEST or Production deployment was performed in this work session.
+- No real orders were placed. Order execution remains disabled; no wallet credentials, signed order methods, cancellation methods or authenticated User WebSocket are configured or called.
+- Telegram connectivity/notifications remain unimplemented and are reported as INFO by the full audit.
+- A real selected-match ingest-to-market trace in the Aloha-Bot service and Safari/iPhone visual validation remain outstanding.
+- Do not merge or deploy to Stockholm/Production without the required explicit user approval.
