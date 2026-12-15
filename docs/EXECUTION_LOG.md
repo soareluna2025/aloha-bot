@@ -91,3 +91,17 @@ Never include API tokens, passwords, private keys, signed payloads, or other sec
 - Precizia are prioritate față de viteză. Nu grăbi pașii, nu sări peste verificări și nu reduce analiza doar pentru a răspunde mai repede. Dacă o verificare depinde de utilizator sau de acces neautorizat, oprește-te, explică exact ce dovadă lipsește și cere doar acțiunea necesară.
 - Păstrează regula de siguranță existentă: nu modifica AlohaScan/Frankfurt sau Aloha-Bot Production/STOCKHOLM fără autorizarea explicită a utilizatorului.
 
+
+
+## 2026-12-15 — First user-reported live transmission attempt
+
+### User action and receiver-side verification
+- User reported that they selected and sent one match from AlohaScan through the existing Ponturi transmission UI.
+- No access or action was performed in AlohaScan; the sender-side action is recorded as user-reported, not independently observed.
+- Checked the existing Aloha-Bot TEST Render service `aloha-bot-test-n2hj` (`srv-dcg7s38473hc739a83t0`) and its application logs.
+- The service was live on the latest documentation commit `4cbf4e73e89bca00a47ad49af59b9196f578051c`; Render showed the latest deployment `dep-dcgabifbi7ls73fp4420` as `live`. The process continued returning `GET /health` 200.
+- Inspected application logs from `2026-12-15T02:29:30Z` through `2026-12-15T02:34:00Z`. The logs show browser requests to `GET /api/v1/dashboard` and WebSocket connections, but no logged `POST /api/v1/integration/aloha/matches` during that interval.
+- A focused Render request-log query for that POST route also returned no records. This is not evidence that the match was ingested; receiver-side arrival remains unconfirmed.
+- No matching match record or database insertion has been independently verified. Do not mark the end-to-end test successful.
+- Next evidence needed: user reports the exact sender UI result/message and the home/away team names (or fixture ID if visible). Then re-check receiver logs and dashboard/DB state for that specific fixture. If no POST is found, investigate the existing sender configuration/routing from repository code only; any AlohaScan-side action remains for the user.
+- No application code, AlohaScan/Frankfurt, or Aloha-Bot production/Stockholm was modified. Only read-only Render inspection and this documentation update were performed.
