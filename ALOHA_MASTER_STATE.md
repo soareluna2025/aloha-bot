@@ -1,0 +1,126 @@
+# ALOHA MASTER STATE
+
+Ultima verificare: 15 decembrie 2026  
+Scop: un singur registru de adevăr pentru continuarea proiectului. Acest document separă explicit codul din GitHub, codul testat și codul instalat efectiv. Nu deduce instalarea din existența unui commit sau dintr-un CI verde.
+
+## 1. Reguli fixe
+
+- **Singura destinație Production autorizată: STOCKHOLM (Suedia).**
+- **FRANKFURT (Germania) este interzis:** nu se execută comenzi, nu se inspectează, nu se modifică serverul, serviciile, fișierele, bazele de date sau configurația.
+- Nu se modifică AlohaScan și nu se schimbă endpoint-ul expeditorului.
+- Nu se instalează nimic pe Stockholm fără inventarul de livrare, backup/rollback și aprobarea explicită a utilizatorului.
+- Nu se activează ordine reale. Wallet, semnare, ordine, claim/redeem și retrageri reale sunt în afara implementării.
+- Lambda: numai `lambda_total` static și informativ pe cardul meciului; fără `lambda_home`, `lambda_away`, recalculare live sau influență asupra deciziilor.
+
+## 2. Repere GitHub verificate direct
+
+Repository: `soareluna2025/aloha-bot` (privat), default branch `main`.
+
+| Referință | SHA / stare | Ce înseamnă |
+|---|---|---|
+| `production/stockholm` | `c76eb292847724ca29b7da8f169cd394e1b1f8e5` | Baza de referință Production din GitHub; nu este o confirmare a SHA-ului live de pe server. |
+| `fix/audit-critical-polymarket` | același SHA `c76eb292...` | În prezent identic cu referința Production; nu conține candidatul nou. |
+| `work/complete-test-integration` | `d6d062c66f574ef77b05d563bbbf9e5013c60b93` | Candidat cu funcționalități suplimentare, dar istoric divergent față de Production. |
+| PR #8 | Open, Draft, unmerged, `mergeable=false` | Bază `production/stockholm`, head `work/complete-test-integration`; **nu se integrează în forma actuală**. |
+| PR #1 | Closed, unmerged | Istoric de integrare anterior; nu este calea activă de livrare. |
+
+Comparația GitHub dintre `production/stockholm` și `work/complete-test-integration` raportează `diverged`, 166 commit-uri ahead și 263 behind, cu baza comună `bd4787e304edfeb778a439a4d3e16ebb442e4607`. Acestea sunt numere de commit-uri, nu numere de funcționalități.
+
+## 3. Ce conține baza Production din GitHub (arborele SHA c76eb292)
+
+Fișierele backend prezente în arbore:
+- `backend/app/aloha.py` — validare/normalizare ingestie Aloha.
+- `backend/app/db.py` — SQLite și proiecția dashboard.
+- `backend/app/main.py` — FastAPI, endpoint-uri, dashboard și monitorizare.
+- `backend/app/paper.py` — modul PAPER de bază.
+- `backend/app/polymarket.py` — integrare Polymarket read-only.
+- `backend/app/polymarket_discovery.py` — discovery și asociere piețe.
+- `backend/app/telegram.py` — outbox/integrare Telegram.
+
+Frontend prezent: `frontend/index.html`, `frontend/assets/js/app.js`, `frontend/assets/css/app.css`.
+
+Teste prezente: Aloha API, DB, PAPER, Polymarket, Polymarket discovery și Telegram.
+
+Important: în acest arbore **nu există** fișierele candidate `backend/app/match_eligibility.py`, `backend/app/paper_engine.py`, `backend/app/paper_trading.py` sau schema JSON separată pentru batch-ul Aloha. Prezența modulului `paper.py` nu dovedește că monitorul automat, API-urile de control, Telegram inbound și panoul UI din candidatul nou sunt toate integrate aici.
+
+Documentația Production conține rezultate istorice de audit live din 14 decembrie 2026: serviciul activ, SQLite integrity OK și endpoint-uri health/dashboard/Polymarket status HTTP 200. Aceste rezultate sunt snapshot-uri istorice, nu o verificare live făcută acum.
+
+## 4. Ce aduce candidatul d6d062c6 față de Production
+
+Comparația GitHub identifică aceste fișiere noi:
+- `backend/app/match_eligibility.py`
+- `backend/app/paper_engine.py`
+- `backend/app/paper_trading.py`
+- `backend/app/schemas/aloha-match-batch-1.0.schema.json`
+- teste separate pentru contractul Aloha, schema JSON, migrarea DB, eligibilitate și PAPER engine/trading
+- `docs/ARHITECTURA_MODULARA.md`
+- `render.yaml` și `docs/ENV_TEST_RENDER.md` — strict legate de Render/test; **nu se promovează în Production**.
+
+Fișierele comune modificate includ `aloha.py`, `db.py`, `main.py`, `polymarket.py`, `polymarket_discovery.py`, `telegram.py`, teste, README, documentație și frontend. Aceste diferențe trebuie reconciliate funcțional, nu copiate mecanic.
+
+Funcționalități descrise și testate în candidatul nou:
+1. Contract Aloha batch 1.0 cu validare JSON Schema, batch-uri și heartbeat autentificat.
+2. Lifecycle eligibilitate meci, inclusiv fereastra de confirmare VAR de 5 minute.
+3. Polymarket Gamma V1/V2, asociere strictă Over 0.5 Goals YES, CLOB read-only, Market WebSocket, REST reconciliation și Data API v2.
+4. Validarea prospețimii cotațiilor și păstrarea fixture-ului cât timp există poziție PAPER deschisă.
+5. Dashboard cu actualizări WebSocket și panou PAPER separat.
+6. PAPER persistent, monitor automat, API de control protejat și ledger virtual; idle până la configurare și START manual.
+7. Telegram outbox și comenzi PAPER cu allowlist numeric; neconfigurate până la introducerea securizată a credențialelor.
+8. Teste de migrare SQLite și audit extins.
+
+Acestea sunt capabilități ale candidatului din GitHub, **nu funcționalități confirmate ca instalate pe Stockholm**.
+
+## 5. Dovezi CI disponibile
+
+- Candidatul `d6d062c66f574ef77b05d563bbbf9e5013c60b93`: GitHub Actions run `49546603646`, SUCCESS.
+- Înregistrarea de proiect pentru candidatul anterior `8ae7b01b139597c88634cf1f0d97adca723b51cd`: run `49473179185`, SUCCESS; 106/106 teste backend, audit 14/14, zero findings, live smoke public Polymarket PASS.
+- Smoke-ul folosește payload-uri Aloha sintetice și API-uri publice Polymarket. Nu demonstrează transmiterea live din AlohaScan și nu demonstrează comportamentul pe Stockholm.
+- CI verde nu înseamnă instalare Production și nu înlocuiește acceptanța vizuală Safari/iPhone.
+
+## 6. Ce NU este confirmat
+
+| Element | Stare corectă |
+|---|---|
+| SHA instalat efectiv pe Stockholm | NEVERIFICAT în această sesiune; SHA `c76eb...` este referința GitHub, nu dovadă de server. |
+| Modificări locale pe checkout-ul Stockholm | NEVERIFICAT. |
+| Versiunea reală a schemei SQLite de pe Stockholm în prezent | NEVERIFICAT acum; documentul vechi consemnează schema v2 la auditul din 14 decembrie. |
+| Candidatul complet instalat pe Stockholm | NU există dovadă; documentația anterioară spune că nu a fost instalat. |
+| Transmisie nouă reală AlohaScan → Aloha-Bot după integrarea nouă | NEVERIFICAT; nu s-a accesat AlohaScan. |
+| Safari/iPhone visual acceptance | NEVERIFICAT. |
+| Telegram live, token PAPER și balanță virtuală | Neconfigurate conform ultimului jurnal. |
+| Ordine reale / wallet / claim / redeem / retrageri reale | NEIMPLEMENTATE și dezactivate. |
+
+## 7. Configurația Stockholm de păstrat la orice livrare
+
+Conform documentației și auditului istoric:
+- checkout: `/home/alohabot/aloha-bot`
+- serviciu: `aloha-bot-api.service`
+- SQLite persistent: `/var/lib/aloha-bot/aloha-bot.sqlite3`
+- env: `/etc/aloha-bot/aloha-bot.env` — secretele nu se afișează și nu se înlocuiesc
+- Uvicorn privat Tailscale: `100.119.133.60:8081`
+- Nginx: port public dashboard `8080`
+- păstrează baza de date, fișierul env, unit overrides, Nginx și setările existente.
+- orice migrare SQLite trebuie să aibă backup verificat și rollback înainte de restart.
+
+Acestea sunt repere documentate; starea lor live trebuie verificată doar în pasul de pregătire a instalării, pe Stockholm.
+
+## 8. Plan unic de finalizare
+
+1. **Inventar live Stockholm (read-only):** confirmă SHA real, status Git, unit systemd/override, procese/porturi, schema SQLite și health. Nu se execută nimic pe Frankfurt.
+2. **Reconciliere cod:** pornește din arborele Production și integrează selectiv fiecare funcție candidată; păstrează testele Production și adaugă testele candidate. Exclude configurația Render.
+3. **Un singur candidat unificat:** un singur branch/PR de livrare; PR #8 nu se unește. Nu rescrie istoricul Production și nu mută referința Production înainte de acceptanță.
+4. **Verificare exact-HEAD:** teste complete, audit, migrare SQLite v2→v4 pe DB temporară, smoke read-only și comparație de config. Niciun test nu folosește date/secrete reale.
+5. **Raport de instalare:** inventar complet, SHA, fișiere/config afectate, migrare, backup și rollback.
+6. **Aprobare explicită:** numai după raport se cere acordul pentru instalare pe STOCKHOLM.
+7. **Instalare și confirmare:** backup, deploy controlat, health, dashboard, feed Aloha real și verificare iPhone. Actualizează acest document și jurnalul cu SHA instalat și probele reale.
+
+## 9. Regula de continuitate între conversații
+
+La începutul oricărei sesiuni Aloha-Bot:
+1. Citește `ALOHA_MASTER_STATE.md`.
+2. Citește numai completările ulterioare din `docs/EXECUTION_LOG.md`.
+3. Verifică HEAD-urile GitHub și CI curente înainte de orice modificare.
+4. Nu reia activități deja marcate finalizate cu dovezi.
+5. Actualizează acest registru după fiecare etapă importantă, inclusiv SHA, rezultat CI, mediu și dacă s-a instalat sau nu.
+
+**Următoarea acțiune unică:** reconcilierea atentă a codului candidat cu baza Production, după inventarul read-only al Stockholm. Nu cere utilizatorului comenzi repetitive; solicită o singură comandă doar dacă este indispensabilă pentru accesul la starea live. Nu atinge Frankfurt.
