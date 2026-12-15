@@ -277,6 +277,15 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
     return {"status": "removed", "source_match_id": source_match_id}
 
 
+@app.get("/api/v1/telegram/status")
+def get_telegram_status() -> dict:
+    return {
+        "configured": TELEGRAM.configured,
+        "connectivity": DB.dashboard()["connectivity"]["telegram"],
+        "outbox": DB.telegram_outbox_counts(),
+    }
+
+
 @app.get("/api/v1/polymarket/status")
 def get_polymarket_status() -> dict:
     states = POLYMARKET.store.all()
