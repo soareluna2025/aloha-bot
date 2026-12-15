@@ -641,8 +641,8 @@ class PaperEngine:
             position_id = "paper:" + source_id
             home_value = match.get("home_team") or match.get("home") or {}
             away_value = match.get("away_team") or match.get("away") or {}
-            home_name = str(home_value.get("name") if isinstance(home_value, dict) else home_value or "").strip()
-            away_name = str(away_value.get("name") if isinstance(away_value, dict) else away_value or "").strip()
+            home_name = str((home_value.get("name") if isinstance(home_value, dict) else home_value) or "").strip()
+            away_name = str((away_value.get("name") if isinstance(away_value, dict) else away_value) or "").strip()
             match_name = str(match.get("match_name") or match.get("name") or (
                 f"{home_name} vs {away_name}" if home_name and away_name else source_id
             ))
