@@ -403,7 +403,7 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertTrue(opened["ok"])
         self.assertEqual(opened["match_name"], "Home 21 vs Away 21")
         self.assertEqual(opened["minute"], 15)
-        self.assertEqual(opened["average_entry_price"], "0.8")
+        self.assertEqual(opened["average_entry_price"], "0.80")
         self.assertEqual(opened["executed_at_utc"], now.isoformat().replace("+00:00", "Z"))
         self.assertEqual(self.engine.stop("stop-2")["state"], "stopping")
         self.assertFalse(self.engine.open_position(
