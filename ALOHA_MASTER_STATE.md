@@ -22,9 +22,9 @@ Repository: `soareluna2025/aloha-bot` (privat), default branch `main`.
 | `fix/audit-critical-polymarket` | același SHA `c76eb292...` | În prezent identic cu referința Production; nu conține candidatul nou. |
 | `work/complete-test-integration` | `d6d062c66f574ef77b05d563bbbf9e5013c60b93` | Candidat cu funcționalități suplimentare, dar istoric divergent față de Production. |
 | PR #8 | Open, Draft, unmerged, `mergeable=false` | Bază `production/stockholm`, head `work/complete-test-integration`; **nu se integrează în forma actuală**. |
-| PR #1 | Closed, unmerged | Istoric de integrare anterior; nu este calea activă de livrare. |
+| PR #1 | Closed, fără merge formal | A fost închis manual pe 15 decembrie. Head-ul PR-ului era chiar SHA-ul `c76eb...`, iar referința `production/stockholm` fusese mutată direct la acel SHA prin fast-forward; deci codul din head a ajuns în referința GitHub Production fără butonul Merge al PR-ului. Nu există dovadă că a fost instalat pe server. |
 
-Comparația GitHub dintre `production/stockholm` și `work/complete-test-integration` raportează `diverged`, 166 commit-uri ahead și 263 behind, cu baza comună `bd4787e304edfeb778a439a4d3e16ebb442e4607`. Acestea sunt numere de commit-uri, nu numere de funcționalități.
+Comparația GitHub dintre `production/stockholm` și `work/complete-test-integration` raportează `diverged`, 166 commit-uri ahead și 266 behind, cu baza comună `bd4787e304edfeb778a439a4d3e16ebb442e4607`. Acestea sunt numere de commit-uri, nu numere de funcționalități.
 
 ## 3. Ce conține baza Production din GitHub (arborele SHA c76eb292)
 
@@ -124,3 +124,28 @@ La începutul oricărei sesiuni Aloha-Bot:
 5. Actualizează acest registru după fiecare etapă importantă, inclusiv SHA, rezultat CI, mediu și dacă s-a instalat sau nu.
 
 **Următoarea acțiune unică:** reconcilierea atentă a codului candidat cu baza Production, după inventarul read-only al Stockholm. Nu cere utilizatorului comenzi repetitive; solicită o singură comandă doar dacă este indispensabilă pentru accesul la starea live. Nu atinge Frankfurt.
+
+## 10. Explicația tehnică a PR #8 și PR #1 (verificată la 15 decembrie)
+
+### PR #8 — de ce este `dirty`
+GitHub marchează PR-ul ca `mergeable=false` / `mergeable_state=dirty`. Nu este o singură eroare de compilare; ramurile au editat independent aceleași fișiere critice și nu au o bază comună suficient de recentă pentru un merge automat sigur.
+
+Fișiere cu modificări pe ambele părți și conflict de integrare funcțională:
+- `backend/app/db.py`: Production are schema/migrarea și comportamentele sale SQLite; candidatul adaugă starea de eligibilitate și migrarea PAPER. Trebuie compuse fără pierderea datelor și a testelor Production.
+- `backend/app/main.py`: ambele versiuni schimbă API-ul, ingestia și ciclul de viață FastAPI; trebuie reunite endpoint-urile și worker-ele fără dublare sau omiterea celor existente.
+- `backend/app/polymarket.py`: ambele schimbă fluxurile de date/cotații; trebuie păstrate toate protecțiile Production și adăugate comportamentele candidate.
+- `backend/tests/test_aloha_api.py`, `test_db.py`, `test_polymarket.py`: candidatul înlocuiește/reduce porțiuni din testele Production în loc să le păstreze pe toate. Exemple: testele Production pentru disconnect/heartbeat și late Lambda fill, migrarea v2→v4 și PAPER open-match, respectiv taxe/market resolution trebuie să rămână alături de testele noi.
+- `deploy/aloha-bot.service`: diferență periculoasă: Production bind `100.119.133.60:8081`, timezone `Europe/Bucharest`; candidatul schimbă la `127.0.0.1:8081`, timezone `Europe/Stockholm`. Copierea candidatului ar rupe accesul Tailscale dacă nu se păstrează configurația live corectă.
+- `frontend/assets/js/app.js`, CSS și HTML: ambele au modificări; trebuie păstrate comportamentele UI existente și adăugat panoul PAPER.
+- `README.md`, `docs/SESSION_CONTEXT.md`, `docs/dashboard-api.md`: documentația Production este rescrisă/scurtată în candidat; trebuie îmbinată, nu înlocuită.
+- `render.yaml` și `docs/ENV_TEST_RENDER.md` sunt exclusiv pentru Render și nu se livrează pe Stockholm.
+
+`polymarket_discovery.py` este identic între cele două referințe la verificarea curentă; nu este un conflict de conținut în acel fișier. Lista de mai sus identifică suprapunerile critice observate, nu pretinde că fiecare fișier schimbat de PR are un conflict textual Git.
+
+### PR #1 — de ce a fost închis fără Merge
+Evenimentul GitHub arată că PR #1 a fost închis pe 15 decembrie de proprietarul repository-ului, fără motiv explicit în câmpul `state_reason`. PR-ul era Draft și descria explicit „no merge or deployment”. Head-ul lui era `c76eb...`; ulterior, `production/stockholm` a fost avansat direct la același SHA prin fast-forward. Prin urmare:
+- nu a existat un merge formal al PR #1;
+- codul din head-ul său este totuși prezent în referința GitHub `production/stockholm`;
+- închiderea PR-ului nu demonstrează instalarea acelui cod pe serverul Stockholm.
+
+Aceasta a fost o administrare neclară a PR-ului din partea mea; trebuia să documentez că referința Production fusese avansată direct și să nu las impresia că schimbările PR #1 au fost abandonate.
