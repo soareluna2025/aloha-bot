@@ -436,6 +436,15 @@ class PaperEngine:
     @staticmethod
     def _decision(conn: Any, source_match_id: str, eligible: bool, reason: str,
                   detail: dict[str, Any], at: str) -> None:
+        previous = conn.execute(
+            "SELECT eligible,reason,created_at_utc FROM paper_decisions WHERE source_match_id=? ORDER BY id DESC LIMIT 1",
+            (source_match_id,),
+        ).fetchone()
+        if previous and previous["eligible"] == int(eligible) and previous["reason"] == reason:
+            previous_at = _timestamp(previous["created_at_utc"])
+            current_at = _timestamp(at)
+            if previous_at and current_at and (current_at - previous_at).total_seconds() < 30:
+                return
         conn.execute(
             """INSERT INTO paper_decisions(source_match_id,eligible,reason,detail_json,created_at_utc)
                VALUES(?,?,?,?,?)""",
@@ -590,7 +599,8 @@ class PaperEngine:
             if not event_key:
                 return {"ok": False, "reason": "event_key_required"}
             available = Decimal(account["available_balance"] or "0")
-            fill = simulate_fok_buy_budget(available, market.get("book", {}).get("asks", []), fee_calculator)
+            book = market.get("book") if isinstance(market.get("book"), dict) else {}
+            fill = simulate_fok_buy_budget(available, book.get("asks", []), fee_calculator)
             if not fill.accepted:
                 self._decision(conn, source_id, False, fill.reason, {}, at)
                 self._audit(conn, "paper_entry_refused", {"source_match_id": source_id, "reason": fill.reason}, at)

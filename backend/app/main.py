@@ -7,6 +7,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from .aloha import AlohaMatchBatch
 from .db import Database
 from .polymarket import PolymarketService
+from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +26,7 @@ FRONTEND = ROOT / "frontend"
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
+PAPER = PaperEngine(DB)
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 30
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
@@ -114,21 +117,114 @@ async def monitor_aloha_api() -> None:
         await asyncio.sleep(ALOHA_HEARTBEAT_CHECK_SECONDS)
 
 
+
+def require_paper_control_token(supplied: str | None) -> None:
+    expected = os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="PAPER control is not configured.")
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Invalid PAPER control credentials.")
+
+
+def _paper_fee_calculator(info: dict) -> Any:
+    if not isinstance(info, dict) or info.get("supported") is not True:
+        return None
+    try:
+        return polymarket_fee_calculator(Decimal(str(info["rate"])), Decimal(str(info["exponent"])))
+    except (KeyError, InvalidOperation, TypeError, ValueError):
+        return None
+
+
+async def paper_monitor_once() -> None:
+    account = PAPER.status()
+    state = account.get("state")
+    if state not in {"running", "stopping"}:
+        return
+    open_position = account.get("open_position")
+    if open_position:
+        source_id = str(open_position.get("source_match_id") or "")
+        market = POLYMARKET.get_match_state(source_id)
+        if not market:
+            return
+        if market.get("status") == "market_resolved" or market.get("market_closed") is True:
+            resolution = await POLYMARKET.fetch_resolution(market)
+            if resolution.get("resolved") is True:
+                PAPER.resolve_position(
+                    source_id, str(resolution["outcome"]), True,
+                    f"paper-resolution:{source_id}:{resolution['outcome']}",
+                )
+            return
+        if market.get("status") != "matched":
+            return
+        book = market.get("book") if isinstance(market.get("book"), dict) else {}
+        bids = book.get("bids") if isinstance(book.get("bids"), list) else []
+        best_bid = max(
+            (Decimal(str(level.get("price"))) for level in bids if isinstance(level, dict)
+             and level.get("price") is not None),
+            default=Decimal("0"),
+        )
+        if best_bid < Decimal("0.99"):
+            return
+        fee_info = await POLYMARKET.fetch_fee_info(market)
+        PAPER.close_take_profit(
+            source_id, market, _paper_fee_calculator(fee_info), f"paper-sell:{source_id}",
+        )
+        return
+
+    if state != "running":
+        return
+    selected = DB.selected_matches()
+    markets = {
+        str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
+        for match in selected if match.get("source_match_id")
+    }
+    queue = PAPER.evaluate_queue(selected, markets)
+    source_id = queue.get("selected")
+    if not source_id:
+        return
+    match = next((item for item in selected if str(item.get("source_match_id")) == source_id), None)
+    market = markets.get(source_id)
+    if not match or not market:
+        return
+    fee_info = await POLYMARKET.fetch_fee_info(market)
+    PAPER.open_position(
+        match, market, _paper_fee_calculator(fee_info), f"paper-buy:{source_id}",
+    )
+
+
+async def monitor_paper() -> None:
+    while True:
+        try:
+            await paper_monitor_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("PAPER monitor cycle failed")
+        await asyncio.sleep(1)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
     POLYMARKET.initialize()
     TELEGRAM.initialize()
+    PAPER.reconcile()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
+    paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
         aloha_monitor.cancel()
+        paper_monitor.cancel()
         telegram_worker.cancel()
         try:
             await aloha_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await paper_monitor
         except asyncio.CancelledError:
             pass
         try:
@@ -284,6 +380,56 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
     )
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"status": "removed", "source_match_id": source_match_id}
+
+
+
+@app.get("/api/v1/paper/status")
+def get_paper_status(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    return PAPER.status()
+
+
+@app.post("/api/v1/paper/configure")
+def configure_paper(payload: dict, x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    try:
+        initial_balance = Decimal(str(payload.get("initial_balance_usdc")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="initial_balance_usdc must be a positive decimal.")
+    result = PAPER.configure_balance(initial_balance, f"paper-configure:{initial_balance}")
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER configuration refused."))
+    return result
+
+
+@app.post("/api/v1/paper/start")
+def start_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    result = PAPER.start(f"paper-start:{iso_utc(utc_now())}")
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER start refused."))
+    return result
+
+
+@app.post("/api/v1/paper/stop")
+def stop_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    result = PAPER.stop(f"paper-stop:{iso_utc(utc_now())}")
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER stop refused."))
+    return result
+
+
+@app.post("/api/v1/paper/reset-loss")
+def reset_paper_loss(payload: dict, x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_paper_control_token(x_paper_control_token)
+    reason = str(payload.get("reason") or "").strip()
+    result = PAPER.manual_reset_loss_latch(
+        f"paper-manual-reset:{iso_utc(utc_now())}", reason, operator_confirmed=bool(reason)
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER loss reset refused."))
+    return result
 
 
 @app.get("/api/v1/telegram/status")
