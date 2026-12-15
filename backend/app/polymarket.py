@@ -521,14 +521,16 @@ class PolymarketService:
             try:
                 all_selected = self.database.selected_matches()
                 selected = all_selected
+                active_position_ids = self.database.active_position_match_ids()
                 finished_statuses = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
                 finished_shorts = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
                 active_selected = []
                 for match in selected:
+                    source_id = str(match.get("source_match_id") or "")
                     status = str(match.get("status") or "").casefold().replace("-", "_")
                     status_short = str(match.get("status_short") or "").upper()
-                    if match.get("eligibility_state") == "disqualified" and status not in finished_statuses and status_short not in finished_shorts:
-                        source_id = str(match.get("source_match_id") or "")
+                    has_position = source_id in active_position_ids
+                    if match.get("eligibility_state") == "disqualified" and not has_position and status not in finished_statuses and status_short not in finished_shorts:
                         if source_id:
                             state = self.store.get(source_id) or {"source_match_id": source_id}
                             state.update({
@@ -540,19 +542,20 @@ class PolymarketService:
                             })
                             self.store.save(source_id, state)
                     elif status in finished_statuses or status_short in finished_shorts:
-                        source_id = str(match.get("source_match_id") or "")
                         if source_id:
-                            self.database.remove_selected_match(source_id, utc_now())
+                            if not has_position:
+                                self.database.remove_selected_match(source_id, utc_now())
                             state = self.store.get(source_id) or {"source_match_id": source_id}
                             state.update({
                                 "status": "finished", "quote_valid": False,
                                 "over_05_yes_best_ask_cents": None,
                                 "over_05_yes_best_ask_cents_exact": None,
-                                "book": None, "reason": "Fixture finished; removed from monitoring.",
+                                "book": None, "reason": "Fixture finished; removed from the eligible queue.",
                                 "updated_at_utc": utc_now(),
                             })
                             self.store.save(source_id, state)
                     else:
+                        # Keep a disqualified fixture subscribed only while an open paper position needs management.
                         active_selected.append(match)
                 selected = active_selected
                 semaphore = asyncio.Semaphore(8)
