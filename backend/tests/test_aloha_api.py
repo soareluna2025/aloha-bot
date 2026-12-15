@@ -1,9 +1,11 @@
+import asyncio
 import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 import sqlite3
 
 TEST_HOME = tempfile.TemporaryDirectory()
@@ -11,7 +13,7 @@ os.environ["ALOHABOT_DB_PATH"] = os.path.join(TEST_HOME.name, "aloha-test.sqlite
 os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "test-only-secret"
 
 from fastapi.testclient import TestClient
-from backend.app.main import DB, POLYMARKET, app, mark_aloha_api_stale
+from backend.app.main import DB, PAPER, POLYMARKET, app, mark_aloha_api_stale, paper_monitor_once
 
 
 PAYLOAD = {
@@ -308,6 +310,148 @@ class AlohaIngestionApiTests(unittest.TestCase):
                 )
             DB.remove_selected_match("990001", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
 
+
+
+    def test_synthetic_end_to_end_aloha_sqlite_discovery_best_ask_ws_and_paper_trade(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        now_text = now.isoformat().replace("+00:00", "Z")
+        source_id = "990002"
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["generated_at_utc"] = now_text
+        item = payload["matches"][0]
+        item["source_match_id"] = source_id
+        item["source"]["fixture_id"] = int(source_id)
+        item["kickoff_utc"] = (now - timedelta(minutes=45)).isoformat().replace("+00:00", "Z")
+        item["updated_at_utc"] = now_text
+        item["minute"] = 24
+        item["status"] = "live"
+        item["status_short"] = "1H"
+        item["score"] = {"home": 0, "away": 0}
+        item["cards"] = {"home_yellow": 0, "away_yellow": 0, "home_red": 0, "away_red": 0}
+
+        with DB.connection() as conn:
+            conn.execute("DELETE FROM paper_decisions")
+            conn.execute("DELETE FROM paper_ledger")
+            conn.execute("DELETE FROM paper_positions")
+            conn.execute(
+                """UPDATE paper_account SET state='unconfigured',initial_balance=NULL,
+                   available_balance=NULL,locked_balance='0',withdrawn_balance='0',
+                   closed_trade_count=0,closed_since_checkpoint=0,loss_latch=0,
+                   stop_reason=NULL,updated_at_utc=? WHERE id=1""",
+                (now_text,),
+            )
+        with sqlite3.connect(POLYMARKET.store.path) as conn:
+            conn.execute("DELETE FROM polymarket_market_state WHERE source_match_id=?", (source_id,))
+
+        original_discover = POLYMARKET.discover
+        original_fetch_book = POLYMARKET.fetch_book
+        original_fetch_fee_info = POLYMARKET.fetch_fee_info
+        original_ws_connected = POLYMARKET._ws_connected
+        POLYMARKET._ws_connected = True
+        POLYMARKET.discover = AsyncMock(return_value={
+            "status": "matched", "reason": None, "protocol_version": "v1",
+            "event_id": "e2e-event-990002", "event_title": "Slavia Prague vs Sparta Prague",
+            "event_slug": "slavia-prague-sparta-prague", "market_id": "e2e-market-990002",
+            "condition_id": "0x" + "2" * 64,
+            "question": "Slavia Prague vs Sparta Prague: O/U 0.5",
+            "market_slug": "slavia-prague-sparta-prague-over-05",
+            "market_scope": "over_0_5_goals_yes", "yes_asset_id": "e2e-yes-token-990002",
+            "market_active": True, "market_closed": False, "accepting_orders": True,
+        })
+        POLYMARKET.fetch_book = AsyncMock(return_value={
+            "bids": [{"price": "0.50", "size": "500"}],
+            "asks": [{"price": "0.54", "size": "500"}],
+            "best_bid": "0.50", "best_ask": "0.54", "depth_valid": True,
+        })
+        POLYMARKET.fetch_fee_info = AsyncMock(return_value={
+            "supported": True, "model": "gamma_no_fee", "rate": "0", "exponent": "1",
+        })
+        try:
+            with self.client.websocket_connect("/ws/dashboard") as websocket:
+                initial = websocket.receive_json()
+                self.assertEqual(initial["type"], "dashboard")
+
+                ingested = self.client.post(
+                    "/api/v1/integration/aloha/matches", json=payload, headers=headers,
+                )
+                self.assertEqual(ingested.status_code, 200, ingested.text)
+                self.assertEqual(ingested.json()["inserted"], 1)
+
+                refreshed = self.client.post(f"/api/v1/polymarket/matches/{source_id}/refresh")
+                self.assertEqual(refreshed.status_code, 200, refreshed.text)
+                market = refreshed.json()
+                self.assertEqual(market["status"], "matched")
+                self.assertTrue(market["quote_valid"])
+                self.assertEqual(market["over_05_yes_best_ask_cents_exact"], "54.00")
+                self.assertEqual(POLYMARKET.discover.await_count, 1)
+                self.assertEqual(POLYMARKET.fetch_book.await_count, 1)
+
+                ws_update = websocket.receive_json()
+                self.assertEqual(ws_update["type"], "dashboard")
+                ws_markets = ws_update["data"]["polymarket"]["markets"]
+                ws_market = next(value for value in ws_markets if value["source_match_id"] == source_id)
+                self.assertEqual(ws_market["over_05_yes_best_ask_cents_exact"], "54.00")
+
+                selected = DB.selected_matches()
+                self.assertEqual(len(selected), 1)
+                self.assertEqual(selected[0]["source_match_id"], source_id)
+                self.assertEqual(selected[0]["lambda_total"], 2.37)
+
+                configured = PAPER.configure_balance(Decimal("50"), "e2e-configure-990002")
+                self.assertTrue(configured["ok"], configured)
+                started = PAPER.start("e2e-start-990002")
+                self.assertTrue(started["ok"], started)
+                with patch.dict(os.environ, {"ALOHABOT_PAPER_CONTROL_TOKEN": "test-only-paper-control"}):
+                    asyncio.run(paper_monitor_once())
+
+                opened = PAPER.status()
+                self.assertEqual(opened["state"], "running")
+                self.assertIsNotNone(opened["open_position"])
+                self.assertEqual(opened["open_position"]["source_match_id"], source_id)
+
+                exit_state = POLYMARKET.store.get(source_id)
+                exit_state["book"] = {
+                    "bids": [{"price": "0.99", "size": "500"}],
+                    "asks": [{"price": "1.00", "size": "500"}],
+                    "best_bid": "0.99", "best_ask": "1.00", "depth_valid": True,
+                }
+                exit_state["quote_valid"] = True
+                exit_state["quote_connection"] = "websocket"
+                exit_state["quote_confirmed_at_utc"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                exit_state["last_market_update_at_utc"] = exit_state["quote_confirmed_at_utc"]
+                POLYMARKET.store.save(source_id, exit_state)
+                with patch.dict(os.environ, {"ALOHABOT_PAPER_CONTROL_TOKEN": "test-only-paper-control"}):
+                    asyncio.run(paper_monitor_once())
+
+                closed = PAPER.status()
+                self.assertEqual(closed["closed_trade_count"], 1)
+                self.assertIsNone(closed["open_position"])
+                self.assertEqual(closed["state"], "running")
+                self.assertEqual(closed["withdrawn_balance"], "0")
+                self.assertEqual(closed["closed_since_checkpoint"], 1)
+                dashboard = self.client.get("/api/v1/dashboard").json()
+                self.assertEqual(dashboard["paper"]["closed_trade_count"], 1)
+                self.assertIsNone(dashboard["paper"]["open_position"])
+        finally:
+            POLYMARKET.discover = original_discover
+            POLYMARKET.fetch_book = original_fetch_book
+            POLYMARKET.fetch_fee_info = original_fetch_fee_info
+            POLYMARKET._ws_connected = original_ws_connected
+            with sqlite3.connect(POLYMARKET.store.path) as conn:
+                conn.execute("DELETE FROM polymarket_market_state WHERE source_match_id=?", (source_id,))
+            DB.remove_selected_match(source_id, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
+            with DB.connection() as conn:
+                conn.execute("DELETE FROM paper_decisions")
+                conn.execute("DELETE FROM paper_ledger")
+                conn.execute("DELETE FROM paper_positions")
+                conn.execute(
+                    """UPDATE paper_account SET state='unconfigured',initial_balance=NULL,
+                       available_balance=NULL,locked_balance='0',withdrawn_balance='0',
+                       closed_trade_count=0,closed_since_checkpoint=0,loss_latch=0,
+                       stop_reason=NULL,updated_at_utc=? WHERE id=1""",
+                    (datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),),
+                )
 
     def test_goal_pending_remains_visible_but_purchase_is_suspended(self):
         headers = {"Authorization": "Bearer test-only-secret"}
