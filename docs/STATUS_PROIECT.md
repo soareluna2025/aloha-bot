@@ -353,3 +353,12 @@ Cerințe-cheie:
 - Acceptanța vizuală Safari/iPhone rămâne neconfirmată și necesită verificare pe dispozitiv. TEST și Production rămân neatinse până la aprobarea explicită.
 - API-uri de cont/ordine reale, wallet, claim/redeem și retrageri reale: NEIMPLEMENTATE.
 - AlohaScan nu a fost accesat sau modificat.
+
+### Verificare CI și delimitarea exactă
+
+- Workflow run 49472829189 — SUCCESS pentru commitul aec70613544debae49741f144be410c0b3ea99f9.
+- Audit: 14/14 verificări PASS, zero findings; JavaScript syntax (node --check), HTML ID/assets, compileall, secret scan și backend tests incluse.
+- Backend tests: 106/106 PASS în 5,051 secunde.
+- Live public Polymarket smoke: PASS pe două fixture-uri sintetice; V1/V2, CLOB, Market WebSocket, Data API v2 și proiecția dashboard confirmate; execuția reală dezactivată.
+- HEAD-ul curent PR #1 este a8c22e3eaeac4f6d8e8e6c29d0620a10e3ab349f; acesta conține ulterior doar o ajustare CSS pentru grila desktop, care nu este inclusă în run-ul de mai sus. Prin urmare, run-ul nu este prezentat ca exact-HEAD CI.
+- Niciun deploy TEST/Production, nicio configurare de token/sold/Telegram și nicio operațiune reală. Acceptanța iPhone rămâne nevalidată.
