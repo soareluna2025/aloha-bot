@@ -110,7 +110,9 @@ def _event_teams(event: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def _timestamp(event: dict[str, Any]) -> float | None:
-    raw = event.get("endDate")
+    # Soccer matching must use the scheduled kickoff, never the event/market
+    # expiry date. Gamma exposes the sporting start as startTime.
+    raw = event.get("startTime") or event.get("gameStartTime") or event.get("game_start_time")
     if not raw:
         return None
     try:
@@ -136,6 +138,7 @@ def _records(raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "slug": slug, "title": title, "home": teams[0],
             "away": teams[1], "timestamp_ms": timestamp,
             "id": str(event.get("id") or ""),
+            "version": str(event.get("version") or "").casefold() or None,
         })
     return result
 
@@ -240,8 +243,8 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
         finish = (current.timestamp() + 11 * 86400)
         window = {
             "active": "true", "closed": "false",
-            "end_date_min": datetime.fromtimestamp(start, timezone.utc).isoformat().replace("+00:00", "Z"),
-            "end_date_max": datetime.fromtimestamp(finish, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "start_time_min": datetime.fromtimestamp(start, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "start_time_max": datetime.fromtimestamp(finish, timezone.utc).isoformat().replace("+00:00", "Z"),
         }
         sports = await service._get_json(f"{GAMMA_BASE}/sports")
         series_ids = sorted({
@@ -297,10 +300,16 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
             "event_id": event["id"], "event_title": event["title"], "event_slug": slug,
         }
     candidates = {}
+    unsupported_protocols = 0
     for market in secondary[0].get("markets") or []:
         if _full_match_line(market) != "0.5":
             continue
-        if market.get("closed") is True or market.get("active") is False:
+        if (
+            market.get("closed") is True
+            or market.get("active") is False
+            or market.get("acceptingOrders") is False
+            or market.get("enableOrderBook") is False
+        ):
             continue
         outcomes = _json_array(market.get("outcomes"))
         over_indexes = [
@@ -310,16 +319,41 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
         if len(over_indexes) != 1:
             continue
         index = over_indexes[0]
-        if str(market.get("version") or "").casefold() == "v2" or market.get("positionIds"):
-            assets, protocol = _json_array(market.get("positionIds")), "v2"
+        market_version = str(market.get("version") or "").casefold()
+        event_version = str(event.get("version") or "").casefold()
+        if market_version and event_version and market_version != event_version:
+            unsupported_protocols += 1
+            continue
+        version = market_version or event_version
+        position_ids = _json_array(market.get("positionIds"))
+        token_ids = _json_array(market.get("clobTokenIds"))
+        if version == "v2":
+            protocol, assets = "v2", position_ids
+        elif version == "v1":
+            protocol, assets = "v1", token_ids
+        elif not version and position_ids and not token_ids:
+            protocol, assets = "v2", position_ids
+        elif not version and token_ids and not position_ids:
+            protocol, assets = "v1", token_ids
         else:
-            assets, protocol = _json_array(market.get("clobTokenIds")), "v1"
+            # Unknown or conflicting protocol metadata must never silently
+            # route a V2 position through a CTF token identifier (or vice versa).
+            unsupported_protocols += 1
+            continue
         if index >= len(assets) or not assets[index]:
+            unsupported_protocols += 1
             continue
         identity = str(market.get("id") or market.get("conditionId") or market.get("slug") or "")
         if identity:
             candidates[identity] = (market, protocol, str(assets[index]))
     if len(candidates) != 1:
+        if not candidates and unsupported_protocols:
+            return {
+                "status": "unsupported_protocol",
+                "reason": "The Over 0.5 market has missing, conflicting, or unsupported V1/V2 outcome identifiers.",
+                "event_id": event["id"], "event_title": event["title"],
+                "event_slug": slug, "unsupported_protocol_candidates": unsupported_protocols,
+            }
         return {
             "status": "not_found" if not candidates else "ambiguous",
             "reason": (
@@ -345,13 +379,62 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
     }
 
 
+def _fixture_fingerprint(fixtures: list[dict[str, Any]]) -> tuple[tuple[str, str, str, str], ...]:
+    rows = []
+    for fixture in fixtures:
+        fid = str(fixture.get("source_match_id") or "")
+        home = fixture.get("home_team") or fixture.get("home") or {}
+        away = fixture.get("away_team") or fixture.get("away") or {}
+        rows.append((
+            fid,
+            str(home.get("name") or ""),
+            str(away.get("name") or ""),
+            str(fixture.get("kickoff_utc") or ""),
+        ))
+    return tuple(sorted(rows))
+
+
+async def _cached_match_events(
+    service: Any,
+    events: list[dict[str, Any]],
+    fixtures: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    import asyncio
+
+    fingerprint = _fixture_fingerprint(fixtures)
+    events_cached_at = getattr(service, "_aloha_soccer_events_cache_at", None)
+    lock = getattr(service, "_aloha_soccer_match_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        service._aloha_soccer_match_lock = lock
+    async with lock:
+        cached = getattr(service, "_aloha_soccer_match_cache", None)
+        if (
+            cached is not None
+            and cached.get("fingerprint") == fingerprint
+            and cached.get("events_cached_at") == events_cached_at
+        ):
+            return cached["matched"], cached["ambiguous"]
+        matched, ambiguous = _match_events(events, fixtures)
+        service._aloha_soccer_match_cache = {
+            "fingerprint": fingerprint,
+            "events_cached_at": events_cached_at,
+            "matched": matched,
+            "ambiguous": ambiguous,
+        }
+        return matched, ambiguous
+
+
 async def discover_soccer_market(service: Any, match: dict[str, Any]) -> dict[str, Any]:
     fixture_id = str(match.get("source_match_id") or "")
     if not fixture_id:
         return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
     fixtures = service.database.selected_matches() if service.database is not None else [match]
     events = await _soccer_events(service)
-    matched, ambiguous = _match_events(events, fixtures)
+    # Match the entire selected queue once per event-cache/fixture snapshot.
+    # Without this cache, N parallel fixture refreshes each repeat the same
+    # O(events × fixtures) matching pass, which becomes O(N² × events).
+    matched, ambiguous = await _cached_match_events(service, events, fixtures)
     event = matched.get(fixture_id)
     if not event:
         if fixture_id in ambiguous:
