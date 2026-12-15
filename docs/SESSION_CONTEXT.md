@@ -557,3 +557,49 @@ This section supersedes the earlier statements in section 22 that Protocol V2 wa
 ## 25. Final branch recheck — 15 December 2026
 
 Latest full GitHub Actions run `49453034993` passed after the final dual-protocol smoke update. The final audit artifact `16838084192` reports 14 checks, 54 tests passed in 2.022 seconds, 0 CRITICAL/HIGH/MEDIUM/LOW findings, and one INFO item for Telegram not implemented. The 200-fixture matching regression passed in one shared matcher pass (1.511 seconds). One live public probe validated both protocols: 375 soccer events, 366 V2 events; V1 Adelaide United–Brisbane Roar (best ask 0.96, WebSocket `book`, 25 history points) and V2 Al Hazem SC–Al Qadisiyah (best ask 0.99, WebSocket `book`, 25 history points). PR #1 remains Draft/open/unmerged. No TEST or Production deployment and no real order execution occurred.
+
+
+## 26. Final integrated Aloha-Bot and Telegram verification — 15 December 2026
+
+This section supersedes the earlier verification and Telegram status statements in sections 23–25 where they describe an earlier state.
+
+### Latest code and CI
+- Branch: `fix/audit-critical-polymarket`
+- Verified HEAD: `37a1ac85a3f8d74170df5d574ea5bd661e00824f`
+- GitHub Actions run: `49455438057` — completed successfully on that exact HEAD.
+- Audit artifact: `16838969536`.
+- Full audit: 14/14 checks PASS; 66 backend tests PASS; 0 CRITICAL/HIGH/MEDIUM/LOW findings; 0 INFO findings.
+- The CI workflow also completed the live Polymarket end-to-end smoke successfully.
+
+### Actual Aloha-Bot service path verified with synthetic Aloha payloads
+One isolated GitHub Actions run exercised the real FastAPI routes and application services using a temporary SQLite database:
+1. Authenticated `POST /api/v1/integration/aloha/matches`.
+2. SQLite persistence of two selected fixture records.
+3. Actual Gamma V1/V2 discovery and fixture correlation.
+4. Actual CLOB YES order book retrieval.
+5. The Aloha-Bot application's own Market WebSocket loop and `book` events.
+6. Actual Data API v2 price-history retrieval.
+7. Actual dashboard projection with `quote_valid=true` and `quote_connection=websocket` for both fixtures.
+8. Read-only execution gate verified: `order_execution_enabled=false`.
+
+Live samples:
+- V1: Adelaide United FC–Brisbane Roar FC; best ask 0.96; WebSocket quote valid; Data API history 25 points.
+- V2: Al Hazem SC–Al Qadisiyah Saudi Club; best ask 0.989; WebSocket quote valid; Data API history 25 points.
+- Gamma returned 375 soccer events, including 366 with V2 metadata.
+
+**Scope qualification:** The incoming Aloha records in this CI smoke were synthetic test payloads. This proves the Aloha-Bot ingestion-to-dashboard path with live Polymarket APIs, but does not prove a new message emitted by the external AlohaScan system. No AlohaScan repository, server, database, configuration or infrastructure was accessed or changed.
+
+### Additional safety corrections
+- The matcher now rejects a time-coincidence candidate when only one team name is recognizable.
+- If multiple Aloha fixtures or multiple Gamma events are equally plausible, the affected association is marked ambiguous and no market is selected.
+- Added regression coverage for all three ambiguity cases.
+- Added a persistent Telegram SQLite outbox with unique event IDs, transactional claiming, restart recovery, Bot API verification, retry/backoff, HTTP 429 `retry_after`, permanent non-retryable 4xx handling, and a 12-attempt cap.
+- Telegram notifications are wired for new Aloha selections/removals, Aloha API connection changes, Polymarket connectivity changes, market association changes and market resolution.
+- Added `GET /api/v1/telegram/status`; Telegram configuration uses `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, neither stored in Git.
+
+### Remaining gates
+- Telegram credentials were not configured in CI or on Stockholm, so real Telegram delivery remains unverified and dashboard Telegram connectivity remains unknown until configured.
+- Telegram trade/order reports are not implemented because no validated execution engine exists.
+- Paper trading and real order execution are not complete. Strategy choices in the project plan still require user confirmation; real order execution remains disabled.
+- No Aloha-Bot TEST or Production deployment was performed. No real orders were placed.
+- PR #1 remains Draft/open/unmerged. Do not merge or deploy to Stockholm without the required explicit approval.
