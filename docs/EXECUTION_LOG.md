@@ -354,3 +354,15 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - PR #8 is open/Draft/unmerged and not mergeable. PR #1 is closed/unmerged. Neither was merged or deployed.
 - Added `ALOHA_MASTER_STATE.md` as the authoritative handoff/inventory register and linked it from README. The register separates Production GitHub contents, candidate-only changes, CI evidence, unknown live-server facts and the single delivery sequence.
 - No server was accessed or changed. No deployment, database migration, service restart, credential change, AlohaScan access or Frankfurt operation occurred.
+
+
+## 2026-12-15 — Audit tehnic inițial Aloha-Bot (read-only)
+
+- Creat `docs/AUDIT_TEHNIC_INITIAL.md` cu inventarul componentelor, dovezile exacte, diferențele TEST/Production, constatările PAPER/documentație/persistență și ordinea continuării.
+- Verificat Production după instalarea utilizatorului: commit `b63d0ebafb5e16a8662be01d01e54dbf197a7933`; systemd activ (PID 53223); Polymarket status HTTP 200; read-only; ordine dezactivate. Dovezile provin din output-ul terminalului utilizatorului.
+- Verificat Render TEST: serviciu `aloha-bot-test-n2hj`, branch `test-environment/render`, deploy LIVE `a3c556aa20945f810e5e8d629bb564d75740bd4b`; health-check /health 200 în loguri; niciun log error/warn returnat în interogarea efectuată.
+- Verificat CI exact-head: Production commit `b63d0eb`, run `49589365955`, SUCCESS, audit 14/14, 166 teste PASS; TEST commit `a3c556a`, run `49585593718`, SUCCESS, audit 14/14, 161 teste PASS.
+- Compare GitHub: TEST vs Production diverged, 131 ahead / 292 behind, merge-base `bd4787e304edfeb778a439a4d3e16ebb442e4607`.
+- Identificate: config PAPER din Render nealiniată la modulul runtime `backend.app.paper`; documentație Lambda V2 depășită; documentație PAPER care indică alt modul runtime; SQLite TEST pe `/tmp` fără persistență garantată; feed Aloha real și acceptanță iPhone TEST încă neverificate.
+- Audit exclusiv read-only: fără modificări de cod, variabile Render, baze de date, servicii, restart/deploy, AlohaScan, cont Polymarket sau ordine reale.
+- Referința auditului trebuie reutilizată la sesiunile următoare; nu se reia auditul complet decât dacă există schimbări noi sau contradicții.
