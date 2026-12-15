@@ -153,10 +153,21 @@ async def paper_monitor_once() -> None:
         if market.get("status") == "market_resolved" or market.get("market_closed") is True:
             resolution = await POLYMARKET.fetch_resolution(market)
             if resolution.get("resolved") is True:
-                PAPER.resolve_position(
+                result = PAPER.resolve_position(
                     source_id, str(resolution["outcome"]), True,
                     f"paper-resolution:{source_id}:{resolution['outcome']}",
                 )
+                if result.get("ok"):
+                    TELEGRAM.enqueue(
+                        f"paper-result:{source_id}:{resolution['outcome']}",
+                        f"PAPER — rezultat {resolution['outcome'].upper()} pentru meciul {source_id}. "
+                        f"Payout: {result['payout']} USDC; rezultat net: {result['net_profit']} USDC.",
+                    )
+                    if result.get("loss"):
+                        TELEGRAM.enqueue(
+                            f"paper-loss-stop:{source_id}",
+                            f"PAPER — pierdere confirmată pentru {source_id}; motorul este blocat până la reset manual.",
+                        )
             return
         if market.get("status") != "matched":
             return
@@ -170,9 +181,29 @@ async def paper_monitor_once() -> None:
         if best_bid < Decimal("0.99"):
             return
         fee_info = await POLYMARKET.fetch_fee_info(market)
-        PAPER.close_take_profit(
+        result = PAPER.close_take_profit(
             source_id, market, _paper_fee_calculator(fee_info), f"paper-sell:{source_id}",
         )
+        if result.get("ok"):
+            TELEGRAM.enqueue(
+                f"paper-sell:{source_id}",
+                f"PAPER — vânzare simulată pentru {source_id}; rezultat net: {result['net_profit']} USDC.",
+            )
+            TELEGRAM.enqueue(
+                f"paper-result-sell:{source_id}",
+                f"PAPER — tranzacție închisă prin pragul Bid 99¢ pentru {source_id}.",
+            )
+            withdrawal = result.get("withdrawal") or {}
+            if Decimal(str(withdrawal.get("withdrawn", "0"))) > 0:
+                TELEGRAM.enqueue(
+                    f"paper-withdrawal:{source_id}",
+                    f"PAPER — retragere virtuală simulată: {withdrawal['withdrawn']} USDC; balanță păstrată: 100 USDC.",
+                )
+            if result.get("loss"):
+                TELEGRAM.enqueue(
+                    f"paper-loss-stop:{source_id}",
+                    f"PAPER — pierdere netă după vânzare pentru {source_id}; motorul este blocat până la reset manual.",
+                )
         return
 
     if state != "running":
@@ -191,9 +222,15 @@ async def paper_monitor_once() -> None:
     if not match or not market:
         return
     fee_info = await POLYMARKET.fetch_fee_info(market)
-    PAPER.open_position(
+    result = PAPER.open_position(
         match, market, _paper_fee_calculator(fee_info), f"paper-buy:{source_id}",
     )
+    if result.get("ok"):
+        TELEGRAM.enqueue(
+            f"paper-buy:{source_id}",
+            f"PAPER — intrare simulată pentru {source_id}; {result['shares']} shares; "
+            f"cost total: {result['invested_total']} USDC.",
+        )
 
 
 async def monitor_paper() -> None:
@@ -202,8 +239,12 @@ async def monitor_paper() -> None:
             await paper_monitor_once()
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             LOGGER.exception("PAPER monitor cycle failed")
+            TELEGRAM.enqueue(
+                f"paper-monitor-error:{iso_utc(utc_now())[:16]}",
+                f"PAPER — eroare în monitorul automat ({type(exc).__name__}); verifică logurile serverului.",
+            )
         await asyncio.sleep(1)
 
 
@@ -338,6 +379,12 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
                 for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
             }
         counts = DB.ingest_aloha_matches(normalized, received_at)
+        current_queue_count = len(DB.selected_matches())
+        if len(previous_match_ids) < 10 <= current_queue_count:
+            TELEGRAM.enqueue(
+                f"aloha-queue-10:{batch.batch_id or received_at}",
+                f"ALOHA-BOT — lista „Următorul meci” a ajuns la {current_queue_count} meciuri.",
+            )
         if counts["inserted"] > 0:
             inserted_matches = [
                 item for item in normalized
@@ -403,6 +450,10 @@ def configure_paper(payload: dict, x_paper_control_token: str | None = Header(de
     result = PAPER.configure_balance(initial_balance, f"paper-configure:{initial_balance}")
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "PAPER configuration refused."))
+    TELEGRAM.enqueue(
+        f"paper-configured:{initial_balance}",
+        f"PAPER — balanță virtuală configurată: {initial_balance} USDC. Motorul rămâne oprit până la START manual.",
+    )
     return result
 
 
@@ -412,6 +463,7 @@ def start_paper(x_paper_control_token: str | None = Header(default=None)) -> dic
     result = PAPER.start(f"paper-start:{iso_utc(utc_now())}")
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "PAPER start refused."))
+    TELEGRAM.enqueue(f"paper-start:{iso_utc(utc_now())}", "PAPER — monitorizarea simulată a fost pornită manual.")
     return result
 
 
@@ -421,6 +473,7 @@ def stop_paper(x_paper_control_token: str | None = Header(default=None)) -> dict
     result = PAPER.stop(f"paper-stop:{iso_utc(utc_now())}")
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "PAPER stop refused."))
+    TELEGRAM.enqueue(f"paper-stop:{iso_utc(utc_now())}", f"PAPER — STOP manual; stare: {result['state']}.")
     return result
 
 
@@ -433,6 +486,7 @@ def reset_paper_loss(payload: dict, x_paper_control_token: str | None = Header(d
     )
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "PAPER loss reset refused."))
+    TELEGRAM.enqueue(f"paper-loss-reset:{iso_utc(utc_now())}", "PAPER — loss latch resetat manual; motorul este oprit și necesită START separat.")
     return result
 
 
