@@ -8,7 +8,9 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Configurația Render este definită în `render.yaml`.
 - Baza SQLite de test folosește `/tmp/aloha-bot-test.sqlite3`; datele se pot pierde la restart sau înlocuirea instanței.
 - Nu se copiază secretele, tokenurile sau datele bazei de producție.
-- Nu sunt configurate chei de tranzacționare; executarea ordinelor rămâne dezactivată.
+- `PAPER_TRADING_ENABLED=true`; contul virtual pornește cu 50 USDC, BUY maxim 0.85, SELL minim 0.99 și minut maxim 70.
+- START/STOP controlează exclusiv PAPER; pozițiile deschise sunt administrate și după STOP.
+- Nu sunt configurate chei de tranzacționare; ordinele reale rămân dezactivate.
 - Nu se modifică AlohaScan/Frankfurt și nu se schimbă endpointul de producție.
 - Feed-ul push AlohaScan nu este încă conectat la acest mediu.
 - Clientul suplimentar read-only pentru `/api/pre-lambda?ids=...` este implementat în Bot și se activează numai prin `ALOHASCAN_API_BASE_URL` (URL public HTTPS); `ALOHASCAN_API_TOKEN` este opțional dacă endpointul îl cere.
@@ -39,5 +41,6 @@ Instanța gratuită poate intra în repaus după o perioadă fără trafic și p
 - Serviciul Render: LIVE.
 - URL public: alocat și serviciul pornit; validarea HTTP/browser și iPhone rămâne în curs.
 - Feed AlohaScan: neconectat; clientul suplimentar Lambda este implementat, dar neconfigurat.
+- PAPER: activat, dar botul pornește în stare STOPPED; capitalul virtual este inițializat la 50 USDC.
 - Ordine reale: dezactivate.
 - Producția STOCKHOLM: neatinsă.
