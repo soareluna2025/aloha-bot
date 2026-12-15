@@ -379,9 +379,10 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
             "reason": "Aloha-compatible -more-markets event was not found.",
             "event_id": event["id"], "event_title": event["title"], "event_slug": slug,
         }
+    secondary_event = secondary[0]
     candidates = {}
     unsupported_protocols = 0
-    for market in secondary[0].get("markets") or []:
+    for market in secondary_event.get("markets") or []:
         if _full_match_line(market) != "0.5":
             continue
         if (
@@ -403,7 +404,7 @@ async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, An
             continue
         index = over_indexes[0]
         market_version = str(market.get("version") or "").casefold()
-        event_version = str(event.get("version") or "").casefold()
+        event_version = str(secondary_event.get("version") or event.get("version") or "").casefold()
         if market_version and event_version and market_version != event_version:
             unsupported_protocols += 1
             continue
