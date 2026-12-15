@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 
 from backend.app.synthetic_paper import SyntheticPaperSimulator
 
@@ -47,6 +48,37 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
         self.assertEqual(status["state"], "stopped")
         self.assertEqual(len(status["events"]), 5)
         self.assertTrue(status["logs"])
+
+
+    def test_completed_position_can_close_and_reconcile_balance_and_profit(self):
+        self.simulator.start()
+        self.simulator._started_monotonic -= 150
+        self.simulator.tick()
+        before = self.simulator.status()
+
+        self.assertEqual(before["state"], "completed")
+        self.assertIsNotNone(before["open_position"])
+        self.assertEqual(before["available_balance"], "40")
+        self.assertEqual(before["locked_balance"], "10")
+
+        result = self.simulator.close_position()
+        after = self.simulator.status()
+
+        self.assertTrue(result["ok"])
+        self.assertIsNone(after["open_position"])
+        self.assertEqual(after["closed_position"]["status"], "closed")
+        self.assertEqual(after["closed_position"]["exit_price"], "0.99")
+        self.assertEqual(after["available_balance"], after["total_balance"])
+        self.assertEqual(after["locked_balance"], "0")
+        self.assertEqual(Decimal(after["realized_profit"]), Decimal(after["available_balance"]) - Decimal("50"))
+        self.assertGreater(Decimal(after["realized_profit"]), Decimal("0"))
+        self.assertEqual(after["closed_position"]["realized_profit"], after["realized_profit"])
+
+    def test_close_is_refused_while_session_is_running(self):
+        self.simulator.start()
+        result = self.simulator.close_position()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "synthetic_session_must_finish_before_close")
 
     def test_cannot_start_a_second_session_while_running(self):
         self.simulator.start()
