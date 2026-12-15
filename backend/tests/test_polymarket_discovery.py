@@ -151,6 +151,20 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         result = await discover_soccer_market(self.service, self.match)
         self.assertEqual(result["status"], "ambiguous")
 
+    async def test_discovery_never_introduces_polymarket_only_fixtures(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events"):
+                return [self.event()]
+            raise AssertionError((url, params))
+
+        self.service.database = FakeDatabase([])
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "not_found")
+        self.assertNotIn("yes_asset_id", result)
+
     async def test_soccer_matcher_handles_accents_and_common_club_prefixes(self):
         self.assertGreaterEqual(team_similarity("FC Zlín", "Zlin"), 0.8)
         self.assertGreaterEqual(team_similarity("FC Viktoria Plzeň", "Viktoria Plzen"), 0.8)
