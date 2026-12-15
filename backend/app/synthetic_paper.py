@@ -37,6 +37,7 @@ class SyntheticPaperSimulator:
         self._position: dict[str, Any] | None = None
         self._available = self.INITIAL_BALANCE
         self._last_decisions: dict[str, str] = {}
+        self._elapsed_final = 0
 
     @staticmethod
     def _price_for(kind: str, elapsed: float) -> Decimal:
@@ -61,6 +62,7 @@ class SyntheticPaperSimulator:
         self._position = None
         self._logs = []
         self._last_decisions = {}
+        self._elapsed_final = 0
         self._events = []
         for scenario in self.SCENARIOS:
             self._events.append({
@@ -84,6 +86,7 @@ class SyntheticPaperSimulator:
     def stop(self) -> dict[str, Any]:
         if self.state != "running":
             return {"ok": False, "reason": "synthetic_session_not_running"}
+        self._elapsed_final = max(0, int(time.monotonic() - (self._started_monotonic or time.monotonic())))
         self.state = "stopped"
         self._log("SESSION_STOPPED", "Sesiune sintetică oprită manual.")
         return {"ok": True, "state": self.state}
@@ -198,13 +201,14 @@ class SyntheticPaperSimulator:
                 self._log("BUY_REFUSED", f"{event['name']}: {fill.reason}.", event)
 
         if elapsed >= self.DURATION_SECONDS:
+            self._elapsed_final = self.DURATION_SECONDS
             self.state = "completed"
             self._log("SESSION_COMPLETED", "Scenariile au ajuns la finalul intervalului automat.")
         return self.status()
 
     def status(self) -> dict[str, Any]:
-        elapsed = 0
-        if self._started_monotonic is not None:
+        elapsed = self._elapsed_final
+        if self.state == "running" and self._started_monotonic is not None:
             elapsed = max(0, int(time.monotonic() - self._started_monotonic))
         return {
             "mode": "synthetic_only",
