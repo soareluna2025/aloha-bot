@@ -101,7 +101,7 @@ Ecrane: „Următorul meci”, „Poziție activă”, „Istoric”, capital ș
 - Testul extern al endpoint-urilor și validarea vizuală pe iPhone: încă necesare.
 - AlohaScan: neconectat la mediul de test; nu există token de ingestie de producție în Render.
 - Polymarket: numai citire; nicio execuție reală.
-- M1: limită de 20, fereastră live/36h, Lambda enrichment opțional, eligibilitate persistentă, VAR 5 minute, cartonaș roșu, FT, minut cu prelungiri și stale-feed guards implementate/testate; endpointul public AlohaScan nu este încă configurat, deci integrarea live rămâne neconfirmată.
+- M1: limită de 20, fereastră live/36h, Lambda Total informativ, eligibilitate persistentă, VAR 5 minute, cartonaș roșu, FT, minut cu prelungiri și stale-feed guards implementate/testate; feed-ul AlohaScan nu este încă conectat la Render.
 - M3: reconciliere quote și stale guard implementate/testate; validarea live cu order book real rămâne necesară.
 - M4: motor PAPER persistent și testat în CI; validarea completă end-to-end cu date de meci și order book reale rămâne necesară.
 - M5: persistență și control de bază există; watchdog/recovery/observabilitate end-to-end rămân de completat.
