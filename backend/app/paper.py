@@ -614,11 +614,12 @@ class PaperEngine:
             match_name = str(match.get("match_name") or match.get("name") or source_id)
             conn.execute(
                 """INSERT INTO paper_positions(
-                    id,source_match_id,match_name,status,shares,invested_total,entry_gross,entry_fees,
+                    id,source_match_id,match_name,match_payload_json,status,shares,invested_total,entry_gross,entry_fees,
                     entry_average_price,created_at_utc
-                ) VALUES(?,?,?,'open',?,?,?,?,?,?)""",
-                (position_id, source_id, match_name, str(shares), str(fill.total_amount),
-                 str(fill.gross_amount), str(fill.fees), str(average), at),
+                ) VALUES(?,?,?,?,'open',?,?,?,?,?,?)""",
+                (position_id, source_id, match_name,
+                 json.dumps(match, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                 str(shares), str(fill.total_amount), str(fill.gross_amount), str(fill.fees), str(average), at),
             )
             conn.execute(
                 "UPDATE paper_account SET available_balance=?,locked_balance=?,updated_at_utc=? WHERE id=1",

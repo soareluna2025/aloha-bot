@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS paper_positions (
     id TEXT PRIMARY KEY,
     source_match_id TEXT NOT NULL UNIQUE,
     match_name TEXT NOT NULL,
+    match_payload_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL CHECK (status IN ('open','closed')),
     shares TEXT NOT NULL,
     invested_total TEXT NOT NULL,
@@ -166,7 +167,10 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as conn:
             conn.executescript(SCHEMA)
-            conn.execute("PRAGMA user_version = 3")
+            paper_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_positions)").fetchall()}
+            if "match_payload_json" not in paper_columns:
+                conn.execute("ALTER TABLE paper_positions ADD COLUMN match_payload_json TEXT NOT NULL DEFAULT '{}'")
+            conn.execute("PRAGMA user_version = 4")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -276,6 +280,23 @@ class Database:
                 "SELECT payload_json FROM selected_matches ORDER BY selection_order ASC, received_at_utc ASC"
             ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
+
+
+    def paper_open_matches(self) -> list[dict[str, Any]]:
+        """Return original match snapshots needed to manage open paper positions."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT match_payload_json FROM paper_positions WHERE status='open' ORDER BY created_at_utc"
+            ).fetchall()
+        matches = []
+        for row in rows:
+            try:
+                payload = json.loads(row["match_payload_json"])
+                if isinstance(payload, dict) and payload.get("source_match_id"):
+                    matches.append(payload)
+            except (TypeError, ValueError):
+                continue
+        return matches
 
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
