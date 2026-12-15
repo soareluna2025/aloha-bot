@@ -13,8 +13,7 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Nu sunt configurate chei de tranzacționare; ordinele reale rămân dezactivate.
 - Nu se modifică AlohaScan/Frankfurt și nu se schimbă endpointul de producție.
 - Feed-ul push AlohaScan nu este încă conectat la acest mediu.
-- Clientul suplimentar read-only pentru `/api/pre-lambda?ids=...` este implementat în Bot și se activează numai prin `ALOHASCAN_API_BASE_URL` (URL public HTTPS); `ALOHASCAN_API_TOKEN` este opțional dacă endpointul îl cere.
-- Clientul completează numai `lambda_home`/`lambda_away` lipsă, nu suprascrie valorile deja primite și nu blochează ingestia dacă sursa suplimentară este temporar indisponibilă.
+- Lambda: Bot-ul păstrează exclusiv `lambda_total` din payload-ul AlohaScan ca valoare informativă pre-meci; nu există apel suplimentar pentru Lambda home/away și nici calcul sau refresh live.
 - Nicio adresă Tailscale privată și niciun secret din producție nu sunt presupuse sau copiate. Configurarea efectivă a endpointului public rămâne necesară.
 
 ## Publicare
@@ -42,7 +41,7 @@ Instanța gratuită poate intra în repaus după o perioadă fără trafic și p
 ## Stare
 - Serviciul Render: LIVE.
 - URL public: alocat și serviciul pornit; validarea HTTP/browser și iPhone rămâne în curs.
-- Feed AlohaScan: neconectat; clientul suplimentar Lambda este implementat, dar neconfigurat.
+- Feed AlohaScan: neconectat; așteaptă primul batch autentificat de la senderul existent.
 - Selecție: maximum 20 de fixture-uri, live sau kickoff în următoarele 36 de ore.
 - Heartbeat: AlohaScan marcat stale după 90 secunde; intrările PAPER sunt blocate dacă snapshotul fixture-ului este stale.
 - PAPER: activat, dar botul pornește în stare STOPPED; capitalul virtual este inițializat la 50 USDC.
