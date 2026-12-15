@@ -124,9 +124,9 @@ class PaperRulesTests(unittest.TestCase):
         paper, telegram = FakePaper(), FakeTelegram()
         with patch.object(main, "PAPER", paper), patch.object(main, "TELEGRAM", telegram):
             reply = asyncio.run(main.handle_telegram_command("/paper_start", "123", "123", 700))
-        self.assertIn("monitorizarea simulată este activă", reply)
+        self.assertEqual(reply, "")
         self.assertEqual(paper.event_key, "telegram-command:700")
-        self.assertEqual(telegram.events[0][0], "paper-start:700")
+        self.assertEqual(telegram.events, [])
 
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
@@ -372,6 +372,10 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         )["ok"])
         closed = self.engine.close_take_profit("21", market_data, self.fee, "sell-21")
         self.assertTrue(closed["ok"])
+        self.assertEqual(closed["shares"], opened["shares"])
+        self.assertEqual(closed["match_name"], "Home 21 vs Away 21")
+        self.assertEqual(closed["sold_at_utc"][-1], "Z")
+        self.assertGreaterEqual(Decimal(closed["average_exit_price"]), Decimal("0.99"))
         self.assertEqual(self.engine.status()["state"], "stopped")
         self.assertIsNone(self.engine.status()["open_position"])
 
@@ -435,3 +439,75 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertEqual(decision["reason"], "fee_model_unverified")
 
 
+
+
+class PaperTelegramNotificationPolicyTests(unittest.TestCase):
+    def test_outbox_only_delivers_versioned_buy_and_sell_and_suppresses_legacy(self):
+        import tempfile
+        from pathlib import Path
+        from backend.app.db import Database
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "notifications.sqlite3")
+            database.initialize()
+            now = "2026-12-15T20:00:00Z"
+            self.assertTrue(database.enqueue_telegram_notification(
+                "paper-buy:v2:fixture-1", "BUY", now
+            ))
+            self.assertTrue(database.enqueue_telegram_notification(
+                "paper-sell:v2:fixture-1", "SELL", now
+            ))
+            self.assertFalse(database.enqueue_telegram_notification(
+                "paper-start:fixture-1", "START", now
+            ))
+            self.assertFalse(database.enqueue_telegram_notification(
+                "service:telegram:disconnected", "NETWORK", now
+            ))
+            with database.connection() as conn:
+                conn.execute(
+                    """INSERT INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES ('legacy-pending','OLD','pending',0,?,?)""",
+                    (now, now),
+                )
+            claimed = database.claim_telegram_notifications(now)
+            self.assertEqual(
+                [item["event_id"] for item in claimed],
+                ["paper-buy:v2:fixture-1", "paper-sell:v2:fixture-1"],
+            )
+            with database.connection() as conn:
+                legacy = conn.execute(
+                    "SELECT status,last_error FROM telegram_outbox WHERE event_id='legacy-pending'"
+                ).fetchone()
+            self.assertEqual(legacy["status"], "failed")
+            self.assertIn("suppressed_by_transaction_only", legacy["last_error"])
+
+    def test_buy_and_sell_messages_contain_only_transaction_details(self):
+        from backend.app.main import _paper_buy_message, _paper_sell_message
+
+        buy = _paper_buy_message("Cartagena vs Sevilla", {
+            "average_entry_price": "0.85",
+            "executed_at_utc": "2026-12-15T20:35:12Z",
+            "minute": 67,
+            "shares": "50",
+            "invested_total": "42.50",
+        })
+        self.assertIn("Cartagena vs Sevilla", buy)
+        self.assertIn("85¢", buy)
+        self.assertIn("67'", buy)
+        self.assertIn("50", buy)
+        self.assertIn("42.5 USDC", buy)
+        self.assertNotIn("Ref:", buy)
+
+        sell = _paper_sell_message({
+            "match_name": "Cartagena vs Sevilla",
+            "shares": "50",
+            "sold_at_utc": "2026-12-15T21:18:42Z",
+            "net_profit": "5.00",
+            "outcome": "yes",
+        })
+        self.assertIn("Cartagena vs Sevilla", sell)
+        self.assertIn("Shares vândute: 50", sell)
+        self.assertIn("PROFIT: +5 USDC", sell)
+        self.assertIn("MECI CÂȘTIGAT", sell)
+        self.assertNotIn("rezultat net", sell)
