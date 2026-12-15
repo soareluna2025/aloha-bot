@@ -153,5 +153,46 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
 
 
+    def test_upgrade_v4_to_v5_preserves_data_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "stockholm-v4.sqlite3")
+            db.initialize()
+            payload = {
+                "source_match_id": "production-v4-fixture",
+                "home": {"name": "Stockholm Home"},
+                "away": {"name": "Stockholm Away"},
+                "lambda_total": 2.41,
+                "updated_at_utc": "2026-12-14T20:00:00Z",
+            }
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO selected_matches
+                       (source_match_id, selection_order, payload_json, source_updated_at_utc, received_at_utc)
+                       VALUES (?,?,?,?,?)""",
+                    ("production-v4-fixture", 1, json.dumps(payload),
+                     payload["updated_at_utc"], "2026-12-14T20:00:01Z"),
+                )
+                conn.execute("DROP TABLE IF EXISTS match_eligibility")
+                conn.execute("PRAGMA user_version = 4")
+
+            db.initialize()
+            self.assertEqual(db.health()["schema_version"], 5)
+            self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-v4-fixture")
+            self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.41)
+            with db.connection() as conn:
+                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertIn("match_eligibility", {
+                    row["name"] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                })
+
+            db.initialize()
+            self.assertEqual(db.health()["schema_version"], 5)
+            with db.connection() as conn:
+                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
 if __name__ == "__main__":
     unittest.main()

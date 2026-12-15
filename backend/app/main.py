@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -14,21 +15,29 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from jsonschema import Draft202012Validator, FormatChecker
+from pydantic import ValidationError
 
 from .aloha import AlohaMatchBatch
 from .db import Database
 from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
+from .match_eligibility import within_selection_window
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
+ALOHA_SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "aloha-match-batch-1.0.schema.json"
+with ALOHA_SCHEMA_PATH.open("r", encoding="utf-8") as schema_file:
+    ALOHA_SCHEMA = json.load(schema_file)
+Draft202012Validator.check_schema(ALOHA_SCHEMA)
+ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=FormatChecker())
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
 LOGGER = logging.getLogger(__name__)
-ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 30
+ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
 
 
@@ -56,6 +65,30 @@ def require_aloha_token(authorization: str | None) -> None:
     supplied = authorization or ""
     if not supplied.startswith("Bearer ") or not hmac.compare_digest(supplied[7:], expected):
         raise HTTPException(status_code=401, detail="Invalid integration credentials.")
+
+
+def parse_aloha_batch(payload: dict) -> AlohaMatchBatch:
+    errors = sorted(
+        ALOHA_SCHEMA_VALIDATOR.iter_errors(payload),
+        key=lambda error: tuple(str(part) for part in error.absolute_path),
+    )
+    if errors:
+        first = errors[0]
+        path = ".".join(str(part) for part in first.absolute_path) or "$"
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Payload does not match the AlohaScan JSON Schema 1.0 contract.",
+                "path": path,
+                "reason": first.message,
+            },
+        )
+    try:
+        return AlohaMatchBatch.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors(include_url=False)) from exc
+
+
 
 
 def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
@@ -99,7 +132,7 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
     if changed:
         DB.enqueue_telegram_notification(
             f"service:aloha_api:disconnected:{checked_at}",
-            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 30 de secunde.",
+            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 90 de secunde.",
             iso_utc(current),
         )
     return changed
@@ -266,15 +299,21 @@ async def paper_monitor_once() -> None:
     if state != "running":
         return
     selected = DB.selected_matches()
+    eligible_selected = [
+        match for match in selected
+        if match.get("eligibility_state", "eligible") == "eligible"
+        and match.get("purchase_suspended") is not True
+        and within_selection_window(match)
+    ]
     markets = {
         str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
-        for match in selected if match.get("source_match_id")
+        for match in eligible_selected if match.get("source_match_id")
     }
-    queue = PAPER.evaluate_queue(selected, markets)
+    queue = PAPER.evaluate_queue(eligible_selected, markets)
     source_id = queue.get("selected")
     if not source_id:
         return
-    match = next((item for item in selected if str(item.get("source_match_id")) == source_id), None)
+    match = next((item for item in eligible_selected if str(item.get("source_match_id")) == source_id), None)
     market = markets.get(source_id)
     if not match or not market:
         return
@@ -290,10 +329,19 @@ async def paper_monitor_once() -> None:
         )
 
 
+def _paper_status_signature() -> str:
+    return json.dumps(PAPER.status(), sort_keys=True, separators=(",", ":"))
+
+
 async def monitor_paper() -> None:
+    previous = _paper_status_signature()
     while True:
         try:
             await paper_monitor_once()
+            current = _paper_status_signature()
+            if current != previous:
+                previous = current
+                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -396,6 +444,18 @@ def dashboard_snapshot() -> dict:
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
+    aloha_check = data.get("connectivity", {}).get("aloha_api", {})
+    checked_at = aloha_check.get("checked_at_utc")
+    if checked_at and aloha_check.get("status") == "connected":
+        try:
+            checked = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+            if checked.tzinfo is None:
+                checked = checked.replace(tzinfo=timezone.utc)
+            if (now - checked.astimezone(timezone.utc)).total_seconds() >= ALOHA_HEARTBEAT_TIMEOUT_SECONDS:
+                aloha_check["status"] = "stale"
+        except (TypeError, ValueError):
+            aloha_check["status"] = "unknown"
+    data["paper"] = PAPER.status()
     states = POLYMARKET.store.all()
     data["polymarket"] = {
         "mode": "read_only",
@@ -425,8 +485,9 @@ def get_dashboard() -> dict:
 
 
 @app.post("/api/v1/integration/aloha/matches")
-async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | None = Header(default=None)) -> dict:
+async def receive_aloha_matches(payload: dict, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
+    batch = parse_aloha_batch(payload)
     require_aware_timestamps(batch)
     received_at = iso_utc(utc_now())
     normalized = []
@@ -445,6 +506,16 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
                 for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
             }
         counts = DB.ingest_aloha_matches(normalized, received_at)
+        with DB.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected',?,?)
+                   ON CONFLICT(service) DO UPDATE SET status=excluded.status,
+                   checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
+                (received_at, f"Authenticated AlohaScan batch accepted; matches={len(normalized)}."),
+            )
+        if counts["inserted"] or counts["updated"]:
+            POLYMARKET.notify_selection_changed()
         current_queue_count = len(DB.selected_matches())
         if len(previous_match_ids) < 10 <= current_queue_count:
             TELEGRAM.enqueue(
@@ -491,6 +562,7 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
     removed = DB.remove_selected_match(source_match_id, removed_at)
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
+    POLYMARKET.notify_selection_changed()
     TELEGRAM.enqueue(
         f"aloha-match-removed:{source_match_id}:{removed_at}",
         f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",

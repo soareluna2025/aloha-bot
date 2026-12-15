@@ -31,5 +31,5 @@ jobs:
           path: audit-output/
           if-no-files-found: warn
       - name: Probe live Polymarket public APIs
-        if: github.ref == 'refs/heads/fix/audit-critical-polymarket'
+        if: github.ref == 'refs/heads/release/unified' || github.ref == 'refs/heads/fix/audit-critical-polymarket'
         run: python scripts/polymarket_live_smoke.py
