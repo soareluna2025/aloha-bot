@@ -35,7 +35,10 @@ PAYLOAD = {
         "minute": 32,
         "added_time": 2,
         "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 0},
-        "goals": [],
+        "goals": [
+            {"team": "home", "player": "Jan Kuchta", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
+        ],
+        "goal_confirmation_status": "annulled",
         "updated_at_utc": "2026-12-14T23:32:10Z"
     }]
 }
