@@ -282,13 +282,23 @@ class PolymarketService:
         if self.database is None:
             return
         try:
+            checked_at = utc_now()
             with self.database.connection() as conn:
+                previous = conn.execute(
+                    "SELECT status FROM service_checks WHERE service='polymarket'"
+                ).fetchone()
                 conn.execute(
                     """INSERT INTO service_checks(service,status,checked_at_utc,detail)
                        VALUES('polymarket',?,?,?) ON CONFLICT(service) DO UPDATE SET
                        status=excluded.status, checked_at_utc=excluded.checked_at_utc,
                        detail=excluded.detail""",
-                    (status, utc_now(), (detail or "")[:240]),
+                    (status, checked_at, (detail or "")[:240]),
+                )
+            if previous and previous["status"] != status:
+                self.database.enqueue_telegram_notification(
+                    f"service:polymarket:{previous['status']}:{status}:{checked_at}",
+                    f"ALOHA-BOT — conexiunea Polymarket s-a schimbat: {previous['status']} → {status}. {detail or ''}".strip(),
+                    checked_at,
                 )
         except Exception:
             LOGGER.exception("Could not update Polymarket connectivity state")
@@ -549,6 +559,20 @@ class PolymarketService:
                         state.update(latest)
         state["updated_at_utc"] = utc_now()
         self.store.save(match_id, state)
+        if previous.get("status") != state.get("status") and self.database is not None:
+            status = str(state.get("status") or "unknown")
+            teams = f"{current_aloha_match.get('home') or '—'} vs {current_aloha_match.get('away') or '—'}"
+            market = str(state.get("question") or "")
+            event_id = f"polymarket-match:{match_id}:{status}:{state.get('market_id') or state.get('event_slug') or ''}"
+            message = f"ALOHA-BOT — Polymarket {teams}: {status}."
+            if market and status == "matched":
+                message += f" Piață: {market}."
+            if state.get("reason") and status != "matched":
+                message += f" Motiv: {state['reason']}"
+            try:
+                self.database.enqueue_telegram_notification(event_id, message, state["updated_at_utc"])
+            except Exception:
+                LOGGER.exception("Could not enqueue Polymarket state notification")
         self._emit_update()
         return state
 
@@ -767,6 +791,15 @@ class PolymarketService:
                     "updated_at_utc": utc_now(),
                 })
                 self.store.save(source_id, state)
+                if self.database is not None:
+                    try:
+                        self.database.enqueue_telegram_notification(
+                            f"polymarket-market-resolved:{source_id}:{condition_id}",
+                            f"ALOHA-BOT — piața Polymarket pentru {state.get('aloha_match', {}).get('home', '—')} vs {state.get('aloha_match', {}).get('away', '—')} a fost rezolvată.",
+                            state["updated_at_utc"],
+                        )
+                    except Exception:
+                        LOGGER.exception("Could not enqueue market-resolved notification")
             self._emit_update()
             return
         changes = event.get("price_changes") if event_type == "price_change" else None
