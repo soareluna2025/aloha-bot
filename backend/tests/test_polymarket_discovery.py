@@ -1,10 +1,12 @@
+import asyncio
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from backend.app.polymarket import PolymarketService
-from backend.app.polymarket_discovery import discover_soccer_market, team_similarity
+from backend.app.polymarket_discovery import _timestamp, discover_soccer_market, team_similarity
 
 
 class FakeDatabase:
@@ -38,7 +40,8 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             "id": "event-101",
             "slug": "cze1-fcz-fvp-2026-12-14",
             "title": "FC Zlín vs. FC Viktoria Plzeň",
-            "endDate": "2026-12-14T16:00:00Z",
+            "startTime": "2026-12-14T16:00:00Z",
+            "endDate": "2026-12-14T23:59:00Z",
             "active": True,
             "closed": False,
             "teams": [
@@ -81,6 +84,11 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["question"], self.market()["question"])
         self.assertFalse(any(url.endswith("/public-search") for url, _ in calls))
         self.assertTrue(any(params and params.get("tag_id") == "100350" for _, params in calls))
+        series_params = next(params for url, params in calls if url.endswith("/events") and params.get("series_id"))
+        self.assertIn("start_time_min", series_params)
+        self.assertIn("start_time_max", series_params)
+        self.assertNotIn("end_date_min", series_params)
+        self.assertNotIn("end_date_max", series_params)
 
     async def test_rejects_team_lines_halves_and_other_goal_lines(self):
         calls = []
@@ -169,6 +177,125 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.service._get_json.assert_any_await("https://gamma-api.polymarket.com/sports")
         self.assertFalse(any(call.args[0].endswith("/public-search") for call in self.service._get_json.await_args_list))
 
+
+    async def test_protocol_v2_missing_position_id_never_falls_back_to_ctf_token(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                event = self.event()
+                event["version"] = "v2"
+                return [event]
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                market = self.market()
+                market.update({"version": "v2", "clobTokenIds": '["under-token", "over-token"]'})
+                return [{"id": "event-more", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "unsupported_protocol")
+        self.assertNotIn("yes_asset_id", result)
+
+    async def test_protocol_v1_uses_clob_token_ids_when_both_id_families_exist(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                event = self.event()
+                event["version"] = "v1"
+                return [event]
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                market = self.market()
+                market.update({
+                    "version": "v1",
+                    "positionIds": ["under-position", "over-position"],
+                    "clobTokenIds": '["under-token", "over-token"]',
+                })
+                return [{"id": "event-more", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v1")
+        self.assertEqual(result["yes_asset_id"], "over-token")
+
+    def test_event_matching_uses_kickoff_not_event_expiry(self):
+        event = {
+            "startTime": "2026-12-14T16:00:00Z",
+            "endDate": "2026-12-14T23:59:00Z",
+        }
+        expected = datetime.fromisoformat(event["startTime"].replace("Z", "+00:00")).timestamp() * 1000
+        self.assertEqual(_timestamp(event), expected)
+        self.assertIsNone(_timestamp({"endDate": "2026-12-14T16:00:00Z"}))
+
+    async def test_200_selected_matches_share_one_gamma_matching_pass(self):
+        kickoff = datetime.now(timezone.utc).replace(microsecond=0)
+        kickoff_text = kickoff.isoformat().replace("+00:00", "Z")
+        fixtures, events = [], []
+        for index in range(200):
+            suffix = f"{index:03d}"
+            home, away = f"Home Side {suffix}", f"Away Side {suffix}"
+            fixture_id = f"fixture-{suffix}"
+            fixtures.append({
+                "source_match_id": fixture_id,
+                "home_team": {"name": home},
+                "away_team": {"name": away},
+                "kickoff_utc": kickoff_text,
+                "source": {"fixture_id": index},
+            })
+            events.append({
+                "id": f"event-{suffix}",
+                "slug": f"match-{suffix}",
+                "title": f"{home} vs {away}",
+                "version": "v1",
+                "startTime": kickoff_text,
+                "endDate": (kickoff + timedelta(hours=5)).isoformat().replace("+00:00", "Z"),
+                "active": True,
+                "closed": False,
+                "teams": [
+                    {"name": home, "ordering": "home"},
+                    {"name": away, "ordering": "away"},
+                ],
+            })
+        self.service.database = FakeDatabase(fixtures)
+
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                return events if params.get("offset", 0) == 0 else []
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                slug = params["slug"]
+                market = self.market()
+                market["id"] = f"market-{slug}"
+                market["clobTokenIds"] = f'["under-{slug}", "over-{slug}"]'
+                return [{"id": f"more-{slug}", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        with patch(
+            "backend.app.polymarket_discovery._match_events",
+            wraps=__import__("backend.app.polymarket_discovery", fromlist=["_match_events"])._match_events,
+        ) as matcher:
+            results = await asyncio.gather(
+                *(discover_soccer_market(self.service, fixture) for fixture in fixtures)
+            )
+
+        self.assertEqual(len(results), 200)
+        self.assertTrue(all(result["status"] == "matched" for result in results))
+        self.assertEqual(matcher.call_count, 1)
+        self.assertEqual(
+            sum(1 for call in self.service._get_json.await_args_list if call.args[0].endswith("/sports")),
+            1,
+        )
 
 if __name__ == "__main__":
     unittest.main()
