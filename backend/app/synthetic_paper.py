@@ -127,7 +127,7 @@ class SyntheticPaperSimulator:
                 "away_red": 0,
                 "best_ask": str(best_ask),
             })
-            kickoff = self._started_at - timedelta(minutes=event["minute"])
+            kickoff = self._started_at - timedelta(minutes=event["base_minute"])
             match = {
                 "source_match_id": event["id"],
                 "source": {"fixture_id": int(event["id"])},
