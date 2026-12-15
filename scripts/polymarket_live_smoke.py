@@ -76,7 +76,15 @@ async def run() -> None:
                 raise RuntimeError("Gamma returned no active/upcoming soccer events.")
 
             now_ms = datetime.now(timezone.utc).timestamp() * 1000
-            candidates = sorted(events, key=lambda item: abs(item["timestamp_ms"] - now_ms))
+            # Prefer V2 events when present so the live probe exercises
+            # PolyV2 position IDs; a prior successful run already covers V1.
+            candidates = sorted(
+                events,
+                key=lambda item: (
+                    0 if "v2" in (item.get("market_versions") or []) else 1,
+                    abs(item["timestamp_ms"] - now_ms),
+                ),
+            )
             attempts = 0
             for event in candidates[:100]:
                 attempts += 1
@@ -111,12 +119,11 @@ async def run() -> None:
                     "result": "PASS",
                     "gamma_soccer_events": len(events),
                     "gamma_market_versions": sorted({
-                        str(market.get("version") or "unspecified")
-                        for item in events for market in (item.get("markets") or [])
+                        version
+                        for item in events for version in (item.get("market_versions") or [])
                     }),
-                    "gamma_v2_markets": sum(
-                        1 for item in events for market in (item.get("markets") or [])
-                        if str(market.get("version") or "").casefold() == "v2"
+                    "gamma_v2_events": sum(
+                        1 for item in events if "v2" in (item.get("market_versions") or [])
                     ),
                     "events_checked": attempts,
                     "event_slug": result.get("event_slug"),
