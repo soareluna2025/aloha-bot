@@ -365,17 +365,18 @@ def _market_outcome_identifiers(
 
 
 async def _secondary_market(service: Any, event: dict[str, Any]) -> dict[str, Any]:
-    import json
-    from .polymarket import ALLOWED_MARKET_SCOPE, _json_array
+    from .polymarket import ALLOWED_MARKET_SCOPE
 
     slug = event["slug"]
-    secondary = await service._get_json(
-        f"{GAMMA_BASE}/events", {"slug": f"{slug}-more-markets"}
+    secondary_response = await service._get_json(
+        f"{GAMMA_BASE}/events/keyset",
+        {"slug": f"{slug}-more-markets", "closed": "false", "version": ("v1", "v2"), "limit": 1},
     )
+    secondary = secondary_response.get("events") if isinstance(secondary_response, dict) else None
     if not isinstance(secondary, list) or not secondary:
         return {
             "status": "not_found",
-            "reason": "AlohaScan-compatible -more-markets event was not found.",
+            "reason": "Aloha-compatible -more-markets event was not found.",
             "event_id": event["id"], "event_title": event["title"], "event_slug": slug,
         }
     candidates = {}
