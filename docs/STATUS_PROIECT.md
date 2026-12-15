@@ -454,3 +454,18 @@ Cerințe-cheie:
 7. Acceptanța vizuală completă pe iPhone pentru TEST rămâne de făcut.
 
 **Nu s-au modificat codul aplicației, setările Render, bazele de date, Production, AlohaScan, wallet-ul sau contul Polymarket în cadrul auditului.**
+
+
+## 16. Etapa 2 — revizie statică flux Aloha (15 decembrie 2026)
+
+**Stare: GALBEN — codul și testele CI PASS; feed-ul real în Render TEST NEVERIFICAT.**
+
+- Ramura examinată: `test-environment/render`, deploy `a3c556aa20945f810e5e8d629bb564d75740bd4b`.
+- Confirmate în cod: Bearer auth, JSON Schema 1.0, batch max 50, fixture ID consistency, timestamp timezone, deduplicare, respingerea update-urilor vechi, păstrarea ordinii, `lambda_total` imuabil, eliminarea Lambda V2/home/away, heartbeat 90 secunde, update dashboard/WebSocket și eligibilitate VAR.
+- Testele CI includ payload reprezentativ, duplicate/stale, batch gol heartbeat, limită 50, DELETE explicit, VAR, minut 70, fallback țară și late Lambda fill.
+- **Limită de ștergere:** POST-ul nu șterge automat meciurile omise din batch; eliminarea se face prin DELETE. Trebuie confirmat dacă senderul extern trimite această cerere la scoaterea unui meci din selecție.
+- **Limită de siguranță:** schema nu cere `cards.home_red` și `cards.away_red`; modelul le completează implicit cu 0. Trebuie confirmat că senderul transmite explicit ambele câmpuri la fiecare snapshot; dacă nu, lipsa datelor trebuie tratată fail-closed.
+- Feed-ul AlohaScan nu este conectat la Render TEST conform documentației mediului; nu s-a accesat AlohaScan și nu s-a trimis un payload real.
+- Revizia codului și CI sunt PASS; validarea end-to-end a feed-ului real rămâne deschisă.
+
+**Următorul pas:** confirmarea contractului DELETE și a câmpurilor red-card, apoi probă de ingestie pe TEST cu token separat de test. Fără modificări AlohaScan sau Production.
