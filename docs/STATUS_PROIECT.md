@@ -107,3 +107,47 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 - Nu s-au modificat codul aplicației, configurația serverului sau producția Stockholm; acestea sunt modificări de documentație pe branch-ul `fix/audit-critical-polymarket`.
 - Stare: 🟡 documentația este actualizată în GitHub; nu este instalare de aplicație și nu necesită deploy pe Stockholm.
 
+
+
+## 5. Polymarket — public market-data integration (15 decembrie 2026)
+
+<badge>GALBEN — pregătit pentru instalare, neverificat în Production</badge>
+
+**Branch:** `fix/audit-critical-polymarket`  
+**Commit verificat:** `505487f0`  
+**PR:** #1 — Draft, nemerged  
+**GitHub Actions:** run `49451498745` — success  
+**Audit artifact:** `16838192215`
+
+### Implementat
+
+- Gamma `/events/keyset` cu cursor pagination și cereri explicite pentru V1 și V2, mai întâi prin Soccer tag, cu fallback pe series.
+- Secondary `-more-markets` event prin keyset, tot cu V1 și V2.
+- Kickoff bazat pe `startTime`/game-start, nu pe `endDate`.
+- Asociere strictă a pieței full-match `O/U 0.5`; respinge team totals, halves și alte linii.
+- Identificatori V1 și V2 separați: `tokenId/clobTokenIds` pentru V1 și `positionId/positionIds` pentru V2. Preferă identificatorii la nivel de outcome; folosește array-urile legacy ca fallback. Lipsa/conflictul protocolului, lipsa asset ID sau condition ID blochează asocierea.
+- CLOB REST `/book`, market WebSocket pentru actualizări live și Data API v2 `/prices-history` pentru istoric V1/V2.
+- Invalidează cota la `market_resolved`; șterge adâncimea veche la `best_bid_ask`; estimarea paper folosește numai depth complet.
+- Retry limitat pentru erori tranzitorii 429/5xx și transport.
+- Matching-ul pentru 200 fixture-uri este calculat o singură dată per snapshot și reutilizat.
+
+### Dovezi
+
+- Audit automat: **14 verificări**.
+- Teste backend: **54/54 PASS**.
+- Probleme CRITICAL/HIGH/MEDIUM/LOW: **0**.
+- Singurul INFO: integrarea Telegram nu este implementată.
+- Testul de 200 fixture-uri: aproximativ **2,0 secunde** în GitHub Actions.
+- Smoke live public V1: Adelaide United–Brisbane Roar, `O/U 0.5`, CLOB best ask 0.96, WebSocket `book`, 24 puncte Data API history.
+- Smoke live public V2: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`, CLOB best ask 0.989, WebSocket `book`, 24 puncte Data API history.
+- Smoke-urile au folosit doar API-uri publice Polymarket din GitHub Actions. Nu au plasat ordine și nu au modificat aplicația sau datele Aloha-Bot.
+
+### Limite și următorul pas
+
+- Codul nu este instalat pe Stockholm/Production; de aceea statusul rămâne GALBEN, nu VERDE.
+- Nu s-a făcut deploy nici pe Aloha-Bot TEST, nici pe Production.
+- Nu a fost verificat încă un fixture real selectat în aplicația Aloha-Bot de la ingest până la piața Polymarket și nici interfața vizuală pe iPhone/Safari.
+- Execuția reală rămâne dezactivată: fără wallet, semnare, plasare/anulare ordine sau User WebSocket autentificat.
+- Telegram rămâne neimplementat.
+- AlohaScan este exclusiv sursă externă de date; repository-ul și infrastructura sa nu au fost accesate sau modificate.
+- Instalarea pe Stockholm/Production necesită aprobarea explicită a utilizatorului.
