@@ -593,6 +593,7 @@ class PolymarketService:
                 pass
 
     async def _websocket_loop(self) -> None:
+        reconnect_delay = 1
         while not self._stop.is_set():
             asset_ids = sorted(self.store.asset_ids())
             if not asset_ids:
@@ -604,6 +605,7 @@ class PolymarketService:
                     self._ws_connected = True
                     missed_pong = False
                     await self._resync_assets(asset_ids)
+                    self._set_connectivity("connected", "Polymarket WebSocket connected; YES books resynchronized.")
                     while not self._stop.is_set():
                         if sorted(self.store.asset_ids()) != asset_ids:
                             break
@@ -634,9 +636,12 @@ class PolymarketService:
             except Exception as exc:
                 LOGGER.warning("Polymarket market WebSocket disconnected: %s", exc)
                 self._invalidate_quotes("WebSocket disconnected")
-                await asyncio.sleep(2)
+                self._set_connectivity("degraded", f"WebSocket disconnected: {type(exc).__name__}")
+                await asyncio.sleep(reconnect_delay)
+                reconnect_delay = min(reconnect_delay * 2, 30)
             else:
                 self._invalidate_quotes("WebSocket subscription changed")
+                reconnect_delay = 1
                 await asyncio.sleep(0.1)
 
     async def _resync_assets(self, asset_ids: list[str]) -> None:
