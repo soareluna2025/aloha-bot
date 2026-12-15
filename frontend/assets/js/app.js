@@ -66,7 +66,39 @@
     $("positionDetails").hidden = empty;
     if (empty) { text("positionMeta", "FĂRĂ POZIȚIE"); return; }
     text("positionMeta", position.status || "ACTIVĂ");
-    text("positionMatch", position.match_name || [position.home, position.away].filter(Boolean).join(" vs "));
+    const matchNode = $("positionMatch");
+    matchNode.replaceChildren();
+    const home = position.home_team;
+    const away = position.away_team;
+    if (home && away) {
+      const addTeam = (team, redCount) => {
+        const group = document.createElement("span");
+        group.className = "position-team";
+        const name = document.createElement("span");
+        name.className = "position-team-name";
+        name.textContent = team.name || "—";
+        group.appendChild(name);
+        const reds = Math.max(0, Number(redCount) || 0);
+        if (reds > 0) {
+          const marker = document.createElement("span");
+          marker.className = "red-card-marker";
+          marker.setAttribute("aria-label", reds + (reds === 1 ? " cartonaș roșu" : " cartonașe roșii"));
+          const count = document.createElement("span");
+          count.className = "red-card-count";
+          count.textContent = String(reds);
+          marker.appendChild(count);
+          group.appendChild(marker);
+        }
+        return group;
+      };
+      const reds = position.red_cards || {};
+      const separator = document.createElement("span");
+      separator.className = "position-match-separator";
+      separator.textContent = "vs";
+      matchNode.append(addTeam(home, reds.home), separator, addTeam(away, reds.away));
+    } else {
+      matchNode.textContent = position.match_name || [position.home, position.away].filter(Boolean).join(" vs ");
+    }
     text("positionMarket", position.market || "OVER 0.5 YES");
     text("positionPrice", position.average_entry_price == null ? "—" : Number(position.average_entry_price).toFixed(3));
     text("positionShares", position.filled_shares == null ? "—" : Number(position.filled_shares).toLocaleString("ro-RO"));
