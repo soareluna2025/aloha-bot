@@ -12,7 +12,7 @@ This document describes the current backend routes and their actual behavior. A 
 | DELETE | \`/api/v1/integration/aloha/matches/{source_match_id}\` | Implemented | Requires the Bearer token and removes only the named selected fixture. |
 | GET | \`/api/v1/polymarket/status\` | Implemented, read-only | Returns tracked selected fixtures and Over 0.5 YES market state only. |
 | GET | \`/api/v1/polymarket/matches/{source_match_id}\` | Implemented, read-only | Returns one selected fixture's authorized market state. |
-| GET | \`/api/v1/polymarket/matches/{source_match_id}/history\` | Partial, read-only | Public history is supported only for V1 Over 0.5 YES markets. |
+| GET | \`/api/v1/polymarket/matches/{source_match_id}/history\` | Partial, read-only | Public history uses Data API v2 `/v2/prices-history` for supported V1 and V2 Over 0.5 YES outcome asset IDs. |
 | POST | \`/api/v1/polymarket/matches/{source_match_id}/refresh\` | Implemented, read-only | Refreshes discovery and the authorized YES order book; does not place orders. |
 | POST | \`/api/v1/bot/start\` | Disabled | Returns HTTP 409 until a validated execution worker exists. |
 | POST | \`/api/v1/bot/stop\` | Disabled | Returns HTTP 409 while no execution worker is running. |
