@@ -25,7 +25,7 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Plan: Free
 - URL: https://aloha-bot-test-n2hj.onrender.com
 - Deploy inițial: `dep-dcg7s3o473hc739a8630`, stare LIVE.
-- Deploy funcțional curent: `dep-dcg8bo4l0ons73ee0q50`, commit `c344389e`, stare LIVE.
+- Deploy funcțional curent: `dep-dcg8c7e0dq7c73abuqf0`, commit `45c13fff`, stare LIVE.
 - Python Render este fixat la 3.12.16 pentru a corespunde CI.
 - Auto-deploy: activ după verificările CI.
 
