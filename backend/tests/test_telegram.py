@@ -134,7 +134,7 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
             self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
             self.assertEqual(calls, ["getMe", "getChat", "sendMessage"])
-            self.assertIn("Ref: paper-sell:v2:worker-event-1", sent_payloads[0]["text"])
+            self.assertNotIn("Ref:", sent_payloads[0]["text"])
             with self.database.connection() as conn:
                 row = conn.execute(
                     "SELECT status FROM service_checks WHERE service='telegram'"
