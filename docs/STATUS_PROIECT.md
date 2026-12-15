@@ -367,3 +367,11 @@ Cerințe-cheie:
 - Commit `d6bcfc191ce3b1a2c8f9bd1b6f175e73469e8a82`: UI diferențiază răspunsul POST confirmat de eșecul reîncărcării statusului; după un status necunoscut, toate comenzile mutative rămân dezactivate până la reverificare autentificată.
 - Această modificare este mai nouă decât CI run `49472829189`; verificarea exactă a commitului nu este încă disponibilă. Nu declarăm commitul verde până la CI.
 - Nu s-a făcut deploy sau configurare.
+### Reverificare finală exactă — PAPER dashboard
+
+- Commit verificat: `8ae7b01b139597c88634cf1f0d97adca723b51cd`; GitHub Actions run `49473179185` — SUCCESS pe exact commit.
+- Audit: 14/14 PASS, zero findings; HTML IDs/assets, JavaScript syntax, Python compileall, secret scan și teste backend PASS.
+- Backend tests: 106/106 PASS în 4,357 secunde.
+- Live public Polymarket smoke: PASS — 378 evenimente Soccer, 369 cu metadate V2, două fixture-uri sintetice; V1/V2, CLOB, Market WebSocket, Data API v2 și dashboard validate.
+- Include panoul PAPER și corecția pentru confirmarea POST separată de refresh-ul statusului. Execuția reală rămâne disabled; Telegram neconfigurat.
+- Acest CI nu validează transmisia reală AlohaScan, deploy-ul TEST, acceptanța Safari/iPhone sau Production. Acestea rămân porți separate; nu s-a făcut deploy.
