@@ -2,15 +2,19 @@ import asyncio
 import json
 import tempfile
 from decimal import Decimal
+from datetime import datetime, timezone
 import unittest
+import httpx
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+from backend.app.db import Database
 from backend.app.polymarket import (
     PolymarketService,
     PolymarketStore,
     estimate_buy,
     normalise_book,
+    utc_now,
 )
 
 
@@ -25,6 +29,28 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.service.client.aclose()
         self.tmp.cleanup()
+
+    def test_connectivity_writer_is_safe_without_database(self):
+        self.service.database = None
+        self.service._set_connectivity("connected", "unit test")
+
+    def test_polymarket_connectivity_expires_after_thirty_seconds(self):
+        database = Database(self.path)
+        database.initialize()
+        self.service.database = database
+        self.service._set_connectivity("connected", "test connection")
+        with database.connection() as conn:
+            conn.execute(
+                "UPDATE service_checks SET checked_at_utc=? WHERE service='polymarket'",
+                ("2020-01-01T00:00:00Z",),
+            )
+        changed = self.service._mark_connectivity_stale(now=datetime.now(timezone.utc))
+        self.assertTrue(changed)
+        with database.connection() as conn:
+            row = conn.execute(
+                "SELECT status FROM service_checks WHERE service='polymarket'"
+            ).fetchone()
+        self.assertEqual(row["status"], "degraded")
 
     async def test_v2_book_fetch_uses_only_the_yes_position_id(self):
         self.service._get_json = AsyncMock(return_value={
@@ -61,14 +87,159 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.service.initialize()
         self.assertFalse(self.service.client.is_closed)
 
-    async def test_history_uses_public_data_api_and_validates_interval(self):
-        self.service._get_json = AsyncMock(return_value={"data": [{"price": 0.72}]})
-        state = {"status": "matched", "protocol_version": "v1", "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals", "yes_asset_id": "yes-asset"}
+
+
+
+    async def test_polling_keeps_finished_fixture_selected_while_paper_position_is_open(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from backend.app.db import Database
+        from backend.app.polymarket import PolymarketService
+        with TemporaryDirectory() as temp:
+            db = Database(Path(temp) / "paper.sqlite3")
+            db.initialize()
+            match = {
+                "source_match_id": "771", "source": {"fixture_id": 771},
+                "home_team": {"name": "Home"}, "away_team": {"name": "Away"},
+                "kickoff_utc": "2026-12-15T10:00:00Z", "updated_at_utc": "2026-12-15T10:00:00Z",
+                "status": "finished", "status_short": "FT", "minute": 90,
+                "score": {"home": 1, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
+            }
+            from decimal import Decimal
+            from backend.app.paper import PaperEngine, polymarket_fee_calculator
+            from datetime import datetime, timezone
+            engine = PaperEngine(db)
+            engine.configure_balance(Decimal("20"), "funding-open-fixture")
+            engine.start("start-open-fixture")
+            now = datetime.now(timezone.utc)
+            live_match = dict(match, status="live", status_short="1H", minute=10,
+                              score={"home": 0, "away": 0},
+                              updated_at_utc=now.isoformat().replace("+00:00", "Z"))
+            market = {
+                "status": "matched", "market_scope": "over_0_5_goals_yes",
+                "quote_valid": True, "quote_connection": "websocket",
+                "quote_confirmed_at_utc": now.isoformat().replace("+00:00", "Z"),
+                "book": {"depth_valid": True, "best_ask": "0.80",
+                         "asks": [{"price": "0.80", "size": "100"}]},
+            }
+            fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+            opened = engine.open_position(live_match, market, fee, "paper-open-771", now)
+            self.assertTrue(opened["ok"], opened)
+            db.ingest_aloha_matches([match], "2026-12-15T12:00:00Z")
+            service = PolymarketService(db.path, db)
+            service.initialize()
+            refreshed = []
+            async def fake_ws():
+                await service._stop.wait()
+            async def fake_refresh(item):
+                refreshed.append(item)
+                service._stop.set()
+                return {}
+            service._websocket_loop = fake_ws
+            service.refresh_match = fake_refresh
+            try:
+                with patch("backend.app.polymarket.POLL_SECONDS", 0.01):
+                    await service.run()
+                self.assertEqual(len(refreshed), 1)
+                self.assertEqual(refreshed[0]["source_match_id"], "771")
+                self.assertEqual(refreshed[0]["status"], "live")
+            finally:
+                await service.close()
+
+    async def test_resolution_requires_closed_market_and_exact_binary_prices(self):
+        state = {"market_id": "gamma-123"}
+        self.service._get_json = AsyncMock(return_value={
+            "closed": True, "acceptingOrders": False, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["1","0"]',
+        })
+        yes = await self.service.fetch_resolution(state)
+        self.assertEqual(yes, {"resolved": True, "outcome": "yes", "source": "gamma_closed_market"})
+        self.service._get_json = AsyncMock(return_value={
+            "closed": True, "acceptingOrders": False, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["0","1"]',
+        })
+        no = await self.service.fetch_resolution(state)
+        self.assertEqual(no["outcome"], "no")
+
+    async def test_resolution_refuses_open_ambiguous_or_partial_market_outcomes(self):
+        state = {"market_id": "gamma-123"}
+        self.service._get_json = AsyncMock(return_value={
+            "closed": False, "acceptingOrders": True, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["1","0"]',
+        })
+        self.assertEqual((await self.service.fetch_resolution(state))["reason"], "market_not_closed")
+        self.service._get_json = AsyncMock(return_value={
+            "closed": True, "acceptingOrders": False, "outcomes": '["Over","Under"]',
+            "outcomePrices": '["0.5","0.5"]',
+        })
+        self.assertEqual((await self.service.fetch_resolution(state))["reason"], "market_not_final_binary_yes_no")
+
+    async def test_v2_fee_metadata_uses_gamma_market_level_dynamic_schedule(self):
+        self.service._get_json = AsyncMock(return_value={
+            "feesEnabled": True,
+            "feeSchedule": {"rate": "0.05", "exponent": 1, "takerOnly": True, "rebateRate": "0.25"},
+        })
+        result = await self.service.fetch_fee_info({
+            "status": "matched", "market_scope": "over_0_5_goals_yes",
+            "protocol_version": "v2", "market_id": "gamma-v2",
+        })
+        self.assertEqual(result["model"], "gamma_market_fee_schedule")
+        self.assertEqual(result["rate"], "0.05")
+        self.assertEqual(result["exponent"], "1")
+        self.service._get_json.assert_awaited_once_with("https://gamma-api.polymarket.com/markets/gamma-v2")
+
+    async def test_v1_fee_free_and_nonzero_gamma_fee_schedules_are_supported(self):
+        state = {
+            "status": "matched", "market_scope": "over_0_5_goals_yes",
+            "protocol_version": "v1", "market_id": "gamma-v1",
+        }
+        self.service._get_json = AsyncMock(return_value={"feesEnabled": False})
+        free = await self.service.fetch_fee_info(state)
+        self.assertTrue(free["supported"])
+        self.assertEqual(free["rate"], "0")
+        self.service._get_json = AsyncMock(return_value={
+            "feesEnabled": True,
+            "feeSchedule": {"rate": "0.03", "exponent": 1, "takerOnly": True, "rebateRate": "0"},
+        })
+        charged = await self.service.fetch_fee_info(state)
+        self.assertTrue(charged["supported"])
+        self.assertEqual(charged["rate"], "0.03")
+
+    async def test_gamma_missing_or_invalid_fee_schedule_fails_closed(self):
+        self.service._get_json = AsyncMock(return_value={
+            "feesEnabled": True, "feeSchedule": {"rate": "bad", "exponent": 1, "takerOnly": True},
+        })
+        result = await self.service.fetch_fee_info({
+            "status": "matched", "market_scope": "over_0_5_goals_yes",
+            "protocol_version": "v2", "market_id": "gamma-v2",
+        })
+        self.assertFalse(result["supported"])
+        self.assertEqual(result["reason"], "gamma_fee_schedule_invalid")
+
+    async def test_history_uses_current_data_api_v2_contract_for_v1_and_v2_assets(self):
+        self.service._get_json = AsyncMock(return_value={
+            "data": [{"timestamp": 1, "price": 0.72, "resolution_seconds": 3600}],
+            "pagination": {"has_more": False, "next_cursor": None},
+        })
+        state = {"status": "matched", "protocol_version": "v1", "market_scope": "over_0_5_goals_yes", "question": "O/U 0.5", "yes_asset_id": "yes-token"}
         result = await self.service.fetch_history(state, "1d")
         self.assertEqual(result["data"][0]["price"], 0.72)
         self.service._get_json.assert_awaited_once_with(
             "https://data-api.polymarket.com/v2/prices-history",
-            {"token_id": "yes-asset", "interval": "1d", "bucket_seconds": 3600},
+            {"token_id": "yes-token", "interval": "1d", "bucket_seconds": 3600},
+        )
+
+        v2_state = dict(state, protocol_version="v2", yes_asset_id="yes-position")
+        await self.service.fetch_history(v2_state, "6h")
+        self.service._get_json.assert_awaited_with(
+            "https://data-api.polymarket.com/v2/prices-history",
+            {"token_id": "yes-position", "interval": "6h", "bucket_seconds": 3600},
+        )
+        await self.service.fetch_history(state, "max")
+        self.service._get_json.assert_awaited_with(
+            "https://data-api.polymarket.com/v2/prices-history",
+            {"token_id": "yes-token", "interval": "max"},
         )
         with self.assertRaises(ValueError):
             await self.service.fetch_history(state, "unsupported")
@@ -106,12 +277,160 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             "book": {"best_ask": "0.42"},
             "yes_asset_id": "old-asset",
             "over_05_yes_best_ask_cents": 42,
+            "over_05_yes_best_ask_cents_exact": "42.00",
         })
         result = self.service.get_match_state("fixture-1")
         self.assertEqual(result["status"], "not_found")
         self.assertNotIn("book", result)
         self.assertNotIn("yes_asset_id", result)
         self.assertNotIn("over_05_yes_best_ask_cents", result)
+        self.assertNotIn("over_05_yes_best_ask_cents_exact", result)
+        self.assertFalse(result["quote_valid"])
+
+    async def test_discovery_retry_is_gated_for_sixty_seconds(self):
+        match = {
+            "source_match_id": "fixture-retry",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "source": {"fixture_id": 123},
+        }
+        self.store.save("fixture-retry", {
+            "source_match_id": "fixture-retry",
+            "status": "not_found",
+            "last_discovery_at_utc": utc_now(),
+            "aloha_match": {
+                "home": "Home", "away": "Away",
+                "kickoff_utc": "2026-12-15T12:00:00Z", "fixture_id": 123,
+            },
+        })
+        self.service.discover = AsyncMock(return_value={"status": "not_found"})
+        await self.service.refresh_match(match)
+        self.service.discover.assert_not_awaited()
+
+    async def test_discovery_retry_runs_after_sixty_seconds_or_fixture_change(self):
+        match = {
+            "source_match_id": "fixture-retry-old",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "source": {"fixture_id": 123},
+        }
+        self.store.save("fixture-retry-old", {
+            "source_match_id": "fixture-retry-old",
+            "status": "not_found",
+            "last_discovery_at_utc": "2020-01-01T00:00:00Z",
+            "aloha_match": {
+                "home": "Home", "away": "Away",
+                "kickoff_utc": "2026-12-15T12:00:00Z", "fixture_id": 123,
+            },
+        })
+        self.service.discover = AsyncMock(return_value={"status": "not_found"})
+        await self.service.refresh_match(match)
+        self.service.discover.assert_awaited_once_with(match)
+
+    async def test_refresh_match_polls_order_book_on_every_call(self):
+        state = {
+            "source_match_id": "fixture-poll",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-poll",
+            "initial_book_loaded": True,
+            "last_discovery_at_utc": "2026-12-14T10:00:00Z",
+        }
+        self.store.save("fixture-poll", state)
+        self.service._ws_connected = True
+        self.service.fetch_book = AsyncMock(side_effect=[
+            {"best_ask": "0.51", "asks": [{"price": "0.51", "size": "5"}]},
+            {"best_ask": "0.53", "asks": [{"price": "0.53", "size": "5"}]},
+        ])
+        match = {"source_match_id": "fixture-poll", "home_team": {"name": "Home"}, "away_team": {"name": "Away"}}
+        first = await self.service.refresh_match(match)
+        second = await self.service.refresh_match(match)
+        self.assertEqual(self.service.fetch_book.await_count, 2)
+        self.assertEqual(first["over_05_yes_best_ask_cents_exact"], "51.00")
+        self.assertEqual(second["over_05_yes_best_ask_cents_exact"], "53.00")
+        self.assertTrue(second["quote_valid"])
+
+    async def test_rest_poll_failure_preserves_valid_quote_while_websocket_connected(self):
+        self.store.save("fixture-rest-error", {
+            "source_match_id": "fixture-rest-error",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-rest-error",
+            "last_discovery_at_utc": "2026-12-14T10:00:00Z",
+            "book": {
+                "bids": [{"price": "0.51", "size": "5"}],
+                "asks": [{"price": "0.54", "size": "7"}],
+                "best_bid": "0.51",
+                "best_ask": "0.54",
+            },
+            "over_05_yes_best_ask_cents": 54,
+            "over_05_yes_best_ask_cents_exact": "54.00",
+            "quote_valid": True,
+            "quote_connection": "websocket",
+            "quote_confirmed_at_utc": "2026-12-14T12:00:00Z",
+        })
+        self.service._ws_connected = True
+        self.service.fetch_book = AsyncMock(side_effect=RuntimeError("temporary CLOB REST failure"))
+        result = await self.service.refresh_match({
+            "source_match_id": "fixture-rest-error",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+        })
+        self.assertTrue(result["quote_valid"])
+        self.assertEqual(result["book"]["best_ask"], "0.54")
+        self.assertEqual(result["over_05_yes_best_ask_cents_exact"], "54.00")
+        self.assertEqual(result["quote_connection"], "websocket")
+        self.assertIn("temporary CLOB REST failure", result["market_data_error"])
+
+    async def test_rest_poll_does_not_restore_quote_while_websocket_disconnected(self):
+        self.store.save("fixture-disconnected", {
+            "source_match_id": "fixture-disconnected",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-disconnected",
+            "last_discovery_at_utc": "2026-12-14T10:00:00Z",
+            "quote_valid": False,
+            "quote_connection": "disconnected",
+        })
+        self.service._ws_connected = False
+        self.service.fetch_book = AsyncMock(return_value={
+            "best_ask": "0.62", "asks": [{"price": "0.62", "size": "4"}]
+        })
+        result = await self.service.refresh_match({
+            "source_match_id": "fixture-disconnected",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+        })
+        self.assertFalse(result["quote_valid"])
+        self.assertNotIn("book", result)
+        self.assertIsNone(result["over_05_yes_best_ask_cents"])
+        self.assertIsNone(result["over_05_yes_best_ask_cents_exact"])
+
+    async def test_reconnect_resync_fetches_and_persists_yes_book(self):
+        self.store.save("fixture-resync", {
+            "source_match_id": "fixture-resync",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-resync",
+            "initial_book_loaded": True,
+            "quote_valid": False,
+        })
+        self.service._ws_connected = True
+        self.service.fetch_book = AsyncMock(return_value={
+            "best_ask": "0.61", "asks": [{"price": "0.61", "size": "3"}]
+        })
+        await self.service._resync_assets(["yes-resync"])
+        self.service.fetch_book.assert_awaited_once()
+        saved = self.store.get("fixture-resync")
+        self.assertTrue(saved["quote_valid"])
+        self.assertEqual(saved["over_05_yes_best_ask_cents_exact"], "61.00")
+        self.assertEqual(saved["quote_connection"], "rest")
 
     def test_store_subscribes_to_v1_and_v2_yes_assets(self):
         self.store.save("v1", {"source_match_id": "v1", "status": "matched", "protocol_version": "v1", "yes_asset_id": "asset-v1"})
@@ -125,6 +444,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
                 "bids": [{"price": "0.80", "size": "5"}],
                 "asks": [{"price": "0.875", "size": "8"}],
                 "best_bid": "0.80", "best_ask": "0.875",
+                "depth_valid": True,
             },
         })
         self.service._ws_connected = True
@@ -157,67 +477,6 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["book"]["tick_size"], "0.001")
         self.assertEqual(state["over_05_yes_best_ask_cents_exact"], "87.500")
 
-    async def test_periodic_rest_reconciliation_refreshes_quote_while_ws_is_connected(self):
-        from datetime import datetime, timezone
-
-        self.store.save("fixture-quote", {
-            "source_match_id": "fixture-quote", "status": "matched",
-            "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals",
-            "yes_asset_id": "yes-asset", "last_market_update_at_utc": "2026-12-14T20:00:00Z",
-            "book": {"bids": [], "asks": [{"price": "0.70", "size": "5"}]},
-        })
-        self.service._ws_connected = True
-        self.service.fetch_book = AsyncMock(return_value={
-            "bids": [{"price": "0.68", "size": "4"}],
-            "asks": [{"price": "0.71", "size": "6"}],
-            "best_bid": "0.68", "best_ask": "0.71",
-            "received_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        })
-        await self.service._reconcile_quote_snapshot("fixture-quote")
-        saved = self.store.get("fixture-quote")
-        self.assertEqual(saved["book"]["best_ask"], "0.71")
-        self.assertTrue(saved["quote_valid"])
-        self.assertEqual(saved["quote_source"], "rest_reconciliation")
-
-    async def test_newer_websocket_event_wins_over_inflight_rest_snapshot(self):
-        from datetime import datetime, timezone
-
-        self.store.save("fixture-race", {
-            "source_match_id": "fixture-race", "status": "matched",
-            "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals",
-            "yes_asset_id": "yes-asset", "last_market_update_at_utc": "2026-12-14T20:00:00Z",
-        })
-        self.service._ws_connected = True
-
-        async def fetch_then_apply_ws(_state):
-            latest = self.store.get("fixture-race")
-            latest["book"] = {"bids": [], "asks": [{"price": "0.82", "size": "3"}], "best_ask": "0.82"}
-            latest["last_market_update_at_utc"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            self.store.save("fixture-race", latest)
-            return {
-                "bids": [], "asks": [{"price": "0.61", "size": "9"}],
-                "best_ask": "0.61", "received_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            }
-
-        self.service.fetch_book = AsyncMock(side_effect=fetch_then_apply_ws)
-        await self.service._reconcile_quote_snapshot("fixture-race")
-        self.assertEqual(self.store.get("fixture-race")["book"]["best_ask"], "0.82")
-
-    def test_stale_quote_is_hidden_from_api_state(self):
-        self.store.save("fixture-stale", {
-            "source_match_id": "fixture-stale", "status": "matched",
-            "market_scope": "over_0_5_goals_yes", "question": "Over 0.5 Goals",
-            "yes_asset_id": "yes-asset", "quote_valid": True,
-            "quote_confirmed_at_utc": "2020-01-01T00:00:00Z",
-            "over_05_yes_best_ask_cents": 72,
-            "over_05_yes_best_ask_cents_exact": "72.0",
-            "book": {"asks": [{"price": "0.72", "size": "5"}], "best_ask": "0.72"},
-        })
-        state = self.service.get_match_state("fixture-stale")
-        self.assertFalse(state["quote_valid"])
-        self.assertIsNone(state["over_05_yes_best_ask_cents"])
-        self.assertNotIn("book", state)
-
     async def test_dashboard_update_does_not_reset_websocket_state(self):
         callback = AsyncMock()
         self.service.set_update_callback(callback)
@@ -248,22 +507,6 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(changed)
         self.assertEqual(self.store.get("fixture-finished"), finished)
 
-    def test_unselected_fixture_with_open_position_keeps_market_subscription(self):
-        class ActivePositionDatabase:
-            @staticmethod
-            def active_position_match_ids():
-                return {"fixture-active"}
-
-        self.service.database = ActivePositionDatabase()
-        original = {
-            "source_match_id": "fixture-active", "status": "matched",
-            "yes_asset_id": "yes-asset", "quote_valid": True,
-        }
-        self.store.save("fixture-active", original)
-        changed = self.service._mark_not_selected("fixture-active")
-        self.assertFalse(changed)
-        self.assertEqual(self.store.get("fixture-active"), original)
-
     def test_unselected_non_finished_fixture_is_marked_not_selected(self):
         self.store.save("fixture-unselected", {
             "source_match_id": "fixture-unselected",
@@ -284,6 +527,121 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get("123"), state)
         self.assertEqual(self.store.asset_ids(), {"yes"})
 
+
+    def test_market_resolved_event_invalidates_the_yes_quote(self):
+        self.store.save("fixture-resolved", {
+            "source_match_id": "fixture-resolved",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "condition_id": "condition-resolved",
+            "yes_asset_id": "yes-resolved",
+            "quote_valid": True,
+            "over_05_yes_best_ask_cents": 52,
+            "over_05_yes_best_ask_cents_exact": "52.00",
+            "book": {"bids": [], "asks": [{"price": "0.52", "size": "5"}], "best_ask": "0.52", "depth_valid": True},
+        })
+        self.service._ws_connected = True
+
+        self.service._apply_market_event({
+            "event_type": "market_resolved",
+            "market": "condition-resolved",
+            "winning_asset_id": "yes-resolved",
+            "winning_outcome": "Over",
+        })
+
+        saved = self.store.get("fixture-resolved")
+        self.assertEqual(saved["status"], "market_resolved")
+        self.assertFalse(saved["quote_valid"])
+        self.assertIsNone(saved["over_05_yes_best_ask_cents"])
+        self.assertIsNone(saved["over_05_yes_best_ask_cents_exact"])
+        self.assertIsNone(saved["book"])
+        public = self.service.get_match_state("fixture-resolved")
+        self.assertNotIn("yes_asset_id", public)
+        self.assertFalse(public["quote_valid"])
+
+    async def test_resolved_market_is_not_rediscovered_during_same_fixture(self):
+        self.store.save("fixture-resolved", {
+            "source_match_id": "fixture-resolved",
+            "status": "market_resolved",
+            "last_discovery_at_utc": utc_now(),
+            "aloha_match": {
+                "home": "Home", "away": "Away",
+                "kickoff_utc": "2026-12-15T12:00:00Z", "fixture_id": 123,
+            },
+        })
+        self.service.discover = AsyncMock(return_value={"status": "matched"})
+        self.service.fetch_book = AsyncMock()
+        await self.service.refresh_match({
+            "source_match_id": "fixture-resolved",
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "source": {"fixture_id": 123},
+        })
+        self.service.discover.assert_not_awaited()
+        self.service.fetch_book.assert_not_awaited()
+
+    def test_best_bid_ask_event_invalidates_depth_for_paper_estimates(self):
+        self.store.save("fixture-depth", {
+            "source_match_id": "fixture-depth",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "yes-depth",
+            "quote_valid": True,
+            "over_05_yes_best_ask_cents": 54,
+            "over_05_yes_best_ask_cents_exact": "54.00",
+            "book": {
+                "bids": [{"price": "0.50", "size": "10"}],
+                "asks": [{"price": "0.54", "size": "100"}],
+                "best_bid": "0.50",
+                "best_ask": "0.54",
+                "depth_valid": True,
+            },
+        })
+        self.service._ws_connected = True
+
+        self.service._apply_market_event({
+            "event_type": "best_bid_ask",
+            "asset_id": "yes-depth",
+            "best_bid": "0.51",
+            "best_ask": "0.55",
+            "spread": "0.04",
+        })
+
+        saved = self.store.get("fixture-depth")
+        self.assertTrue(saved["quote_valid"])
+        self.assertEqual(saved["over_05_yes_best_ask_cents_exact"], "55.00")
+        self.assertFalse(saved["book"]["depth_valid"])
+        self.assertEqual(saved["book"]["asks"], [])
+        self.assertEqual(saved["book"]["bids"], [])
+        public = self.service.get_match_state("fixture-depth", budget_usdc="10")
+        self.assertEqual(public["paper_buy_estimate"]["estimated_shares"], "0")
+        self.assertEqual(public["paper_buy_estimate"]["unfilled_budget_usdc"], "10")
+
+    async def test_public_api_retries_rate_limit_then_succeeds(self):
+        url = "https://gamma-api.polymarket.com/events"
+        request = httpx.Request("GET", url)
+        rate_limited = httpx.Response(429, headers={"Retry-After": "0"}, request=request)
+        success = httpx.Response(200, json={"events": []}, request=request)
+        self.service.client.get = AsyncMock(side_effect=[rate_limited, success])
+
+        result = await self.service._get_json(url, {"tag_id": "100350"})
+
+        self.assertEqual(result, {"events": []})
+        self.assertEqual(self.service.client.get.await_count, 2)
+
+    async def test_public_api_does_not_retry_non_transient_client_errors(self):
+        url = "https://gamma-api.polymarket.com/events"
+        request = httpx.Request("GET", url)
+        bad_request = httpx.Response(400, json={"error": "invalid query"}, request=request)
+        self.service.client.get = AsyncMock(return_value=bad_request)
+
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.service._get_json(url, {"tag_id": "invalid"})
+
+        self.service.client.get.assert_awaited_once()
 
 if __name__ == "__main__":
     unittest.main()
