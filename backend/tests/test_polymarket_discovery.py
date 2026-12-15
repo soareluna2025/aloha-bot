@@ -50,7 +50,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
 
-    def market(self, question="FC Zlín vs. FC Viktoria Plzeň: O/U 0.5"):
+    def market(self, question="O/U 0.5"):
         return {
             "id": "market-101",
             "question": question,
