@@ -643,9 +643,12 @@ class PaperEngine:
             away_value = match.get("away_team") or match.get("away") or {}
             home_name = str((home_value.get("name") if isinstance(home_value, dict) else home_value) or "").strip()
             away_name = str((away_value.get("name") if isinstance(away_value, dict) else away_value) or "").strip()
-            match_name = str(match.get("match_name") or match.get("name") or (
-                f"{home_name} vs {away_name}" if home_name and away_name else source_id
-            ))
+            supplied_name = str(match.get("match_name") or match.get("name") or "").strip()
+            if supplied_name == source_id or supplied_name.isdigit():
+                supplied_name = ""
+            match_name = supplied_name or (
+                f"{home_name} vs {away_name}" if home_name and away_name else "Meci"
+            )
             conn.execute(
                 """INSERT INTO paper_positions(
                     id,source_match_id,match_name,match_payload_json,status,shares,invested_total,entry_gross,entry_fees,
