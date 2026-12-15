@@ -323,7 +323,10 @@ async def run_paper_worker(db: Any, polymarket: Any, stop_event: asyncio.Event) 
     initialize_paper_account(db)
     max_buy = _config_decimal("PAPER_MAX_BUY_PRICE", DEFAULT_MAX_BUY_PRICE)
     min_sell = _config_decimal("PAPER_MIN_SELL_PRICE", DEFAULT_MIN_SELL_PRICE)
-    max_minute = int(os.getenv("PAPER_MAX_MATCH_MINUTE", str(DEFAULT_MAX_MATCH_MINUTE)))
+    try:
+        max_minute = max(1, int(os.getenv("PAPER_MAX_MATCH_MINUTE", str(DEFAULT_MAX_MATCH_MINUTE))))
+    except ValueError:
+        max_minute = DEFAULT_MAX_MATCH_MINUTE
 
     while not stop_event.is_set():
         try:
@@ -332,22 +335,23 @@ async def run_paper_worker(db: Any, polymarket: Any, stop_event: asyncio.Event) 
             by_id = {str(item.get("source_match_id")): item for item in selected}
             if position:
                 match = by_id.get(str(position.get("source_match_id")))
-                if match:
-                    status = str(match.get("status") or "").casefold().replace("-", "_")
-                    status_short = str(match.get("status_short") or "").upper()
-                    if status in FINISHED_STATUSES or status_short in FINISHED_SHORTS:
-                        if settle_paper_position(db, position, match.get("score") or {}):
-                            db.remove_selected_match(str(position["source_match_id"]), _now())
-                    else:
-                        market = polymarket.get_match_state(str(position["source_match_id"]))
-                        if market and market.get("status") == "matched" and market.get("quote_valid") is True:
-                            sell = simulate_sell(
-                                market.get("book") or {},
-                                _amount(position.get("filled_shares")),
-                                min_price=min_sell,
-                            )
-                            if _amount(sell.get("shares_sold")) > 0:
-                                apply_paper_sell(db, position, sell)
+                status = str((match or {}).get("status") or "").casefold().replace("-", "_")
+                status_short = str((match or {}).get("status_short") or "").upper()
+                if match and (status in FINISHED_STATUSES or status_short in FINISHED_SHORTS):
+                    if settle_paper_position(db, position, match.get("score") or {}):
+                        db.remove_selected_match(str(position["source_match_id"]), _now())
+                else:
+                    # Even if the source fixture was removed from the queue, keep managing
+                    # the persisted position against the last authorized YES market.
+                    market = polymarket.get_match_state(str(position["source_match_id"]))
+                    if market and market.get("status") == "matched" and market.get("quote_valid") is True:
+                        sell = simulate_sell(
+                            market.get("book") or {},
+                            _amount(position.get("filled_shares")),
+                            min_price=min_sell,
+                        )
+                        if _amount(sell.get("shares_sold")) > 0:
+                            apply_paper_sell(db, position, sell)
             elif bot_state(db) == "running":
                 account = paper_account(db)
                 for match in selected:
