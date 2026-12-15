@@ -274,11 +274,12 @@ async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | Non
 @app.delete("/api/v1/integration/aloha/matches/{source_match_id}")
 async def remove_aloha_match(source_match_id: str, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
-    removed = DB.remove_selected_match(source_match_id, iso_utc(utc_now()))
+    removed_at = iso_utc(utc_now())
+    removed = DB.remove_selected_match(source_match_id, removed_at)
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
     TELEGRAM.enqueue(
-        f"aloha-match-removed:{source_match_id}",
+        f"aloha-match-removed:{source_match_id}:{removed_at}",
         f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
     )
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
