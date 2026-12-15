@@ -54,6 +54,17 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
         self.assertEqual(self.database.telegram_outbox_counts()["pending"], 0)
 
+    def test_synthetic_paper_close_notifications_are_allowlisted_and_deduplicated(self):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        event_id = "synthetic-paper-sell:90001"
+        self.assertTrue(self.database.enqueue_telegram_notification(event_id, "synthetic close", now))
+        self.assertFalse(self.database.enqueue_telegram_notification(event_id, "duplicate", now))
+        self.assertFalse(self.database.enqueue_telegram_notification("synthetic-paper-admin:90001", "not allowed", now))
+
+        claimed = self.database.claim_telegram_notifications(now, limit=10)
+        self.assertEqual([item["event_id"] for item in claimed], [event_id])
+        self.assertEqual(claimed[0]["message"], "synthetic close")
+
     def test_restart_recovers_notifications_left_in_sending_state(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         self.database.enqueue_telegram_notification("paper-buy:v2:event-restart", "resume me", now)
