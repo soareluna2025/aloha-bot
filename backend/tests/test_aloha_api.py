@@ -79,13 +79,31 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["connectivity"]["aloha_api"]["status"], "stale")
 
-    def test_rejects_aloha_selection_batch_over_twenty_fixtures(self):
+    def test_accepts_sender_batch_of_fifty_fixtures(self):
         payload = json.loads(json.dumps(PAYLOAD))
         payload["matches"] = []
-        for index in range(21):
+        for index in range(50):
             match = json.loads(json.dumps(PAYLOAD["matches"][0]))
-            match["source_match_id"] = f"fixture-{index}"
-            match["source"]["fixture_id"] = 20000 + index
+            fixture_id = 20000 + index
+            match["source_match_id"] = str(fixture_id)
+            match["source"]["fixture_id"] = fixture_id
+            payload["matches"].append(match)
+        response = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=payload,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["matches_received"], 50)
+
+    def test_rejects_aloha_selection_batch_over_fifty_fixtures(self):
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["matches"] = []
+        for index in range(51):
+            match = json.loads(json.dumps(PAYLOAD["matches"][0]))
+            fixture_id = 30000 + index
+            match["source_match_id"] = str(fixture_id)
+            match["source"]["fixture_id"] = fixture_id
             payload["matches"].append(match)
         response = self.client.post(
             "/api/v1/integration/aloha/matches",
