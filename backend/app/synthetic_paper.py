@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -18,7 +19,7 @@ class SyntheticPaperSimulator:
 
     INITIAL_BALANCE = Decimal("50")
     ENTRY_BUDGET = Decimal("10")
-    DURATION_SECONDS = 150
+    DURATION_SECONDS = 60
     SYNTHETIC_EXIT_BID = Decimal("0.99")
 
     SCENARIOS = (
@@ -33,6 +34,7 @@ class SyntheticPaperSimulator:
         self.state = "stopped"
         self._started_monotonic: float | None = None
         self._started_at: datetime | None = None
+        self._session_id: str | None = None
         self._events: list[dict[str, Any]] = []
         self._logs: list[dict[str, Any]] = []
         self._position: dict[str, Any] | None = None
@@ -45,14 +47,14 @@ class SyntheticPaperSimulator:
     @staticmethod
     def _price_for(kind: str, elapsed: float) -> Decimal:
         if kind == "odds_ladder":
-            step = min(4, int(elapsed // 30))
+            step = min(4, int(elapsed // 12))
             return (Decimal("0.89") - Decimal(step) / Decimal("100")).quantize(Decimal("0.01"))
         if kind == "red_card":
             return Decimal("0.82") if elapsed >= 50 else Decimal("0.88")
         if kind == "score_already_open":
             return Decimal("0.78")
         if kind == "goal_after_start":
-            return Decimal("0.84") if elapsed >= 75 else Decimal("0.90")
+            return Decimal("0.84") if elapsed >= 38 else Decimal("0.90")
         return Decimal("0.91")
 
     def start(self) -> dict[str, Any]:
@@ -60,6 +62,7 @@ class SyntheticPaperSimulator:
             return {"ok": False, "reason": "synthetic_session_already_running"}
         now = datetime.now(timezone.utc)
         self._started_at = now
+        self._session_id = uuid.uuid4().hex
         self._started_monotonic = time.monotonic()
         self._available = self.INITIAL_BALANCE
         self._position = None
@@ -119,10 +122,10 @@ class SyntheticPaperSimulator:
 
         for event in self._events:
             kind = event["kind"]
-            minute = event["base_minute"] + int(elapsed // 15)
-            home_score = 1 if kind == "score_already_open" or (kind == "goal_after_start" and elapsed >= 60) else 0
+            minute = event["base_minute"] + int(elapsed // 6)
+            home_score = 1 if kind == "score_already_open" or (kind == "goal_after_start" and elapsed >= 30) else 0
             away_score = 0
-            home_red = 1 if kind == "red_card" and elapsed >= 40 else 0
+            home_red = 1 if kind == "red_card" and elapsed >= 20 else 0
             best_ask = self._price_for(kind, elapsed)
             event.update({
                 "minute": min(69, minute),
@@ -260,6 +263,7 @@ class SyntheticPaperSimulator:
             elapsed = max(0, int(time.monotonic() - self._started_monotonic))
         return {
             "mode": "synthetic_only",
+            "session_id": self._session_id,
             "state": self.state,
             "elapsed_seconds": elapsed,
             "duration_seconds": self.DURATION_SECONDS,
