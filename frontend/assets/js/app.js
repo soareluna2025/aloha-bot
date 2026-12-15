@@ -373,6 +373,7 @@
   async function paperAction(action) {
     const buttons = ["paperCheck", "paperConfigure", "paperStart", "paperStop", "paperResetLoss"];
     buttons.forEach(id => { $(id).disabled = true; });
+    let commandConfirmed = false;
     try {
       if (action === "check") {
         renderPaper(await paperRequest("/api/v1/paper/status"));
@@ -393,10 +394,16 @@
         await paperRequest("/api/v1/paper/reset-loss", "POST", { reason });
         $("paperResetReason").value = "";
       }
-      renderPaper(await paperRequest("/api/v1/paper/status"));
-      paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată de API.");
+      commandConfirmed = true;
+      try {
+        renderPaper(await paperRequest("/api/v1/paper/status"));
+        paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată de API.");
+      } catch (statusError) {
+        state.paperStatus = null;
+        paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată; statusul nu a putut fi reîncărcat: " + statusError.message, true);
+      }
     } catch (error) {
-      paperFeedback("Acțiune PAPER neconfirmată: " + error.message, true);
+      paperFeedback((commandConfirmed ? "Comanda a fost confirmată; " : "Acțiune PAPER neconfirmată: ") + error.message, true);
     } finally {
       $("paperCheck").disabled = false;
       if (state.paperStatus) renderPaper(state.paperStatus);
