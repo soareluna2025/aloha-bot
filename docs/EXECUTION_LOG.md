@@ -102,3 +102,16 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - V2 market probe passed: CLOB best ask 0.99, market WebSocket `book` event, Data API v2 history with 24 points.
 - `order_execution` remained disabled. No order was placed.
 - PR #1 remains Draft, open and unmerged; no TEST/Production deployment occurred.
+
+
+## 2026-12-15 — Combined live V1/V2 smoke verification
+
+**GitHub Actions run:** `49452704738` — success  
+**Audit artifact:** `16838961024`
+
+- Full audit: 14 checks; 54 backend tests passed in 3.541 seconds; 0 CRITICAL/HIGH/MEDIUM/LOW findings; one INFO for Telegram not implemented.
+- The 200-fixture regression passed with one shared matcher invocation (2.568 seconds).
+- One live public API probe validated both protocol paths in the same run across 375 soccer events (366 with V2 metadata).
+- V1: Adelaide United FC–Brisbane Roar FC, `O/U 0.5`; CLOB best ask 0.96; WebSocket `book`; Data API v2 history returned 25 points.
+- V2: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`; CLOB best ask 0.99; WebSocket `book`; Data API v2 history returned 24 points.
+- Order execution remained disabled. No order was placed, and no deployment was performed.
