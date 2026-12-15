@@ -1,6 +1,54 @@
-# Aloha-Bot — Persistent Session Context
+Last reviewed: 2026-12-15
 
-Last reviewed: 2026-12-14
+## CURRENT AUTHORITATIVE STATE — 2026-12-15 (read this first)
+
+This section supersedes older status statements below where dates or environment states differ. Historical entries remain preserved as records of what was true at the time.
+
+### Active TEST deployment (verified directly in Render on 2026-12-15)
+- Render workspace: `My Workspace` (workspace ID is operational metadata; do not expose credentials).
+- Aloha-Bot TEST service: `aloha-bot-test-n2hj`, service ID `srv-dcg7s38473hc739a83t0`.
+- TEST URL: `https://aloha-bot-test-n2hj.onrender.com`.
+- Render region: Frankfurt.
+- Repository: `soareluna2025/aloha-bot`; branch: `test-environment/render`.
+- Auto-deploy: enabled, trigger `checksPass`; plan: Free; service state: `not_suspended`.
+- Health check path: `/health`.
+- Latest deployment observed: `dep-dcga8hbtqb8s73ai920g`, status `live`, triggered by `new_commit`.
+- Deployed commit: `8476d467765d2210a650afa934b6c83d7c4ee95e` — `test: cover Aloha match update and delete flow (#5)`.
+- Deployment completed at `2026-12-15T02:22:34Z`; Render application logs recorded startup complete and repeated `GET /health` responses with `200 OK`.
+- This is the existing Aloha-Bot TEST service. Do not confuse it with the separate sender sandbox service `aloha-scan-transmit-sandbox`. The user stopped further development of the auxiliary sender; do not create or deploy more auxiliary services.
+- The TEST service being live and healthy does not itself prove a real AlohaScan match has traversed the complete integration.
+
+### Latest completed repository work
+- Branch `test/aloha-contract-flow-coverage` was created from `test-environment/render`.
+- Added two tests in `backend/tests/test_aloha_json_schema.py`:
+  - `test_updates_existing_match_with_newer_full_snapshot`
+  - `test_deletes_selected_match_and_rejects_second_delete`
+- Pull request #5, “Test AlohaScan ingestion update and delete flow”, was merged into `test-environment/render`.
+- Merge commit: `8476d467765d2210a650afa934b6c83d7c4ee95e`.
+- GitHub Actions run 49446072480 (run #392) completed successfully, including compileall and `python -m unittest discover -s backend/tests -v`.
+- The test file contains 7 tests after this merge.
+- Render auto-deployed this exact merge commit to the existing TEST service, and the deployment is LIVE as recorded above.
+
+### Current actual completion state
+- Implemented, CI-tested, deployed to Aloha-Bot TEST: receiver contract/schema validation and automated insert/update/delete coverage.
+- Verified operationally: TEST process starts and `/health` returns 200.
+- Not yet verified: a real manually selected match sent from AlohaScan, its resulting Bot database/dashboard record, a subsequent sender update, and an explicit removal through the actual AlohaScan UI.
+- User restriction: do not access, inspect, change, restart, or operate AlohaScan/Frankfurt. If a live sender-side action is needed, tell the user exactly what to do and ask them to report the result. Do not ask for credentials or expose tokens.
+- Production Aloha-Bot on STOCKHOLM has not been changed by this work. Do not promote TEST changes to production without the user's explicit approval and the agreed full validation.
+- Do not say that the TEST environment is missing or non-functional without first checking the existing Render service and its latest deployment/health evidence.
+
+### Mandatory continuity procedure
+1. At the start of every new Aloha-Bot session, read `docs/SESSION_CONTEXT.md` and the latest entries in `docs/EXECUTION_LOG.md` before proposing or performing work.
+2. Check the actual repository branch and latest commit; check the current TEST service/deployment state before describing installation status.
+3. Record every completed action in `docs/EXECUTION_LOG.md` with date/time (UTC), target environment, repository/branch, exact files/paths or service, exact commit/deploy IDs where available, action performed, observed result, and what remains unverified.
+4. Distinguish facts observed directly from historical notes, assumptions, and pending user actions. Never record an intention as a completed action.
+5. Update the concise current-state section here whenever a material milestone changes. Preserve historical log entries; do not silently rewrite history.
+6. Never treat CI success as proof of deployment; never treat deployment health as proof of end-to-end integration.
+7. Do not touch AlohaScan/Frankfurt or Aloha-Bot production/Stockholm without the user's explicit authorization.
+
+---
+
+# Aloha-Bot — Persistent Session Context
 
 This document is the handoff record for future work. Read it before changing code or asking the user to repeat project context.
 
