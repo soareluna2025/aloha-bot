@@ -141,18 +141,9 @@ class Database:
                 if previous:
                     # Keep the first real pre-match Lambda immutable across later live snapshots.
                     previous_payload = json.loads(previous["payload_json"])
-                    previous_lambda_home = previous_payload.get("lambda_home")
-                    previous_lambda_away = previous_payload.get("lambda_away")
                     previous_lambda = previous_payload.get("lambda_total")
-                    previous_lambda_v2 = previous_payload.get("lambda_v2_total")
-                    if previous_lambda_home is not None:
-                        match["lambda_home"] = previous_lambda_home
-                    if previous_lambda_away is not None:
-                        match["lambda_away"] = previous_lambda_away
                     if previous_lambda is not None:
                         match["lambda_total"] = previous_lambda
-                    if previous_lambda_v2 is not None:
-                        match["lambda_v2_total"] = previous_lambda_v2
                     payload = json.dumps(match, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
                     # Updates retain the original local order; AlohaScan does not send selection_order.
                     conn.execute(
@@ -212,43 +203,6 @@ class Database:
                    WHERE status IN ('open','partially_filled','closing') AND source_match_id IS NOT NULL"""
             ).fetchall()
         return {str(row["source_match_id"]) for row in rows}
-
-    def fill_missing_lambda_components(
-        self, values: dict[str, tuple[float, float]], updated_at: str
-    ) -> int:
-        """Fill absent pre-match Lambda components once; never overwrite received values."""
-        updated = 0
-        with self.connection() as conn:
-            for source_match_id, pair in values.items():
-                row = conn.execute(
-                    "SELECT payload_json FROM selected_matches WHERE source_match_id=?",
-                    (str(source_match_id),),
-                ).fetchone()
-                if row is None:
-                    continue
-                payload = json.loads(row["payload_json"])
-                home, away = pair
-                changed = False
-                if payload.get("lambda_home") is None:
-                    payload["lambda_home"] = home
-                    changed = True
-                if payload.get("lambda_away") is None:
-                    payload["lambda_away"] = away
-                    changed = True
-                if not changed:
-                    continue
-                conn.execute(
-                    "UPDATE selected_matches SET payload_json=? WHERE source_match_id=?",
-                    (json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-                     str(source_match_id)),
-                )
-                updated += 1
-            if updated:
-                conn.execute(
-                    "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
-                    ("aloha_lambda_enriched", json.dumps({"matches_updated": updated}, separators=(",", ":")), updated_at),
-                )
-        return updated
 
     def selected_matches(self) -> list[dict[str, Any]]:
         with self.connection() as conn:
@@ -317,10 +271,7 @@ class Database:
                 "country": away.get("country") or away.get("country_name") or competition.get("country"),
                 "country_code": away.get("country_code") or away.get("iso2") or competition.get("country_code"),
             },
-            "lambda_home": payload.get("lambda_home"),
-            "lambda_away": payload.get("lambda_away"),
             "lambda_total": payload.get("lambda_total"),
-            "lambda_v2_total": payload.get("lambda_v2_total"),
             "competition": competition.get("name") or competition.get("country") or (
                 competition_value if isinstance(competition_value, str) else "Competiție necunoscută"
             ),
