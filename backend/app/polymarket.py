@@ -668,14 +668,25 @@ class PolymarketService:
         while not self._stop.is_set():
             try:
                 selected = self.database.selected_matches()
+                open_matches = self.database.paper_open_matches() if hasattr(self.database, "paper_open_matches") else []
+                open_by_id = {str(item.get("source_match_id")): item for item in open_matches if item.get("source_match_id")}
+                selected_by_id = {str(item.get("source_match_id")): item for item in selected if item.get("source_match_id")}
+                for source_id, open_match in open_by_id.items():
+                    selected_by_id.setdefault(source_id, open_match)
+                selected = list(selected_by_id.values())
                 finished_statuses = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
                 finished_shorts = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
                 active_selected = []
                 for match in selected:
+                    source_id = str(match.get("source_match_id") or "")
                     status = str(match.get("status") or "").casefold().replace("-", "_")
                     status_short = str(match.get("status_short") or "").upper()
                     if status in finished_statuses or status_short in finished_shorts:
-                        source_id = str(match.get("source_match_id") or "")
+                        if source_id and source_id in open_by_id:
+                            # Keep the original entry fixture monitored until the Polymarket
+                            # market itself reaches a confirmed final resolution.
+                            active_selected.append(open_by_id[source_id])
+                            continue
                         if source_id:
                             self.database.remove_selected_match(source_id, utc_now())
                             state = self.store.get(source_id) or {"source_match_id": source_id}

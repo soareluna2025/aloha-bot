@@ -89,6 +89,60 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+
+    async def test_polling_keeps_finished_fixture_selected_while_paper_position_is_open(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from backend.app.db import Database
+        from backend.app.polymarket import PolymarketService
+        with TemporaryDirectory() as temp:
+            db = Database(Path(temp) / "paper.sqlite3")
+            db.initialize()
+            match = {
+                "source_match_id": "771", "source": {"fixture_id": 771},
+                "home_team": {"name": "Home"}, "away_team": {"name": "Away"},
+                "kickoff_utc": "2026-12-15T10:00:00Z", "updated_at_utc": "2026-12-15T10:00:00Z",
+                "status": "finished", "status_short": "FT", "minute": 90,
+                "score": {"home": 1, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
+            }
+            from decimal import Decimal
+            from backend.app.paper import PaperEngine, polymarket_fee_calculator
+            from datetime import datetime, timezone
+            engine = PaperEngine(db)
+            engine.configure_balance(Decimal("20"), "funding-open-fixture")
+            engine.start("start-open-fixture")
+            now = datetime.now(timezone.utc)
+            live_match = dict(match, status="live", status_short="1H", minute=10,
+                              updated_at_utc=now.isoformat().replace("+00:00", "Z"))
+            market = {
+                "status": "matched", "market_scope": "over_0_5_goals_yes",
+                "quote_valid": True, "quote_connection": "websocket",
+                "quote_confirmed_at_utc": now.isoformat().replace("+00:00", "Z"),
+                "book": {"depth_valid": True, "best_ask": "0.80",
+                         "asks": [{"price": "0.80", "size": "100"}]},
+            }
+            fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+            self.assertTrue(engine.open_position(live_match, market, fee, "paper-open-771", now)["ok"])
+            db.ingest_aloha_matches([match], "2026-12-15T12:00:00Z")
+            service = PolymarketService(db.path, db)
+            refreshed = []
+            async def fake_ws():
+                await service._stop.wait()
+            async def fake_refresh(item):
+                refreshed.append(item)
+                service._stop.set()
+                return {}
+            service._websocket_loop = fake_ws
+            service.refresh_match = fake_refresh
+            try:
+                with patch("backend.app.polymarket.POLL_SECONDS", 0.01):
+                    await service.run()
+                self.assertEqual(len(refreshed), 1)
+                self.assertEqual(refreshed[0]["source_match_id"], "771")
+                self.assertEqual(refreshed[0]["status"], "live")
+            finally:
+                await service.close()
+
     async def test_resolution_requires_closed_market_and_exact_binary_prices(self):
         state = {"market_id": "gamma-123"}
         self.service._get_json = AsyncMock(return_value={
