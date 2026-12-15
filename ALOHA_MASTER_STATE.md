@@ -149,3 +149,19 @@ Evenimentul GitHub arată că PR #1 a fost închis pe 15 decembrie de proprietar
 - închiderea PR-ului nu demonstrează instalarea acelui cod pe serverul Stockholm.
 
 Aceasta a fost o administrare neclară a PR-ului din partea mea; trebuia să documentez că referința Production fusese avansată direct și să nu las impresia că schimbările PR #1 au fost abandonate.
+
+
+## 11. Audit tehnic inițial și stare confirmată după instalarea VAR — 15 decembrie 2026
+
+**Raport detaliat:** [docs/AUDIT_TEHNIC_INITIAL.md](docs/AUDIT_TEHNIC_INITIAL.md). Acest raport este referința pentru auditul inițial; nu se reia auditul integral fără schimbări noi sau dovezi contradictorii.
+
+- Production STOCKHOLM: utilizatorul a instalat commitul `b63d0ebafb5e16a8662be01d01e54dbf197a7933` pe `release/unified`; după restart, systemd a raportat `ActiveState=active`, PID `53223`, iar `/api/v1/polymarket/status` a răspuns HTTP 200 cu `mode=read_only` și `order_execution_enabled=false`. Aceste probe provin din terminalul utilizatorului, nu dintr-o nouă sesiune SSH efectuată în audit.
+- Render TEST: `aloha-bot-test-n2hj`, ramura `test-environment/render`, deploy LIVE `a3c556aa20945f810e5e8d629bb564d75740bd4b`. Logurile consultate au înregistrat health-check `/health` 200; nu au fost returnate loguri error/warn în interogarea făcută.
+- CI exact-head pentru Production commit `b63d0eb`: run `49589365955` SUCCESS, audit 14/14 PASS, backend 166/166 PASS.
+- CI exact-head pentru TEST commit `a3c556a`: run `49585593718` SUCCESS, audit 14/14 PASS, backend 161/161 PASS.
+- TEST și Production sunt divergente: TEST 131 commits ahead / 292 behind față de `b63d0eb`, bază comună `bd4787e304edfeb778a439a4d3e16ebb442e4607`. Nu se face merge mecanic.
+- Auditul a identificat neconcordanțe între configurarea PAPER din `render.yaml` și modulul runtime importat din `backend.app.paper`, documentație Lambda V2 rămasă în `docs/aloha-integration.md`, documentație PAPER care indică alt modul runtime și persistență volatilă SQLite în Render Free `/tmp`.
+- Feed-ul AlohaScan real nu este conectat la Render TEST; AlohaScan nu a fost accesat sau modificat. Contul personal Polymarket, ordinele reale și wallet-ul nu sunt implementate/activate.
+- Acceptanța vizuală completă Safari/iPhone pe TEST rămâne deschisă.
+
+**Această secțiune supersedează snapshot-urile istorice anterioare din acest fișier acolo unde acestea spun că commitul `b63d0eb` nu a fost instalat sau că serviciul Production nu a fost repornit.**
