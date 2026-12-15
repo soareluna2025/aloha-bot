@@ -345,3 +345,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Exact-head push CI run 49475789337 on 8800450af0cf4fc18da4faf161604b944a72676f completed SUCCESS. Full audit 14/14 PASS, zero findings; Python compileall and backend unit tests passed; live public Polymarket smoke PASS (378 Soccer events, 369 V2 metadata, two synthetic Aloha fixtures, V1/V2, CLOB, Market WebSocket, Data API v2, dashboard projection).
 - The smoke used synthetic Aloha payloads only. It did not contact the external AlohaScan service. Real feed validation and Safari/iPhone acceptance remain post-install tasks.
 - No Production deployment, merge, server access, restart, AlohaScan modification, Telegram configuration, PAPER token/balance, wallet, real order or withdrawal.
+
+## 2026-12-15 — Master state register created
+
+- Directly re-read the GitHub repository metadata, branch refs, Production reference tree, candidate tree, PR #1, PR #8, project status/session/execution records and exact-commit CI run records.
+- Confirmed `production/stockholm` and `fix/audit-critical-polymarket` currently point to `c76eb292847724ca29b7da8f169cd394e1b1f8e5`; this is a GitHub reference only and does not prove the live Stockholm checkout SHA.
+- Confirmed `work/complete-test-integration` points to `d6d062c66f574ef77b05d563bbbf9e5013c60b93`; comparison with Production is divergent (166 ahead / 263 behind; common base `bd4787e304edfeb778a439a4d3e16ebb442e4607)).
+- PR #8 is open/Draft/unmerged and not mergeable. PR #1 is closed/unmerged. Neither was merged or deployed.
+- Added `ALOHA_MASTER_STATE.md` as the authoritative handoff/inventory register and linked it from README. The register separates Production GitHub contents, candidate-only changes, CI evidence, unknown live-server facts and the single delivery sequence.
+- No server was accessed or changed. No deployment, database migration, service restart, credential change, AlohaScan access or Frankfurt operation occurred.
