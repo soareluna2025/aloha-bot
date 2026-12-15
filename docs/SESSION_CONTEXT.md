@@ -814,3 +814,12 @@ This section supersedes earlier snapshots in this file that state no Production/
 - Priority findings: Render PAPER env settings are not consumed by the runtime module imported from `backend.app.main` (`backend.app.paper`); documentation still refers to Lambda V2 despite the current lambda_total-only contract; PAPER architecture docs name a different module; Render Free SQLite is stored under `/tmp` and is not durable.
 - AlohaScan real feed is not connected to TEST and AlohaScan was not accessed. Personal Polymarket account integration and real orders remain outside the current PAPER-only scope. TEST iPhone Safari acceptance remains open.
 - No changes were made to app code, Render settings, databases, AlohaScan, wallet/account credentials, or real order execution during the audit.
+
+
+## CURRENT AUTHORITY UPDATE — ALOHA FLOW REVIEW (15 DECEMBER 2026)
+
+- Static review of Aloha ingestion on TEST branch `test-environment/render`, deployed commit `a3c556aa20945f810e5e8d629bb564d75740bd4b`, is complete. Bearer auth, JSON Schema 1.0, batch max 50, fixture identity, timezone timestamps, deduplication/stale handling, immutable `lambda_total`, 90-second heartbeat, dashboard/WebSocket update and explicit DELETE endpoint are present and covered by CI.
+- The real AlohaScan feed is not connected to Render TEST; no live feed validation has been completed and AlohaScan was not accessed.
+- Two open contract checks before live validation: (1) POST omission does not remove a selected match; sender must call the dedicated DELETE endpoint on deselection; (2) schema/Pydantic default missing red-card counts to zero, so confirm sender always includes `cards.home_red` and `cards.away_red`, otherwise make the contract fail-closed.
+- Next step: confirm these two sender contract details and perform a controlled TEST ingestion with a separate TEST token. No Production or AlohaScan changes without explicit approval.
+- Detailed audit and evidence: `docs/AUDIT_TEHNIC_INITIAL.md`.
