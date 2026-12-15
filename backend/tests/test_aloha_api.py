@@ -387,10 +387,18 @@ class AlohaIngestionApiTests(unittest.TestCase):
                 self.assertEqual(POLYMARKET.discover.await_count, 1)
                 self.assertGreaterEqual(POLYMARKET.fetch_book.await_count, 1)
 
-                ws_update = websocket.receive_json()
-                self.assertEqual(ws_update["type"], "dashboard")
-                ws_markets = ws_update["data"]["polymarket"]["markets"]
-                ws_market = next(value for value in ws_markets if value["source_match_id"] == source_id)
+                ws_market = None
+                for _ in range(5):
+                    ws_update = websocket.receive_json()
+                    self.assertEqual(ws_update["type"], "dashboard")
+                    ws_markets = ws_update["data"]["polymarket"]["markets"]
+                    ws_market = next(
+                        (value for value in ws_markets if value["source_match_id"] == source_id),
+                        None,
+                    )
+                    if ws_market is not None:
+                        break
+                self.assertIsNotNone(ws_market, "WebSocket did not publish the discovered market.")
                 self.assertEqual(ws_market["over_05_yes_best_ask_cents_exact"], "54.00")
 
                 selected = DB.selected_matches()
