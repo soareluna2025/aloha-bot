@@ -923,3 +923,10 @@ Rolul documentelor:
 - `README.md` — punctul de intrare și harta documentației.
 - `docs/` și `audit-output/` — contracte tehnice, constatări și dovezi detaliate.
 
+
+
+## 22. Clarificare de domeniu — 15 decembrie 2026
+
+Aloha-Bot este singura aplicație asupra căreia se lucrează. AlohaScan este exclusiv sursa externă a selecției de meciuri și a câmpurilor sportive prin API-ul său existent. Repository-ul, serverul, baza de date, configurația, deploy-urile și infrastructura AlohaScan sunt în afara domeniului și nu trebuie accesate sau modificate în cadrul lucrului Aloha-Bot.
+
+Pentru Lambda, Aloha-Bot păstrează exclusiv `lambda_total` ca informație statică pre-match. Valoarea nu se recalculează, nu se actualizează din snapshot-uri live după prima valoare validă și nu influențează eligibilitatea sau deciziile de cumpărare/vânzare. `lambda_v2_total`, `lambda_home` și `lambda_away` sunt ignorate.
