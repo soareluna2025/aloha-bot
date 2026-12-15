@@ -1,6 +1,6 @@
 # ALOHA-BOT — Registrul de stare al proiectului
 
-Acest document este registrul obligatoriu de lucru și de livrare. Pentru fiecare componentă separăm implementarea, testarea și instalarea în producție. VERDE înseamnă că funcționalitatea este instalată pe STOCKHOLM și funcționează confirmat în producție; un test reușit în GitHub/CI nu este suficient.
+Acest document este registrul obligatoriu de lucru și de livrare. Pentru fiecare componentă separăm implementarea, testarea și instalarea în producție. VERDE înseamnă că funcționalitatea este instalată pe STOCKHOLM și funcționează confirmat în producție; un test reușit în GitHub/CI nu este suficient. Documentul conține snapshot-uri istorice; statusul curent este în secțiunea 10 de la final. Specificația activă a strategiei rămâne în secțiunea 5, iar limita Lambda în secțiunea 6.
 
 ## Legendă
 
@@ -193,7 +193,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 ### Starea reală și limite
 - Telegram: **GALBEN — implementat în cod și testat cu MockTransport; neconfigurat și neverificat live**. Lipsesc valorile `TELEGRAM_BOT_TOKEN` și `TELEGRAM_CHAT_ID` în environment-ul serverului.
 - Testul de integrare a folosit payload-uri Aloha sintetice; nu a fost verificată o nouă transmisie reală provenită de la AlohaScan. Repository-ul și infrastructura AlohaScan nu au fost accesate sau modificate.
-- Motorul paper trading, rapoartele de ordine și API-urile autentificate de cont/ordine nu sunt finalizate. Deciziile încă deschise din plan necesită confirmarea utilizatorului.
+- PAPER core există acum separat în tabele SQLite dedicate și este CI-verificat; integrarea cu monitorizarea automată a tuturor meciurilor, controlul autentificat și dashboard-ul rămâne incompletă. Nu există ordine reale, API de cont, claim/redeem sau retrageri reale.
 - Niciun deploy Aloha-Bot TEST/Production nu a fost efectuat. Stockholm/Production a rămas neatins.
 - Nicio tranzacție reală nu a fost executată.
 - PR #1 rămâne Draft/open/unmerged. Instalarea și activarea necesită aprobarea explicită a utilizatorului.
@@ -233,7 +233,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 
 ## 5. Specificația de tranzacționare primită de la utilizator — 15 decembrie 2026
 
-**Stare: ROȘU — specificație înregistrată; motorul de tranzacționare nu este implementat și nu este activat.**
+**Stare: ROȘU — PAPER core persistent implementat și testat, dar încă neintegrat într-un monitor automat/API; execuția reală nu este implementată și nu este activată.**
 
 Specificația de referință păstrează numerotarea pozițiilor completate din lista inițială; pozițiile goale 1, 4, 6 și 34 au fost eliminate fără renumerotarea celorlalte reguli. Referința completă și interpretările sunt în `docs/SESSION_CONTEXT.md`, secțiunea 29.
 
@@ -273,3 +273,40 @@ Cerințe-cheie:
 | Aloha-Bot TEST / STOCKHOLM Production | ⚪ Nicio instalare nouă autorizată | Production nu se modifică fără aprobare explicită. |
 
 **Reguli active:** minut strict sub 70; doar `lambda_total` static/informativ; specificația de strategie din secțiunea 29. Orice text istoric contrar din acest document este supersedat. Telegram este implementat în cod, nu live-configurat. Nu s-au efectuat ordine, retrageri sau deploy.
+
+
+## 10. SNAPSHOT AUTORITATIV CURENT — 15 decembrie 2026
+
+**Branch:** `fix/audit-critical-polymarket`  
+**HEAD:** `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`  
+**PR #1:** Draft, open, unmerged; fără merge/deploy.  
+**CI exact-HEAD:** run `49467626676` — SUCCESS.  
+**Audit artifact:** `16845277558`.
+
+### Verificare exactă
+- Full audit: **14/14 PASS**, zero findings.
+- Backend tests: **91/91 PASS**.
+- Live public Polymarket smoke: **PASS**; 377 evenimente Soccer, 368 cu metadate V2, două fixture-uri sintetice V1/V2 procesate prin ingestion SQLite, Gamma, CLOB, WebSocket-ul aplicației, Data API v2 și dashboard.
+- V1 sample: Adelaide United–Brisbane Roar, best ask 0.96, 24 puncte Data API.
+- V2 sample: Al Hazem SC–Al Qadisiyah, best ask 0.979, 24 puncte Data API.
+- `telegram_configured=false`; `order_execution=disabled`.
+
+### Status componente
+
+| Componentă | Status | Limită |
+|---|---|---|
+| Polymarket public read-only V1/V2, matcher, CLOB, WebSocket, Data API | 🟡 Implementat și CI/live-smoke verificat | Nu este instalat/validat pe STOCKHOLM după această serie de modificări. |
+| Aloha-Bot ingestion, SQLite, dashboard projection, Lambda boundary | 🟡 CI/live-smoke verificat cu payload-uri sintetice | Nu există transmisie nouă din AlohaScan; AlohaScan este în afara scope-ului. |
+| Telegram worker/outbox | 🟡 Implementat și testat cu transport simulat | Fără token/chat ID configurate; fără livrare live sau control Telegram verificat. |
+| PAPER persistent core | 🟡 Core implementat și 91 teste trecute | Nu este legat de bucla automată de monitorizare, API/control UI sau dashboard; nu este activat în niciun mediu. |
+| Paper monitor loop + control/auth + UI | 🔴 Incomplet | Necesită implementare și validare în TEST. |
+| Cont Polymarket, ordine reale, claim/redeem, retrageri reale | 🔴 Neimplementat | Nicio cheie/wallet autorizată; nicio ordine permisă. |
+| Safari/iPhone visual acceptance | ⚪ Neverificat | Necesită testare efectivă pe dispozitivul utilizatorului. |
+| Aloha-Bot TEST / STOCKHOLM Production | ⚪ Nicio instalare nouă | Nu s-a făcut deploy; Production rămâne neatinsă în această etapă. |
+
+### Limite și siguranță
+- Fee model: V2 citește rata și exponentul specifice pieței; V1 cu taxă nenulă rămâne blocat până la validarea formulei legacy. Lipsa metadatelor blochează simularea.
+- Paper withdrawal este doar o mișcare virtuală în ledger; nu există apel către wallet sau rețea.
+- PaperEngine nu trimite ordine și nu are integrare cu API-uri autentificate.
+- Nu s-a accesat sau modificat AlohaScan, nu s-a configurat Telegram, nu s-a configurat wallet, nu s-au plasat ordine și nu s-au efectuat retrageri.
+- PR #1 rămâne Draft/open/unmerged. Niciun merge sau deploy nu este autorizat de această etapă.

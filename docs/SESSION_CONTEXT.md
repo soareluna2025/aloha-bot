@@ -6,7 +6,7 @@ This document is the handoff record for future work. Read it before changing cod
 
 ## CURRENT AUTHORITY — 2026-12-15
 
-The active branch is `fix/audit-critical-polymarket`, currently at `fc354a011c722efbe250fb4e2787de06d53c386f`. The user's latest confirmed strategy is in section 29 and overrides all earlier strategy descriptions in sections 1–28. The only Lambda field permitted in Aloha-Bot is static, informational `lambda_total`; all `lambda_v2_total`, `lambda_home` and `lambda_away` references in older sections are historical and superseded. The entry minute rule is strictly below 70, not 50. Telegram's worker/outbox is implemented and CI-tested but is not configured or live-verified. Paper trading and all execution/account/withdrawal functionality remain unimplemented. No Production or TEST deployment, wallet setup, real order or withdrawal is authorized. AlohaScan is outside the work scope and must not be accessed or changed.
+The active branch is `fix/audit-critical-polymarket`, currently at `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`. The user's latest confirmed strategy is in section 29 and overrides all earlier strategy descriptions in sections 1–28. The only Lambda field permitted in Aloha-Bot is static, informational `lambda_total`; all `lambda_v2_total`, `lambda_home` and `lambda_away` references in older sections are historical and superseded. The entry minute rule is strictly below 70, not 50. Telegram's worker/outbox is implemented and CI-tested but is not configured or live-verified. Persistent PAPER account/position/ledger/decision tables and a tested `PaperEngine` state machine now exist in `backend/app/paper.py`; they are not yet connected to an automatic monitor loop or control API. Real account APIs, signed orders, claims and withdrawals remain unimplemented and disabled. No Production or TEST deployment, wallet setup, real order or withdrawal is authorized. AlohaScan is outside the work scope and must not be accessed or changed.
 
 ## 1. User's objective and system boundary
 
@@ -701,3 +701,17 @@ Live samples:
 - Au fost identificate afirmații istorice că strategia așteaptă confirmarea utilizatorului; strategia este deja specificată în secțiunea 29. Nu se inventează reguli suplimentare.
 - Branch-ul activ și PR-ul curent sunt `fix/audit-critical-polymarket` / PR #1. Orice referință la vechiul branch `fix/aloha-scan-payload-adapter` este istorică.
 - Acest audit este documentar; nu a modificat cod, medii, servere, wallet-uri sau setări și nu reprezintă validare live.
+
+
+## 31. PAPER engine — core persistent, isolated and CI-verified (15 December 2026)
+
+- Added separate SQLite tables: `paper_account`, `paper_positions`, `paper_ledger`, `paper_decisions`; database schema version is now 3. These tables are separate from the future/live `positions`, `orders` and `capital_ledger` tables.
+- Added a persistent paper state machine: configure virtual starting balance, start/stop, STOP-with-open-position management, explicit manual loss-latch reset, candidate evaluation, one global paper position, one entry per source match, paper FOK buy, take-profit sell simulation, YES/NO resolution, 10-closed-trade withdrawal simulation, and ledger reconciliation.
+- Startup requires successful reconciliation. A mismatch latches `reconciliation_required` and blocks start. Loss state is persistent and requires an explicit manual reset.
+- Paper withdrawal is only a virtual ledger transfer; it leaves exactly 100 USDC after a tenth-close checkpoint when balance exceeds 100 and no position is open. No wallet or transfer API exists in this module.
+- Paper entry sizing uses the full available virtual balance including fees, and simulates all-or-nothing depth up to 85¢. Exit simulation requires full position depth at Bid ≥99¢; otherwise the position remains open for resolution.
+- Fee metadata is read-only. V2 uses market-specific fee rate/exponent metadata. V1 with zero fee is accepted; non-zero V1 legacy fee is deliberately blocked because its exact formula has not been validated. Missing fee metadata blocks simulation.
+- Current exact HEAD: `da3d4ef12cffa6efbfea7563e4e2a017eb25e964`; CI run `49467626676`: 91/91 backend tests PASS, full audit 14/14 PASS with zero findings, live public Polymarket smoke PASS.
+- Live smoke still used synthetic Aloha payloads and public Polymarket data only. It did not contact AlohaScan, place orders, configure Telegram or access a wallet.
+- **Not complete:** PaperEngine is a tested core, not yet wired to an automatic selected-match monitor loop, authenticated/manual control API, Telegram control, or dashboard. It is not running on TEST or Production.
+- No deploy, merge, wallet configuration, real order, claim, or withdrawal was performed.
