@@ -54,18 +54,20 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
         self.assertEqual(self.database.telegram_outbox_counts()["pending"], 0)
 
-    def test_synthetic_paper_buy_and_close_notifications_are_allowlisted_and_deduplicated(self):
+    def test_synthetic_paper_notifications_are_unique_per_session_and_deduplicated_within_session(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        buy_id = "synthetic-paper-buy:90001"
-        sell_id = "synthetic-paper-sell:90001"
-        self.assertTrue(self.database.enqueue_telegram_notification(buy_id, "synthetic open", now))
-        self.assertTrue(self.database.enqueue_telegram_notification(sell_id, "synthetic close", now))
-        self.assertFalse(self.database.enqueue_telegram_notification(buy_id, "duplicate", now))
-        self.assertFalse(self.database.enqueue_telegram_notification("synthetic-paper-admin:90001", "not allowed", now))
+        first_buy = "synthetic-paper-buy:session-a:90001"
+        first_sell = "synthetic-paper-sell:session-a:90001"
+        second_buy = "synthetic-paper-buy:session-b:90001"
+        second_sell = "synthetic-paper-sell:session-b:90001"
+        for event_id in (first_buy, first_sell, second_buy, second_sell):
+            self.assertTrue(self.database.enqueue_telegram_notification(event_id, event_id, now))
+        self.assertFalse(self.database.enqueue_telegram_notification(first_buy, "duplicate", now))
+        self.assertFalse(self.database.enqueue_telegram_notification("synthetic-paper-admin:session-a:90001", "not allowed", now))
 
         claimed = self.database.claim_telegram_notifications(now, limit=10)
-        self.assertEqual([item["event_id"] for item in claimed], [buy_id, sell_id])
-        self.assertEqual([item["message"] for item in claimed], ["synthetic open", "synthetic close"])
+        self.assertEqual([item["event_id"] for item in claimed], [first_buy, first_sell, second_buy, second_sell])
+        self.assertEqual([item["message"] for item in claimed], [first_buy, first_sell, second_buy, second_sell])
 
     def test_restart_recovers_notifications_left_in_sending_state(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
