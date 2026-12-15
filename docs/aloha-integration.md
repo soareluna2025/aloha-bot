@@ -12,7 +12,7 @@ AlohaScan is the source of truth for manually selected matches. Aloha-Bot receiv
 - Secret is configured on Stockholm as `ALOHABOT_ALOHA_INGEST_TOKEN`; it must never be embedded in browser JavaScript, committed to GitHub, or logged.
 - Request body uses schema version `1.0`.
 - AlohaScan currently sends `schema_version`, `generated_at_utc`, and `matches`; it does not send `batch_id` or `selection_order`. Both are therefore optional/receiver-managed.
-- Maximum 100 matches per request; the current sender sends batches of up to 50.
+- Maximum 50 matches per request, matching the current sender's batches of up to 50.
 - All timestamps must include a timezone; UTC (`Z`) is recommended.
 - `source_match_id` must equal the string form of `source.fixture_id`.
 - Repeated requests are safe: same source match ID and same source update timestamp/payload are counted as duplicates. Older match updates cannot overwrite newer state.
