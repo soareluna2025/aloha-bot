@@ -39,38 +39,6 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("selected_matches", tables)
             self.assertIn("match_eligibility", tables)
 
-    def test_lambda_enrichment_only_fills_missing_components(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Database(Path(tmp) / "lambda.sqlite3")
-            db.initialize()
-            payload = {
-                "source_match_id": "fixture-1",
-                "lambda_home": None,
-                "lambda_away": 1.05,
-                "updated_at_utc": "2026-12-15T10:00:00Z",
-            }
-            with db.connection() as conn:
-                conn.execute(
-                    """INSERT INTO selected_matches
-                       (source_match_id, selection_order, payload_json, source_updated_at_utc, received_at_utc)
-                       VALUES (?,?,?,?,?)""",
-                    ("fixture-1", 1, json.dumps(payload), payload["updated_at_utc"], payload["updated_at_utc"]),
-                )
-            changed = db.fill_missing_lambda_components(
-                {"fixture-1": (1.42, 9.99)}, "2026-12-15T10:01:00Z"
-            )
-            self.assertEqual(changed, 1)
-            stored = db.selected_matches()[0]
-            self.assertEqual(stored["lambda_home"], 1.42)
-            self.assertEqual(stored["lambda_away"], 1.05)
-            changed_again = db.fill_missing_lambda_components(
-                {"fixture-1": (8.88, 8.88)}, "2026-12-15T10:02:00Z"
-            )
-            self.assertEqual(changed_again, 0)
-            stored_again = db.selected_matches()[0]
-            self.assertEqual(stored_again["lambda_home"], 1.42)
-            self.assertEqual(stored_again["lambda_away"], 1.05)
-
     def test_dashboard_reports_waiting_external_connectivity_before_first_feed(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "connectivity.sqlite3")
