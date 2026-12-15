@@ -338,7 +338,10 @@
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
     if (snapshot.paper) renderPaper(snapshot.paper);
-    if (snapshot.synthetic_paper) renderSynthetic(snapshot.synthetic_paper);
+    const syntheticSection = $("syntheticPaperSection");
+    const syntheticEnabled = snapshot.synthetic_paper_enabled === true;
+    if (syntheticSection) syntheticSection.hidden = !syntheticEnabled;
+    if (syntheticEnabled && snapshot.synthetic_paper) renderSynthetic(snapshot.synthetic_paper);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
