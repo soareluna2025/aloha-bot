@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .match_eligibility import advance_eligibility
+from .match_eligibility import advance_eligibility, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
 
@@ -395,6 +395,7 @@ class Database:
             if match.get("eligibility_state") != "disqualified"
             and str(match.get("status", "")).lower().replace("-", "_") not in finished_statuses
             and str(match.get("status_short", "")).upper() not in finished_shorts
+            and within_selection_window(match)
         ]
         visible.sort(key=lambda match: (match.get("kickoff_utc") or "", match["selection_order"]))
         next_match = visible[0] if visible else None
