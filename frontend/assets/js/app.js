@@ -179,8 +179,8 @@
       const reds = Math.max(0, Number(redCount) || 0);
       els.marker.hidden = reds === 0;
       els.marker.setAttribute("aria-label", reds + (reds === 1 ? " cartonaș roșu" : " cartonașe roșii"));
-      els.count.hidden = reds <= 1;
-      els.count.textContent = reds > 1 ? String(reds) : "";
+      els.count.hidden = reds === 0;
+      els.count.textContent = reds > 0 ? String(reds) : "";
     };
 
     const createCard = () => {
