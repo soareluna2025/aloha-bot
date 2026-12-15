@@ -132,7 +132,7 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
     if changed:
         DB.enqueue_telegram_notification(
             f"service:aloha_api:disconnected:{checked_at}",
-            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 90 de secunde.",
+            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 30 de secunde.",
             iso_utc(current),
         )
     return changed
