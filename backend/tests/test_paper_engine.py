@@ -78,6 +78,25 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertEqual(ledger, 5)
         self.assertEqual(operations, 3)
 
+    def test_open_position_and_paper_capital_recover_after_database_reinitialization(self):
+        match = {
+            "source_match_id": "fixture-restart",
+            "home_team": {"name": "Home FC"},
+            "away_team": {"name": "Away FC"},
+        }
+        buy = {
+            "shares": "4", "gross_cost": "3.2", "fees": "0.02",
+            "invested": "3.22", "average_entry_price": "0.8", "fills": [],
+        }
+        position_id = open_paper_position(self.db, match, buy)
+        reopened = Database(self.db.path)
+        reopened.initialize()
+        recovered = active_position(reopened)
+        self.assertEqual(recovered["id"], position_id)
+        self.assertEqual(recovered["source_match_id"], "fixture-restart")
+        self.assertEqual(paper_account(reopened)["available"], Decimal("46.78"))
+        self.assertEqual(paper_account(reopened)["locked"], Decimal("3.22"))
+
     def test_global_single_active_position_limit_is_atomic(self):
         match = {"source_match_id": "fixture-2", "home_team": {"name": "A"}, "away_team": {"name": "B"}}
         buy = {"shares": "2", "gross_cost": "1.6", "fees": "0", "invested": "1.6",
