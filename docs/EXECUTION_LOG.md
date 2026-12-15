@@ -105,3 +105,14 @@ Never include API tokens, passwords, private keys, signed payloads, or other sec
 - No matching match record or database insertion has been independently verified. Do not mark the end-to-end test successful.
 - Next evidence needed: user reports the exact sender UI result/message and the home/away team names (or fixture ID if visible). Then re-check receiver logs and dashboard/DB state for that specific fixture. If no POST is found, investigate the existing sender configuration/routing from repository code only; any AlohaScan-side action remains for the user.
 - No application code, AlohaScan/Frankfurt, or Aloha-Bot production/Stockholm was modified. Only read-only Render inspection and this documentation update were performed.
+
+
+## 2026-12-15 — User confirmation: AlohaScan test match appeared in production
+
+- User confirmed the AlohaScan UI displayed a positive/successful send message after selecting and sending one match.
+- User then observed that the match appeared in Aloha-Bot PRODUCTION, while it did not appear in the Render Aloha-Bot TEST dashboard.
+- Combined with the prior TEST Render log inspection (no incoming `POST /api/v1/integration/aloha/matches` observed in the checked interval), this strongly indicates the AlohaScan sender is currently targeting the production API rather than the TEST API. The exact configured destination has not yet been independently inspected; record this as a strongly supported diagnosis, not a confirmed configuration value.
+- This is a routing/environment-isolation issue, not evidence that the TEST UI is broken or that the receiver API is defective.
+- Safety decision: do not ask the user to send additional test matches until the sender destination is verified and safely isolated. Do not change AlohaScan or its production configuration. The user explicitly retains control of any AlohaScan-side action.
+- Next work: inspect the sender's documented configuration mechanism and establish how a separate test destination can be selected without changing production behavior. If a sender-side change/action is required, provide exact instructions to the user and wait for approval/results.
+- No production data was modified by the assistant. No AlohaScan access or action was performed. No Aloha-Bot production/Stockholm changes were made.
