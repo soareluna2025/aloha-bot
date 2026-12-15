@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import websockets
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from backend.app.polymarket import CLOB_BASE, MARKET_WS, PolymarketService
 from backend.app.polymarket_discovery import _soccer_events, discover_soccer_market
