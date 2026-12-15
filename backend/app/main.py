@@ -252,11 +252,6 @@ def _paper_buy_message(match_name: str, result: dict) -> str:
 
 def _paper_sell_message(result: dict) -> str:
     profit = Decimal(str(result["net_profit"]))
-    profit_text = _paper_display_number(abs(profit), 2)
-    if profit > 0:
-        profit_text = f"+{profit_text}"
-    elif profit < 0:
-        profit_text = f"-{profit_text}"
     status = "MECI CÂȘTIGAT" if profit > 0 else (
         "MECI PIERDUT" if profit < 0 else "POZIȚIE ÎNCHISĂ"
     )
