@@ -134,11 +134,17 @@ def _records(raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not teams or timestamp is None:
             continue
         seen.add(slug)
+        market_versions = sorted({
+            str(market.get("version") or "").casefold()
+            for market in (event.get("markets") or [])
+            if isinstance(market, dict) and market.get("version")
+        })
         result.append({
             "slug": slug, "title": title, "home": teams[0],
             "away": teams[1], "timestamp_ms": timestamp,
             "id": str(event.get("id") or ""),
             "version": str(event.get("version") or "").casefold() or None,
+            "market_versions": market_versions,
         })
     return result
 
