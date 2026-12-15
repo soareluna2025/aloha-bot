@@ -108,9 +108,11 @@ def evaluate_entry_candidate(
 
     try:
         minute = int(match.get("minute"))
+        added_time = int(match.get("added_time") or 0)
+        effective_minute = minute + added_time
     except (TypeError, ValueError):
         return EntryDecision(source_id, False, "match_minute_missing_or_invalid", kickoff.isoformat(), fixture_id)
-    if minute < 0 or minute >= MAX_LIVE_MINUTE:
+    if effective_minute < 0 or effective_minute >= MAX_LIVE_MINUTE:
         return EntryDecision(source_id, False, "minute_limit_reached", kickoff.isoformat(), fixture_id)
 
     if not isinstance(market, dict):

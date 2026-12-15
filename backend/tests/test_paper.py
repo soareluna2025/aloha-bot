@@ -19,7 +19,7 @@ from backend.app.paper import (
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 
 
-def match(fixture_id=10, minute=12, score=(0, 0), red=(0, 0), status="live", updated=None):
+def match(fixture_id=10, minute=12, score=(0, 0), red=(0, 0), status="live", updated=None, added_time=0):
     return {
         "source_match_id": str(fixture_id),
         "source": {"fixture_id": fixture_id},
@@ -28,6 +28,7 @@ def match(fixture_id=10, minute=12, score=(0, 0), red=(0, 0), status="live", upd
         "status": status,
         "status_short": "1H",
         "minute": minute,
+        "added_time": added_time,
         "score": {"home": score[0], "away": score[1]},
         "cards": {"home_red": red[0], "away_red": red[1]},
     }
@@ -134,6 +135,12 @@ class PaperRulesTests(unittest.TestCase):
     def test_minute_60_is_not_eligible(self):
         decision = evaluate_entry_candidate(match(minute=60), market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
+
+    def test_added_time_counts_toward_sixty_minute_cutoff(self):
+        decision = evaluate_entry_candidate(match(minute=59, added_time=1), market(), NOW)
+        self.assertEqual(decision.reason, "minute_limit_reached")
+        below = evaluate_entry_candidate(match(minute=58, added_time=1), market(), NOW)
+        self.assertTrue(below.eligible)
 
     def test_score_or_red_card_blocks_entry(self):
         self.assertEqual(evaluate_entry_candidate(match(score=(1, 0)), market(), NOW).reason, "score_not_0_0")
