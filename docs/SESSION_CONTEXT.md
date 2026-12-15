@@ -583,3 +583,15 @@ Deployment must be a controlled update on STOCKHOLM only after inspecting the li
 - Real order execution, wallet auth, claims/redeems and real withdrawals remain disabled/not implemented.
 - No AlohaScan source or configuration was changed. The sender still routes to Production; Render TEST has no independent ingest token, so real source-to-TEST delivery is not confirmed. Empty authenticated heartbeat is supported by the receiver.
 - No Stockholm Production changes were made. TEST is ready for controlled deployment; after deployment, verify Render health/dashboard and complete iPhone Safari visual acceptance before any Production promotion.
+
+
+## 2026-12-15 — VAR eligibility correction prepared on isolated TEST candidate
+
+- TEST base verified: branch `test-environment/render`, commit `e8b37d83009d13f4add973e55d485c9794be0c02`; Render service `aloha-bot-test-n2hj` in Frankfurt is active and configured to deploy that branch after passing checks. Stockholm Production remains on `902931c7c5127120f1517ec8fb1858c5ed31ea28` and was not changed.
+- Created isolated candidate branch `fix/goal-var-confirmation-test` from the exact TEST commit, rather than deploying the earlier Production-based candidate. The earlier candidate branch diverged substantially from TEST and is not suitable for direct deployment.
+- Corrected `advance_eligibility`: first non-zero score starts a 300-second `goal_pending` period; the match remains visible while purchases are suspended; a later snapshot with a non-zero score at/after 300 seconds disqualifies it; a return to 0-0 resets the goal timer and restores eligibility, including when a goal-based disqualification had just occurred; a later new goal starts a fresh timer.
+- An explicit goal-status field does not bypass the five-minute observation window. Missing/partial score snapshots cannot clear an active timer. Upcoming fixtures with no score remain eligible.
+- Cartonasele roșii and finished status remain terminal exclusions. The minute-70 cutoff applies to a 0-0 match; a match with a goal under the five-minute VAR observation is not prematurely excluded merely because the clock reaches 70 during that window.
+- Added unit and dashboard/SQLite integration regressions, including 4:59 pending, 5:00 exclusion, VAR annulment and restoration, a second goal/new timer, score omission, red-card terminal behavior, 0-0 at minute 70, and goal-pending at minute 70.
+- Exact candidate HEAD at the time of this record: `9f4f0a6df1948fbb9bc15d003043d5eb4ab7fe4c`. GitHub Actions run `49584979887` passed; audit artifact `16902710301` reports 14/14 checks, 161 backend tests passed, zero findings. Live Polymarket smoke was skipped by the workflow condition.
+- No AlohaScan sender/configuration or source infrastructure was accessed or changed. No Stockholm Production changes were made. TEST deployment and iPhone Safari visual acceptance are still pending; Production promotion remains prohibited until TEST is deployed, verified, visually accepted on iPhone, and explicitly approved.
