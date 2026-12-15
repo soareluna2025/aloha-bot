@@ -13,7 +13,6 @@ from backend.app.paper import (
     polymarket_fee_calculator,
     simulate_resolution,
     simulate_take_profit_sell,
-    withdrawal_due,
 )
 
 
@@ -128,12 +127,12 @@ class PaperRulesTests(unittest.TestCase):
         self.assertEqual(paper.event_key, "telegram-command:700")
         self.assertEqual(telegram.events[0][0], "paper-start:700")
 
-    def test_candidate_eligible_below_70(self):
-        decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
+    def test_candidate_eligible_below_60(self):
+        decision = evaluate_entry_candidate(match(minute=59), market(), NOW)
         self.assertTrue(decision.eligible)
 
-    def test_minute_70_is_not_eligible(self):
-        decision = evaluate_entry_candidate(match(minute=70), market(), NOW)
+    def test_minute_60_is_not_eligible(self):
+        decision = evaluate_entry_candidate(match(minute=60), market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
 
     def test_score_or_red_card_blocks_entry(self):
@@ -238,14 +237,6 @@ class PaperRulesTests(unittest.TestCase):
         loss = simulate_resolution(Decimal("10"), Decimal("10.2"), "no")
         self.assertTrue(loss["loss"])
         self.assertTrue(loss["stop_latch_required"])
-
-    def test_withdrawal_only_at_each_tenth_close_with_no_open_position(self):
-        self.assertEqual(withdrawal_due(9, Decimal("150"), False, False), Decimal("0"))
-        self.assertEqual(withdrawal_due(20, Decimal("150"), False, False), Decimal("0"))
-        self.assertEqual(withdrawal_due(10, Decimal("100"), False, False), Decimal("0"))
-        self.assertEqual(withdrawal_due(10, Decimal("150"), True, False), Decimal("0"))
-        self.assertEqual(withdrawal_due(10, Decimal("150"), False, True), Decimal("0"))
-        self.assertEqual(withdrawal_due(10, Decimal("150"), False, False), Decimal("50"))
 
 
 if __name__ == "__main__":
@@ -396,7 +387,7 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         )["ok"])
         self.assertEqual(restarted.start("start-after-reset")["state"], "running")
 
-    def test_tenth_closed_trade_simulates_excess_withdrawal_and_leaves_100(self):
+    def test_tenth_closed_trade_does_not_trigger_automatic_withdrawal(self):
         self.engine.configure_balance(Decimal("200"), "funding-4")
         self.engine.start("start-4")
         for fixture_id in range(40, 50):
@@ -414,8 +405,9 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         status = self.engine.status()
         self.assertEqual(status["closed_trade_count"], 10)
         self.assertEqual(status["closed_since_checkpoint"], 0)
-        self.assertEqual(status["available_balance"], "100")
-        self.assertGreater(Decimal(status["withdrawn_balance"]), Decimal("0"))
+        self.assertGreater(Decimal(status["available_balance"]), Decimal("100"))
+        self.assertEqual(status["withdrawn_balance"], "0")
+        self.assertEqual(status["closed_since_checkpoint"], 10)
         self.assertIsNone(status["open_position"])
         self.assertTrue(self.engine.reconcile()["ok"])
 

@@ -8,7 +8,7 @@ from typing import Callable, Any
 
 MAX_ENTRY_PRICE = Decimal("0.85")
 MIN_EXIT_BID = Decimal("0.99")
-MAX_LIVE_MINUTE = 70
+MAX_LIVE_MINUTE = 60
 MAX_MATCH_AGE_SECONDS = 30
 MAX_QUOTE_AGE_SECONDS = 15
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
@@ -361,20 +361,6 @@ def simulate_resolution(shares: Decimal, invested_total: Decimal, outcome: str) 
         "loss": profit < 0,
         "stop_latch_required": profit < 0,
     }
-
-
-def withdrawal_due(
-    closed_trades_since_checkpoint: int,
-    balance: Decimal,
-    has_open_position: bool,
-    bot_stopped: bool,
-) -> Decimal:
-    """Returns the excess to withdraw at a 10-close checkpoint, or zero."""
-    if closed_trades_since_checkpoint != 10:
-        return Decimal("0")
-    if has_open_position or bot_stopped or balance <= Decimal("100"):
-        return Decimal("0")
-    return balance - Decimal("100")
 
 
 class PaperEngine:
@@ -736,9 +722,7 @@ class PaperEngine:
             )
             self._audit(conn, "paper_position_closed_by_take_profit",
                         {"source_match_id": source_match_id, "net_profit": str(profit), "loss": loss}, at)
-        withdrawal = self.maybe_withdraw("paper-withdrawal-check:" + str(closed_count))
-        return {"ok": True, "net_profit": str(profit), "loss": loss, "state": new_state,
-                "withdrawal": withdrawal}
+        return {"ok": True, "net_profit": str(profit), "loss": loss, "state": new_state}
 
     def resolve_position(self, source_match_id: str, outcome: str, market_resolved: bool,
                          event_key: str) -> dict[str, Any]:
@@ -792,48 +776,12 @@ class PaperEngine:
             self._audit(conn, "paper_position_resolved",
                         {"source_match_id": source_match_id, "outcome": normalized,
                          "net_profit": str(profit), "loss": loss}, at)
-        withdrawal = self.maybe_withdraw("paper-withdrawal-check:" + str(closed_count))
         return {"ok": True, "outcome": normalized, "payout": str(payout),
-                "net_profit": str(profit), "loss": loss, "state": new_state,
-                "withdrawal": withdrawal}
+                "net_profit": str(profit), "loss": loss, "state": new_state}
 
     def maybe_withdraw(self, event_key: str) -> dict[str, Any]:
-        if not event_key:
-            return {"checked": False, "reason": "event_key_required"}
-        at = self._now()
-        with self.database.connection() as conn:
-            account = self._account(conn)
-            if account["state"] != "running":
-                return {"checked": False, "reason": "withdrawals_blocked_by_stop_state"}
-            if int(account["closed_since_checkpoint"]) != 10:
-                return {"checked": False, "reason": "ten_trade_checkpoint_not_reached"}
-            if conn.execute("SELECT 1 FROM paper_positions WHERE status='open'").fetchone():
-                return {"checked": False, "reason": "open_position_exists"}
-            available = Decimal(account["available_balance"] or "0")
-            locked = Decimal(account["locked_balance"])
-            withdrawn = Decimal(account["withdrawn_balance"])
-            if available <= Decimal("100"):
-                if not self._ledger(conn, event_key, "paper_withdrawal_check_no_excess",
-                                    Decimal("0"), Decimal("0"), Decimal("0"),
-                                    available, locked, withdrawn, {"balance": str(available)}, at):
-                    return {"checked": False, "reason": "duplicate_event"}
-                conn.execute("UPDATE paper_account SET closed_since_checkpoint=0,updated_at_utc=? WHERE id=1", (at,))
-                self._audit(conn, "paper_withdrawal_check_no_excess", {"balance": str(available)}, at)
-                return {"checked": True, "withdrawn": "0", "balance": str(available)}
-            excess = available - Decimal("100")
-            new_available, new_withdrawn = Decimal("100"), withdrawn + excess
-            if not self._ledger(conn, event_key, "paper_withdrawal_simulated",
-                                -excess, Decimal("0"), excess,
-                                new_available, locked, new_withdrawn,
-                                {"simulated_withdrawal": str(excess), "retained_balance": "100"}, at):
-                return {"checked": False, "reason": "duplicate_event"}
-            conn.execute(
-                "UPDATE paper_account SET available_balance=?,withdrawn_balance=?,closed_since_checkpoint=0,updated_at_utc=? WHERE id=1",
-                (str(new_available), str(new_withdrawn), at),
-            )
-            self._audit(conn, "paper_withdrawal_simulated",
-                        {"amount": str(excess), "retained_balance": "100"}, at)
-        return {"checked": True, "withdrawn": str(excess), "balance": "100"}
+        """Automatic withdrawals are intentionally outside the implemented scope."""
+        return {"checked": False, "reason": "withdrawal_feature_not_implemented"}
 
     def reconcile(self) -> dict[str, Any]:
         at = self._now()
