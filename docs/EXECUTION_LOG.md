@@ -280,3 +280,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Reconciled stale status text in `SESSION_CONTEXT.md` and `STATUS_PROIECT.md`: old statements that PAPER monitor/API and Telegram controls were not implemented are now explicitly marked as historical and superseded by the later authoritative sections.
 - Clarified that only real-money account/order/claim/withdrawal functionality remains unimplemented; PAPER monitor, protected API controls, Telegram allowlist commands and PAPER notifications are implemented but unconfigured and undeployed.
 - Reconfirmed no TEST/Production deployment, no control token, no Telegram credentials/authorized ID, no virtual balance, no real order, and no AlohaScan access.
+
+
+## 2026-12-15 — Telegram control-channel health gate
+
+- Added a 15-second freshness window to Telegram command-control readiness. A configured bot/chat and allowlisted user ID are not sufficient by themselves: at least one successful recent `getUpdates` poll is required.
+- FastAPI startup verifies Telegram and performs an initial authorized update poll before resuming PAPER. Polling/auth failures clear readiness; the PAPER monitor then stops new entries and continues any open position under STOPPING.
+- Updated the command-control regression test to assert readiness while the authorized sender allowlist is active.
+- Exact code HEAD `4e33ff55e11395651cc907f81015901bee874305`, CI run `49471494429`: 106/106 backend tests PASS, audit 14/14 PASS with zero findings, live public Polymarket smoke PASS.
+- No Telegram credentials/authorized ID, PAPER control token or virtual balance configured; no TEST/Production deployment or real execution.

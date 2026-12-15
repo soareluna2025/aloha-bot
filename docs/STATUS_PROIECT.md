@@ -280,7 +280,7 @@ Cerințe-cheie:
 *Snapshot anterior; secțiunea 11 de mai jos este actualizarea ulterioară și are prioritate pentru integrarea PAPER/Telegram.*
 
 **Branch:** `fix/audit-critical-polymarket`  
-**Latest code-bearing commit:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
+**Latest code-bearing commit:** `4e33ff55e11395651cc907f81015901bee874305`  
 **PR #1:** Draft, open, unmerged; fără merge/deploy.  
 **CI exact code HEAD:** run `49470477636` — SUCCESS.  
 **Latest audit artifact:** `16846613293` (14/14 checks, 105/105 tests, zero findings, live public smoke PASS).
@@ -317,7 +317,7 @@ Cerințe-cheie:
 ## 11. SNAPSHOT DE INTEGRARE PAPER + TELEGRAM — 15 decembrie 2026
 
 **Latest code-bearing commit:** `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`  
-**Exact-head CI:** `49470477636` SUCCESS — 105/105 teste, audit 14/14, live smoke PASS.  
+**Exact-head CI:** `49471494429` SUCCESS — 106/106 teste, audit 14/14, live smoke PASS.  
 **PR #1:** Draft/open/unmerged.
 
 ### Ce este implementat în cod
