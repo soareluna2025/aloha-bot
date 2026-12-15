@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 import unittest
@@ -105,6 +106,42 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
             await self.service.send_message("rate limited")
         self.assertEqual(raised.exception.status_code, 429)
         self.assertEqual(raised.exception.retry_after, 17)
+
+
+    async def test_worker_verifies_and_delivers_persisted_notification(self):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        self.database.enqueue_telegram_notification("worker-event-1", "worker delivery", now)
+        calls = []
+
+        def handler(request):
+            method = request.url.path.rsplit("/", 1)[-1]
+            calls.append(method)
+            result = {"message_id": 88} if method == "sendMessage" else {"id": 1}
+            return httpx.Response(200, json={"ok": True, "result": result}, request=request)
+
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        worker = asyncio.create_task(self.service.run())
+        try:
+            deadline = asyncio.get_running_loop().time() + 3
+            while asyncio.get_running_loop().time() < deadline:
+                if self.database.telegram_outbox_counts()["sent"] == 1:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
+            self.assertEqual(calls, ["getMe", "getChat", "sendMessage"])
+            with self.database.connection() as conn:
+                row = conn.execute(
+                    "SELECT status FROM service_checks WHERE service='telegram'"
+                ).fetchone()
+            self.assertEqual(row["status"], "connected")
+        finally:
+            self.service._stop.set()
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
 
     async def test_missing_credentials_do_not_send(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}):
