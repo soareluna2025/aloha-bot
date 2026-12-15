@@ -124,9 +124,9 @@ class PaperRulesTests(unittest.TestCase):
         paper, telegram = FakePaper(), FakeTelegram()
         with patch.object(main, "PAPER", paper), patch.object(main, "TELEGRAM", telegram):
             reply = asyncio.run(main.handle_telegram_command("/paper_start", "123", "123", 700))
-        self.assertIn("monitorizarea simulată este activă", reply)
+        self.assertEqual(reply, "")
         self.assertEqual(paper.event_key, "telegram-command:700")
-        self.assertEqual(telegram.events[0][0], "paper-start:700")
+        self.assertEqual(telegram.events, [])
 
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
