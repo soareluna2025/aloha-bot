@@ -13,7 +13,7 @@ os.environ["ALOHABOT_DB_PATH"] = os.path.join(TEST_HOME.name, "aloha-test.sqlite
 os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "test-only-secret"
 
 from fastapi.testclient import TestClient
-from backend.app.main import DB, PAPER, POLYMARKET, app, mark_aloha_api_stale, paper_monitor_once
+from backend.app.main import DB, PAPER, POLYMARKET, app, aloha_ingestion_is_fresh, mark_aloha_api_stale, paper_monitor_once
 
 
 PAYLOAD = {
@@ -177,6 +177,32 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(final_dashboard["lambda_total"], 1.84)
         for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
             self.assertNotIn(forbidden, final_dashboard)
+
+    def test_aloha_api_freshness_expires_after_three_missed_ten_second_batches(self):
+        now = datetime(2026, 12, 15, 10, 0, 0, tzinfo=timezone.utc)
+        with DB.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected',?,'fresh heartbeat')
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                ((now - timedelta(seconds=29)).isoformat().replace("+00:00", "Z"),),
+            )
+        self.assertTrue(aloha_ingestion_is_fresh(now))
+        with DB.connection() as conn:
+            conn.execute(
+                "UPDATE service_checks SET checked_at_utc=? WHERE service='aloha_api'",
+                ((now - timedelta(seconds=30)).isoformat().replace("+00:00", "Z"),),
+            )
+        self.assertFalse(aloha_ingestion_is_fresh(now))
+
+    def test_paper_monitor_does_not_open_new_position_when_aloha_feed_is_stale(self):
+        with patch("backend.app.main.PAPER.status", return_value={"state": "running", "open_position": None}), \
+             patch("backend.app.main.aloha_ingestion_is_fresh", return_value=False), \
+             patch("backend.app.main.DB.selected_matches") as selected_matches:
+            asyncio.run(paper_monitor_once())
+            selected_matches.assert_not_called()
 
     def test_aloha_api_heartbeat_expires_to_disconnected(self):
         with DB.connection() as conn:
