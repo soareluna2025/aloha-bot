@@ -30,6 +30,10 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         await self.service.client.aclose()
         self.tmp.cleanup()
 
+    def test_connectivity_writer_is_safe_without_database(self):
+        self.service.database = None
+        self.service._set_connectivity("connected", "unit test")
+
     def test_polymarket_connectivity_expires_after_thirty_seconds(self):
         database = Database(self.path)
         database.initialize()
