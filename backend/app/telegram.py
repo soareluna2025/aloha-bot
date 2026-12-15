@@ -119,10 +119,11 @@ class TelegramService:
         await self._request("getMe")
         await self._request("getChat", {"chat_id": self.chat_id})
 
-    async def send_message(self, message: str) -> str | None:
+    async def send_message(self, message: str, event_id: str | None = None) -> str | None:
+        text = f"{message}\\nRef: {event_id}" if event_id else message
         result = await self._request("sendMessage", {
             "chat_id": self.chat_id,
-            "text": message[:4000],
+            "text": text[:4000],
             "disable_web_page_preview": True,
         })
         sent = result.get("result") if isinstance(result, dict) else None
@@ -165,7 +166,7 @@ class TelegramService:
                 if self._stop.is_set():
                     break
                 try:
-                    message_id = await self.send_message(notification["message"])
+                    message_id = await self.send_message(notification["message"], notification["event_id"])
                     self.database.mark_telegram_notification_sent(
                         notification["id"], utc_now(), message_id
                     )
