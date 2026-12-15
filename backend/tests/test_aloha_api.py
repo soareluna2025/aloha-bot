@@ -54,6 +54,21 @@ class AlohaIngestionApiTests(unittest.TestCase):
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
 
+    def test_start_stop_controls_only_the_paper_bot(self):
+        with patch.dict(os.environ, {"PAPER_TRADING_ENABLED": "true"}):
+            started = self.client.post("/api/v1/bot/start")
+            self.assertEqual(started.status_code, 200, started.text)
+            self.assertEqual(started.json()["mode"], "paper")
+            dashboard = self.client.get("/api/v1/dashboard").json()
+            self.assertEqual(dashboard["bot"]["state"], "running")
+            self.assertTrue(dashboard["bot"]["can_stop"])
+            stopped = self.client.post("/api/v1/bot/stop")
+            self.assertEqual(stopped.status_code, 200, stopped.text)
+            self.assertTrue(stopped.json()["active_position_management"])
+            dashboard = self.client.get("/api/v1/dashboard").json()
+            self.assertEqual(dashboard["bot"]["state"], "stopped")
+            self.assertTrue(dashboard["bot"]["can_start"])
+
     def test_requires_bearer_token(self):
         response = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD)
         self.assertEqual(response.status_code, 401)
