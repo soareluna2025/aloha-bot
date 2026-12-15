@@ -102,15 +102,10 @@ async def run() -> None:
                 asset_id = str(result["yes_asset_id"])
                 ws_event = await probe_market_websocket(asset_id)
 
-                history_status = "available"
-                try:
-                    history = await service.fetch_history(result, "1d")
-                    if not isinstance(history, dict):
-                        raise TypeError("CLOB price history response is not an object.")
-                except Exception as exc:
-                    # History may legitimately be empty/unavailable for a new market;
-                    # record the API result without failing the live book/WS smoke.
-                    history_status = f"unavailable: {type(exc).__name__}"
+                history = await service.fetch_history(result, "1d")
+                if not isinstance(history, dict) or not isinstance(history.get("data"), list):
+                    raise RuntimeError("Data API v2 price history returned an unexpected response shape.")
+                history_status = f"PASS ({len(history['data'])} points)"
 
                 print(json.dumps({
                     "result": "PASS",
