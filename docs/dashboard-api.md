@@ -108,7 +108,7 @@ Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 - Optional configuration: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`; neither value is stored in the repository or sent to the browser.
 - The worker verifies `getMe` and `getChat` before delivery.
 - Notifications are written to a SQLite outbox with a unique event ID before sending.
-- Pending messages are claimed transactionally; messages left in `sending` during a restart are returned to `pending`.
+- Pending messages are claimed transactionally; messages left in `sending` during a restart are returned to `pending`. Delivery is at-least-once: an ambiguous failure after Telegram accepts a message but before local acknowledgement can cause a retry; the unique event reference is included in the message.
 - Telegram 429 responses honor `retry_after`; transient errors use bounded exponential backoff; permanent 400/401/403 failures are marked failed.
 - Delivery failures never block Aloha ingestion or Polymarket market-data processing.
 - Current operational alerts cover Aloha selection changes, Aloha API connection changes, Polymarket connectivity transitions, market association changes and market resolution.
