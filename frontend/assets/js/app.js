@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map(), paperStatus: null };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -349,6 +349,7 @@
 
   function renderPaper(status) {
     if (!status || typeof status !== "object") return;
+    state.paperStatus = status;
     const stateName = String(status.state || "unknown");
     const label = {
       unconfigured: "NECONFIGURAT",
@@ -415,7 +416,9 @@
     } catch (error) {
       paperFeedback("Acțiune PAPER neconfirmată: " + error.message, true);
     } finally {
-      buttons.forEach(id => { $(id).disabled = false; });
+      $("paperCheck").disabled = false;
+      if (state.paperStatus) renderPaper(state.paperStatus);
+      else ["paperConfigure", "paperStart", "paperStop", "paperResetLoss"].forEach(id => { $(id).disabled = true; });
       if (state.snapshot) render(state.snapshot);
     }
   }
