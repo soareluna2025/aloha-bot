@@ -323,7 +323,7 @@ async def run_paper_worker(db: Any, polymarket: Any, stop_event: asyncio.Event) 
     initialize_paper_account(db)
     max_buy = _config_decimal("PAPER_MAX_BUY_PRICE", DEFAULT_MAX_BUY_PRICE)
     min_sell = _config_decimal("PAPER_MIN_SELL_PRICE", DEFAULT_MIN_SELL_PRICE)
-    # The strategy cutoff is fixed at 60 minutes; environment overrides are not allowed.
+    # The strategy cutoff is fixed at 70 minutes; environment overrides are not allowed.
     max_minute = DEFAULT_MAX_MATCH_MINUTE
 
     while not stop_event.is_set():
