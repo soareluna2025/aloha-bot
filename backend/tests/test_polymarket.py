@@ -113,6 +113,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
             engine.start("start-open-fixture")
             now = datetime.now(timezone.utc)
             live_match = dict(match, status="live", status_short="1H", minute=10,
+                              score={"home": 0, "away": 0},
                               updated_at_utc=now.isoformat().replace("+00:00", "Z"))
             market = {
                 "status": "matched", "market_scope": "over_0_5_goals_yes",
