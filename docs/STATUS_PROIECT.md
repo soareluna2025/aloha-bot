@@ -162,3 +162,38 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 - Prima valoare validă `lambda_total` devine imuabilă. Dacă valoarea inițială este null, prima valoare validă ulterioară poate completa câmpul o singură dată.
 - `lambda_total` nu influențează eligibilitatea, cumpărarea, vânzarea sau deciziile botului.
 - Testele de ingestie verifică explicit că variantele interzise nu ajung în baza de date sau în răspunsul dashboard-ului.
+
+
+## 7. Actualizare finală — integrare Aloha, Polymarket și Telegram (15 decembrie 2026)
+
+**Branch:** `fix/audit-critical-polymarket`  
+**Commit verificat:** `37a1ac85a3f8d74170df5d574ea5bd661e00824f`  
+**PR:** #1 — Draft, deschis, nemerged  
+**GitHub Actions:** run `49455438057` — success pe exact commitul verificat  
+**Audit artifact:** `16838969536`
+
+### Rezultat verificat
+- Audit: **14/14 PASS**.
+- Teste backend: **66/66 PASS**.
+- Findings CRITICAL/HIGH/MEDIUM/LOW/INFO: **0**.
+- Flux end-to-end în CI: ingestie autentificată Aloha-Bot → SQLite → Gamma V1/V2 → CLOB `/book` → WebSocket-ul aplicației → Data API v2 → dashboard.
+- Două fixture-uri sintetice au fost procesate în baza izolată CI.
+- V1: Adelaide United–Brisbane Roar; best ask 0.96; quote valid prin WebSocket; 25 puncte Data API.
+- V2: Al Hazem SC–Al Qadisiyah; best ask 0.989; quote valid prin WebSocket; 25 puncte Data API.
+- Dashboard-ul a expus ambele cotații cu `quote_valid=true` și `quote_connection=websocket`.
+- `order_execution_enabled=false` a fost verificat; nu s-a plasat niciun ordin.
+
+### Corecții suplimentare
+- Matcher-ul nu mai acceptă o coincidență de kickoff când numai o echipă este recunoscută.
+- Candidații multipli echivalenți din Aloha sau Gamma sunt marcați ambigui; nu se selectează arbitrar o piață.
+- Au fost adăugate teste pentru toate aceste cazuri.
+- Telegram are acum worker Bot API opțional și outbox SQLite persistent: deduplicare la enqueue, recuperare după restart, retry cu backoff, tratarea HTTP 429 și erorilor permanente, referință de eveniment și endpoint `GET /api/v1/telegram/status`.
+- Notificările operaționale sunt legate de selecția/eliminarea meciurilor, starea Aloha API, starea Polymarket, asocierea pieței și rezolvarea pieței.
+
+### Starea reală și limite
+- Telegram: **GALBEN — implementat în cod și testat cu MockTransport; neconfigurat și neverificat live**. Lipsesc valorile `TELEGRAM_BOT_TOKEN` și `TELEGRAM_CHAT_ID` în environment-ul serverului.
+- Testul de integrare a folosit payload-uri Aloha sintetice; nu a fost verificată o nouă transmisie reală provenită de la AlohaScan. Repository-ul și infrastructura AlohaScan nu au fost accesate sau modificate.
+- Motorul paper trading, rapoartele de ordine și API-urile autentificate de cont/ordine nu sunt finalizate. Deciziile încă deschise din plan necesită confirmarea utilizatorului.
+- Niciun deploy Aloha-Bot TEST/Production nu a fost efectuat. Stockholm/Production a rămas neatins.
+- Nicio tranzacție reală nu a fost executată.
+- PR #1 rămâne Draft/open/unmerged. Instalarea și activarea necesită aprobarea explicită a utilizatorului.
