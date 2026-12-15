@@ -318,3 +318,11 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Updated the UI to report POST acceptance separately from status refresh failure and disable all mutating controls until a new authenticated status check when state is unknown.
 - Commit d6bcfc191ce3b1a2c8f9bd1b6f175e73469e8a82. No new exact-commit CI result is available yet; the prior run 49472829189 covers the preceding dashboard code snapshot only.
 - No deployment, server configuration, AlohaScan access, wallet setup, real order or withdrawal.
+## 2026-12-15 — Exact-head PAPER dashboard CI PASS
+
+- GitHub Actions run 49473179185 completed SUCCESS on exact commit 8ae7b01b139597c88634cf1f0d97adca723b51cd.
+- Audit artifact 16847852794: 14/14 checks PASS, zero findings; JavaScript syntax, HTML IDs/assets, Python compileall and secret scan all PASS.
+- Backend unit tests: 106/106 PASS in 4.357 seconds.
+- Live public Polymarket smoke PASS: 378 Soccer events, 369 V2 metadata events, two synthetic fixtures, V1/V2 discovery, CLOB, application Market WebSocket, Data API v2 and dashboard projection.
+- Real order execution remained disabled; Telegram was unconfigured. Test data source was synthetic Aloha payloads plus public Polymarket APIs only.
+- This verification includes the PAPER dashboard and POST acknowledgement/status refresh hardening. No AlohaScan access, TEST/Production deployment, wallet, real order or withdrawal.
