@@ -78,6 +78,9 @@ def evaluate_entry_candidate(
     except (TypeError, ValueError):
         return EntryDecision(source_id, False, "fixture_id_missing_or_invalid")
 
+    if not source_id or source_id != str(fixture_id):
+        return EntryDecision(source_id, False, "fixture_identity_mismatch", fixture_id=fixture_id)
+
     kickoff = _timestamp(match.get("kickoff_utc"))
     if kickoff is None:
         return EntryDecision(source_id, False, "kickoff_missing_or_invalid", fixture_id=fixture_id)
@@ -126,8 +129,13 @@ def evaluate_entry_candidate(
     if not isinstance(asks, list) or not asks:
         return EntryDecision(source_id, False, "ask_depth_missing", kickoff.isoformat(), fixture_id)
     best_ask = _decimal(book.get("best_ask"))
-    if best_ask is None or best_ask < 0 or best_ask > 1:
+    ask_prices = [_decimal(level.get("price")) for level in asks if isinstance(level, dict)]
+    if len(ask_prices) != len(asks) or any(price is None or price <= 0 or price > 1 for price in ask_prices):
+        return EntryDecision(source_id, False, "ask_depth_invalid", kickoff.isoformat(), fixture_id)
+    if best_ask is None or best_ask <= 0 or best_ask > 1:
         return EntryDecision(source_id, False, "best_ask_invalid", kickoff.isoformat(), fixture_id)
+    if min(ask_prices) != best_ask:
+        return EntryDecision(source_id, False, "best_ask_depth_mismatch", kickoff.isoformat(), fixture_id)
     if best_ask > MAX_ENTRY_PRICE:
         return EntryDecision(source_id, False, "entry_price_above_85_cents", kickoff.isoformat(), fixture_id)
     return EntryDecision(source_id, True, "eligible", kickoff.isoformat(), fixture_id, best_ask)
@@ -264,13 +272,13 @@ def simulate_resolution(shares: Decimal, invested_total: Decimal, outcome: str) 
 
 
 def withdrawal_due(
-    closed_trade_count: int,
+    closed_trades_since_checkpoint: int,
     balance: Decimal,
     has_open_position: bool,
     bot_stopped: bool,
 ) -> Decimal:
     """Returns the excess to withdraw at a 10-close checkpoint, or zero."""
-    if closed_trade_count <= 0 or closed_trade_count % 10 != 0:
+    if closed_trades_since_checkpoint != 10:
         return Decimal("0")
     if has_open_position or bot_stopped or balance <= Decimal("100"):
         return Decimal("0")

@@ -134,6 +134,7 @@ class PaperRulesTests(unittest.TestCase):
 
     def test_withdrawal_only_at_each_tenth_close_with_no_open_position(self):
         self.assertEqual(withdrawal_due(9, Decimal("150"), False, False), Decimal("0"))
+        self.assertEqual(withdrawal_due(20, Decimal("150"), False, False), Decimal("0"))
         self.assertEqual(withdrawal_due(10, Decimal("100"), False, False), Decimal("0"))
         self.assertEqual(withdrawal_due(10, Decimal("150"), True, False), Decimal("0"))
         self.assertEqual(withdrawal_due(10, Decimal("150"), False, True), Decimal("0"))
