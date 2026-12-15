@@ -1,0 +1,75 @@
+# Aloha-Bot — Append-only Execution Log
+
+This file records actions that were actually performed and results directly observed. It is not a plan or a list of intentions. Keep entries chronological and append new entries; do not rewrite old entries to make history look cleaner.
+
+For the current summarized state and mandatory session-start procedure, read `docs/SESSION_CONTEXT.md` first.
+
+---
+
+## 2026-12-15 — Receiver contract flow tests and TEST deployment
+
+### Repository and code actions
+- Repository: `soareluna2025/aloha-bot`.
+- Base branch: `test-environment/render`.
+- Created branch: `test/aloha-contract-flow-coverage`, based on `test-environment/render`.
+- Added two tests to `backend/tests/test_aloha_json_schema.py`:
+  1. `test_updates_existing_match_with_newer_full_snapshot` — sends an initial match snapshot, then a newer full snapshot for the same fixture with status/minute changes; checks HTTP 200 and `updated == 1`.
+  2. `test_deletes_selected_match_and_rejects_second_delete` — inserts a fixture, deletes it through the API, checks `status == "removed"`, then checks a second delete returns HTTP 404.
+- Opened PR #5: “Test AlohaScan ingestion update and delete flow”.
+- PR #5 was merged into `test-environment/render`.
+- Merge commit: `8476d467765d2210a650afa934b6c83d7c4ee95e`.
+- Verified the merged branch contains the JSON Schema 1.0 file, backend test workflow, and both new tests. The relevant test file contains 7 tests.
+
+### Automated verification
+- GitHub Actions run ID: `49446072480`; run number: `392`.
+- Result: completed / success.
+- Observed successful steps included dependency installation, backend compile check (`python -m compileall -q backend`), and `python -m unittest discover -s backend/tests -v`.
+- This establishes CI success for the merged commit; it does not by itself establish live end-to-end integration.
+
+### Existing Render Aloha-Bot TEST service — direct verification
+- Workspace name: `My Workspace`.
+- Service name: `aloha-bot-test-n2hj`.
+- Service ID: `srv-dcg7s38473hc739a83t0`.
+- Service URL: `https://aloha-bot-test-n2hj.onrender.com`.
+- Region: Frankfurt.
+- Repository configured on service: `https://github.com/soareluna2025/aloha-bot`.
+- Configured branch: `test-environment/render`.
+- Auto-deploy: enabled; trigger: `checksPass`.
+- Plan: Free; suspension state observed: `not_suspended`.
+- Health-check path: `/health`.
+- Latest deployment ID: `dep-dcga8hbtqb8s73ai920g`.
+- Deployment status observed: `live`; trigger: `new_commit`.
+- Deployed commit observed: `8476d467765d2210a650afa934b6c83d7c4ee95e`.
+- Deployment finished at `2026-12-15T02:22:34Z`.
+- Render application logs recorded “Application startup complete” and repeated `GET /health` responses with `200 OK`.
+- Therefore the newly merged version was automatically installed in the existing Aloha-Bot TEST service. It was not necessary to create another service or manually trigger a deploy.
+
+### Important separation / actions not performed
+- No changes were made to Aloha-Bot production on STOCKHOLM.
+- No changes, requests, tests, restarts, or other operations were performed in AlohaScan/Frankfurt during this work.
+- No real fixture was sent from the AlohaScan UI during this work.
+- No real sender-to-receiver match ingestion, database update, dashboard display, subsequent live update, or UI deletion has yet been verified.
+- The separate service `aloha-scan-transmit-sandbox` is not the Aloha-Bot TEST service. The user had stopped further development of the auxiliary sender; no further work on it was performed here.
+
+### Next evidence required (not yet done)
+- Ask the user to perform the existing explicit send action in AlohaScan when ready; do not operate AlohaScan on the user's behalf.
+- Verify on Aloha-Bot TEST that the real selected fixture is accepted, stored, and visible in the dashboard.
+- Ask the user to perform/observe a subsequent sender update or removal only when appropriate; verify the resulting update/delete on TEST.
+- Keep production unchanged until the full application passes the agreed technical and visual validation and the user explicitly approves promotion.
+
+---
+
+## Permanent recording rule
+
+For every subsequent work session, append:
+- UTC date/time;
+- exact repository, branch, commit;
+- exact environment/service and deployment ID if relevant;
+- each command/tool action actually executed (summarized, not secrets);
+- observed output/result;
+- files changed and resulting commit;
+- tests actually run and exact outcome;
+- actions deliberately not performed;
+- unresolved checks and the exact evidence needed next.
+
+Never include API tokens, passwords, private keys, signed payloads, or other secrets in this log.
