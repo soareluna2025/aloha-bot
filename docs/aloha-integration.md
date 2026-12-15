@@ -56,9 +56,9 @@ The original AlohaScan payload is retained in SQLite. The dashboard gets a deriv
 
 - `home_team.name` / `away_team.name` → `home.name` / `away.name`
 - `home_team.country` / `away_team.country` and optional ISO `country_code` → per-team country metadata used for match-card flags. For domestic fixtures only, if team country is absent, the receiver may use `competition.country`; international fixtures require actual per-team country metadata.
-- Top-level `lambda_total` → `lambda_total`; it remains a separate original field and is never `pick.probability`/`p_cal`.
-- Top-level `lambda_v2_total` → `lambda_v2_total`; this is the exact Lambda V2 Total supplied by AlohaScan. The Bot stores and displays it without calculation or substitution.
-- Both non-null Lambda fields are preserved across subsequent live snapshots. If initially null, the first later non-null value is accepted and then preserved.
+- Top-level `lambda_total` → `lambda_total`; it is copied unchanged from AlohaScan and displayed only as static informational data on the match card.
+- Lambda is not a Bot calculation or trading input. It is not refreshed during live play and does not affect eligibility, price checks, entries, exits, or position management.
+- `lambda_home`, `lambda_away`, and `lambda_v2_total` are outside the approved Bot requirement and must not be requested or used.
 - `competition.name` → `competition`
 - `minute` → `elapsed_minute`
 - `cards.home_red` / `cards.away_red` → `red_cards.home` / `red_cards.away`
