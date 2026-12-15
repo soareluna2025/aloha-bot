@@ -214,3 +214,18 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 - Telegram: cod și teste MockTransport PASS; `telegram_configured=false`, livrarea reală nu este verificată.
 - Nu s-a accesat/modificat AlohaScan; nu s-a făcut deploy Aloha-Bot TEST/Production; nu s-au plasat ordine.
 - PR #1 rămâne Draft/open/unmerged. Orice instalare pe Stockholm necesită aprobare explicită.
+
+
+## 9. Ultima reverificare a branch-ului — 15 decembrie 2026
+
+**HEAD verificat înaintea acestei actualizări documentare:** `11fd5319edc2dcd43af6834def865eb06259ae9b`  
+**GitHub Actions:** `49455914478` — success pe exact HEAD  
+**Audit artifact:** `16838529665`
+
+- 14/14 verificări PASS; 66/66 teste backend PASS; 0 findings, inclusiv INFO.
+- Live end-to-end Aloha-Bot PASS cu două fixture-uri sintetice și API-urile publice Polymarket.
+- V1: best ask 0.96, cotație WebSocket validă în dashboard, 25 puncte Data API.
+- V2: best ask 0.989, cotație WebSocket validă în dashboard, 25 puncte Data API.
+- Telegram: implementat și testat cu transport simulat, dar neconfigurat; nu s-a trimis un mesaj real.
+- Fără acces/modificări AlohaScan, fără deploy Aloha-Bot, fără acces la wallet/cont și fără ordine reale.
+- PR #1 rămâne Draft/open/unmerged.
