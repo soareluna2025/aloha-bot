@@ -51,6 +51,32 @@ def market(ask="0.80", updated=None, scope="over_0_5_goals_yes", depth=True):
 
 
 class PaperRulesTests(unittest.TestCase):
+
+    def test_paper_control_token_is_separate_and_fails_closed(self):
+        import os
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        from backend.app.main import require_paper_control_token
+        with patch.dict(os.environ, {"ALOHABOT_PAPER_CONTROL_TOKEN": "paper-secret"}):
+            require_paper_control_token("paper-secret")
+            with self.assertRaises(HTTPException) as invalid:
+                require_paper_control_token("wrong-secret")
+            self.assertEqual(invalid.exception.status_code, 401)
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(HTTPException) as missing:
+                require_paper_control_token("paper-secret")
+            self.assertEqual(missing.exception.status_code, 503)
+
+    def test_paper_monitor_is_idle_until_account_is_running(self):
+        from unittest.mock import patch
+        from backend.app import main
+        class IdlePaper:
+            def status(self):
+                return {"state": "stopped", "open_position": None}
+        with patch.object(main, "PAPER", IdlePaper()):
+            import asyncio
+            asyncio.run(main.paper_monitor_once())
+
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
         self.assertTrue(decision.eligible)

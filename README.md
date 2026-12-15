@@ -23,6 +23,8 @@ Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-d
 - Polymarket account access, signing keys, wallet access, or authenticated account APIs.
 - START and STOP execution controls: both endpoints return HTTP 409 while no validated execution worker exists; dashboard flags remain false.
 - Telegram Bot API notifications are implemented through a persistent SQLite outbox; delivery remains inactive until `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are configured.
+- An isolated persistent PAPER engine is implemented with its own SQLite account, position, ledger and decision tables. It can only simulate FOK entries, ≥99¢ exits, market resolution and virtual withdrawals; it has no live order or wallet API.
+- PAPER controls are separate from the real bot: `/api/v1/paper/configure`, `/start`, `/stop`, `/reset-loss` and `/status` require `X-Paper-Control-Token` from `ALOHABOT_PAPER_CONTROL_TOKEN`. The monitor is idle until a virtual balance is configured and PAPER is manually started.
 - No other Polymarket market types are accessible to the bot.
 
 ## API
@@ -46,6 +48,8 @@ Telegram delivery is optional and disabled until both environment variables are 
 
 - `TELEGRAM_BOT_TOKEN` — token from the Telegram BotFather.
 - `TELEGRAM_CHAT_ID` — destination private chat or group ID.
+
+PAPER control uses a separate `ALOHABOT_PAPER_CONTROL_TOKEN`. It is independent of the Aloha ingestion token and must be set as a long random server-side secret. No token is committed. A virtual balance is configured explicitly through the authenticated PAPER API; there is no default amount. The PAPER monitor does nothing while the account is unconfigured or stopped.
 
 The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated at enqueue by event ID, retried with bounded backoff, and recovered after a restart. Delivery is at-least-once: a process/network interruption after Telegram accepts a message but before local acknowledgement can cause a retry; the event reference is included in each message to make such duplicates identifiable. Telegram delivery failures do not block match ingestion or Polymarket market-data processing. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
 
