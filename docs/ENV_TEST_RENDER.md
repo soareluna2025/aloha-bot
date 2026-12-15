@@ -25,7 +25,8 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Plan: Free
 - URL: https://aloha-bot-test-n2hj.onrender.com
 - Deploy inițial: `dep-dcg7s3o473hc739a8630`, stare LIVE.
-- CI pentru commitul inițial: SUCCESS.
+- Deploy funcțional curent: `dep-dcg8bo4l0ons73ee0q50`, commit `c344389e`, stare LIVE.
+- Python Render este fixat la 3.12.16 pentru a corespunde CI.
 - Auto-deploy: activ după verificările CI.
 
 ## Verificări încă necesare
@@ -33,6 +34,7 @@ Instanță web separată pentru dezvoltarea continuă și verificarea interfețe
 - Test WebSocket.
 - Verificare vizuală pe iPhone Safari.
 - Teste cu date fixture anonimizate și fără conectare la AlohaScan de producție.
+- Test HTTP independent pentru `/` și `/api/v1/dashboard` nu a putut fi confirmat cu instrumentele disponibile; Render health-check `/health` răspunde 200 în logurile de serviciu.
 
 ## Limitări ale planului gratuit
 Instanța gratuită poate intra în repaus după o perioadă fără trafic și poate necesita timp pentru repornire. Sistemul de fișiere este temporar; capitalul PAPER și pozițiile pot fi resetate la redeploy/restart. Recuperarea după restart este testată la nivel SQLite, dar persistența garantată în Render necesită o opțiune de stocare persistentă, care poate implica un cost și nu va fi activată fără aprobare.
