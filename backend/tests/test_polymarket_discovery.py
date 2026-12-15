@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from backend.app.polymarket import PolymarketService
-from backend.app.polymarket_discovery import _timestamp, discover_soccer_market, team_similarity
+from backend.app.polymarket_discovery import _match_events, _timestamp, discover_soccer_market, team_similarity
 
 
 class FakeDatabase:
@@ -228,6 +228,67 @@ class PolymarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["protocol_version"], "v1")
         self.assertEqual(result["yes_asset_id"], "over-token")
+
+
+    def test_kickoff_and_one_team_similarity_do_not_create_a_match(self):
+        kickoff = datetime.fromisoformat("2026-12-14T16:00:00+00:00")
+        event = {
+            "slug": "wrong-opponent-event",
+            "home": "FC Zlin",
+            "away": "Unrelated Town",
+            "timestamp_ms": kickoff.timestamp() * 1000,
+        }
+        fixture = {
+            "source_match_id": "fixture-101",
+            "home_team": {"name": "FC Zlin"},
+            "away_team": {"name": "Viktoria Plzen"},
+            "kickoff_utc": "2026-12-14T16:00:00Z",
+        }
+        matched, ambiguous = _match_events([event], [fixture])
+        self.assertEqual(matched, {})
+        self.assertNotIn("fixture-101", ambiguous)
+
+    def test_competing_aloha_fixtures_are_both_marked_ambiguous(self):
+        kickoff = datetime.fromisoformat("2026-12-14T16:00:00+00:00")
+        event = {
+            "slug": "one-gamma-event",
+            "home": "FC Zlin",
+            "away": "Viktoria Plzen",
+            "timestamp_ms": kickoff.timestamp() * 1000,
+        }
+        fixtures = [
+            {
+                "source_match_id": fixture_id,
+                "home_team": {"name": "FC Zlin"},
+                "away_team": {"name": "Viktoria Plzen"},
+                "kickoff_utc": "2026-12-14T16:00:00Z",
+            }
+            for fixture_id in ("fixture-101", "fixture-duplicate")
+        ]
+        matched, ambiguous = _match_events([event], fixtures)
+        self.assertEqual(matched, {})
+        self.assertEqual(ambiguous, {"fixture-101", "fixture-duplicate"})
+
+    def test_competing_gamma_events_do_not_leave_a_false_match(self):
+        kickoff = datetime.fromisoformat("2026-12-14T16:00:00+00:00")
+        fixture = {
+            "source_match_id": "fixture-101",
+            "home_team": {"name": "FC Zlin"},
+            "away_team": {"name": "Viktoria Plzen"},
+            "kickoff_utc": "2026-12-14T16:00:00Z",
+        }
+        events = [
+            {
+                "slug": slug,
+                "home": "FC Zlin",
+                "away": "Viktoria Plzen",
+                "timestamp_ms": kickoff.timestamp() * 1000,
+            }
+            for slug in ("gamma-event-primary", "gamma-event-duplicate")
+        ]
+        matched, ambiguous = _match_events(events, [fixture])
+        self.assertEqual(matched, {})
+        self.assertEqual(ambiguous, {"fixture-101"})
 
     def test_event_matching_uses_kickoff_not_event_expiry(self):
         event = {
