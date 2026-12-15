@@ -603,3 +603,15 @@ Live samples:
 - Paper trading and real order execution are not complete. Strategy choices in the project plan still require user confirmation; real order execution remains disabled.
 - No Aloha-Bot TEST or Production deployment was performed. No real orders were placed.
 - PR #1 remains Draft/open/unmerged. Do not merge or deploy to Stockholm without the required explicit approval.
+
+
+## 27. Final documentation/branch recheck — 15 December 2026
+
+- Latest pre-handoff branch HEAD: `45a150b86292680d95dae97089755a54077378e5`.
+- GitHub Actions run `49455702262` completed successfully on that exact HEAD.
+- Audit artifact `16838963751`: 14/14 checks PASS; 66 backend tests PASS in 3.774 seconds; 0 findings at every severity including INFO.
+- Live end-to-end Aloha-Bot path passed again: two synthetic Aloha fixtures ingested; actual Gamma V1/V2 discovery; actual CLOB order books; the application's own Market WebSocket book events; Data API v2 history; dashboard quotes valid through WebSocket.
+- Latest live history response: 24 points for each sample. V1 Adelaide United–Brisbane Roar best ask 0.96; V2 Al Hazem–Al Qadisiyah best ask 0.989.
+- Telegram code and mocked worker tests pass; `telegram_configured=false`, so live Telegram delivery remains unverified.
+- No external AlohaScan access/modification, no Aloha-Bot TEST/Production deployment, no wallet/account API use and no real order execution.
+- PR #1 remains Draft/open/unmerged. The code and docs are ready for review, not for unapproved deployment.
