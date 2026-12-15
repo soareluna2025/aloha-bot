@@ -85,6 +85,8 @@ class PolymarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["question"], self.market()["question"])
         self.assertFalse(any(url.endswith("/public-search") for url, _ in calls))
         self.assertTrue(any(params and params.get("tag_id") == "100350" for _, params in calls))
+        secondary_params = next(params for url, params in calls if url.endswith("/events/keyset") and params.get("slug"))
+        self.assertEqual(secondary_params.get("version"), ("v1", "v2"))
         series_params = next(params for url, params in calls if url.endswith("/events/keyset") and params.get("series_id"))
         self.assertIn("start_time_min", series_params)
         self.assertIn("start_time_max", series_params)
