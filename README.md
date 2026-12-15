@@ -47,7 +47,7 @@ Telegram delivery is optional and disabled until both environment variables are 
 - `TELEGRAM_BOT_TOKEN` — token from the Telegram BotFather.
 - `TELEGRAM_CHAT_ID` — destination private chat or group ID.
 
-The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated by event ID, retried with bounded backoff, and recovered after a restart. Telegram delivery failures do not block match ingestion or Polymarket market-data processing. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
+The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated at enqueue by event ID, retried with bounded backoff, and recovered after a restart. Delivery is at-least-once: a process/network interruption after Telegram accepts a message but before local acknowledgement can cause a retry; the event reference is included in each message to make such duplicates identifiable. Telegram delivery failures do not block match ingestion or Polymarket market-data processing. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
 
 Current notifications cover Aloha match-selection synchronization/removal, Aloha API connection recovery/loss, Polymarket connection transitions, market association changes and market resolution. Trade/order reports remain unavailable until a separately validated execution engine exists.
 
