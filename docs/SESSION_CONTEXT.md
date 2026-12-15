@@ -627,3 +627,81 @@ Live samples:
 - Live V2 quote: Al Hazem–Al Qadisiyah, best ask 0.989, WebSocket-backed dashboard quote valid, 25 history points.
 - Telegram is implemented and tested but not configured (`telegram_configured=false`).
 - No AlohaScan access/modification, no Aloha-Bot deployment, no wallet/account access and no real orders.
+
+
+## 29. Specificația utilizatorului — reguli complete Aloha-Bot (15 decembrie 2026)
+
+**Autoritate:** această secțiune înlocuiește orice regulă de strategie anterioară care intră în conflict cu ea. Este specificația curentă de referință pentru proiectare și integrare. Nu reprezintă dovada implementării. Nu activa ordine reale și nu modifica Production.
+
+### ACTIVARE ȘI SECURITATE
+1. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
+2. Botul folosește un wallet dedicat, care conține doar capitalul de lucru.
+3. Cheia privată rămâne exclusiv pe server, cu acces restricționat. Nu apare niciodată în GitHub, loguri, Telegram sau API.
+4. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
+
+### MECIURI
+5. Botul tranzacționează numai meciurile trimise de AlohaScan.
+6. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
+7. Singura piață permisă este Over 0.5 Goals pe totalul meciului, exclusiv rezultatul YES.
+8. Identificarea meciului se face sigur după echipe și ora de start; ID-ul se folosește numai dacă există dubii. Dacă identitatea rămâne ambiguă, nu se tranzacționează.
+
+### INTRARE
+9. Intrarea este exclusiv live; niciodată pre-meci.
+10. Botul monitorizează simultan toate meciurile live primite de la AlohaScan.
+11. Eligibilitatea cere cumulativ: scor 0-0, niciun cartonaș roșu și minut strict sub 70.
+12. Meciul iese din lista de eligibilitate la gol, cartonaș roșu sau la minutul 70 dacă nu există poziție deschisă. Dacă există deja o poziție deschisă, aceasta nu se abandonează și este gestionată conform regulilor de ieșire/rezolvare; nu se fac intrări suplimentare.
+13. Se cumpără primul meci eligibil care atinge prețul-limită. Dacă mai multe meciuri ating condiția în același timp, departajarea este: ora de start, apoi `fixture_id`.
+14. Este permisă o singură poziție deschisă global și o singură intrare per meci.
+15. Prețul maxim de intrare este 85¢. Ordinul de cumpărare trebuie să fie Fill-or-Kill (FOK): executare integrală sau anulare integrală, fără fill parțial acceptat.
+16. Nu se cumpără dacă datele necesare sunt vechi, lipsă sau nesincronizate.
+17. Imediat înainte de trimiterea ordinului se verifică din nou scorul, cartonașele, minutul și order book-ul. Orice neconcordanță sau lipsă de prospețime blochează ordinul.
+
+### EXECUȚIE ȘI IEȘIRE
+18. Poziția este considerată deschisă sau închisă numai după confirmarea explicită din partea Polymarket și reconcilierea stării ordinului/poziției.
+19. Dacă răspunsul unui ordin lipsește sau expiră, botul verifică starea ordinului la Polymarket și nu trimite un ordin înlocuitor până când rezultatul primului ordin este cunoscut.
+20. Se încearcă vânzarea la Bid de 99¢ sau mai mult.
+21. Dacă vânzarea nu se execută, poziția se păstrează până la rezolvarea pieței; apoi câștigul se revendică.
+22. Nu există stop-loss, mediere sau cumpărări suplimentare.
+
+### CAPITAL ȘI RETRAGERI
+23. Capitalul inițial este soldul disponibil în wallet la activare. Fiecare intrare folosește întregul sold de tranzacționare disponibil, cu comisionul inclus; suma ordinului trebuie calculată astfel încât costul total să nu depășească soldul disponibil.
+24. O pierdere oprește botul. Repornirea după pierdere se face numai manual.
+25. După fiecare grup de 10 tranzacții închise, botul retrage tot ce depășește 100 USDC și continuă cu 100 USDC.
+26. Dacă soldul este de 100 USDC sau mai mic, nu se face retragere.
+27. Retragerea se face numai către adresa publică fixată și numai când nu există poziții deschise.
+28. Adresa de retragere poate fi schimbată numai manual, pe server; nu prin Telegram, API sau interfață publică.
+
+### SIGURANȚĂ ȘI CONTROL
+29. Comanda STOP blochează intrările noi și retragerile noi, dar continuă gestionarea poziției deja deschise până la închiderea/rezolvarea ei conform regulilor.
+30. La fiecare restart, botul reconciliază baza de date cu soldul și pozițiile reale Polymarket. Dacă există orice neconcordanță, intrările și retragerile rămân blocate, iar botul intră în stare de oprire care necesită investigare.
+31. Comenzile Telegram sunt acceptate numai de la ID-ul Telegram autorizat al utilizatorului. Nicio comandă de alt ID nu poate controla botul.
+32. Regulile de strategie și capital nu se modifică în timpul unui ciclu de tranzacționare. Modificările se aplică numai după oprirea și încheierea ciclului, cu confirmare manuală.
+
+### NOTIFICĂRI ȘI JURNAL
+33. Telegram notifică: cumpărarea, vânzarea, rezultatul tranzacției, retragerea, oprirea și erorile.
+34. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
+35. Botul notifică atunci când în lista „Următorul meci” rămân 10 meciuri.
+36. Orice acțiune și orice refuz sunt înregistrate cu timestamp și motiv.
+
+### Interpretări tehnice obligatorii și puncte de confirmat
+- Regula 9 + 10 înseamnă că monitorizarea live se aplică tuturor fixture-urilor selectate de utilizator prin AlohaScan; Botul nu descoperă și nu adaugă meciuri independent.
+- Regula 13 se implementează ca ordonare deterministă a candidaților care ating pragul: timestamp-ul de start, apoi `fixture_id`. Dacă evenimentele nu pot fi ordonate sigur sau datele nu sunt sincronizate, se blochează intrarea.
+- Regula 12 elimină meciul din eligibilitatea pentru o intrare nouă; nu lichidează o poziție deja deschisă, deoarece regulile 21–22 cer păstrarea ei până la rezolvare și interzic stop-loss-ul.
+- Regula 15 impune FOK la cumpărare. Tipul ordinului pentru vânzarea la Bid ≥99¢ trebuie confirmat/validat în raport cu API-ul Polymarket și lichiditatea reală; nu se presupune că vânzarea are aceeași semantică FOK.
+- Regula 23 cere calcul exact al cantității astfel încât principalul plus comisionul să încapă în sold. Nicio intrare nu se trimite dacă fee-ul sau suma totală nu pot fi determinate sigur.
+- Regula 25 este interpretată provizoriu ca retragere după fiecare 10 tranzacții închise, nu o singură dată în viața botului. Confirmarea utilizatorului este necesară înainte de implementarea automatizării retragerilor.
+- O pierdere (regula 24) produce oprire cu latch persistent; repornirea nu poate fi declanșată de un restart de serviciu sau de o comandă Telegram obișnuită.
+- STOP nu anulează/abandonează poziția existentă și nu permite retrageri noi. Gestionarea poziției rămâne activă.
+- Cheia privată, seed phrase, semnături și tokenuri nu se includ în notificări, API, loguri sau documentație. Secretul se furnizează numai prin mecanism securizat de configurare pe server.
+
+### Elemente rămase necompletate / neconfirmate
+- Regulile numerotate 1, 4, 6 și 34 nu au fost furnizate.
+- Trebuie confirmat ID-ul Telegram autorizat (nu se stochează în documentație publică; se configurează securizat pe server).
+- Trebuie confirmat dacă regula 25 se repetă după fiecare 10 tranzacții închise.
+- Trebuie definită exact noțiunea de „ciclu” din regula 32 și când se poate schimba configurația.
+- Trebuie validat mecanismul de claim/redeem al câștigurilor și retragerea USDC, inclusiv rețeaua, fee-urile și confirmarea tranzacției.
+- Trebuie definit comportamentul la piață rezolvat cu rezultat pierzător: regula 24 cere oprire, dar implementarea trebuie să distingă pierderea confirmată de o rezolvare încă nereconciliată.
+- Nu este autorizată încă activarea wallet-ului, semnarea, tranzacționarea reală sau retragerea automată.
+
+### Stare implementare
+**ROȘU / NEIMPLEMENTAT ca motor de tranzacționare.** Specificația a fost înregistrată; nu s-au modificat codul motorului, wallet-ul, setările serverului sau mediile TEST/Production. Execuția reală rămâne dezactivată. Regulile sunt cerințe pentru proiectare și teste viitoare, nu afirmații că funcționalitatea există.
