@@ -34,7 +34,7 @@
       <input id="paperToken" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Introdu tokenul configurat pe server">
       <div class="paper-actions">
         <button class="paper-button secondary" id="paperCheck" type="button">VERIFICĂ STATUS</button>
-        <button class="paper-button secondary" id="paperConfigure" type="button">CONFIGUREAZĂ SOLD VIRTUAL</button>
+        <button class="paper-button secondary" id="paperConfigure" type="button" disabled>CONFIGUREAZĂ SOLD VIRTUAL</button>
         <button class="paper-button start" id="paperStart" type="button" disabled>START PAPER</button>
         <button class="paper-button stop" id="paperStop" type="button" disabled>STOP PAPER</button>
       </div>
@@ -42,7 +42,7 @@
       <input id="paperBalance" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Ex.: 100">
       <label class="paper-field" for="paperResetReason">Motiv pentru resetarea manuală a opririi după pierdere</label>
       <input id="paperResetReason" type="text" maxlength="240" autocomplete="off" placeholder="Motiv documentat; resetarea nu pornește motorul">
-      <button class="paper-button secondary" id="paperResetLoss" type="button">RESETARE MANUALĂ LOSS LATCH</button>
+      <button class="paper-button secondary" id="paperResetLoss" type="button" disabled>RESETARE MANUALĂ LOSS LATCH</button>
       <p class="paper-note">Mod exclusiv virtual. Nu trimite ordine, nu accesează wallet-ul și nu efectuează retrageri reale. Tokenul este folosit doar în memoria paginii curente.</p>
       <p class="paper-feedback" id="paperFeedback" role="status" aria-live="polite">PAPER este inactiv până la configurarea explicită a soldului virtual și START manual.</p>
     </section>
