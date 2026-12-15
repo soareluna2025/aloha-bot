@@ -733,3 +733,20 @@ Live samples:
 - Exact code HEAD: `4e33ff55e11395651cc907f81015901bee874305`; CI run `49471494429`: 106/106 backend tests PASS, full audit 14/14 PASS with zero findings, live public Polymarket smoke PASS.
 - No `ALOHABOT_PAPER_CONTROL_TOKEN`, `TELEGRAM_AUTHORIZED_USER_ID`, Telegram bot credentials or virtual balance was configured. The monitor remains idle.
 - No PAPER deployment to TEST, no Production deployment, no real order, wallet, claim or withdrawal, and no AlohaScan access.
+
+
+## 33. PAPER dashboard controls — 15 December 2026
+
+**Branch:** fix/audit-critical-polymarket. This is the latest UI implementation snapshot; verify current branch HEAD and exact-HEAD CI before treating it as fully verified.
+
+- Added a dedicated PAPER panel to the dashboard with virtual available/locked balance, closed trade count, account state and open virtual position.
+- Added protected UI actions for status, virtual-balance configuration, manual PAPER START/STOP and manual loss-latch reset with a required reason.
+- The panel uses only the existing /api/v1/paper/* endpoints and X-Paper-Control-Token. It does not call the disabled live-trading /api/v1/bot/start or /api/v1/bot/stop endpoints.
+- The control token is entered by the operator and held only in the current page memory; it is not written to localStorage, cookies or the dashboard snapshot. Page reload clears the input.
+- Controls remain disabled until a successful authenticated PAPER status response. On request failure, mutating controls remain disabled until status is successfully rechecked.
+- The previous inactive live START/STOP buttons and their handlers were removed from the dashboard. Backend live order execution remains disabled.
+- A static consistency check on the edited frontend found 54 unique HTML IDs, no duplicate IDs, and no statically referenced JS IDs missing from the HTML.
+- Updated docs/dashboard-api.md with the protected PAPER routes and panel behavior.
+- Exact-HEAD CI is required to validate the JavaScript, static audit and backend tests. Safari/iPhone visual validation is not possible from GitHub source alone and remains outstanding.
+- PAPER remains unconfigured and idle: no server control token, no virtual balance, no Telegram credentials/authorized ID were set. No TEST or STOCKHOLM Production deployment occurred.
+- No wallet/account integration, signed order, real order, claim/redeem or actual withdrawal capability was added. AlohaScan was not accessed or changed.
