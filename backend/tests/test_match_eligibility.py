@@ -101,6 +101,17 @@ class MatchEligibilityTests(unittest.TestCase):
         )
         self.assertEqual(disqualified["state"], "disqualified")
 
+    def test_upcoming_fixture_without_score_remains_eligible(self):
+        upcoming = {
+            "status": "not_started",
+            "status_short": "NS",
+            "minute": None,
+            "score": {"home": None, "away": None},
+            "cards": {"home_red": 0, "away_red": 0},
+        }
+        state = advance_eligibility(upcoming, None, "2026-12-15T10:00:00Z")
+        self.assertEqual(state["state"], "eligible")
+
     def test_missing_or_partial_score_never_clears_an_active_goal_timer(self):
         goal = dict(self.match, score={"home": 1, "away": 0})
         first = advance_eligibility(goal, None, "2026-12-15T10:00:00Z")
