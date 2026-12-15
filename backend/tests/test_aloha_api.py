@@ -202,6 +202,15 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
 
+
+    def test_telegram_status_reports_optional_configuration_and_outbox(self):
+        response = self.client.get("/api/v1/telegram/status")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertFalse(payload["configured"])
+        self.assertIn("pending", payload["outbox"])
+        self.assertIn("sent", payload["outbox"])
+
     def test_ingest_refresh_and_dashboard_polymarket_path(self):
         headers = {"Authorization": "Bearer test-only-secret"}
         payload = json.loads(json.dumps(PAYLOAD))
