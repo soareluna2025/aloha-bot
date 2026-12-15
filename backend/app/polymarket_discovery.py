@@ -271,24 +271,36 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
                 if len(page) < size:
                     break
 
-        successful_queries = 0
+        tag_query_succeeded = False
+        series_query_succeeded = False
         query_errors = []
-        for series_id in series_ids:
-            try:
-                await collect({"series_id": series_id, **window}, 200, 4000)
-                successful_queries += 1
-            except Exception as exc:
-                query_errors.append(exc)
-                # Continue with other Soccer series and the tag query.
-                continue
+        # The Soccer tag is the broad index for match events. Query it first;
+        # scanning every league series on every cache refresh is wasteful and
+        # scales poorly as Polymarket adds competitions.
         try:
             await collect({"tag_id": SOCCER_TAG_ID, **window}, 100, 3000)
-            successful_queries += 1
+            tag_query_succeeded = True
         except Exception as exc:
             query_errors.append(exc)
-        if successful_queries == 0:
+
+        # Use league series only as a fallback when the tag query is empty or
+        # unavailable. A successful non-empty tag result is sufficient for
+        # the selected-fixture matcher.
+        if not raw_events:
+            for series_id in series_ids:
+                try:
+                    await collect({"series_id": series_id, **window}, 200, 4000)
+                    series_query_succeeded = True
+                except Exception as exc:
+                    query_errors.append(exc)
+                    continue
+
+        if not tag_query_succeeded and not series_query_succeeded:
             detail = "; ".join(f"{type(error).__name__}: {error}" for error in query_errors[-3:])
             raise RuntimeError("All Gamma soccer event queries failed. " + detail)
+        if tag_query_succeeded and not raw_events and series_ids and not series_query_succeeded and query_errors:
+            detail = "; ".join(f"{type(error).__name__}: {error}" for error in query_errors[-3:])
+            raise RuntimeError("Gamma Soccer tag was empty and every series fallback failed. " + detail)
         result = _records(raw_events)
         service._aloha_soccer_events_cache = result
         service._aloha_soccer_events_cache_at = asyncio.get_running_loop().time()
