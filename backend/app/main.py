@@ -22,9 +22,12 @@ from .aloha import AlohaMatchBatch
 from .db import Database
 from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
-from .synthetic_paper import SyntheticPaperSimulator
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
+
+SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+if SYNTHETIC_PAPER_ENABLED:
+    from .synthetic_paper import SyntheticPaperSimulator
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -37,7 +40,7 @@ DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
-SYNTHETIC_PAPER = SyntheticPaperSimulator()
+SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
@@ -407,14 +410,18 @@ async def lifespan(_: FastAPI):
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
-    synthetic_paper_monitor = asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
+    synthetic_paper_monitor = (
+        asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
+        if SYNTHETIC_PAPER_ENABLED else None
+    )
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
         aloha_monitor.cancel()
         paper_monitor.cancel()
-        synthetic_paper_monitor.cancel()
+        if synthetic_paper_monitor is not None:
+            synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
         try:
             await aloha_monitor
@@ -424,10 +431,11 @@ async def lifespan(_: FastAPI):
             await paper_monitor
         except asyncio.CancelledError:
             pass
-        try:
-            await synthetic_paper_monitor
-        except asyncio.CancelledError:
-            pass
+        if synthetic_paper_monitor is not None:
+            try:
+                await synthetic_paper_monitor
+            except asyncio.CancelledError:
+                pass
         try:
             await telegram_worker
         except asyncio.CancelledError:
@@ -499,7 +507,9 @@ def dashboard_snapshot() -> dict:
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
     data["paper"] = PAPER.status()
-    data["synthetic_paper"] = SYNTHETIC_PAPER.status()
+    data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
+    if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
+        data["synthetic_paper"] = SYNTHETIC_PAPER.status()
     states = POLYMARKET.store.all()
     data["polymarket"] = {
         "mode": "read_only",
@@ -677,14 +687,21 @@ def reset_paper_loss(payload: dict, x_paper_control_token: str | None = Header(d
     return result
 
 
+def require_synthetic_paper_enabled() -> None:
+    if not SYNTHETIC_PAPER_ENABLED or SYNTHETIC_PAPER is None:
+        raise HTTPException(status_code=404, detail="Synthetic PAPER is disabled.")
+
+
 @app.get("/api/v1/synthetic-paper/status")
 def get_synthetic_paper_status(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_synthetic_paper_enabled()
     require_paper_control_token(x_paper_control_token)
     return SYNTHETIC_PAPER.status()
 
 
 @app.post("/api/v1/synthetic-paper/start")
 async def start_synthetic_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_synthetic_paper_enabled()
     require_paper_control_token(x_paper_control_token)
     result = SYNTHETIC_PAPER.start()
     if not result.get("ok"):
@@ -695,6 +712,7 @@ async def start_synthetic_paper(x_paper_control_token: str | None = Header(defau
 
 @app.post("/api/v1/synthetic-paper/stop")
 async def stop_synthetic_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_synthetic_paper_enabled()
     require_paper_control_token(x_paper_control_token)
     result = SYNTHETIC_PAPER.stop()
     if not result.get("ok"):
