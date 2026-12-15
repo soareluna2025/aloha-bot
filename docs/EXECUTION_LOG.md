@@ -273,3 +273,10 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Added persistence of the original match payload for each open paper position; Polymarket polling retains the fixture after FT or Aloha removal until final market resolution.
 - Exact code HEAD `c8c84607bd4d71a0fbc561038c64f5d03d5b4604`, CI run `49470477636`: 105/105 backend tests PASS, full audit 14/14 PASS with zero findings, live public Polymarket smoke PASS.
 - No API control token, Telegram credentials, authorized Telegram ID or virtual starting balance configured. PAPER remains idle. No TEST/Production deployment, no live order, wallet, claim, withdrawal or AlohaScan access.
+
+
+## 2026-12-15 — Historical status reconciliation
+
+- Reconciled stale status text in `SESSION_CONTEXT.md` and `STATUS_PROIECT.md`: old statements that PAPER monitor/API and Telegram controls were not implemented are now explicitly marked as historical and superseded by the later authoritative sections.
+- Clarified that only real-money account/order/claim/withdrawal functionality remains unimplemented; PAPER monitor, protected API controls, Telegram allowlist commands and PAPER notifications are implemented but unconfigured and undeployed.
+- Reconfirmed no TEST/Production deployment, no control token, no Telegram credentials/authorized ID, no virtual balance, no real order, and no AlohaScan access.
