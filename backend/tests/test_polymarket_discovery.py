@@ -17,7 +17,7 @@ class FakeDatabase:
         return self.matches
 
 
-class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+class PolymarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / "poly.sqlite3"
