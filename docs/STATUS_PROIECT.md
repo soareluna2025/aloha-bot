@@ -151,3 +151,14 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 - Telegram rămâne neimplementat.
 - AlohaScan este exclusiv sursă externă de date; repository-ul și infrastructura sa nu au fost accesate sau modificate.
 - Instalarea pe Stockholm/Production necesită aprobarea explicită a utilizatorului.
+
+
+## 6. Lambda field boundary — 15 decembrie 2026
+
+**Status: GALBEN — corecție implementată pe branch, CI final în curs.**
+
+- Este păstrat și expus exclusiv `lambda_total`, ca informație statică pre-match pe cardul meciului.
+- `lambda_v2_total`, `lambda_home` și `lambda_away` sunt eliminate din payload la validare; nu sunt persistate și nu apar în dashboard.
+- Prima valoare validă `lambda_total` devine imuabilă. Dacă valoarea inițială este null, prima valoare validă ulterioară poate completa câmpul o singură dată.
+- `lambda_total` nu influențează eligibilitatea, cumpărarea, vânzarea sau deciziile botului.
+- Testele de ingestie verifică explicit că variantele interzise nu ajung în baza de date sau în răspunsul dashboard-ului.
