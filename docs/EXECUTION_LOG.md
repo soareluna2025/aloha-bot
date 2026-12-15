@@ -116,3 +116,14 @@ Never include API tokens, passwords, private keys, signed payloads, or other sec
 - Safety decision: do not ask the user to send additional test matches until the sender destination is verified and safely isolated. Do not change AlohaScan or its production configuration. The user explicitly retains control of any AlohaScan-side action.
 - Next work: inspect the sender's documented configuration mechanism and establish how a separate test destination can be selected without changing production behavior. If a sender-side change/action is required, provide exact instructions to the user and wait for approval/results.
 - No production data was modified by the assistant. No AlohaScan access or action was performed. No Aloha-Bot production/Stockholm changes were made.
+
+## 2026-12-15 — Complete TEST integration candidate and audit
+
+- Created isolated work branch `work/complete-test-integration` from `test-environment/render`; did not modify the TEST branch or Stockholm Production while building.
+- Integrated Gamma V1/V2 discovery, CLOB/Market WebSocket improvements, REST reconciliation, isolated PAPER engine, Telegram outbox/command worker, dashboard event updates and quote freshness display.
+- Preserved TEST's AlohaScan schema contract, 50-match batch limit, empty heartbeat support, 90-second connection timeout and 5-minute VAR eligibility logic.
+- Added quote staleness enforcement, open-position subscription retention, immediate Polymarket discovery wake on Aloha selection changes, SQLite schema v5, and safe localhost systemd template.
+- Corrected dashboard `can_stop` to remain false while real execution is disabled; updated README and API contract.
+- Exact-head CI run `49545976061` passed: 156 backend tests, 14 full-audit checks, JavaScript syntax, compileall, secret scan, and read-only Polymarket public API smoke.
+- No AlohaScan source/configuration, Render service configuration, or Stockholm Production files were modified. The AlohaScan sender still targets Production; no real source-to-TEST receipt is confirmed. Telegram/PAPER credentials remain unconfigured.
+- Next action: open a PR from this branch to `test-environment/render`, merge only to the TEST branch after PR checks pass, verify Render deployment, then request iPhone Safari visual acceptance. Production remains untouched.
