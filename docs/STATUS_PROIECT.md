@@ -44,3 +44,13 @@
 
 ## Ultima actualizare
 15 decembrie 2026. M1/M3/M4 au implementări și teste backend verzi pentru funcțiile validate anterior. Sesiunea 2: formatarea sumelor întregi fără zecimale și etichetele explicite de așteptare pentru Aloha API/Polymarket au fost implementate; testul pentru stările inițiale de conectivitate a trecut în CI run `49428741849`. Contractul Lambda a fost simplificat la `lambda_total` informativ: clientul suplimentar home/away și testele sale au fost eliminate, iar payload-ul este curățat de câmpurile home/away/V2. Testele pentru această simplificare sunt în CI run `49429030292` (în curs la ultima verificare). Render deploy pentru commitul `ec5de511` a devenit LIVE; commiturile ulterioare cu simplificarea Lambda sunt în coada de instalare. Feed-ul AlohaScan nu este încă conectat. Validarea vizuală pe iPhone rămâne necesară. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
+
+
+## Blocaj prioritar identificat — AlohaScan → Render (15 decembrie 2026)
+
+- Confirmare utilizator: același meci transmis din AlohaScan apare în AlohaBot PRODUCȚIE, dar nu apare în MEDIUL DE TEST.
+- Inspecția read-only a scannerv2/api/utils/transmit-core.js arată că senderul are în prezent o singură destinație (TRANSMIT_BASE_URL) și un singur token (TRANSMIT_TOKEN). Nu există fan-out către două destinații. Prin urmare, transmiterea care ajunge în producție nu este transmisă automat și către Render.
+- Render nu are setată cheia ALOHABOT_ALOHA_INGEST_TOKEN; endpointul de test răspunde 503 până când este configurată. Tokenul de producție nu va fi copiat în mediul de test.
+- A fost identificată și corectată în Bot o neconcordanță independentă: AlohaScan trimite loturi de până la 50 de meciuri, în timp ce schema Bot accepta maximum 20. Limita Bot a fost ridicată la 50, cu teste pentru acceptarea a 50 și respingerea a 51. Commituri: f1a422e, cbf5126, c551eec, 02c1f6f; CI run 49430113228 în curs la ultima verificare.
+- Nu este autorizată încă modificarea senderului sau a configurației FRANKFURT. Pentru a termina integrarea, este necesară autorizarea explicită pentru adăugarea unei a doua destinații exclusiv de test (Render), cu token separat, păstrând destinația de producție neschimbată. Nicio schimbare nu trebuie să redirecționeze sau să întrerupă feedul de producție.
+- Nu declara integrarea verde până când un meci selectat este recepționat în Render, persistat în SQLite și afișat în dashboard, iar un update live ulterior actualizează același fixture.
