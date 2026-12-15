@@ -111,7 +111,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 
 ## 5. Polymarket — public market-data integration (15 decembrie 2026)
 
-<badge>GALBEN — pregătit pentru instalare, neverificat în Production</badge>
+**GALBEN — pregătit pentru instalare, neverificat în Production**
 
 **Branch:** `fix/audit-critical-polymarket`  
 **Commit verificat:** `505487f0`  
