@@ -643,5 +643,43 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
 
         self.service.client.get.assert_awaited_once()
 
+
+    def test_stale_quote_is_hidden_from_api_state(self):
+        self.store.save("fixture-stale", {
+            "source_match_id": "fixture-stale",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "yes_asset_id": "asset-stale",
+            "quote_valid": True,
+            "quote_connection": "websocket",
+            "quote_confirmed_at_utc": "2020-01-01T00:00:00Z",
+            "book": {"best_ask": "0.80", "bids": [], "asks": []},
+            "over_05_yes_best_ask_cents": 80,
+            "over_05_yes_best_ask_cents_exact": "80.00",
+        })
+        result = self.service.get_match_state("fixture-stale")
+        self.assertFalse(result["quote_valid"])
+        self.assertTrue(result["quote_stale"])
+        self.assertNotIn("book", result)
+        self.assertNotIn("yes_asset_id", result)
+
+    def test_unselected_fixture_with_open_position_keeps_market_subscription(self):
+        class FakeDatabase:
+            def active_position_match_ids(self):
+                return {"fixture-open"}
+            def paper_open_matches(self):
+                return []
+        self.service.database = FakeDatabase()
+        self.store.save("fixture-open", {
+            "source_match_id": "fixture-open",
+            "status": "matched",
+            "market_scope": "over_0_5_goals_yes",
+            "question": "Over 0.5 Goals",
+            "quote_valid": True,
+        })
+        self.assertFalse(self.service._mark_not_selected("fixture-open"))
+        self.assertEqual(self.store.get("fixture-open")["status"], "matched")
+
 if __name__ == "__main__":
     unittest.main()
