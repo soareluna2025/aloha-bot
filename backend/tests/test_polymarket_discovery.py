@@ -415,5 +415,38 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["protocol_version"], "v1")
         self.assertEqual(result["yes_asset_id"], "over-token")
 
+    async def test_secondary_event_version_overrides_primary_event_version(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events/keyset") and params.get("tag_id"):
+                event = self.event()
+                event["version"] = "v1"
+                return {"events": [event], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("slug"):
+                market = self.market()
+                market.update({
+                    "version": "v2",
+                    "positionIds": ["under-position", "over-position"],
+                    "clobTokenIds": '["under-token", "over-token"]',
+                })
+                return {
+                    "events": [{
+                        "id": "event-more",
+                        "version": "v2",
+                        "markets": [market],
+                    }],
+                    "next_cursor": None,
+                }
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [], "next_cursor": None}
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v2")
+        self.assertEqual(result["yes_asset_id"], "over-position")
+
 if __name__ == "__main__":
     unittest.main()
