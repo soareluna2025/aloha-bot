@@ -12,6 +12,8 @@ services:
     envVars:
       - key: ALOHABOT_DB_PATH
         value: /tmp/aloha-bot-test.sqlite3
+      - key: PYTHON_VERSION
+        value: "3.12.16"
       - key: APP_TIMEZONE
         value: Europe/Berlin
       - key: PAPER_TRADING_ENABLED
