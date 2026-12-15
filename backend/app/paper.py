@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Callable, Any
 
 MAX_ENTRY_PRICE = Decimal("0.85")
@@ -204,6 +204,97 @@ def simulate_fok_buy(
         remaining -= quantity
 
     if remaining > 0:
+        return PaperFill(False, "fok_depth_or_price_limit_insufficient")
+    return PaperFill(True, "fok_filled_in_paper", tuple(fills), gross, fees, gross + fees)
+
+
+
+def polymarket_fee_calculator(rate: Decimal, exponent: Decimal) -> Callable[[Decimal, Decimal], Decimal]:
+    """Builds the current CLOB V2 per-market fee function; fees round to 5 decimals."""
+    if rate < 0 or exponent < 0:
+        raise ValueError("fee rate and exponent must be non-negative")
+
+    def calculate(price: Decimal, shares: Decimal) -> Decimal:
+        if price <= 0 or price >= 1 or shares < 0:
+            raise ValueError("fee inputs are outside the valid range")
+        fee = shares * rate * (price * (Decimal("1") - price)) ** exponent
+        return fee.quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
+
+    return calculate
+
+
+def simulate_fok_buy_budget(
+    budget: Decimal,
+    asks: list[dict[str, Any]],
+    fee_calculator: Callable[[Decimal, Decimal], Decimal] | None,
+    max_price: Decimal = MAX_ENTRY_PRICE,
+) -> PaperFill:
+    """Simulates a budget-sized FOK buy, including per-level fees and the 85-cent cap."""
+    if budget <= 0:
+        return PaperFill(False, "available_balance_must_be_positive")
+    if fee_calculator is None:
+        return PaperFill(False, "fee_model_unverified")
+    levels: list[tuple[Decimal, Decimal]] = []
+    try:
+        for level in asks:
+            price, size = _decimal(level.get("price")), _decimal(level.get("size"))
+            if price is None or size is None or price <= 0 or price > 1 or size <= 0:
+                return PaperFill(False, "order_book_level_invalid")
+            levels.append((price, size))
+    except (AttributeError, TypeError):
+        return PaperFill(False, "order_book_invalid")
+    levels.sort(key=lambda item: item[0])
+
+    remaining = budget
+    gross = Decimal("0")
+    fees = Decimal("0")
+    fills: list[dict[str, Decimal]] = []
+    share_unit = Decimal("0.000001")
+    dust_limit = Decimal("0.00001")
+
+    for price, size in levels:
+        if remaining <= dust_limit:
+            break
+        if price > max_price:
+            break
+        try:
+            full_fee = _decimal(fee_calculator(price, size))
+        except Exception:
+            return PaperFill(False, "fee_calculation_failed")
+        if full_fee is None or full_fee < 0:
+            return PaperFill(False, "fee_calculation_invalid")
+        full_cost = price * size + full_fee
+        if full_cost <= remaining:
+            quantity, fee = size, full_fee
+        else:
+            max_units = int(min(size, remaining / price) / share_unit)
+            low, high, best = 0, max_units, 0
+            while low <= high:
+                mid = (low + high) // 2
+                candidate = share_unit * mid
+                try:
+                    candidate_fee = _decimal(fee_calculator(price, candidate))
+                except Exception:
+                    return PaperFill(False, "fee_calculation_failed")
+                if candidate_fee is None or candidate_fee < 0:
+                    return PaperFill(False, "fee_calculation_invalid")
+                if price * candidate + candidate_fee <= remaining:
+                    best, low = mid, mid + 1
+                else:
+                    high = mid - 1
+            if best == 0:
+                continue
+            quantity = share_unit * best
+            fee = _decimal(fee_calculator(price, quantity))
+            if fee is None or fee < 0:
+                return PaperFill(False, "fee_calculation_invalid")
+        amount = price * quantity + fee
+        fills.append({"price": price, "shares": quantity, "fee": fee})
+        gross += price * quantity
+        fees += fee
+        remaining -= amount
+
+    if remaining > dust_limit:
         return PaperFill(False, "fok_depth_or_price_limit_insufficient")
     return PaperFill(True, "fok_filled_in_paper", tuple(fills), gross, fees, gross + fees)
 

@@ -8,6 +8,8 @@ from backend.app.paper import (
     evaluate_entry_candidate,
     select_first_eligible,
     simulate_fok_buy,
+    simulate_fok_buy_budget,
+    polymarket_fee_calculator,
     simulate_resolution,
     simulate_take_profit_sell,
     withdrawal_due,
@@ -110,6 +112,33 @@ class PaperRulesTests(unittest.TestCase):
         self.assertTrue(result.accepted)
         self.assertEqual(result.gross_amount, Decimal("2.42"))
         self.assertEqual(result.total_amount, Decimal("2.4442"))
+
+
+    def test_dynamic_polymarket_fee_uses_market_rate_and_exponent(self):
+        fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+        self.assertEqual(fee(Decimal("0.80"), Decimal("100")), Decimal("0.80000"))
+
+    def test_budget_fok_includes_dynamic_fees_and_uses_available_balance(self):
+        fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+        result = simulate_fok_buy_budget(
+            Decimal("2.44"),
+            [{"price": "0.80", "size": "2"}, {"price": "0.82", "size": "2"}],
+            fee,
+        )
+        self.assertTrue(result.accepted)
+        self.assertLessEqual(result.total_amount, Decimal("2.44"))
+        self.assertLessEqual(Decimal("2.44") - result.total_amount, Decimal("0.00001"))
+        self.assertGreater(result.gross_amount, Decimal("0"))
+
+    def test_budget_fok_refuses_insufficient_liquidity_under_price_cap(self):
+        fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+        result = simulate_fok_buy_budget(
+            Decimal("10"),
+            [{"price": "0.80", "size": "2"}, {"price": "0.86", "size": "100"}],
+            fee,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "fok_depth_or_price_limit_insufficient")
 
     def test_take_profit_only_sells_full_position_at_99_cents_or_more(self):
         hold = simulate_take_profit_sell(

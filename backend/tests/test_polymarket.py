@@ -87,6 +87,41 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.service.initialize()
         self.assertFalse(self.service.client.is_closed)
 
+
+    async def test_v2_fee_metadata_uses_market_level_dynamic_schedule(self):
+        self.service._get_json = AsyncMock(return_value={"fd": {"r": "0.05", "e": "1"}, "t": [{"t": "yes-position"}]})
+        result = await self.service.fetch_fee_info({
+            "status": "matched", "market_scope": "over_0_5_goals_yes",
+            "protocol_version": "v2", "condition_id": "condition-v2", "yes_asset_id": "yes-position",
+        })
+        self.assertEqual(result["model"], "v2_dynamic")
+        self.assertEqual(result["rate"], "0.05")
+        self.assertEqual(result["exponent"], "1")
+        self.service._get_json.assert_awaited_once_with("https://clob.polymarket.com/markets/condition-v2")
+
+    async def test_v1_fee_free_market_is_supported_but_nonzero_legacy_fee_fails_closed(self):
+        state = {
+            "status": "matched", "market_scope": "over_0_5_goals_yes",
+            "protocol_version": "v1", "yes_asset_id": "yes-token",
+        }
+        self.service._get_json = AsyncMock(return_value={"base_fee": 0})
+        free = await self.service.fetch_fee_info(state)
+        self.assertTrue(free["supported"])
+        self.assertEqual(free["model"], "fee_free_v1")
+        self.service._get_json = AsyncMock(return_value={"base_fee": 1000})
+        charged = await self.service.fetch_fee_info(state)
+        self.assertFalse(charged["supported"])
+        self.assertEqual(charged["reason"], "v1_nonzero_fee_formula_not_verified")
+
+    async def test_v2_missing_or_invalid_fee_metadata_fails_closed(self):
+        self.service._get_json = AsyncMock(return_value={"fd": {"r": "bad", "e": "1"}})
+        result = await self.service.fetch_fee_info({
+            "status": "matched", "market_scope": "over_0_5_goals_yes",
+            "protocol_version": "v2", "condition_id": "condition-v2", "yes_asset_id": "yes-position",
+        })
+        self.assertFalse(result["supported"])
+        self.assertEqual(result["reason"], "v2_fee_details_invalid")
+
     async def test_history_uses_current_data_api_v2_contract_for_v1_and_v2_assets(self):
         self.service._get_json = AsyncMock(return_value={
             "data": [{"timestamp": 1, "price": 0.72, "resolution_seconds": 3600}],

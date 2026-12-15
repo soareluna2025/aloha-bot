@@ -379,6 +379,39 @@ class PolymarketService:
         raw = await self._get_json(f"{CLOB_BASE}/book", {"token_id": asset_id})
         return normalise_book(raw)
 
+    async def fetch_fee_info(self, state: dict[str, Any]) -> dict[str, Any]:
+        """Read-only fee metadata. Non-zero legacy V1 fees fail closed until their exact formula is verified."""
+        if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE:
+            raise ValueError("Fee metadata is restricted to matched Over 0.5 Goals YES markets.")
+        asset_id = str(state.get("yes_asset_id") or "")
+        if not asset_id:
+            raise ValueError("Matched market has no YES asset ID.")
+        protocol = str(state.get("protocol_version") or "").casefold()
+        if protocol == "v2":
+            condition_id = str(state.get("condition_id") or "")
+            if not condition_id:
+                raise ValueError("V2 market has no condition ID for fee metadata.")
+            market = await self._get_json(f"{CLOB_BASE}/markets/{condition_id}")
+            fee_details = market.get("fd") if isinstance(market, dict) else None
+            if not isinstance(fee_details, dict):
+                return {"supported": False, "reason": "v2_fee_details_missing"}
+            rate, exponent = _decimal(fee_details.get("r")), _decimal(fee_details.get("e"))
+            if rate is None or exponent is None or rate < 0 or exponent < 0:
+                return {"supported": False, "reason": "v2_fee_details_invalid"}
+            return {"supported": True, "model": "v2_dynamic", "rate": str(rate),
+                    "exponent": str(exponent), "source": "clob_market_details"}
+        if protocol == "v1":
+            fee = await self._get_json(f"{CLOB_BASE}/fee-rate", {"token_id": asset_id})
+            base_fee = _decimal(fee.get("base_fee")) if isinstance(fee, dict) else None
+            if base_fee is None or base_fee < 0:
+                return {"supported": False, "reason": "v1_fee_rate_missing_or_invalid"}
+            if base_fee == 0:
+                return {"supported": True, "model": "fee_free_v1", "rate": "0",
+                        "exponent": "1", "source": "clob_fee_rate"}
+            return {"supported": False, "reason": "v1_nonzero_fee_formula_not_verified",
+                    "base_fee": str(base_fee)}
+        return {"supported": False, "reason": "market_protocol_missing_or_unsupported"}
+
     async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
         if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
             raise ValueError("Market access denied: only Over 0.5 Goals YES is authorized.")
