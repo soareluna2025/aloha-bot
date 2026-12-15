@@ -31,13 +31,11 @@ PAYLOAD = {
         "lambda_away": 1.2,
         "status": "live",
         "status_short": "1H",
-        "score": {"home": 1, "away": 0},
+        "score": {"home": 0, "away": 0},
         "minute": 32,
         "added_time": 2,
-        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 1},
-        "goals": [
-            {"team": "home", "player": "Jan Kuchta", "minute": 18, "extra_minute": None, "type": "Normal Goal"}
-        ],
+        "cards": {"home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 0},
+        "goals": [],
         "updated_at_utc": "2026-12-14T23:32:10Z"
     }]
 }
@@ -91,9 +89,9 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
-        self.assertEqual(match["red_cards"], {"home": 0, "away": 1})
+        self.assertEqual(match["red_cards"], {"home": 0, "away": 0})
         self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
-        self.assertEqual(match["goals"][0]["player"], "Jan Kuchta")
+        self.assertEqual(match["goals"], [])
 
         newer = json.loads(json.dumps(PAYLOAD))
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
@@ -310,6 +308,32 @@ class AlohaIngestionApiTests(unittest.TestCase):
             DB.remove_selected_match("990001", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
 
 
+    def test_goal_pending_remains_visible_but_purchase_is_suspended(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["matches"][0]["score"] = {"home": 1, "away": 0}
+        payload["matches"][0]["goals"] = [
+            {"team": "home", "player": "Jan Kuchta", "minute": 18, "type": "Normal Goal"}
+        ]
+        response = self.client.post("/api/v1/integration/aloha/matches", json=payload, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        dashboard = self.client.get("/api/v1/dashboard").json()
+        self.assertEqual(len(dashboard["selected_matches"]), 1)
+        self.assertEqual(dashboard["next_match"]["eligibility_state"], "goal_pending")
+        self.assertTrue(dashboard["next_match"]["purchase_suspended"])
 
+    def test_red_card_removes_fixture_from_next_match_queue(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["matches"][0]["cards"]["away_red"] = 1
+        response = self.client.post("/api/v1/integration/aloha/matches", json=payload, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = DB.selected_matches()
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0]["eligibility_state"], "disqualified")
+        self.assertEqual(stored[0]["eligibility_reason"], "red_card")
+        dashboard = self.client.get("/api/v1/dashboard").json()
+        self.assertIsNone(dashboard["next_match"])
+        self.assertEqual(dashboard["selected_matches"], [])
 if __name__ == "__main__":
     unittest.main()

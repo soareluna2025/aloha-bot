@@ -61,8 +61,8 @@ class MatchEligibilityTests(unittest.TestCase):
         self.assertEqual(state["state"], "disqualified")
         self.assertEqual(state["reason"], "red_card")
 
-    def test_minute_over_seventy_and_full_time_disqualify(self):
-        late = dict(self.match, minute=71)
+    def test_minute_seventy_and_full_time_disqualify(self):
+        late = dict(self.match, minute=70)
         self.assertEqual(
             advance_eligibility(late, None, "2026-12-15T10:00:00Z")["reason"],
             "minute_limit_exceeded",
