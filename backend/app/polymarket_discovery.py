@@ -278,7 +278,7 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
         # scanning every league series on every cache refresh is wasteful and
         # scales poorly as Polymarket adds competitions.
         try:
-            await collect({"tag_id": SOCCER_TAG_ID, **window}, 100, 3000)
+            await collect({"tag_id": SOCCER_TAG_ID, "version": ("v1", "v2"), **window}, 100, 3000)
             tag_query_succeeded = True
         except Exception as exc:
             query_errors.append(exc)
@@ -289,7 +289,7 @@ async def _soccer_events(service: Any) -> list[dict[str, Any]]:
         if not raw_events:
             for series_id in series_ids:
                 try:
-                    await collect({"series_id": series_id, **window}, 200, 4000)
+                    await collect({"series_id": series_id, "version": ("v1", "v2"), **window}, 200, 4000)
                     series_query_succeeded = True
                 except Exception as exc:
                     query_errors.append(exc)
