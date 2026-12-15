@@ -1,0 +1,47 @@
+# Aloha-Bot — execution log
+
+Append-only record of work actually performed. Do not rewrite prior entries; append a new dated section for each material session.
+
+## 2026-12-15 — Polymarket public market-data integration hardening
+
+**Repository:** `soareluna2025/aloha-bot`  
+**Working branch:** `fix/audit-critical-polymarket`  
+**Code commit verified by CI:** `505487f0`  
+**Pull request:** #1 — Draft, open, not merged  
+**Final code CI run:** `49451498745` — success  
+**Audit artifact:** `16838192215`
+
+### Scope
+
+Work was limited to Aloha-Bot repository code and documentation. AlohaScan remained an external selected-match data source; its repository, server, database, configuration, deployment and infrastructure were not accessed or modified.
+
+### Changes made
+
+- Reworked Gamma discovery to use `/events/keyset` cursor pagination, Soccer tag-first retrieval, and explicit V1/V2 version queries for both primary and `-more-markets` events. League series are fallback-only.
+- Corrected kickoff matching to use sporting start time rather than event expiry.
+- Accepted the current generic full-match `O/U 0.5` market label while rejecting team totals, halves and other goal lines.
+- Added outcome-level V1 `tokenId` and V2 `positionId` extraction, with legacy `clobTokenIds`/`positionIds` fallback and strict protocol precedence. Missing/conflicting identifiers or condition IDs fail closed.
+- Routed price history through the current Data API v2 contract using `token_id`, `interval` and optional `bucket_seconds`, supporting V1 and V2 asset identifiers.
+- Hardened CLOB book and market WebSocket state: market resolution invalidates quotes; top-of-book-only events clear stale depth; paper estimates require a full depth snapshot.
+- Added bounded retries for transient public API rate-limit, server and transport failures.
+- Added a cached matching pass for large selected-fixture sets and regression coverage for 200 fixtures.
+- Added a read-only live public API smoke probe to the existing backend GitHub Actions workflow.
+- Added a guard for optional database connectivity persistence and clarified that the external source is not modified.
+
+### Verification performed
+
+- Full audit: 14 checks; 54 backend tests passed; 0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW; one INFO item remains for Telegram, which is not implemented.
+- 200 selected fixtures were matched through one shared matcher pass in approximately 2.0 seconds in GitHub Actions.
+- Live V1 public smoke (GitHub Actions run `49450695632`): Adelaide United–Brisbane Roar, full-match `O/U 0.5`; CLOB book returned; best ask 0.96; market WebSocket delivered a `book` event; Data API history returned 24 points.
+- Live V2 public smoke (GitHub Actions run `49451498745`): Al Hazem SC–Al Qadisiyah Saudi Club, full-match `O/U 0.5`; CLOB book returned; best ask 0.989; market WebSocket delivered a `book` event; Data API history returned 24 points. The Gamma response contained 375 soccer events and 366 events with V2 market metadata.
+- These probes used public Polymarket APIs from GitHub Actions. They did not place orders or modify Aloha-Bot application data.
+
+### Deployment and remaining verification
+
+- No deploy was performed to Aloha-Bot TEST or Stockholm/Production.
+- No real orders were placed; order execution remains disabled.
+- No wallet credentials, signed order methods, cancellation methods or authenticated User WebSocket were configured or called.
+- The live probe used synthetic fixture records derived from public Gamma events. A real Aloha-selected fixture has not yet been traced end-to-end through the running Aloha-Bot service.
+- Safari/iPhone visual validation remains outstanding.
+- Telegram integration remains unimplemented.
+- Production installation requires the user's explicit approval.
