@@ -25,8 +25,9 @@
     $("headerDot").className = "state-dot " + (connected ? "online" : "offline");
     text("headerState", message || (connected ? "API CONECTAT" : "API INDISPONIBIL"));
     if (!connected) {
-      $("startButton").disabled = true;
-      $("stopButton").disabled = true;
+      const start = $("startButton"), stop = $("stopButton");
+      if (start) start.disabled = true;
+      if (stop) stop.disabled = true;
     }
   }
 
@@ -298,8 +299,9 @@
     text("capitalAvailable", money(capital.available, currency));
     text("capitalLocked", money(capital.locked, currency));
     text("capitalProfit", money(capital.net_profit, currency));
-    $("startButton").disabled = !(state.connected && bot.can_start === true);
-    $("stopButton").disabled = !(state.connected && bot.can_stop === true);
+    const legacyStart = $("startButton"), legacyStop = $("stopButton");
+    if (legacyStart) legacyStart.disabled = !(state.connected && bot.can_start === true);
+    if (legacyStop) legacyStop.disabled = !(state.connected && bot.can_stop === true);
     renderPosition(snapshot.active_position || null, currency);
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
@@ -316,26 +318,6 @@
       render(data);
     } catch (error) {
       setConnection(false, "API INDISPONIBIL");
-    }
-  }
-
-  async function command(action) {
-    const button = action === "start" ? $("startButton") : $("stopButton");
-    if (button.disabled) return;
-    button.disabled = true;
-    try {
-      const response = await fetch(API_BASE + "/api/v1/bot/" + action, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({})
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.detail || result.message || "HTTP " + response.status);
-      toast(result.message || (action === "start" ? "Comanda START a fost transmisă." : "Comanda STOP a fost transmisă."));
-      await refresh();
-    } catch (error) {
-      toast("Comanda nu a fost confirmată: " + error.message);
-      await refresh();
     }
   }
 
@@ -368,7 +350,7 @@
       ? "Poziție PAPER deschisă: " + (position.match_name || position.source_match_id) + " · " + position.shares + " shares."
       : "Nu există poziție PAPER deschisă.");
     $("paperStart").disabled = stateName !== "stopped" || Boolean(status.loss_latch);
-    $("paperStop").disabled = !["running", "stopping"].includes(stateName);
+    $("paperStop").disabled = stateName !== "running";
     $("paperResetLoss").disabled = !status.loss_latch;
     $("paperConfigure").disabled = stateName !== "unconfigured";
     $("paperBalance").disabled = stateName !== "unconfigured";
@@ -476,8 +458,6 @@
   $("paperStart").addEventListener("click", () => paperAction("start"));
   $("paperStop").addEventListener("click", () => paperAction("stop"));
   $("paperResetLoss").addEventListener("click", () => paperAction("reset-loss"));
-  $("startButton").addEventListener("click", () => command("start"));
-  $("stopButton").addEventListener("click", () => command("stop"));
   refresh();
   connectSocket();
   window.setInterval(refresh, 15000);
