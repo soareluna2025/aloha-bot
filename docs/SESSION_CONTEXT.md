@@ -634,14 +634,11 @@ Live samples:
 **Autoritate:** această secțiune înlocuiește orice regulă de strategie anterioară care intră în conflict cu ea. Este specificația curentă de referință pentru proiectare și integrare. Nu reprezintă dovada implementării. Nu activa ordine reale și nu modifica Production.
 
 ### ACTIVARE ȘI SECURITATE
-1. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
 2. Botul folosește un wallet dedicat, care conține doar capitalul de lucru.
 3. Cheia privată rămâne exclusiv pe server, cu acces restricționat. Nu apare niciodată în GitHub, loguri, Telegram sau API.
-4. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
 
 ### MECIURI
 5. Botul tranzacționează numai meciurile trimise de AlohaScan.
-6. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
 7. Singura piață permisă este Over 0.5 Goals pe totalul meciului, exclusiv rezultatul YES.
 8. Identificarea meciului se face sigur după echipe și ora de start; ID-ul se folosește numai dacă există dubii. Dacă identitatea rămâne ambiguă, nu se tranzacționează.
 
@@ -666,7 +663,7 @@ Live samples:
 ### CAPITAL ȘI RETRAGERI
 23. Capitalul inițial este soldul disponibil în wallet la activare. Fiecare intrare folosește întregul sold de tranzacționare disponibil, cu comisionul inclus; suma ordinului trebuie calculată astfel încât costul total să nu depășească soldul disponibil.
 24. O pierdere oprește botul. Repornirea după pierdere se face numai manual.
-25. După fiecare grup de 10 tranzacții închise, botul retrage tot ce depășește 100 USDC și continuă cu 100 USDC.
+25. După fiecare 10 tranzacții închise, botul verifică balanța. Dacă balanța este strict mai mare de 100 USDC și nu există poziții deschise, retrage numai surplusul peste 100 USDC, astfel încât să rămână exact 100 USDC pentru compunere. Dacă balanța este de 100 USDC sau mai mică, nu retrage nimic.
 26. Dacă soldul este de 100 USDC sau mai mic, nu se face retragere.
 27. Retragerea se face numai către adresa publică fixată și numai când nu există poziții deschise.
 28. Adresa de retragere poate fi schimbată numai manual, pe server; nu prin Telegram, API sau interfață publică.
@@ -679,25 +676,23 @@ Live samples:
 
 ### NOTIFICĂRI ȘI JURNAL
 33. Telegram notifică: cumpărarea, vânzarea, rezultatul tranzacției, retragerea, oprirea și erorile.
-34. [NECOMPLETAT — utilizatorul nu a furnizat o regulă.]
 35. Botul notifică atunci când în lista „Următorul meci” rămân 10 meciuri.
 36. Orice acțiune și orice refuz sunt înregistrate cu timestamp și motiv.
 
 ### Interpretări tehnice obligatorii și puncte de confirmat
+- Pozițiile goale 1, 4, 6 și 34 au fost eliminate la cererea utilizatorului; numerotarea celorlalte reguli a fost păstrată pentru a nu schimba identificatorii la care se referă regulile.
 - Regula 9 + 10 înseamnă că monitorizarea live se aplică tuturor fixture-urilor selectate de utilizator prin AlohaScan; Botul nu descoperă și nu adaugă meciuri independent.
 - Regula 13 se implementează ca ordonare deterministă a candidaților care ating pragul: timestamp-ul de start, apoi `fixture_id`. Dacă evenimentele nu pot fi ordonate sigur sau datele nu sunt sincronizate, se blochează intrarea.
 - Regula 12 elimină meciul din eligibilitatea pentru o intrare nouă; nu lichidează o poziție deja deschisă, deoarece regulile 21–22 cer păstrarea ei până la rezolvare și interzic stop-loss-ul.
 - Regula 15 impune FOK la cumpărare. Tipul ordinului pentru vânzarea la Bid ≥99¢ trebuie confirmat/validat în raport cu API-ul Polymarket și lichiditatea reală; nu se presupune că vânzarea are aceeași semantică FOK.
 - Regula 23 cere calcul exact al cantității astfel încât principalul plus comisionul să încapă în sold. Nicio intrare nu se trimite dacă fee-ul sau suma totală nu pot fi determinate sigur.
-- Regula 25 este interpretată provizoriu ca retragere după fiecare 10 tranzacții închise, nu o singură dată în viața botului. Confirmarea utilizatorului este necesară înainte de implementarea automatizării retragerilor.
+- Regula 25 este confirmată: retragerea se verifică după fiecare grup de 10 tranzacții închise; dacă balanța depășește strict 100 USDC și nu există poziții deschise, se retrage doar surplusul, lăsând exact 100 USDC pentru compunere. Dacă balanța este ≤100 USDC, nu se retrage nimic. Contorul de 10 tranzacții se reia pentru următorul grup după fiecare prag de 10 închideri.
 - O pierdere (regula 24) produce oprire cu latch persistent; repornirea nu poate fi declanșată de un restart de serviciu sau de o comandă Telegram obișnuită.
 - STOP nu anulează/abandonează poziția existentă și nu permite retrageri noi. Gestionarea poziției rămâne activă.
 - Cheia privată, seed phrase, semnături și tokenuri nu se includ în notificări, API, loguri sau documentație. Secretul se furnizează numai prin mecanism securizat de configurare pe server.
 
-### Elemente rămase necompletate / neconfirmate
-- Regulile numerotate 1, 4, 6 și 34 nu au fost furnizate.
+### Elemente rămase neconfirmate
 - Trebuie confirmat ID-ul Telegram autorizat (nu se stochează în documentație publică; se configurează securizat pe server).
-- Trebuie confirmat dacă regula 25 se repetă după fiecare 10 tranzacții închise.
 - Trebuie definită exact noțiunea de „ciclu” din regula 32 și când se poate schimba configurația.
 - Trebuie validat mecanismul de claim/redeem al câștigurilor și retragerea USDC, inclusiv rețeaua, fee-urile și confirmarea tranzacției.
 - Trebuie definit comportamentul la piață rezolvat cu rezultat pierzător: regula 24 cere oprire, dar implementarea trebuie să distingă pierderea confirmată de o rezolvare încă nereconciliată.
