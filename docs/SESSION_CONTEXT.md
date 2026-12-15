@@ -552,3 +552,8 @@ This section supersedes the earlier statements in section 22 that Protocol V2 wa
 - `lambda_total` is displayed only as informational data on the match card. It must never affect match eligibility, buying, selling, execution sizing or any other bot decision.
 - The API validator, database projection and ingestion regression tests were corrected to enforce this boundary. The README, dashboard API contract and project plan were updated to match.
 - GitHub Actions run `49451879221` passed after the code/test correction: 14 audit checks, 54 backend tests, no CRITICAL/HIGH/MEDIUM/LOW findings; only the separate Telegram INFO remains.
+
+
+## 25. Final branch recheck — 15 December 2026
+
+Latest full GitHub Actions run `49452192448` passed after the code and documentation updates. The final audit artifact `16838227993` reports 14 checks, 54 tests passed in 2.249 seconds, 0 CRITICAL/HIGH/MEDIUM/LOW findings, and one INFO item for Telegram not implemented. The live public probe again confirmed both Gamma V1/V2 availability and a V2 CLOB book, market WebSocket `book` event and 24-point Data API history response. PR #1 remains Draft/open/unmerged. No TEST or Production deployment and no real order execution occurred.
