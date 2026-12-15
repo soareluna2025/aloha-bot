@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from decimal import Decimal
@@ -11,6 +12,8 @@ from backend.app.paper_engine import (
     open_paper_position,
     paper_account,
     settle_paper_position,
+    run_paper_worker,
+    set_bot_state,
 )
 
 
@@ -96,6 +99,85 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         self.assertEqual(recovered["source_match_id"], "fixture-restart")
         self.assertEqual(paper_account(reopened)["available"], Decimal("46.78"))
         self.assertEqual(paper_account(reopened)["locked"], Decimal("3.22"))
+
+    def test_worker_opens_paper_position_only_when_running_and_entry_is_valid(self):
+        now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        match = {
+            "source_match_id": "fixture-worker",
+            "home_team": {"id": 1, "name": "Home FC"},
+            "away_team": {"id": 2, "name": "Away FC"},
+            "competition": {"name": "Test League"},
+            "kickoff_utc": (now + __import__("datetime").timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+            "status": "scheduled", "status_short": "NS",
+            "score": {"home": 0, "away": 0}, "minute": None,
+            "cards": {"home_red": 0, "away_red": 0},
+            "updated_at_utc": now.isoformat().replace("+00:00", "Z"),
+        }
+        self.db.ingest_aloha_matches([match], now.isoformat().replace("+00:00", "Z"))
+        set_bot_state(self.db, "running", "test running")
+
+        class OneCycleEvent:
+            stopped = False
+            def is_set(self):
+                return self.stopped
+            async def wait(self):
+                self.stopped = True
+                return True
+
+        class Market:
+            @staticmethod
+            def get_match_state(_source_id):
+                return {
+                    "status": "matched", "market_scope": "over_0_5_goals_yes",
+                    "question": "Over 0.5 Goals", "quote_valid": True,
+                    "quote_confirmed_at_utc": now.isoformat().replace("+00:00", "Z"),
+                    "book": {"asks": [{"price": "0.84", "size": "100"}], "best_ask": "0.84"},
+                }
+
+        asyncio.run(run_paper_worker(self.db, Market(), OneCycleEvent()))
+        position = active_position(self.db)
+        self.assertIsNotNone(position)
+        self.assertEqual(position["source_match_id"], "fixture-worker")
+        self.assertEqual(paper_account(self.db)["available"], Decimal("0"))
+
+    def test_stopped_worker_still_manages_open_position_but_does_not_open_new_ones(self):
+        match = {
+            "source_match_id": "fixture-stop",
+            "home_team": {"name": "Home FC"}, "away_team": {"name": "Away FC"},
+            "kickoff_utc": "2026-12-15T12:00:00Z",
+            "status": "live", "status_short": "2H", "score": {"home": 0, "away": 0},
+            "minute": 60, "cards": {"home_red": 0, "away_red": 0},
+            "updated_at_utc": "2026-12-15T11:00:00Z",
+        }
+        self.db.ingest_aloha_matches([match], "2026-12-15T11:00:00Z")
+        position_id = open_paper_position(self.db, match, {
+            "shares": "10", "gross_cost": "8.4", "fees": "0.1", "invested": "8.5",
+            "average_entry_price": "0.84", "fills": [],
+        })
+        self.assertIsNotNone(position_id)
+        set_bot_state(self.db, "stopped", "STOP")
+
+        class OneCycleEvent:
+            stopped = False
+            def is_set(self):
+                return self.stopped
+            async def wait(self):
+                self.stopped = True
+                return True
+
+        class Market:
+            @staticmethod
+            def get_match_state(_source_id):
+                return {
+                    "status": "matched", "quote_valid": True,
+                    "book": {"bids": [{"price": "0.99", "size": "10"}]},
+                }
+
+        asyncio.run(run_paper_worker(self.db, Market(), OneCycleEvent()))
+        self.assertIsNone(active_position(self.db))
+        account = paper_account(self.db)
+        self.assertGreater(account["available"], Decimal("50"))
+        self.assertEqual(account["locked"], Decimal("0"))
 
     def test_global_single_active_position_limit_is_atomic(self):
         match = {"source_match_id": "fixture-2", "home_team": {"name": "A"}, "away_team": {"name": "B"}}
