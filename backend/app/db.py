@@ -374,8 +374,8 @@ class Database:
             )
 
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
-        # Explicit allowlist: standard PAPER transactions plus isolated Synthetic PAPER closes.
-        allowed_prefixes = ("paper-buy:v2:", "paper-sell:v2:", "synthetic-paper-sell:")
+        # Explicit allowlist: standard PAPER transactions plus isolated Synthetic PAPER buys/closes.
+        allowed_prefixes = ("paper-buy:v2:", "paper-sell:v2:", "synthetic-paper-buy:", "synthetic-paper-sell:")
         if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
         with self.connection() as conn:
@@ -404,6 +404,7 @@ class Database:
                    WHERE status IN ('pending','sending')
                      AND event_id NOT LIKE 'paper-buy:v2:%'
                      AND event_id NOT LIKE 'paper-sell:v2:%'
+                     AND event_id NOT LIKE 'synthetic-paper-buy:%'
                      AND event_id NOT LIKE 'synthetic-paper-sell:%'"""
             )
             rows = conn.execute(
@@ -411,6 +412,7 @@ class Database:
                    WHERE status='pending' AND next_attempt_at_utc<=?
                      AND (event_id LIKE 'paper-buy:v2:%'
                           OR event_id LIKE 'paper-sell:v2:%'
+                          OR event_id LIKE 'synthetic-paper-buy:%'
                           OR event_id LIKE 'synthetic-paper-sell:%')
                    ORDER BY id LIMIT ?""",
                 (now_utc, max(1, min(int(limit), 50))),
