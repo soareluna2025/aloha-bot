@@ -374,8 +374,9 @@ class Database:
             )
 
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
-        # Only versioned transaction notifications may enter the Telegram outbox.
-        if not event_id or not message or not event_id.startswith(("paper-buy:v2:", "paper-sell:v2:")):
+        # Explicit allowlist: standard PAPER transactions plus isolated Synthetic PAPER closes.
+        allowed_prefixes = ("paper-buy:v2:", "paper-sell:v2:", "synthetic-paper-sell:")
+        if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
         with self.connection() as conn:
             cursor = conn.execute(
@@ -402,12 +403,15 @@ class Database:
                    last_error='suppressed_by_transaction_only_notification_policy'
                    WHERE status IN ('pending','sending')
                      AND event_id NOT LIKE 'paper-buy:v2:%'
-                     AND event_id NOT LIKE 'paper-sell:v2:%'"""
+                     AND event_id NOT LIKE 'paper-sell:v2:%'
+                     AND event_id NOT LIKE 'synthetic-paper-sell:%'"""
             )
             rows = conn.execute(
                 """SELECT id,event_id,message,attempts FROM telegram_outbox
                    WHERE status='pending' AND next_attempt_at_utc<=?
-                     AND (event_id LIKE 'paper-buy:v2:%' OR event_id LIKE 'paper-sell:v2:%')
+                     AND (event_id LIKE 'paper-buy:v2:%'
+                          OR event_id LIKE 'paper-sell:v2:%'
+                          OR event_id LIKE 'synthetic-paper-sell:%')
                    ORDER BY id LIMIT ?""",
                 (now_utc, max(1, min(int(limit), 50))),
             ).fetchall()
