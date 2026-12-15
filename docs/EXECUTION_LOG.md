@@ -173,3 +173,18 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Telegram code and mocked Bot API tests pass, but no real Telegram token/chat were configured; live delivery remains unverified.
 - Trade/order reports, paper-trading engine and authenticated account/order APIs remain outside this read-only milestone. Strategy decisions still require user confirmation.
 - No Aloha-Bot TEST or Production deployment was performed. No real orders were placed. PR #1 remains Draft/open/unmerged.
+
+
+## 2026-12-15 — Exact-HEAD final CI recheck
+
+**Verified HEAD before this log-only update:** `45a150b86292680d95dae97089755a54077378e5`  
+**GitHub Actions run:** `49455702262` — success on exact HEAD  
+**Audit artifact:** `16838963751`
+
+- Full audit: 14 checks PASS; 66 backend tests PASS in 3.774 seconds; 0 findings, including INFO.
+- Live end-to-end Aloha-Bot integration passed again using two synthetic Aloha fixtures and the real public Polymarket Gamma, CLOB, Market WebSocket and Data API.
+- The application's own Market WebSocket supplied valid quotes to the dashboard for both V1 and V2.
+- V1: Adelaide United FC–Brisbane Roar FC; best ask 0.96; Data API history 24 points.
+- V2: Al Hazem SC–Al Qadisiyah Saudi Club; best ask 0.989; Data API history 24 points.
+- Telegram worker tests passed, but live Telegram is not configured (`telegram_configured=false`).
+- No AlohaScan access or modification, no Aloha-Bot TEST/Production deployment, no account API access and no real orders.
