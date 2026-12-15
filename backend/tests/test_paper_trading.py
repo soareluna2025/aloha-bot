@@ -20,7 +20,7 @@ class PaperTradingRulesTests(unittest.TestCase):
             "score": {"home": 0, "away": 0},
             "red_cards": {"home": 0, "away": 0},
             "elapsed_minute": None,
-            "updated_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "updated_at_utc": self.now.isoformat().replace("+00:00", "Z"),
         }
         self.market = {
             "status": "matched",
