@@ -43,4 +43,4 @@
 5. Nicio promovare în STOCKHOLM fără aprobarea explicită a utilizatorului.
 
 ## Ultima actualizare
-15 decembrie 2026. M1 (fereastră VAR și eligibilitate), M3 (reconciliere quote/prospețime) și M4 (motor PAPER persistent) au implementări și teste backend verzi în GitHub Actions. Deploy Render LIVE pentru commitul `c344389e` (deploy `dep-dcg8bo4l0ons73ee0q50`); commiturile ulterioare pentru prelungiri și teste client Lambda sunt în publicare. Feed-ul AlohaScan nu este încă conectat la Render. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
+15 decembrie 2026. M1 (fereastră VAR și eligibilitate), M3 (reconciliere quote/prospețime) și M4 (motor PAPER persistent) au implementări și teste backend verzi în GitHub Actions. Deploy Render LIVE pentru commitul `45c13fff` (deploy `dep-dcg8c7e0dq7c73abuqf0`). Testele client Lambda au trecut în CI run `49427068311`; commitul de test este în coada de deploy. Feed-ul AlohaScan nu este încă conectat la Render. Vezi [ENV_TEST_RENDER.md](ENV_TEST_RENDER.md) și [ARHITECTURA_MODULARA.md](ARHITECTURA_MODULARA.md).
