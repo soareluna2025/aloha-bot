@@ -79,13 +79,15 @@ Keep project records synchronized:
 - Every code/configuration change, test, audit, deployment, production check, and status change must be recorded in `docs/STATUS_PROIECT.md` with commit, environment, evidence, and deployment state.
 - Update the relevant technical document and this README/plan when a change affects architecture, API contracts, deployment, safety boundaries, or the way work is resumed.
 - Cross-link related records so a reader entering through code, the plan, audit output, or README can find the same decision and current status.
-- Before starting work, read the status register and the relevant plan/technical record. Do not rely on conversation memory alone.
+- Before resuming work, read `docs/SESSION_CONTEXT.md` and `docs/EXECUTION_LOG.md`, then check `docs/STATUS_PROIECT.md` and the relevant technical record. Do not rely on conversation memory alone.
 - GREEN means installed and confirmed working on STOCKHOLM. YELLOW means tested in GitHub/CI and ready for explicit user-approved production installation. Never deploy without approval.
 - AlohaScan/Frankfurt remains out of scope unless separately authorized.
 
 Document roles:
-- `docs/STATUS_PROIECT.md`: authoritative component status, evidence, deployment state, and next action.
-- `PLANUL_PROIECTULUI.md`: scope, requirements, architecture, sequence, and acceptance criteria.
-- `README.md`: project entry point, current architecture, safety boundaries, and links to the records above.
-- `docs/` technical documents and `audit-output/`: detailed contracts, audit findings, and supporting evidence.
+- `docs/SESSION_CONTEXT.md`: current project boundaries, decisions, constraints and handoff context; read when resuming work.
+- `docs/STATUS_PROIECT.md`: authoritative component status, evidence, deployment state and next action.
+- `docs/EXECUTION_LOG.md`: append-only chronological record of actual work, tests and deployments.
+- `PLANUL_PROIECTULUI.md`: scope, requirements, architecture, sequence and acceptance criteria.
+- `README.md`: project entry point, current architecture, safety boundaries and links to the records above.
+- `docs/` technical documents and `audit-output/`: detailed contracts, audit findings and supporting evidence.
 
