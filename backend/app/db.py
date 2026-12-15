@@ -374,10 +374,15 @@ class Database:
             ).fetchall()
 
         services = {}
-        for name in ("polymarket", "aloha_api", "telegram"):
+        defaults = {
+            "polymarket": "waiting",  # No market can be checked until Aloha supplies a selected fixture.
+            "aloha_api": "waiting",   # Becomes connected only after the first authenticated batch is accepted.
+            "telegram": "not_configured",
+        }
+        for name, default_status in defaults.items():
             row = checks.get(name)
             services[name] = {
-                "status": row["status"] if row else "unknown",
+                "status": row["status"] if row else default_status,
                 "checked_at_utc": row["checked_at_utc"] if row else None,
             }
         services["sqlite"] = {"status": "connected", "checked_at_utc": None}
