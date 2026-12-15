@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -60,6 +61,20 @@ CREATE INDEX IF NOT EXISTS idx_operations_time ON operations(timestamp_utc DESC)
 CREATE TABLE IF NOT EXISTS service_checks (
     service TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unknown', checked_at_utc TEXT, detail TEXT
 );
+CREATE TABLE IF NOT EXISTS telegram_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sending','sent','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_utc TEXT NOT NULL,
+    last_error TEXT,
+    telegram_message_id TEXT,
+    created_at_utc TEXT NOT NULL,
+    sent_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_outbox_pending
+    ON telegram_outbox(status, next_attempt_at_utc, id);
 CREATE TABLE IF NOT EXISTS match_feed_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, source_match_id TEXT NOT NULL,
     payload_json TEXT NOT NULL, source_updated_at_utc TEXT, received_at_utc TEXT NOT NULL,
@@ -85,6 +100,71 @@ CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, detail TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS paper_account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL DEFAULT 'unconfigured'
+        CHECK (state IN ('unconfigured','stopped','running','stopping','loss_latched','reconciliation_required')),
+    initial_balance TEXT,
+    available_balance TEXT,
+    locked_balance TEXT NOT NULL DEFAULT '0',
+    withdrawn_balance TEXT NOT NULL DEFAULT '0',
+    closed_trade_count INTEGER NOT NULL DEFAULT 0,
+    closed_since_checkpoint INTEGER NOT NULL DEFAULT 0,
+    loss_latch INTEGER NOT NULL DEFAULT 0 CHECK (loss_latch IN (0,1)),
+    stop_reason TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO paper_account (id, updated_at_utc)
+VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+CREATE TABLE IF NOT EXISTS paper_positions (
+    id TEXT PRIMARY KEY,
+    source_match_id TEXT NOT NULL UNIQUE,
+    match_name TEXT NOT NULL,
+    match_payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL CHECK (status IN ('open','closed')),
+    shares TEXT NOT NULL,
+    invested_total TEXT NOT NULL,
+    entry_gross TEXT NOT NULL,
+    entry_fees TEXT NOT NULL,
+    entry_average_price TEXT NOT NULL,
+    exit_gross TEXT,
+    exit_fees TEXT,
+    payout TEXT,
+    net_profit TEXT,
+    outcome TEXT,
+    created_at_utc TEXT NOT NULL,
+    closed_at_utc TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_one_open_position
+    ON paper_positions(status) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_paper_positions_status
+    ON paper_positions(status, created_at_utc);
+CREATE TABLE IF NOT EXISTS paper_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL,
+    delta_available TEXT NOT NULL,
+    delta_locked TEXT NOT NULL,
+    delta_withdrawn TEXT NOT NULL,
+    available_after TEXT NOT NULL,
+    locked_after TEXT NOT NULL,
+    withdrawn_after TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_paper_ledger_time ON paper_ledger(created_at_utc DESC);
+CREATE TABLE IF NOT EXISTS paper_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_match_id TEXT NOT NULL,
+    eligible INTEGER NOT NULL CHECK (eligible IN (0,1)),
+    reason TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
+    ON paper_decisions(created_at_utc DESC);
+
 """
 
 
@@ -96,7 +176,19 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as conn:
             conn.executescript(SCHEMA)
-            conn.execute("PRAGMA user_version = 3")
+            paper_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_positions)").fetchall()}
+            if "match_payload_json" not in paper_columns:
+                conn.execute("ALTER TABLE paper_positions ADD COLUMN match_payload_json TEXT NOT NULL DEFAULT '{}'")
+            conn.execute("PRAGMA user_version = 5")
+            checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('sqlite','connected',?,'SQLite initialized and responsive.')
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (checked_at,),
+            )
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
@@ -117,6 +209,15 @@ class Database:
         with self.connection() as conn:
             conn.execute("SELECT 1").fetchone()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('sqlite','connected',?,'SQLite health check succeeded.')
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status, checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (checked_at,),
+            )
         return {"status": "connected", "schema_version": version}
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
@@ -196,14 +297,6 @@ class Database:
             )
         return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
 
-    def active_position_match_ids(self) -> set[str]:
-        with self.connection() as conn:
-            rows = conn.execute(
-                """SELECT DISTINCT source_match_id FROM positions
-                   WHERE status IN ('open','partially_filled','closing') AND source_match_id IS NOT NULL"""
-            ).fetchall()
-        return {str(row["source_match_id"]) for row in rows}
-
     def selected_matches(self) -> list[dict[str, Any]]:
         with self.connection() as conn:
             rows = conn.execute(
@@ -223,6 +316,22 @@ class Database:
             result.append(payload)
         return result
 
+    def paper_open_matches(self) -> list[dict[str, Any]]:
+        """Return original match snapshots needed to manage open paper positions."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT match_payload_json FROM paper_positions WHERE status='open' ORDER BY created_at_utc"
+            ).fetchall()
+        matches = []
+        for row in rows:
+            try:
+                payload = json.loads(row["match_payload_json"])
+                if isinstance(payload, dict) and payload.get("source_match_id"):
+                    matches.append(payload)
+            except (TypeError, ValueError):
+                continue
+        return matches
+
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
@@ -233,6 +342,99 @@ class Database:
                     ("aloha_match_removed", source_match_id, removed_at),
                 )
             return cursor.rowcount > 0
+
+    def get_telegram_update_offset(self) -> int:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT detail FROM service_checks WHERE service='telegram_updates'"
+            ).fetchone()
+        try:
+            return max(0, int(row["detail"])) if row else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def set_telegram_update_offset(self, offset: int, checked_at_utc: str) -> None:
+        value = max(0, int(offset))
+        with self.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('telegram_updates','connected',?,?)
+                   ON CONFLICT(service) DO UPDATE SET
+                   status=excluded.status,checked_at_utc=excluded.checked_at_utc,
+                   detail=excluded.detail""",
+                (checked_at_utc, str(value)),
+            )
+
+    def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
+        if not event_id or not message:
+            return False
+        with self.connection() as conn:
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?,'pending',0,?,?)""",
+                (event_id[:240], message[:4000], created_at, created_at),
+            )
+        return cursor.rowcount == 1
+
+    def recover_telegram_outbox(self) -> int:
+        with self.connection() as conn:
+            cursor = conn.execute(
+                "UPDATE telegram_outbox SET status='pending' WHERE status='sending'"
+            )
+        return cursor.rowcount
+
+    def claim_telegram_notifications(self, now_utc: str, limit: int = 10) -> list[dict[str, Any]]:
+        claimed = []
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT id,event_id,message,attempts FROM telegram_outbox
+                   WHERE status='pending' AND next_attempt_at_utc<=?
+                   ORDER BY id LIMIT ?""",
+                (now_utc, max(1, min(int(limit), 50))),
+            ).fetchall()
+            for row in rows:
+                cursor = conn.execute(
+                    """UPDATE telegram_outbox SET status='sending',attempts=attempts+1
+                       WHERE id=? AND status='pending'""",
+                    (row["id"],),
+                )
+                if cursor.rowcount == 1:
+                    claimed.append({
+                        "id": row["id"], "event_id": row["event_id"],
+                        "message": row["message"], "attempts": row["attempts"] + 1,
+                    })
+        return claimed
+
+    def mark_telegram_notification_sent(
+        self, notification_id: int, sent_at: str, message_id: str | None = None
+    ) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """UPDATE telegram_outbox SET status='sent',sent_at_utc=?,
+                   telegram_message_id=?,last_error=NULL WHERE id=? AND status='sending'""",
+                (sent_at, message_id, notification_id),
+            )
+
+    def retry_telegram_notification(
+        self, notification_id: int, next_attempt_at: str, error: str,
+        permanent: bool = False,
+    ) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """UPDATE telegram_outbox SET status=?,next_attempt_at_utc=?,last_error=?
+                   WHERE id=? AND status='sending'""",
+                ("failed" if permanent else "pending", next_attempt_at, error[:500], notification_id),
+            )
+
+    def telegram_outbox_counts(self) -> dict[str, int]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT status,COUNT(*) AS count FROM telegram_outbox GROUP BY status"
+            ).fetchall()
+        counts = {"pending": 0, "sending": 0, "sent": 0, "failed": 0}
+        counts.update({str(row["status"]): int(row["count"]) for row in rows})
+        return counts
 
     @staticmethod
     def _dashboard_match(
@@ -336,7 +538,11 @@ class Database:
                 "status": row["status"] if row else default_status,
                 "checked_at_utc": row["checked_at_utc"] if row else None,
             }
-        services["sqlite"] = {"status": "connected", "checked_at_utc": None}
+        sqlite_row = checks.get("sqlite")
+        services["sqlite"] = {
+            "status": sqlite_row["status"] if sqlite_row else "connected",
+            "checked_at_utc": sqlite_row["checked_at_utc"] if sqlite_row else None,
+        }
         selected = [
             self._dashboard_match(
                 json.loads(row["payload_json"]), row["selection_order"],
@@ -375,7 +581,7 @@ class Database:
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
-                    "can_stop": bot["state"] in ("running", "stopping"), "message": bot["message"]},
+                    "can_stop": False, "message": bot["message"]},
             "capital": {"currency": capital["currency"], "available": capital["available"],
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
             "active_position": active_position,

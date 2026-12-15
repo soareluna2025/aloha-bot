@@ -3,16 +3,12 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map(), paperStatus: null };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
     if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
-    const amount = Number(value);
-    return amount.toLocaleString("ro-RO", {
-      minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
-      maximumFractionDigits: 2
-    }) + " " + currency;
+    return Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + currency;
   };
   const safeArray = (value) => Array.isArray(value) ? value : [];
 
@@ -29,8 +25,9 @@
     $("headerDot").className = "state-dot " + (connected ? "online" : "offline");
     text("headerState", message || (connected ? "API CONECTAT" : "API INDISPONIBIL"));
     if (!connected) {
-      $("startButton").disabled = true;
-      $("stopButton").disabled = true;
+      const start = $("startButton"), stop = $("stopButton");
+      if (start) start.disabled = true;
+      if (stop) stop.disabled = true;
     }
   }
 
@@ -38,7 +35,7 @@
     const value = String(status || "").toLowerCase();
     if (["connected", "online", "ok", "healthy", "ready"].includes(value)) return "online";
     if (["disconnected", "offline", "error", "failed"].includes(value)) return "offline";
-    if (["degraded", "stale", "warning", "waiting", "not_configured"].includes(value)) return "warning";
+    if (["degraded", "stale", "warning"].includes(value)) return "warning";
     return "";
   }
 
@@ -53,12 +50,7 @@
     for (const [key, id] of map) {
       const item = connections && connections[key];
       const status = item && typeof item === "object" ? item.status : item;
-      const labels = {
-        waiting: key === "aloha_api" ? "AȘTEAPTĂ FEED" : "AȘTEAPTĂ MECI",
-        not_configured: "NECONFIGURAT",
-        unknown: "NEVERIFICAT"
-      };
-      const label = labels[status] || (status ? String(status).replaceAll("_", " ").toUpperCase() : "NEVERIFICAT");
+      const label = status ? String(status).replaceAll("_", " ").toUpperCase() : "NEVERIFICAT";
       text(id, label);
       $(id).className = "connection-status " + statusClass(status);
       if (statusClass(status) === "online") online++;
@@ -75,39 +67,7 @@
     $("positionDetails").hidden = empty;
     if (empty) { text("positionMeta", "FĂRĂ POZIȚIE"); return; }
     text("positionMeta", position.status || "ACTIVĂ");
-    const matchNode = $("positionMatch");
-    matchNode.replaceChildren();
-    const home = position.home_team;
-    const away = position.away_team;
-    if (home && away) {
-      const addTeam = (team, redCount) => {
-        const group = document.createElement("span");
-        group.className = "position-team";
-        const name = document.createElement("span");
-        name.className = "position-team-name";
-        name.textContent = team.name || "—";
-        group.appendChild(name);
-        const reds = Math.max(0, Number(redCount) || 0);
-        if (reds > 0) {
-          const marker = document.createElement("span");
-          marker.className = "red-card-marker";
-          marker.setAttribute("aria-label", reds + (reds === 1 ? " cartonaș roșu" : " cartonașe roșii"));
-          const count = document.createElement("span");
-          count.className = "red-card-count";
-          count.textContent = String(reds);
-          marker.appendChild(count);
-          group.appendChild(marker);
-        }
-        return group;
-      };
-      const reds = position.red_cards || {};
-      const separator = document.createElement("span");
-      separator.className = "position-match-separator";
-      separator.textContent = "vs";
-      matchNode.append(addTeam(home, reds.home), separator, addTeam(away, reds.away));
-    } else {
-      matchNode.textContent = position.match_name || [position.home, position.away].filter(Boolean).join(" vs ");
-    }
+    text("positionMatch", position.match_name || [position.home, position.away].filter(Boolean).join(" vs "));
     text("positionMarket", position.market || "OVER 0.5 YES");
     text("positionPrice", position.average_entry_price == null ? "—" : Number(position.average_entry_price).toFixed(3));
     text("positionShares", position.filled_shares == null ? "—" : Number(position.filled_shares).toLocaleString("ro-RO"));
@@ -220,8 +180,21 @@
       const reds = Math.max(0, Number(redCount) || 0);
       els.marker.hidden = reds === 0;
       els.marker.setAttribute("aria-label", reds + (reds === 1 ? " cartonaș roșu" : " cartonașe roșii"));
-      els.count.hidden = reds === 0;
-      els.count.textContent = reds > 0 ? String(reds) : "";
+      els.count.hidden = reds <= 1;
+      els.count.textContent = reds > 1 ? String(reds) : "";
+    };
+
+    const formatQuoteAge = (value, source) => {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "AȘTEPTARE";
+      const time = date.toLocaleTimeString("ro-RO", {
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      }) + "." + String(date.getMilliseconds()).padStart(3, "0");
+      const age = Math.max(0, Date.now() - date.getTime()) / 1000;
+      const sourceLabel = source === "websocket" ? "WS" :
+        (source === "rest" || source === "rest_reconciliation" ? "REST" :
+        (source === "stale" ? "STALE" : "OFF"));
+      return sourceLabel + " · " + time + " · " + age.toFixed(1).replace(".", ",") + " s";
     };
 
     const createCard = () => {
@@ -236,6 +209,7 @@
       date.append(dateTime, dateDay);
       meta.append(competition, lambda, date);
       const teams = make("div", "match-teams");
+      const priceUpdated = make("span", "match-price-updated");
       const home = createTeam("home");
       const center = make("div", "match-center");
       const countdown = make("span", "match-countdown");
@@ -243,8 +217,8 @@
       center.append(countdown, score);
       const away = createTeam("away");
       teams.append(price, home, center, away);
-      card.append(meta, teams);
-      card._matchElements = { competition, price, lambda, dateTime, dateDay, home, away, countdown, score };
+      card.append(meta, teams, priceUpdated);
+      card._matchElements = { competition, price, priceUpdated, lambda, dateTime, dateDay, home, away, countdown, score };
       return card;
     };
 
@@ -266,12 +240,20 @@
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
       const marketState = state.polymarketByMatch.get(key);
-      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid !== false
+      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid === true
         ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
       els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
         ? Number(bestAskCents).toFixed(1).replace(".", ",") + "¢" : "—";
-      els.price.title = marketState && marketState.quote_confirmed_at_utc
-        ? "Ultima confirmare Order Book: " + marketState.quote_confirmed_at_utc
+      const quoteTimestamp = marketState && marketState.quote_confirmed_at_utc;
+      const quoteSource = marketState && marketState.quote_connection;
+      els.priceUpdated.dataset.quoteTimestamp = quoteTimestamp || "";
+      els.priceUpdated.dataset.quoteSource = quoteSource || "";
+      els.priceUpdated.textContent = quoteTimestamp ? formatQuoteAge(quoteTimestamp, quoteSource) : "AȘTEPTARE PREȚ";
+      els.priceUpdated.title = quoteTimestamp
+        ? "Ora confirmării la server: " + quoteTimestamp
+        : "Nu a fost primită încă o confirmare de preț.";
+      els.price.title = quoteTimestamp
+        ? "Ultima confirmare Order Book la server: " + quoteTimestamp
         : "Preț indisponibil sau neconfirmat";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
@@ -303,6 +285,15 @@
     if (!window.__alohaMatchCountdownTimer) {
       window.__alohaMatchCountdownTimer = window.setInterval(() => {
         document.querySelectorAll(".match-countdown[data-kickoff]").forEach(updateMatchCountdown);
+      }, 1000);
+    }
+    if (!window.__alohaQuoteAgeTimer) {
+      window.__alohaQuoteAgeTimer = window.setInterval(() => {
+        document.querySelectorAll(".match-price-updated[data-quote-timestamp]").forEach((node) => {
+          if (node.dataset.quoteTimestamp) {
+            node.textContent = formatQuoteAge(node.dataset.quoteTimestamp, node.dataset.quoteSource);
+          }
+        });
       }, 1000);
     }
   }
@@ -339,12 +330,14 @@
     text("capitalAvailable", money(capital.available, currency));
     text("capitalLocked", money(capital.locked, currency));
     text("capitalProfit", money(capital.net_profit, currency));
-    $("startButton").disabled = !(state.connected && bot.can_start === true);
-    $("stopButton").disabled = !(state.connected && bot.can_stop === true);
+    const legacyStart = $("startButton"), legacyStop = $("stopButton");
+    if (legacyStart) legacyStart.disabled = !(state.connected && bot.can_start === true);
+    if (legacyStop) legacyStop.disabled = !(state.connected && bot.can_stop === true);
     renderPosition(snapshot.active_position || null, currency);
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
+    if (snapshot.paper) renderPaper(snapshot.paper);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
@@ -360,23 +353,94 @@
     }
   }
 
-  async function command(action) {
-    const button = action === "start" ? $("startButton") : $("stopButton");
-    if (button.disabled) return;
-    button.disabled = true;
+  function paperToken() { return $("paperToken").value.trim(); }
+
+  function paperFeedback(message, error = false) {
+    const node = $("paperFeedback");
+    node.textContent = message;
+    node.classList.toggle("is-error", error);
+  }
+
+  function renderPaper(status) {
+    if (!status || typeof status !== "object") return;
+    state.paperStatus = status;
+    const stateName = String(status.state || "unknown");
+    const label = {
+      unconfigured: "NECONFIGURAT",
+      stopped: status.loss_latch ? "OPRIT · PIERDERE" : "OPRIT",
+      running: "ACTIV · PAPER",
+      stopping: "STOPPING · POZIȚIE GESTIONATĂ",
+      reconciliation_required: "BLOCAT · RECONCILIERE"
+    }[stateName] || stateName.replaceAll("_", " ").toUpperCase();
+    text("paperState", label);
+    $("paperState").className = "paper-state " + (stateName === "running" ? "online" : (status.loss_latch || stateName === "reconciliation_required" ? "offline" : ""));
+    text("paperAvailable", money(status.available_balance));
+    text("paperLocked", money(status.locked_balance));
+    text("paperClosed", status.closed_trade_count == null ? "—" : status.closed_trade_count);
+    const position = status.open_position;
+    text("paperPosition", position
+      ? "Poziție PAPER deschisă: " + (position.match_name || position.source_match_id) + " · " + position.shares + " shares."
+      : "Nu există poziție PAPER deschisă.");
+    $("paperStart").disabled = stateName !== "stopped" || Boolean(status.loss_latch);
+    $("paperStop").disabled = stateName !== "running";
+    $("paperResetLoss").disabled = !status.loss_latch;
+    $("paperConfigure").disabled = stateName !== "unconfigured";
+    $("paperBalance").disabled = stateName !== "unconfigured";
+  }
+
+  async function paperRequest(path, method = "GET", body = null) {
+    const token = paperToken();
+    if (!token) throw new Error("Introdu tokenul de control PAPER configurat pe server.");
+    const headers = { Accept: "application/json", "X-Paper-Control-Token": token };
+    if (body !== null) headers["Content-Type"] = "application/json";
+    const response = await fetch(API_BASE + path, {
+      method, headers, cache: "no-store",
+      ...(body !== null ? { body: JSON.stringify(body) } : {})
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || result.message || ("HTTP " + response.status));
+    return result;
+  }
+
+  async function paperAction(action) {
+    const buttons = ["paperCheck", "paperConfigure", "paperStart", "paperStop", "paperResetLoss"];
+    buttons.forEach(id => { $(id).disabled = true; });
+    let commandConfirmed = false;
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/" + action, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({})
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.detail || result.message || "HTTP " + response.status);
-      toast(result.message || (action === "start" ? "Comanda START a fost transmisă." : "Comanda STOP a fost transmisă."));
-      await refresh();
+      if (action === "check") {
+        renderPaper(await paperRequest("/api/v1/paper/status"));
+        paperFeedback("Status PAPER verificat de API.");
+        return;
+      }
+      if (action === "configure") {
+        const amount = Number($("paperBalance").value);
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error("Introdu un sold virtual pozitiv.");
+        await paperRequest("/api/v1/paper/configure", "POST", { initial_balance_usdc: String(amount) });
+      } else if (action === "start") {
+        await paperRequest("/api/v1/paper/start", "POST", {});
+      } else if (action === "stop") {
+        await paperRequest("/api/v1/paper/stop", "POST", {});
+      } else if (action === "reset-loss") {
+        const reason = $("paperResetReason").value.trim();
+        if (!reason) throw new Error("Resetarea loss latch necesită un motiv explicit.");
+        await paperRequest("/api/v1/paper/reset-loss", "POST", { reason });
+        $("paperResetReason").value = "";
+      }
+      commandConfirmed = true;
+      try {
+        renderPaper(await paperRequest("/api/v1/paper/status"));
+        paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată de API.");
+      } catch (statusError) {
+        state.paperStatus = null;
+        paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată; statusul nu a putut fi reîncărcat: " + statusError.message, true);
+      }
     } catch (error) {
-      toast("Comanda nu a fost confirmată: " + error.message);
-      await refresh();
+      paperFeedback((commandConfirmed ? "Comanda a fost confirmată; " : "Acțiune PAPER neconfirmată: ") + error.message, true);
+    } finally {
+      $("paperCheck").disabled = false;
+      if (state.paperStatus) renderPaper(state.paperStatus);
+      else ["paperConfigure", "paperStart", "paperStop", "paperResetLoss"].forEach(id => { $(id).disabled = true; });
+      if (state.snapshot) render(state.snapshot);
     }
   }
 
@@ -428,8 +492,11 @@
     state.connectivityExpanded = !state.connectivityExpanded;
     if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
-  $("startButton").addEventListener("click", () => command("start"));
-  $("stopButton").addEventListener("click", () => command("stop"));
+  $("paperCheck").addEventListener("click", () => paperAction("check"));
+  $("paperConfigure").addEventListener("click", () => paperAction("configure"));
+  $("paperStart").addEventListener("click", () => paperAction("start"));
+  $("paperStop").addEventListener("click", () => paperAction("stop"));
+  $("paperResetLoss").addEventListener("click", () => paperAction("reset-loss"));
   refresh();
   connectSocket();
   window.setInterval(refresh, 15000);

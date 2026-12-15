@@ -23,7 +23,8 @@ DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
-MAX_QUOTE_AGE_SECONDS = 25
+CONNECTIVITY_STALE_SECONDS = 30
+QUOTE_STALE_SECONDS = 30
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
@@ -144,6 +145,7 @@ def normalise_book(raw: dict[str, Any]) -> dict[str, Any]:
         "tick_size": raw.get("tick_size", raw.get("tickSize")),
         "neg_risk": raw.get("neg_risk", raw.get("negRisk")),
         "received_at_utc": utc_now(),
+        "depth_valid": True,
     }
 
 
@@ -247,6 +249,8 @@ class PolymarketService:
         self._books: dict[str, dict[str, Any]] = {}
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
+        self._wake = asyncio.Event()
+        self._book_versions: dict[str, int] = {}
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -266,10 +270,15 @@ class PolymarketService:
                 "Accept": "application/json",
             })
         self._stop = asyncio.Event()
+        self._wake = asyncio.Event()
         self._ws_task = None
+
+    def notify_selection_changed(self) -> None:
+        self._wake.set()
 
     async def close(self) -> None:
         self._stop.set()
+        self._wake.set()
         if self._ws_task:
             self._ws_task.cancel()
             try:
@@ -279,22 +288,95 @@ class PolymarketService:
         await self.client.aclose()
 
     def _set_connectivity(self, status: str, detail: str | None = None) -> None:
+        if self.database is None:
+            return
         try:
+            checked_at = utc_now()
             with self.database.connection() as conn:
+                previous = conn.execute(
+                    "SELECT status FROM service_checks WHERE service='polymarket'"
+                ).fetchone()
                 conn.execute(
                     """INSERT INTO service_checks(service,status,checked_at_utc,detail)
                        VALUES('polymarket',?,?,?) ON CONFLICT(service) DO UPDATE SET
                        status=excluded.status, checked_at_utc=excluded.checked_at_utc,
                        detail=excluded.detail""",
-                    (status, utc_now(), (detail or "")[:240]),
+                    (status, checked_at, (detail or "")[:240]),
                 )
+            changed = previous is None or previous["status"] != status
+            if previous and previous["status"] != status:
+                self.database.enqueue_telegram_notification(
+                    f"service:polymarket:{previous['status']}:{status}:{checked_at}",
+                    f"ALOHA-BOT — conexiunea Polymarket s-a schimbat: {previous['status']} → {status}. {detail or ''}".strip(),
+                    checked_at,
+                )
+            if changed:
+                self._emit_update()
         except Exception:
             LOGGER.exception("Could not update Polymarket connectivity state")
 
+    def _mark_connectivity_stale(self, now: datetime | None = None) -> bool:
+        if self.database is None:
+            return False
+        current = now or datetime.now(timezone.utc)
+        try:
+            with self.database.connection() as conn:
+                row = conn.execute(
+                    "SELECT status,checked_at_utc FROM service_checks WHERE service='polymarket'"
+                ).fetchone()
+                if not row or row["status"] != "connected" or not row["checked_at_utc"]:
+                    return False
+                checked_at = row["checked_at_utc"]
+                try:
+                    last = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+                    if last.tzinfo is None:
+                        last = last.replace(tzinfo=timezone.utc)
+                    expired = (current - last).total_seconds() >= CONNECTIVITY_STALE_SECONDS
+                except (TypeError, ValueError):
+                    expired = True
+                if not expired:
+                    return False
+                cursor = conn.execute(
+                    """UPDATE service_checks SET status='degraded',
+                       detail='No successful Polymarket network confirmation within stale timeout.'
+                       WHERE service='polymarket' AND status='connected' AND checked_at_utc=?""",
+                    (checked_at,),
+                )
+                changed = cursor.rowcount == 1
+                if changed:
+                    self._emit_update()
+                return changed
+        except Exception:
+            LOGGER.exception("Could not evaluate Polymarket connectivity freshness")
+            return False
+
     async def _get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
-        response = await self.client.get(url, params=params)
-        response.raise_for_status()
-        return response.json()
+        retryable_statuses = {429, 500, 502, 503, 504}
+        for attempt in range(3):
+            try:
+                response = await self.client.get(url, params=params)
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in retryable_statuses or attempt == 2:
+                    raise
+                retry_after = exc.response.headers.get("Retry-After")
+                try:
+                    delay = min(5.0, max(0.0, float(retry_after))) if retry_after is not None else 0.5 * (2 ** attempt)
+                except (TypeError, ValueError):
+                    delay = 0.5 * (2 ** attempt)
+                LOGGER.warning(
+                    "Polymarket HTTP %s from %s; retry %s/2 in %.2fs",
+                    exc.response.status_code, url, attempt + 1, delay,
+                )
+                await asyncio.sleep(delay)
+            except httpx.TransportError:
+                if attempt == 2:
+                    raise
+                delay = 0.5 * (2 ** attempt)
+                LOGGER.warning("Polymarket transport error from %s; retry %s/2 in %.2fs", url, attempt + 1, delay)
+                await asyncio.sleep(delay)
+        raise RuntimeError("Polymarket request exhausted its retry budget.")
 
     async def discover(self, match: dict[str, Any]) -> dict[str, Any]:
         # Discovery follows AlohaScan's Soccer series/tag -> fixture matcher ->
@@ -312,20 +394,141 @@ class PolymarketService:
         raw = await self._get_json(f"{CLOB_BASE}/book", {"token_id": asset_id})
         return normalise_book(raw)
 
+    async def fetch_resolution(self, state: dict[str, Any]) -> dict[str, Any]:
+        """Resolve only a closed binary market with an exact 1/0 outcome-price pair."""
+        market_id = str(state.get("market_id") or "")
+        if not market_id:
+            return {"resolved": False, "reason": "gamma_market_id_missing"}
+        market = await self._get_json(f"{GAMMA_BASE}/markets/{market_id}")
+        if not isinstance(market, dict):
+            return {"resolved": False, "reason": "gamma_market_details_invalid"}
+        if market.get("closed") is not True or market.get("acceptingOrders") is not False:
+            return {"resolved": False, "reason": "market_not_closed"}
+        labels = _json_array(market.get("outcomes"))
+        prices = _json_array(market.get("outcomePrices"))
+        yes_index = _yes_outcome_index(labels)
+        if len(labels) != 2 or len(prices) != 2 or yes_index is None:
+            return {"resolved": False, "reason": "binary_outcome_mapping_invalid"}
+        no_index = 1 - yes_index
+        yes_price, no_price = _decimal(prices[yes_index]), _decimal(prices[no_index])
+        if yes_price == Decimal("1") and no_price == Decimal("0"):
+            return {"resolved": True, "outcome": "yes", "source": "gamma_closed_market"}
+        if yes_price == Decimal("0") and no_price == Decimal("1"):
+            return {"resolved": True, "outcome": "no", "source": "gamma_closed_market"}
+        return {"resolved": False, "reason": "market_not_final_binary_yes_no"}
+
+    async def fetch_fee_info(self, state: dict[str, Any]) -> dict[str, Any]:
+        """Read the market's authoritative Gamma fee schedule; fail closed if incomplete."""
+        if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE:
+            raise ValueError("Fee metadata is restricted to matched Over 0.5 Goals YES markets.")
+        protocol = str(state.get("protocol_version") or "").casefold()
+        if protocol not in {"v1", "v2"}:
+            return {"supported": False, "reason": "market_protocol_missing_or_unsupported"}
+        market_id = str(state.get("market_id") or "")
+        if not market_id:
+            return {"supported": False, "reason": "gamma_market_id_missing"}
+        market = await self._get_json(f"{GAMMA_BASE}/markets/{market_id}")
+        if not isinstance(market, dict):
+            return {"supported": False, "reason": "gamma_market_details_invalid"}
+        fees_enabled = market.get("feesEnabled")
+        if fees_enabled is False:
+            return {"supported": True, "model": "gamma_no_fee", "rate": "0",
+                    "exponent": "1", "source": "gamma_market_details"}
+        if fees_enabled is not True:
+            return {"supported": False, "reason": "gamma_fees_enabled_flag_missing"}
+        schedule = market.get("feeSchedule")
+        if schedule is None and isinstance(market.get("trading"), dict):
+            schedule = market["trading"].get("feeSchedule")
+        if isinstance(schedule, str):
+            try:
+                schedule = json.loads(schedule)
+            except (TypeError, ValueError):
+                schedule = None
+        if not isinstance(schedule, dict):
+            return {"supported": False, "reason": "gamma_fee_schedule_missing"}
+        rate, exponent = _decimal(schedule.get("rate")), _decimal(schedule.get("exponent"))
+        taker_only = schedule.get("takerOnly")
+        if rate is None or exponent is None or rate < 0 or exponent < 0 or not isinstance(taker_only, bool):
+            return {"supported": False, "reason": "gamma_fee_schedule_invalid"}
+        return {
+            "supported": True,
+            "model": "gamma_market_fee_schedule",
+            "rate": str(rate),
+            "exponent": str(exponent),
+            "taker_only": taker_only,
+            "rebate_rate": str(_decimal(schedule.get("rebateRate")) or Decimal("0")),
+            "source": "gamma_market_details",
+        }
+
     async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
         if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
             raise ValueError("Market access denied: only Over 0.5 Goals YES is authorized.")
-        if state.get("protocol_version") != "v1":
-            raise ValueError("Price history is currently supported only for Protocol V1 Over 0.5 YES markets.")
-        if interval not in ("1h", "1d", "1w", "max"):
-            raise ValueError("interval must be one of: 1h, 1d, 1w, max.")
+        if interval not in ("1h", "6h", "1d", "1w", "1m", "max", "all"):
+            raise ValueError("interval must be one of: 1h, 6h, 1d, 1w, 1m, max, all.")
         asset_id = state.get("yes_asset_id")
         if not asset_id:
             raise ValueError("Matched market has no YES outcome asset ID.")
+        # Current Polymarket price history is served by Data API v2. The
+        # token_id parameter is the CLOB outcome asset ID; V1 and V2 identifiers
+        # are passed through unchanged. bucket_seconds is measured in seconds.
         params = {"token_id": asset_id, "interval": interval}
-        if interval != "max":
+        if interval not in ("max", "all"):
             params["bucket_seconds"] = 3600
         return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
+
+    def _mark_not_selected(self, source_id: str) -> bool:
+        # A finished fixture is terminal; removing it from Aloha's active
+        # selection queue must never downgrade its persisted lifecycle state.
+        existing = self.store.get(source_id) or {}
+        if existing.get("status") == "finished":
+            return False
+        if self.database is not None:
+            try:
+                if hasattr(self.database, "active_position_match_ids"):
+                    if source_id in {str(value) for value in self.database.active_position_match_ids()}:
+                        return False
+                if hasattr(self.database, "paper_open_matches"):
+                    if any(str(item.get("source_match_id")) == source_id
+                           for item in self.database.paper_open_matches()):
+                        return False
+            except Exception:
+                LOGGER.exception("Could not verify open-position protection; preserving market state")
+                return False
+        self.store.save(source_id, {
+            "source_match_id": source_id,
+            "status": "not_selected",
+            "reason": "Fixture is no longer in the Aloha selection queue.",
+            "updated_at_utc": utc_now(),
+        })
+        return True
+
+    def _discovery_retry_due(self, state: dict[str, Any]) -> bool:
+        raw = state.get("last_discovery_at_utc")
+        if not raw:
+            return True
+        try:
+            last = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - last).total_seconds() >= DISCOVERY_RETRY_SECONDS
+        except (TypeError, ValueError):
+            return True
+
+    def _set_book_snapshot(self, state: dict[str, Any], book: dict[str, Any], source: str) -> None:
+        best = _decimal(book.get("best_ask"))
+        asset_id = str(state.get("yes_asset_id") or "")
+        state["book"] = book
+        state["initial_book_loaded"] = True
+        state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
+        state["over_05_yes_best_ask_cents"] = (
+            int((best * 100).quantize(Decimal("1"))) if best is not None else None
+        )
+        state["quote_valid"] = best is not None and self._ws_connected
+        state["quote_connection"] = source if state["quote_valid"] else ("disconnected" if best is not None else "empty")
+        state["quote_confirmed_at_utc"] = utc_now()
+        state["last_market_update_at_utc"] = utc_now()
+        if asset_id:
+            self._books[asset_id] = book
 
     async def refresh_match(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
@@ -337,21 +540,40 @@ class PolymarketService:
         for forbidden_key in ("no_asset_id", "no_token_id", "metadata", "outcomes"):
             state.pop(forbidden_key, None)
         state["source_match_id"] = match_id
-        state["aloha_match"] = {
+        previous_aloha_match = state.get("aloha_match") or {}
+        current_aloha_match = {
             "home": ((match.get("home_team") or match.get("home") or {}).get("name")),
             "away": ((match.get("away_team") or match.get("away") or {}).get("name")),
             "kickoff_utc": match.get("kickoff_utc"),
             "fixture_id": (match.get("source") or {}).get("fixture_id"),
         }
+        fixture_changed = bool(previous_aloha_match) and previous_aloha_match != current_aloha_match
+        state["aloha_match"] = current_aloha_match
+        matched_but_invalid = (
+            state.get("status") == "matched"
+            and (
+                state.get("market_scope") != ALLOWED_MARKET_SCOPE
+                or not _is_over_half_goals(state.get("question"))
+            )
+        )
         should_discover = (
-            state.get("status") != "matched"
-            or state.get("market_scope") != ALLOWED_MARKET_SCOPE
-            or not _is_over_half_goals(state.get("question"))
+            matched_but_invalid
             or not state.get("last_discovery_at_utc")
+            or (
+                state.get("status") != "matched"
+                and (
+                    fixture_changed
+                    or (
+                        state.get("status") != "market_resolved"
+                        and self._discovery_retry_due(state)
+                    )
+                )
+            )
         )
         if should_discover:
             try:
                 discovered = await self.discover(match)
+                self._set_connectivity("connected", "Gamma discovery request confirmed.")
                 if (
                     discovered.get("status") not in ("matched", "unsupported_protocol")
                     or discovered.get("market_id") != state.get("market_id")
@@ -377,36 +599,73 @@ class PolymarketService:
                 self._set_connectivity("degraded", self._last_error)
                 self.store.save(match_id, state)
                 return state
-        if state.get("status") == "matched" and not state.get("initial_book_loaded"):
+        if state.get("status") == "matched":
+            asset_id = str(state.get("yes_asset_id") or "")
+            version_before_request = self._book_versions.get(asset_id, 0)
             try:
-                state["book"] = await self.fetch_book(state)
-                state["initial_book_loaded"] = True
-                best_ask = _decimal((state.get("book") or {}).get("best_ask"))
-                state["over_05_yes_best_ask_cents_exact"] = str(best_ask * 100) if best_ask is not None else None
-                state["over_05_yes_best_ask_cents"] = (
-                    int((best_ask * 100).quantize(Decimal("1"))) if best_ask is not None else None
-                )
-                state["quote_valid"] = best_ask is not None
-                state["quote_connection"] = "rest"
-                state["quote_confirmed_at_utc"] = utc_now()
-                self._books[str(state.get("yes_asset_id"))] = state["book"]
-                state["last_market_update_at_utc"] = utc_now()
-                state.pop("market_data_error", None)
-                self._set_connectivity("connected", "Public Gamma and CLOB market data responding.")
+                book = await self.fetch_book(state)
+                if version_before_request == self._book_versions.get(asset_id, 0):
+                    if self._ws_connected:
+                        self._set_book_snapshot(state, book, "rest")
+                    else:
+                        state.pop("book", None)
+                        state["over_05_yes_best_ask_cents"] = None
+                        state["over_05_yes_best_ask_cents_exact"] = None
+                        state["quote_valid"] = False
+                        state["quote_connection"] = "disconnected"
+                        state["initial_book_loaded"] = False
+                    state.pop("market_data_error", None)
+                    self._set_connectivity("connected", "Public Gamma/CLOB request confirmed.")
+                else:
+                    latest = self.store.get(match_id)
+                    if latest and latest.get("status") == "matched":
+                        state.update(latest)
             except Exception as exc:
-                # A failed refresh must never leave a stale executable quote available.
-                state.pop("book", None)
-                state["initial_book_loaded"] = False
-                state["over_05_yes_best_ask_cents"] = None
-                state["over_05_yes_best_ask_cents_exact"] = None
-                state["quote_valid"] = False
-                state["quote_connection"] = "error"
-                state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
-                self._set_connectivity("degraded", state["market_data_error"])
-        else:
-            self._set_connectivity("connected", "Gamma discovery responding; no unique supported market match.")
+                if version_before_request == self._book_versions.get(asset_id, 0):
+                    state["market_data_error"] = f"{type(exc).__name__}: {exc}"[:240]
+                    existing_book = state.get("book") if isinstance(state.get("book"), dict) else {}
+                    existing_best_ask = _decimal(existing_book.get("best_ask"))
+                    # A failed REST reconciliation must not erase a valid quote
+                    # while the market WebSocket is still connected. The WS
+                    # heartbeat owns connection validity; disconnect handling
+                    # invalidates the quote independently.
+                    if (
+                        self._ws_connected
+                        and state.get("quote_valid") is True
+                        and existing_best_ask is not None
+                    ):
+                        self._set_connectivity(
+                            "connected",
+                            "WebSocket remains active; REST order-book reconciliation failed.",
+                        )
+                    else:
+                        state.pop("book", None)
+                        state["initial_book_loaded"] = False
+                        state["over_05_yes_best_ask_cents"] = None
+                        state["over_05_yes_best_ask_cents_exact"] = None
+                        state["quote_valid"] = False
+                        state["quote_connection"] = "error"
+                        self._set_connectivity("degraded", state["market_data_error"])
+                else:
+                    latest = self.store.get(match_id)
+                    if latest and latest.get("status") == "matched":
+                        state.update(latest)
         state["updated_at_utc"] = utc_now()
         self.store.save(match_id, state)
+        if previous.get("status") != state.get("status") and self.database is not None:
+            status = str(state.get("status") or "unknown")
+            teams = f"{current_aloha_match.get('home') or '—'} vs {current_aloha_match.get('away') or '—'}"
+            market = str(state.get("question") or "")
+            event_id = f"polymarket-match:{match_id}:{status}:{state.get('market_id') or state.get('event_slug') or ''}:{state['updated_at_utc']}"
+            message = f"ALOHA-BOT — Polymarket {teams}: {status}."
+            if market and status == "matched":
+                message += f" Piață: {market}."
+            if state.get("reason") and status != "matched":
+                message += f" Motiv: {state['reason']}"
+            try:
+                self.database.enqueue_telegram_notification(event_id, message, state["updated_at_utc"])
+            except Exception:
+                LOGGER.exception("Could not enqueue Polymarket state notification")
         self._emit_update()
         return state
 
@@ -415,35 +674,34 @@ class PolymarketService:
         if not state:
             return None
         result = dict(state)
+        if result.get("status") == "matched" and result.get("quote_valid") is True:
+            quote_at = result.get("quote_confirmed_at_utc") or result.get("last_market_update_at_utc")
+            try:
+                parsed_quote_at = datetime.fromisoformat(str(quote_at).replace("Z", "+00:00"))
+                if parsed_quote_at.tzinfo is None:
+                    parsed_quote_at = parsed_quote_at.replace(tzinfo=timezone.utc)
+                quote_age = (datetime.now(timezone.utc) - parsed_quote_at.astimezone(timezone.utc)).total_seconds()
+                if quote_age > QUOTE_STALE_SECONDS:
+                    result["quote_valid"] = False
+                    result["quote_connection"] = "stale"
+                    result["quote_stale"] = True
+            except (TypeError, ValueError):
+                result["quote_valid"] = False
+                result["quote_connection"] = "stale"
+                result["quote_stale"] = True
         if result.get("status") == "matched" and (
             result.get("market_scope") != ALLOWED_MARKET_SCOPE
             or not _is_over_half_goals(result.get("question"))
         ):
             result.update({"status": "market_access_blocked", "reason": "Only Over 0.5 Goals YES is authorized."})
-            for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents"):
+            for forbidden_key in ("yes_asset_id", "no_asset_id", "no_token_id", "book", "over_05_yes_best_ask_cents", "over_05_yes_best_ask_cents_exact"):
                 result.pop(forbidden_key, None)
-        if result.get("status") == "matched":
-            confirmed = result.get("quote_confirmed_at_utc")
-            fresh = False
-            if confirmed:
-                try:
-                    confirmed_at = datetime.fromisoformat(str(confirmed).replace("Z", "+00:00"))
-                    if confirmed_at.tzinfo is None:
-                        confirmed_at = confirmed_at.replace(tzinfo=timezone.utc)
-                    age = (datetime.now(timezone.utc) - confirmed_at).total_seconds()
-                    fresh = 0 <= age <= MAX_QUOTE_AGE_SECONDS
-                except (TypeError, ValueError):
-                    fresh = False
-            if not fresh:
-                result["quote_valid"] = False
-                result["quote_invalid_reason"] = "Quote snapshot is stale or unconfirmed."
-                result["over_05_yes_best_ask_cents"] = None
-                result["over_05_yes_best_ask_cents_exact"] = None
-                result.pop("book", None)
-        if result.get("status") != "matched":
+        if result.get("status") != "matched" or result.get("quote_valid") is not True:
             result.pop("book", None)
             result.pop("over_05_yes_best_ask_cents", None)
+            result.pop("over_05_yes_best_ask_cents_exact", None)
             result.pop("yes_asset_id", None)
+            result["quote_valid"] = False
         result.pop("metadata", None)
         result.pop("no_asset_id", None)
         result.pop("no_token_id", None)
@@ -452,80 +710,26 @@ class PolymarketService:
             amount = _decimal(budget_usdc)
             if amount is None or amount <= 0:
                 raise ValueError("budget_usdc must be a positive decimal.")
-            result["paper_buy_estimate"] = estimate_buy(result.get("book"), amount)
+            book = state.get("book") if state.get("status") == "matched" and state.get("quote_valid") is True else None
+            estimate_book = book if isinstance(book, dict) and book.get("depth_valid") is True else None
+            result["paper_buy_estimate"] = estimate_buy(estimate_book, amount)
         return result
-
-    def _mark_not_selected(self, source_id: str) -> bool:
-        # A finished fixture is terminal; removing it from Aloha's active
-        # selection queue must never downgrade its persisted lifecycle state.
-        existing = self.store.get(source_id) or {}
-        if existing.get("status") == "finished":
-            return False
-        if self.database is not None and source_id in self.database.active_position_match_ids():
-            return False
-        self.store.save(source_id, {
-            "source_match_id": source_id,
-            "status": "not_selected",
-            "reason": "Fixture is no longer in the Aloha selection queue.",
-            "updated_at_utc": utc_now(),
-        })
-        return True
-
-    async def _reconcile_quote_snapshot(self, source_id: str) -> None:
-        """Refresh a matched YES book periodically while WS is healthy.
-
-        A newer WebSocket event always wins over a REST response that was
-        already in flight. REST reconciliation never makes a disconnected
-        WebSocket quote executable/visible.
-        """
-        if not self._ws_connected:
-            return
-        state = self.store.get(source_id)
-        if not state or state.get("status") != "matched":
-            return
-        started_at = utc_now()
-        try:
-            book = await self.fetch_book(state)
-        except Exception as exc:
-            LOGGER.warning("Periodic CLOB quote reconciliation failed for %s: %s", source_id, exc)
-            return
-        latest = self.store.get(source_id) or state
-        ws_updated = latest.get("last_market_update_at_utc")
-        if ws_updated:
-            try:
-                ws_at = datetime.fromisoformat(str(ws_updated).replace("Z", "+00:00"))
-                start_dt = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
-                if ws_at.tzinfo is None:
-                    ws_at = ws_at.replace(tzinfo=timezone.utc)
-                if ws_at >= start_dt:
-                    return
-            except (TypeError, ValueError):
-                return
-        best = _decimal(book.get("best_ask"))
-        latest["book"] = book
-        latest["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
-        latest["over_05_yes_best_ask_cents"] = (
-            int((best * 100).quantize(Decimal("1"))) if best is not None else None
-        )
-        latest["quote_valid"] = self._ws_connected and best is not None
-        latest["quote_connection"] = "websocket" if self._ws_connected else "disconnected"
-        latest["quote_source"] = "rest_reconciliation"
-        latest["quote_confirmed_at_utc"] = book.get("received_at_utc") or utc_now()
-        latest["updated_at_utc"] = utc_now()
-        if best is None:
-            latest["quote_invalid_reason"] = "Order book has no executable YES ask."
-        else:
-            latest.pop("quote_invalid_reason", None)
-        self.store.save(source_id, latest)
-        self._emit_update()
 
     async def run(self) -> None:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
         while not self._stop.is_set():
             try:
-                all_selected = self.database.selected_matches()
-                selected = all_selected
-                active_position_ids = self.database.active_position_match_ids()
+                selected = [
+                    item for item in self.database.selected_matches()
+                    if item.get("eligibility_state", "eligible") != "disqualified"
+                    and within_selection_window(item)
+                ]
+                open_matches = self.database.paper_open_matches() if hasattr(self.database, "paper_open_matches") else []
+                open_by_id = {str(item.get("source_match_id")): item for item in open_matches if item.get("source_match_id")}
+                selected_by_id = {str(item.get("source_match_id")): item for item in selected if item.get("source_match_id")}
+                for source_id, open_match in open_by_id.items():
+                    selected_by_id.setdefault(source_id, open_match)
+                selected = list(selected_by_id.values())
                 finished_statuses = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
                 finished_shorts = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
                 active_selected = []
@@ -533,44 +737,24 @@ class PolymarketService:
                     source_id = str(match.get("source_match_id") or "")
                     status = str(match.get("status") or "").casefold().replace("-", "_")
                     status_short = str(match.get("status_short") or "").upper()
-                    has_position = source_id in active_position_ids
-                    if match.get("eligibility_state") == "disqualified" and not has_position and status not in finished_statuses and status_short not in finished_shorts:
+                    if status in finished_statuses or status_short in finished_shorts:
+                        if source_id and source_id in open_by_id:
+                            # Keep the original entry fixture monitored until the Polymarket
+                            # market itself reaches a confirmed final resolution.
+                            active_selected.append(open_by_id[source_id])
+                            continue
                         if source_id:
-                            state = self.store.get(source_id) or {"source_match_id": source_id}
-                            state.update({
-                                "status": "disqualified", "quote_valid": False,
-                                "over_05_yes_best_ask_cents": None,
-                                "over_05_yes_best_ask_cents_exact": None,
-                                "book": None, "reason": match.get("eligibility_reason") or "Fixture is no longer eligible.",
-                                "updated_at_utc": utc_now(),
-                            })
-                            self.store.save(source_id, state)
-                    elif status in finished_statuses or status_short in finished_shorts:
-                        if source_id:
-                            if not has_position:
-                                self.database.remove_selected_match(source_id, utc_now())
+                            self.database.remove_selected_match(source_id, utc_now())
                             state = self.store.get(source_id) or {"source_match_id": source_id}
                             state.update({
                                 "status": "finished", "quote_valid": False,
                                 "over_05_yes_best_ask_cents": None,
                                 "over_05_yes_best_ask_cents_exact": None,
-                                "book": None, "reason": "Fixture finished; removed from the eligible queue.",
-                                "updated_at_utc": utc_now(),
-                            })
-                            self.store.save(source_id, state)
-                    elif not has_position and not within_selection_window(match):
-                        if source_id:
-                            state = self.store.get(source_id) or {"source_match_id": source_id}
-                            state.update({
-                                "status": "outside_window", "quote_valid": False,
-                                "over_05_yes_best_ask_cents": None,
-                                "over_05_yes_best_ask_cents_exact": None,
-                                "book": None, "reason": "Fixture is outside the live/next-36-hour Aloha selection window.",
+                                "book": None, "reason": "Fixture finished; removed from monitoring.",
                                 "updated_at_utc": utc_now(),
                             })
                             self.store.save(source_id, state)
                     else:
-                        # Keep a disqualified or out-of-window fixture subscribed only while an open paper position needs management.
                         active_selected.append(match)
                 selected = active_selected
                 semaphore = asyncio.Semaphore(8)
@@ -586,29 +770,22 @@ class PolymarketService:
                 failures = [result for result in results if isinstance(result, Exception)]
                 for failure in failures:
                     LOGGER.error("Polymarket match refresh failed: %s", failure)
-                if self._ws_connected:
-                    quote_results = await asyncio.gather(
-                        *(self._reconcile_quote_snapshot(str(match.get("source_match_id")))
-                          for match in selected if match.get("source_match_id")),
-                        return_exceptions=True,
-                    )
-                    for failure in (item for item in quote_results if isinstance(item, Exception)):
-                        LOGGER.error("Polymarket quote reconciliation failed: %s", failure)
-                selected_ids = {str(m.get("source_match_id")) for m in all_selected}
+                selected_ids = {str(m.get("source_match_id")) for m in selected}
                 for source_id in set(self.store.all()) - selected_ids:
                     self._mark_not_selected(source_id)
+                self._mark_connectivity_stale()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 LOGGER.exception("Polymarket polling cycle failed")
                 self._set_connectivity("degraded", "Background market-data polling failed.")
             try:
-                await asyncio.wait_for(self._stop.wait(), timeout=POLL_SECONDS)
+                await asyncio.wait_for(self._wake.wait(), timeout=POLL_SECONDS)
+                self._wake.clear()
             except asyncio.TimeoutError:
                 pass
 
     async def _websocket_loop(self) -> None:
-        reconnect_delay = 1
         while not self._stop.is_set():
             asset_ids = sorted(self.store.asset_ids())
             if not asset_ids:
@@ -620,7 +797,6 @@ class PolymarketService:
                     self._ws_connected = True
                     missed_pong = False
                     await self._resync_assets(asset_ids)
-                    self._set_connectivity("connected", "Polymarket WebSocket connected; YES books resynchronized.")
                     while not self._stop.is_set():
                         if sorted(self.store.asset_ids()) != asset_ids:
                             break
@@ -635,6 +811,7 @@ class PolymarketService:
                         if message == "PONG":
                             missed_pong = False
                             self._ws_last_pong_at = utc_now()
+                            self._set_connectivity("connected", "Polymarket WebSocket heartbeat confirmed.")
                             continue
                         if message == "PING":
                             await ws.send("PONG")
@@ -651,12 +828,9 @@ class PolymarketService:
             except Exception as exc:
                 LOGGER.warning("Polymarket market WebSocket disconnected: %s", exc)
                 self._invalidate_quotes("WebSocket disconnected")
-                self._set_connectivity("degraded", f"WebSocket disconnected: {type(exc).__name__}")
-                await asyncio.sleep(reconnect_delay)
-                reconnect_delay = min(reconnect_delay * 2, 30)
+                await asyncio.sleep(2)
             else:
                 self._invalidate_quotes("WebSocket subscription changed")
-                reconnect_delay = 1
                 await asyncio.sleep(0.1)
 
     async def _resync_assets(self, asset_ids: list[str]) -> None:
@@ -669,31 +843,39 @@ class PolymarketService:
 
         async def sync(asset_id: str, state: dict[str, Any]) -> None:
             async with semaphore:
+                version_before_request = self._book_versions.get(asset_id, 0)
                 try:
                     book = await self.fetch_book(state)
-                    best = _decimal(book.get("best_ask"))
-                    state["book"] = book
-                    state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
-                    state["over_05_yes_best_ask_cents"] = int((best * 100).quantize(Decimal("1"))) if best is not None else None
-                    state["quote_valid"] = best is not None
-                    state["quote_connection"] = "websocket"
-                    state["quote_confirmed_at_utc"] = utc_now()
-                    state["last_market_update_at_utc"] = utc_now()
-                    self._books[asset_id] = book
+                    if version_before_request != self._book_versions.get(asset_id, 0):
+                        return
+                    self._set_book_snapshot(state, book, "rest")
                     self.store.save(str(state["source_match_id"]), state)
+                    self._set_connectivity("connected", "CLOB YES order book resync confirmed.")
+                    self._emit_update()
                 except Exception as exc:
                     LOGGER.warning("CLOB resync failed for asset %s: %s", asset_id, exc)
-                    state["quote_valid"] = False
-                    state["over_05_yes_best_ask_cents"] = None
-                    state["over_05_yes_best_ask_cents_exact"] = None
-                    state["book"] = None
-                    self.store.save(str(state["source_match_id"]), state)
+                    if version_before_request == self._book_versions.get(asset_id, 0):
+                        state["quote_valid"] = False
+                        state["over_05_yes_best_ask_cents"] = None
+                        state["over_05_yes_best_ask_cents_exact"] = None
+                        state["book"] = None
+                        state["quote_connection"] = "error"
+                        self.store.save(str(state["source_match_id"]), state)
+
+        await asyncio.gather(
+            *(sync(asset_id, state) for asset_id, state in states.items()),
+            return_exceptions=True,
+        )
+        self._emit_update()
 
     def _invalidate_quotes(self, reason: str) -> None:
         self._ws_connected = False
         for source_id, state in self.store.all().items():
             if state.get("status") != "matched":
                 continue
+            asset_id = str(state.get("yes_asset_id") or "")
+            if asset_id:
+                self._book_versions[asset_id] = self._book_versions.get(asset_id, 0) + 1
             state["quote_valid"] = False
             state["quote_connection"] = "disconnected"
             state["over_05_yes_best_ask_cents"] = None
@@ -707,6 +889,43 @@ class PolymarketService:
 
     def _apply_market_event(self, event: dict[str, Any]) -> None:
         event_type = str(event.get("event_type") or event.get("type") or "")
+        if event_type == "market_resolved":
+            condition_id = str(event.get("market") or event.get("condition_id") or "")
+            if not condition_id:
+                return
+            for source_id, state in self.store.all().items():
+                if state.get("status") != "matched" or str(state.get("condition_id") or "") != condition_id:
+                    continue
+                asset_id = str(state.get("yes_asset_id") or "")
+                if asset_id:
+                    self._book_versions[asset_id] = self._book_versions.get(asset_id, 0) + 1
+                    self._books.pop(asset_id, None)
+                state.update({
+                    "status": "market_resolved",
+                    "market_active": False,
+                    "market_closed": True,
+                    "accepting_orders": False,
+                    "quote_valid": False,
+                    "quote_connection": "resolved",
+                    "over_05_yes_best_ask_cents": None,
+                    "over_05_yes_best_ask_cents_exact": None,
+                    "book": None,
+                    "reason": "Polymarket resolved this market; its quote is no longer usable.",
+                    "market_resolved_at_utc": utc_now(),
+                    "updated_at_utc": utc_now(),
+                })
+                self.store.save(source_id, state)
+                if self.database is not None:
+                    try:
+                        self.database.enqueue_telegram_notification(
+                            f"polymarket-market-resolved:{source_id}:{condition_id}",
+                            f"ALOHA-BOT — piața Polymarket pentru {state.get('aloha_match', {}).get('home', '—')} vs {state.get('aloha_match', {}).get('away', '—')} a fost rezolvată.",
+                            state["updated_at_utc"],
+                        )
+                    except Exception:
+                        LOGGER.exception("Could not enqueue market-resolved notification")
+            self._emit_update()
+            return
         changes = event.get("price_changes") if event_type == "price_change" else None
         if isinstance(changes, list):
             for change in changes:
@@ -725,11 +944,20 @@ class PolymarketService:
             if event_type == "book":
                 book = normalise_book(event)
             elif event_type == "best_bid_ask":
-                book.update({"best_bid": event.get("best_bid"), "best_ask": event.get("best_ask"), "spread": event.get("spread")})
+                book.update({
+                    "best_bid": event.get("best_bid"),
+                    "best_ask": event.get("best_ask"),
+                    "spread": event.get("spread"),
+                    "bids": [],
+                    "asks": [],
+                })
+                # This event carries top-of-book prices, not full depth. Drop
+                # stale levels and prohibit estimates until a full book arrives.
+                book["depth_valid"] = False
             elif event_type == "price_change":
                 side = str(event.get("side") or "").casefold()
                 price, size = _decimal(event.get("price")), _decimal(event.get("size"))
-                if side in ("buy", "sell") and price is not None and size is not None:
+                if book.get("depth_valid") is True and side in ("buy", "sell") and price is not None and size is not None:
                     key = "bids" if side == "buy" else "asks"
                     levels = {str(x.get("price")): (_decimal(x.get("size")) or Decimal(0)) for x in book.get(key, [])}
                     if size <= 0:
@@ -749,6 +977,7 @@ class PolymarketService:
             else:
                 continue
             best = _decimal(book.get("best_ask"))
+            self._book_versions[asset_id] = self._book_versions.get(asset_id, 0) + 1
             state["book"] = book
             state["over_05_yes_best_ask_cents_exact"] = str(best * 100) if best is not None else None
             state["over_05_yes_best_ask_cents"] = int((best * 100).quantize(Decimal("1"))) if best is not None else None

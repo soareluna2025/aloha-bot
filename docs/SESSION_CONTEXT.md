@@ -570,3 +570,16 @@ Deployment must be a controlled update on STOCKHOLM only after inspecting the li
 - Authoritative context refresh commit: `aa3d2710894b69f96ad5fca6f70cc3aac11c4276`.
 - Append-only execution log created and its documentation update recorded through commit: `09d7cdd4c5bf90cb8c9664244816b8cb3e39ce60`.
 - These are documentation-only commits; the app code currently running in Render TEST remains the separately verified deployment commit `8476d467765d2210a650afa934b6c83d7c4ee95e`.
+
+## 2026-12-15 — Current integrated candidate (supersedes earlier component status)
+
+- Current work branch: `work/complete-test-integration`; commit `c9b3360b3ca9b71be36a4dd1756eb4b803c2d89d`.
+- Exact-head CI run `49545976061`: 156/156 backend tests passed, full application audit 14/14 with zero findings, Polymarket public API smoke passed.
+- Reconciled the candidate Polymarket/PAPER/Telegram stack with TEST-specific AlohaScan JSON Schema validation, 50-fixture batch limit, 90-second heartbeat, persisted 5-minute VAR eligibility lifecycle, and open-position retention.
+- SQLite schema is v5. It includes `match_eligibility`, isolated `paper_*` tables and `telegram_outbox`. Migrations from the prior schema were covered by tests.
+- Gamma V1/V2 discovery, CLOB read-only, Market WebSocket, REST reconciliation (10 seconds), discovery retry (60 seconds), stale quote rejection (30 seconds), and event-triggered discovery wake are implemented.
+- Dashboard pushes all implemented event updates over WebSocket, retains a 15-second keepalive/fallback, and displays the server quote-confirmation time to milliseconds plus an age estimate.
+- PAPER and Telegram modules are implemented. PAPER requires its separate control token; Telegram requires bot token, destination chat ID and authorized numeric user ID. No credentials were configured in this integration branch.
+- Real order execution, wallet auth, claims/redeems and real withdrawals remain disabled/not implemented.
+- No AlohaScan source or configuration was changed. The sender still routes to Production; Render TEST has no independent ingest token, so real source-to-TEST delivery is not confirmed. Empty authenticated heartbeat is supported by the receiver.
+- No Stockholm Production changes were made. TEST is ready for controlled deployment; after deployment, verify Render health/dashboard and complete iPhone Safari visual acceptance before any Production promotion.

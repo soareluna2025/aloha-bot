@@ -48,25 +48,36 @@ class AlohaIngestionApiTests(unittest.TestCase):
             conn.execute("DELETE FROM match_feed_snapshots")
             conn.execute("DELETE FROM audit_log")
             conn.execute("DELETE FROM service_checks")
+            conn.execute("DELETE FROM paper_ledger")
+            conn.execute("DELETE FROM paper_positions")
+            conn.execute("DELETE FROM paper_decisions")
+            conn.execute("""UPDATE paper_account SET state='unconfigured',initial_balance=NULL,
+                available_balance=NULL,locked_balance='0',withdrawn_balance='0',
+                closed_trade_count=0,closed_since_checkpoint=0,loss_latch=0,
+                stop_reason=NULL WHERE id=1""")
             conn.execute("UPDATE bot_state SET state='stopped',message='test reset' WHERE id=1")
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
 
-    def test_start_stop_controls_only_the_paper_bot(self):
-        with patch.dict(os.environ, {"PAPER_TRADING_ENABLED": "true"}):
-            started = self.client.post("/api/v1/bot/start")
+    def test_paper_controls_are_separate_and_token_protected(self):
+        token = "test-paper-control"
+        headers = {"X-Paper-Control-Token": token}
+        with patch.dict(os.environ, {"ALOHABOT_PAPER_CONTROL_TOKEN": token}):
+            legacy = self.client.post("/api/v1/bot/start")
+            self.assertEqual(legacy.status_code, 409)
+            configured = self.client.post(
+                "/api/v1/paper/configure", json={"initial_balance_usdc": "100"}, headers=headers
+            )
+            self.assertEqual(configured.status_code, 200, configured.text)
+            started = self.client.post("/api/v1/paper/start", headers=headers)
             self.assertEqual(started.status_code, 200, started.text)
-            self.assertEqual(started.json()["mode"], "paper")
             dashboard = self.client.get("/api/v1/dashboard").json()
-            self.assertEqual(dashboard["bot"]["state"], "running")
-            self.assertTrue(dashboard["bot"]["can_stop"])
-            stopped = self.client.post("/api/v1/bot/stop")
+            self.assertEqual(dashboard["paper"]["state"], "running")
+            stopped = self.client.post("/api/v1/paper/stop", headers=headers)
             self.assertEqual(stopped.status_code, 200, stopped.text)
-            self.assertTrue(stopped.json()["active_position_management"])
             dashboard = self.client.get("/api/v1/dashboard").json()
-            self.assertEqual(dashboard["bot"]["state"], "stopped")
-            self.assertTrue(dashboard["bot"]["can_start"])
+            self.assertEqual(dashboard["paper"]["state"], "stopped")
 
     def test_aloha_feed_heartbeat_is_marked_stale_after_ninety_seconds(self):
         with DB.connection() as conn:
@@ -78,6 +89,22 @@ class AlohaIngestionApiTests(unittest.TestCase):
             )
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["connectivity"]["aloha_api"]["status"], "stale")
+
+
+    def test_empty_batch_is_accepted_as_authenticated_heartbeat(self):
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["matches"] = []
+        response = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=payload,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["matches_received"], 0)
+        self.assertEqual(
+            self.client.get("/api/v1/dashboard").json()["connectivity"]["aloha_api"]["status"],
+            "connected",
+        )
 
     def test_accepts_sender_batch_of_fifty_fixtures(self):
         payload = json.loads(json.dumps(PAYLOAD))
