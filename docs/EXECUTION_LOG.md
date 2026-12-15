@@ -202,3 +202,14 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - V2: Al Hazem SC–Al Qadisiyah Saudi Club; best ask 0.989; dashboard quote valid through WebSocket; 25 Data API history points.
 - Telegram worker remains optional and unconfigured; tests use mocked Bot API transport. No real Telegram message was sent.
 - No AlohaScan access/modification, no Aloha-Bot TEST/Production deployment, no wallet/account access and no real orders.
+
+
+## 2026-12-15 — Înregistrarea specificației complete de tranzacționare
+
+- Utilizatorul a transmis 36 de poziții de reguli pentru Aloha-Bot, în categoriile ACTIVARE, MECIURI, INTRARE, EXECUȚIE ȘI IEȘIRE, CAPITAL ȘI RETRAGERI, SIGURANȚĂ ȘI CONTROL, NOTIFICĂRI ȘI JURNAL.
+- Specificația integrală, cu interpretări tehnice, conflicte/clarificări și puncte necompletate, a fost adăugată în `docs/SESSION_CONTEXT.md`, secțiunea 29.
+- Registrul de stare `docs/STATUS_PROIECT.md` a fost actualizat: motorul de tranzacționare este în continuare ROȘU / neimplementat; primirea regulilor nu reprezintă implementare sau activare.
+- Regulile numerotate 1, 4, 6 și 34 au rămas explicit necompletate; nu au fost inventate.
+- Au fost consemnate ca cerințe explicite: intrare live numai, O/U 0.5 YES, scor 0-0, fără roșu, minut sub 70, intrare max 85¢ FOK, o poziție globală, capital integral cu fee inclus, vânzare la Bid ≥99¢, păstrare până la rezolvare dacă nu se vinde, oprire după pierdere, retragere surplus peste 100 USDC după 10 închideri, STOP cu managementul poziției deschise, reconciliere la restart, Telegram allowlist și jurnal complet.
+- Nu s-au modificat fișiere de cod, secrete, wallet, setări server, AlohaScan, Aloha-Bot TEST sau Production. Nu s-au trimis ordine și nu s-au efectuat retrageri.
+- Această operațiune a fost exclusiv documentară pe branch-ul `fix/audit-critical-polymarket`; nu s-a făcut merge sau deploy.
