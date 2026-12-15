@@ -71,7 +71,7 @@ This is a schema example, not live account data. Monetary values must come from 
 - \`next_match\` is the first non-finished item in the user's Aloha-selected queue.
 - \`selected_matches\` contains the selected queue in selection order.
 - Match identity is \`source_match_id\`, correlated to AlohaScan's \`fixture_id\`.
-- \`lambda_total\` and \`lambda_v2_total\` are source-provided values; no local recalculation is allowed.
+- Only \`lambda_total\` is exposed. It is informational only and must never affect match eligibility, buying, selling or other bot decisions. Forbidden Lambda variants are not persisted or exposed.
 - Missing source values remain \`null\`; do not fabricate or derive them.
 
 ## Polymarket read-only scope and quote validity
