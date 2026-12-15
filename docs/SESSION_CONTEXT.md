@@ -1,8 +1,12 @@
 # Aloha-Bot — Persistent Session Context
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 This document is the handoff record for future work. Read it before changing code or asking the user to repeat project context.
+
+## CURRENT AUTHORITY — 2026-12-15
+
+The active branch is `fix/audit-critical-polymarket`, currently at `fc354a011c722efbe250fb4e2787de06d53c386f`. The user's latest confirmed strategy is in section 29 and overrides all earlier strategy descriptions in sections 1–28. The only Lambda field permitted in Aloha-Bot is static, informational `lambda_total`; all `lambda_v2_total`, `lambda_home` and `lambda_away` references in older sections are historical and superseded. The entry minute rule is strictly below 70, not 50. Telegram's worker/outbox is implemented and CI-tested but is not configured or live-verified. Paper trading and all execution/account/withdrawal functionality remain unimplemented. No Production or TEST deployment, wallet setup, real order or withdrawal is authorized. AlohaScan is outside the work scope and must not be accessed or changed.
 
 ## 1. User's objective and system boundary
 
@@ -171,19 +175,9 @@ These details were inspected earlier from the AlohaScan code before the user pro
 6. **Check operational reliability.** Verify service health, token configuration without printing the secret, network reachability, API response/error logging, and WebSocket/poll refresh. A successful empty POST alone is insufficient.
 7. Keep trade execution disabled until its own safeguards and integrations are implemented and separately validated.
 
-## 9. Trading product requirements — planned, not implemented by the reviewed backend
+## 9. Historical strategy summary — superseded by section 29
 
-These are the user's stated target rules for the later execution milestone. They are **not implemented** by the code reviewed here:
-
-- One active position at a time; sequential processing of the manually selected Aloha match queue.
-- Market: Over 0.5 YES.
-- Use 100% of available capital for each sequential entry (compounding), subject to later verified execution safeguards.
-- Maximum effective entry price: 85 cents; 85¢ is a hard ceiling, not a target requiring a minimum price.
-- Stop the sequence after a losing trade.
-- Before entry, skip a match if a goal has already been scored, any red card exists, or match minute is beyond 50.
-- Matches are selected manually in AlohaScan; Bot must not discover markets/events independently.
-- Lambda is display-only and is not an entry signal.
-- Real-money execution must not be enabled until paper tests, order reconciliation, idempotency, recovery and capital accounting are validated.
+This section records an earlier draft only. It is not an active implementation specification. The current strategy is the complete user-confirmed specification in section 29: live score 0-0, no red card, minute strictly below 70, full-match Over 0.5 YES, entry ceiling 85¢ with FOK, one global position, full available balance including fees, sell attempt at Bid ≥99¢, hold to resolution if not sold, persistent loss stop, reconciliation, and the 10-closed-trade withdrawal check. Do not implement the older 50-minute threshold from this historical section. Execution remains disabled.
 
 ## 10. Dashboard product requirements
 
@@ -265,7 +259,7 @@ Implement the strategy in section 9 only after A–C provide reliable match, mar
 - One active position at a time; process the user's manually selected matches sequentially.
 - Over 0.5 YES; maximum effective entry price 85¢.
 - Use 100% of available capital for each sequential entry (compounding), subject to validated execution safeguards.
-- Skip if a goal has already been scored, any red card exists, or minute is greater than 50.
+- Entry eligibility follows section 29: score 0-0, no red card, and minute strictly below 70. This supersedes all historical 50-minute references.
 - Stop the sequence after one losing trade.
 - Lambda remains display-only and must never become a trading signal.
 - Persist a durable state machine and ledger so restart/recovery cannot duplicate an entry or lose track of capital, orders, positions, or settlement.
@@ -281,7 +275,7 @@ Implement the strategy in section 9 only after A–C provide reliable match, mar
 
 ### New-chat startup checklist — mandatory
 At the beginning of **every new chat about Aloha-Bot**, first open and read this exact file from the active GitHub branch:
-`docs/SESSION_CONTEXT.md` on `fix/aloha-scan-payload-adapter`.
+`docs/SESSION_CONTEXT.md` on `fix/audit-critical-polymarket`.
 Then inspect the relevant current repository source before proposing edits. Start by stating the full project scope (Aloha feed, Polymarket API integration, Telegram bot, trading engine/safety, dashboard) and the exact current milestone. Conversation memory is not a substitute for reading this file. Do not make the user remind you that Polymarket APIs and Telegram are part of the project.
 
 
@@ -408,7 +402,7 @@ The user selected option B for the AlohaScan → Aloha-Bot workflow:
 - Do not change this into immediate transmission on selection; the existing explicit send button is the required trigger.
 - No manual fixture-ID entry or separate selection inside Aloha-Bot.
 
-## 20. Lambda V2 Total receiver implementation — 2026-12-14
+## 20. HISTORICAL / SUPERSEDED — Lambda V2 Total receiver proposal — 2026-12-14
 
 - On branch `fix/aloha-scan-payload-adapter`, the Bot receiver now explicitly accepts optional numeric top-level `lambda_v2_total` (range 0–20).
 - SQLite keeps the complete original AlohaScan payload. Dashboard mapping exposes both `lambda_total` and `lambda_v2_total) independently.
@@ -427,7 +421,7 @@ The user identified visual defects in the deployed dashboard match cards. Verifi
 - The frontend rendered country flag emoji from team country fields instead of using the team crest URLs already present in `home.logo` and `away.logo`.
 - The frontend did not render yellow/red card counts, although the dashboard API already returned `yellow_cards` and `red_cards`.
 - An unnecessary eligibility placeholder sentence was shown on every match card.
-- The two Lambda values were separate fields; keep `lambda_total` and `lambda_v2_total` distinct and render only their actual numeric values. Never substitute probability or fabricate a missing value.
+- This historical section originally proposed two Lambda fields. That proposal is superseded: only `lambda_total` may be retained/displayed; `lambda_v2_total`, `lambda_home` and `lambda_away` must be discarded.
 
 Corrections committed to `fix/aloha-scan-payload-adapter`:
 - Match cards now load the actual home/away club logo URLs; if an image fails, they show a neutral text fallback, never a country flag.
@@ -441,7 +435,7 @@ A safety branch `backup/ui-before-fix-20261214` was created at the pre-correctio
 Latest UI code commit before this context update: `dbb998d19479afd53407d76b7030c80cf4ca4569`. GitHub Actions backend test workflow completed successfully for that code commit. The corrections are not yet deployed to Stockholm; the live service still runs the previously deployed commit until a controlled deployment is performed. Lambda V2 remains null in current dashboard records because the AlohaScan sender-side field transport has not yet been completed and verified. Do not claim end-to-end feed completion.
 
 
-## 21. Approved unified match-card design — 2026-12-14
+## 21. HISTORICAL UI DESIGN SNAPSHOT — 2026-12-14 (Lambda V2 requirements superseded)
 
 The user approved a single-piece match card. This is now the authoritative visual specification and supersedes previous multi-row/card-count designs:
 
@@ -449,7 +443,7 @@ The user approved a single-piece match card. This is now the authoritative visua
 - Each match is one unified card; do not divide it into separate sub-cards or three independent sections.
 - Header is one row:
   - Left: competition-country flag, country name, and competition name.
-  - Center: the Lambda symbol `λ` and the numeric value from `lambda_v2_total` only. Do not display labels such as “Lambda”, “Lambda V2”, or “Lambda Total”; do not display `lambda_total`.
+  - Historical design note only: the Lambda field requirements in this section are superseded by the current rule to display only source-provided `lambda_total` as informational data.
   - Right: kickoff date and time.
 - Match row:
   - Home side at left: original club crest above the team name.
@@ -461,7 +455,7 @@ The user approved a single-piece match card. This is now the authoritative visua
   - Away team: red card then crest (red card is to the left of crest).
   - Show a count badge only when more than one red card is supplied.
 - Do not display yellow-card symbols/counts or separate Lambda Total values.
-- The displayed Lambda V2 value is passed through exactly from AlohaScan's `lambda_v2_total`; no calculation, fallback or substitution. Missing value displays `λ —`.
+- Superseded: do not display or persist `lambda_v2_total`; current Lambda boundary is documented in section 29 and the current branch implementation.
 - Preserve automatic dashboard refresh and a one-second countdown update. Countdown must show an unavailable marker if kickoff is missing, LIVE for live status, PAUZĂ for halftime/break, otherwise time remaining to kickoff.
 - The implementation is committed on `fix/aloha-scan-payload-adapter` through:
   - `b50e4099436b98d8ee4ba0c81beea9095affe945` renderer
@@ -600,7 +594,7 @@ Live samples:
 ### Remaining gates
 - Telegram credentials were not configured in CI or on Stockholm, so real Telegram delivery remains unverified and dashboard Telegram connectivity remains unknown until configured.
 - Telegram trade/order reports are not implemented because no validated execution engine exists.
-- Paper trading and real order execution are not complete. Strategy choices in the project plan still require user confirmation; real order execution remains disabled.
+- Paper trading and real order execution are not complete. The user's strategy choices are now specified in section 29; remaining gates concern safe implementation, official fee/order/claim validation and operational configuration. Real order execution remains disabled.
 - No Aloha-Bot TEST or Production deployment was performed. No real orders were placed.
 - PR #1 remains Draft/open/unmerged. Do not merge or deploy to Stockholm without the required explicit approval.
 
@@ -629,7 +623,7 @@ Live samples:
 - No AlohaScan access/modification, no Aloha-Bot deployment, no wallet/account access and no real orders.
 
 
-## 29. Specificația utilizatorului — reguli complete Aloha-Bot (15 decembrie 2026)
+## 29. SPECIFICAȚIA ACTIVĂ — reguli complete Aloha-Bot (15 decembrie 2026)
 
 **Autoritate:** această secțiune înlocuiește orice regulă de strategie anterioară care intră în conflict cu ea. Este specificația curentă de referință pentru proiectare și integrare. Nu reprezintă dovada implementării. Nu activa ordine reale și nu modifica Production.
 
@@ -698,3 +692,12 @@ Live samples:
 
 ### Stare implementare
 **ROȘU / NEIMPLEMENTAT ca motor de tranzacționare.** Specificația a fost înregistrată; nu s-au modificat codul motorului, wallet-ul, setările serverului sau mediile TEST/Production. Execuția reală rămâne dezactivată. Regulile sunt cerințe pentru proiectare și teste viitoare, nu afirmații că funcționalitatea există.
+
+
+## 30. Audit de consistență documentară — 15 decembrie 2026
+
+- Au fost identificate referințe istorice la limita de 50 de minute; regula activă este minut strict sub 70, conform secțiunii 29.
+- Au fost identificate referințe istorice la `lambda_v2_total`; acestea sunt supersedate. Contractul activ permite numai `lambda_total` static și informativ.
+- Au fost identificate afirmații istorice că strategia așteaptă confirmarea utilizatorului; strategia este deja specificată în secțiunea 29. Nu se inventează reguli suplimentare.
+- Branch-ul activ și PR-ul curent sunt `fix/audit-critical-polymarket` / PR #1. Orice referință la vechiul branch `fix/aloha-scan-payload-adapter` este istorică.
+- Acest audit este documentar; nu a modificat cod, medii, servere, wallet-uri sau setări și nu reprezintă validare live.

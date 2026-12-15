@@ -253,3 +253,23 @@ Cerințe-cheie:
 **Puncte deschise:** trebuie configurat securizat ID-ul Telegram și validate operațiunile de claim/redeem/retragere. Regula 32 a fost eliminată la cererea utilizatorului și nu face parte din implementare.
 
 **Nu s-a schimbat codul, wallet-ul, configurația serverului sau Production.** Nu s-au plasat ordine și nu s-au efectuat retrageri. Execuția reală rămâne dezactivată.
+
+
+## 7. SNAPSHOT AUTORITATIV — 15 decembrie 2026
+
+**Branch:** `fix/audit-critical-polymarket`  
+**HEAD:** `fc354a011c722efbe250fb4e2787de06d53c386f`  
+**PR #1:** Draft, open, unmerged; fără merge/deploy.  
+**Ultima verificare exact-HEAD înregistrată:** GitHub Actions `49456105535` pe `9ed86d82561e1bb4fae078a78b632d6e298a3774`; documentele ulterioare au fost actualizate separat, iar CI-ul exact pe `fc354a...` trebuie verificat după următoarele modificări.
+
+| Componentă | Stare curentă | Limită verificării |
+|---|---|---|
+| Polymarket public read-only V1/V2, matcher, CLOB, Market WebSocket, Data API history | 🟡 Implementat și CI verificat | Nu este instalat/validat pe STOCKHOLM; nu există API de cont/ordine autentificat. |
+| Aloha-Bot ingestion, SQLite, dashboard projection, Lambda boundary | 🟡 Implementat și CI verificat în teste sintetice | Nu există dovadă nouă de transmisie reală AlohaScan; AlohaScan rămâne în afara scope-ului. |
+| Telegram outbox/worker | 🟡 Implementat și testat cu transport simulat | `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` nu sunt configurate; livrarea reală și allowlist-ul de control nu sunt validate. |
+| Paper trading/state machine/ledger | 🔴 Neimplementat | Urmează implementarea și testele în mediu izolat, fără ordine reale. |
+| API de cont, ordine reale, redeem/claim și retrageri | 🔴 Neimplementat/nevalidat | Necesită documentație oficială actuală, testare sigură și aprobare separată; fără wallet/secrete. |
+| Dashboard final și validare Safari/iPhone | ⚪ Neverificat complet | Nu se pretinde acceptanță vizuală fără verificare pe dispozitiv. |
+| Aloha-Bot TEST / STOCKHOLM Production | ⚪ Nicio instalare nouă autorizată | Production nu se modifică fără aprobare explicită. |
+
+**Reguli active:** minut strict sub 70; doar `lambda_total` static/informativ; specificația de strategie din secțiunea 29. Orice text istoric contrar din acest document este supersedat. Telegram este implementat în cod, nu live-configurat. Nu s-au efectuat ordine, retrageri sau deploy.

@@ -231,3 +231,12 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Actualizat registrul de status pentru a elimina acest punct dintre blocajele rămase.
 - Numerotarea celorlalte reguli a fost păstrată; nicio altă regulă nu a fost modificată.
 - Modificări exclusiv documentare pe branch-ul `fix/audit-critical-polymarket`; fără modificări de cod, wallet, secrete, server, TEST sau Production. Fără ordine sau retrageri.
+
+
+## 2026-12-15 — Audit și reconciliere documentară a specificației active
+
+- Am recitit `SESSION_CONTEXT.md`, `STATUS_PROIECT.md` și acest jurnal pe branch-ul activ `fix/audit-critical-polymarket`.
+- Am identificat conflicte istorice: prag de 50 de minute față de regula activă `<70`, cerințe vechi `lambda_v2_total` față de limita curentă exclusiv `lambda_total`, și texte care spuneau că strategia încă așteaptă confirmare deși utilizatorul a furnizat specificația completă în secțiunea 29.
+- Am marcat explicit secțiunile istorice ca supersedate, am aliniat rezumatul strategiei la secțiunea 29 și am adăugat un snapshot curent de status.
+- Am confirmat din GitHub că HEAD înaintea acestei actualizări era `fc354a011c722efbe250fb4e2787de06d53c386f`, PR #1 era Draft/open/unmerged și PR body avea text vechi despre strategia neconfirmată.
+- Nicio modificare de cod, AlohaScan, TEST, STOCKHOLM Production, wallet, secret, ordin sau retragere nu a fost efectuată. Această etapă este exclusiv documentară.
