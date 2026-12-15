@@ -362,3 +362,8 @@ Cerințe-cheie:
 - Live public Polymarket smoke: PASS pe două fixture-uri sintetice; V1/V2, CLOB, Market WebSocket, Data API v2 și proiecția dashboard confirmate; execuția reală dezactivată.
 - HEAD-ul curent PR #1 este a8c22e3eaeac4f6d8e8e6c29d0620a10e3ab349f; acesta conține ulterior doar o ajustare CSS pentru grila desktop, care nu este inclusă în run-ul de mai sus. Prin urmare, run-ul nu este prezentat ca exact-HEAD CI.
 - Niciun deploy TEST/Production, nicio configurare de token/sold/Telegram și nicio operațiune reală. Acceptanța iPhone rămâne nevalidată.
+### Corecție suplimentară de siguranță UI
+
+- Commit `d6bcfc191ce3b1a2c8f9bd1b6f175e73469e8a82`: UI diferențiază răspunsul POST confirmat de eșecul reîncărcării statusului; după un status necunoscut, toate comenzile mutative rămân dezactivate până la reverificare autentificată.
+- Această modificare este mai nouă decât CI run `49472829189`; verificarea exactă a commitului nu este încă disponibilă. Nu declarăm commitul verde până la CI.
+- Nu s-a făcut deploy sau configurare.
