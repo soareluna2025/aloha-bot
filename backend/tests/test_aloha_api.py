@@ -82,6 +82,21 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["connectivity"]["aloha_api"]["status"], "stale")
 
+    def test_rejects_aloha_selection_batch_over_twenty_fixtures(self):
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["matches"] = []
+        for index in range(21):
+            match = json.loads(json.dumps(PAYLOAD["matches"][0]))
+            match["source_match_id"] = f"fixture-{index}"
+            match["source"]["fixture_id"] = 20000 + index
+            payload["matches"].append(match)
+        response = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=payload,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(response.status_code, 422)
+
     def test_requires_bearer_token(self):
         response = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD)
         self.assertEqual(response.status_code, 401)
