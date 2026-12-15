@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 GOAL_CONFIRMATION_SECONDS = 300
@@ -30,6 +30,29 @@ def _card_counts(match: dict[str, Any]) -> tuple[int, int]:
         return max(0, int(home or 0)), max(0, int(away or 0))
     except (TypeError, ValueError):
         return 0, 0
+
+
+def within_selection_window(
+    match: dict[str, Any],
+    now_utc: datetime | None = None,
+    *,
+    upcoming_hours: int = 36,
+) -> bool:
+    """Only live fixtures or kickoffs in the next 36 hours belong in the queue."""
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    status = str(match.get("status") or "").casefold().replace("-", "_")
+    status_short = str(match.get("status_short") or "").upper()
+    live_codes = {"1H", "2H", "LIVE", "ET", "P", "HT", "BT"}
+    live_statuses = {"live", "in_play", "inplay", "first_half", "second_half", "halftime", "extra_time", "penalties"}
+    if status_short in live_codes or status in live_statuses:
+        return True
+    kickoff = _parse_utc(match.get("kickoff_utc"))
+    if kickoff is None:
+        return False
+    current = now.astimezone(timezone.utc)
+    return current <= kickoff <= current + timedelta(hours=upcoming_hours)
 
 
 def advance_eligibility(
