@@ -353,7 +353,7 @@ class Database:
                 "SELECT currency, available, locked, net_profit FROM capital_state WHERE id=1"
             ).fetchone()
             position = conn.execute(
-                """SELECT status, match_name, market, average_entry_price, filled_shares,
+                """SELECT source_match_id, status, match_name, market, average_entry_price, filled_shares,
                           invested, entry_minute
                    FROM positions WHERE status IN ('open','partially_filled','closing')
                    ORDER BY updated_at_utc DESC LIMIT 1"""
@@ -390,9 +390,11 @@ class Database:
         ]
         finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
         finished_shorts = ("FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO")
+        active_source_id = str(position["source_match_id"]) if position else None
         visible = [
             match for match in selected
-            if match.get("eligibility_state") != "disqualified"
+            if str(match.get("source_match_id")) != active_source_id
+            and match.get("eligibility_state") != "disqualified"
             and str(match.get("status", "")).lower().replace("-", "_") not in finished_statuses
             and str(match.get("status_short", "")).upper() not in finished_shorts
             and within_selection_window(match)
