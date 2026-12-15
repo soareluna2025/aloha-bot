@@ -429,9 +429,9 @@ Cerințe-cheie:
 **Stare: 🟡 GALBEN — implementat pe branch bazat pe Production și verificat CI; NU este instalat pe STOCKHOLM.**
 
 - Branch: `hotfix/paper-buy-sell-notifications-stockholm`.
-- PR #13: https://github.com/soareluna2025/aloha-bot/pull/13 — Draft/open, target `production/stockholm`.
-- Exact HEAD verificat: `8b537a7e97939db33eed9d8f9f7a06c9878e82cc`.
-- GitHub Actions run `49626140482` — SUCCESS; audit 14/14 PASS, zero findings; backend unit tests 110/110 PASS.
+- PR #13: https://github.com/soareluna2025/aloha-bot/pull/13 — MERGED în `production/stockholm`; merge commit `0fa71659e9d81f3dc6209983de3dbf981632d535`.
+- Exact merge commit verificat: `0fa71659e9d81f3dc6209983de3dbf981632d535`.
+- GitHub Actions exact merge commit run `49626596990` — SUCCESS; audit 14/14 PASS, zero findings; backend unit tests 110/110 PASS.
 - Outbox acceptă exclusiv evenimente versionate `paper-buy:v2:` și `paper-sell:v2:`. Mesajele vechi/tehnice rămase în coadă sunt suprimate înainte de livrare.
 - BUY: echipe, Over 0.5 Goals, preț mediu efectiv, ora locală, minutul meciului, shares și sumă investită.
 - SELL: numai după închiderea integrală prin vânzare; echipe, shares vândute, ora vânzării și profit/pierdere efectivă.
@@ -439,3 +439,5 @@ Cerințe-cheie:
 - `/paper_start` nu generează mesaj de confirmare; comenzile trimise explicit pot primi răspunsul lor.
 - Nicio regulă de tranzacționare PAPER, integrare Aloha, Polymarket read-only sau execuție reală nu a fost modificată.
 - Nicio instalare, backup, migrare live sau restart nu a fost efectuat. Este necesar inventarul read-only al STOCKHOLM înainte de pregătirea backupului și rollbackului. Utilizatorul a autorizat instalarea în conversația curentă; această autorizare nu înlocuiește verificarea stării live.
+
+- PR #12 (bazat pe `release/unified`) a fost închis ca superseded; nu se integrează și nu se instalează.
