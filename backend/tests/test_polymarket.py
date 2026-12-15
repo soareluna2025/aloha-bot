@@ -294,6 +294,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
                 "bids": [{"price": "0.80", "size": "5"}],
                 "asks": [{"price": "0.875", "size": "8"}],
                 "best_bid": "0.80", "best_ask": "0.875",
+                "depth_valid": True,
             },
         })
         self.service._ws_connected = True
