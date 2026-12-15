@@ -90,6 +90,22 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["connectivity"]["aloha_api"]["status"], "stale")
 
+
+    def test_empty_batch_is_accepted_as_authenticated_heartbeat(self):
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["matches"] = []
+        response = self.client.post(
+            "/api/v1/integration/aloha/matches",
+            json=payload,
+            headers={"Authorization": "Bearer test-only-secret"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["matches_received"], 0)
+        self.assertEqual(
+            self.client.get("/api/v1/dashboard").json()["connectivity"]["aloha_api"]["status"],
+            "connected",
+        )
+
     def test_accepts_sender_batch_of_fifty_fixtures(self):
         payload = json.loads(json.dumps(PAYLOAD))
         payload["matches"] = []
