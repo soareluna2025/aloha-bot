@@ -96,7 +96,9 @@ def advance_eligibility(
         return {"state": "disqualified", "reason": "invalid_match_minute", "goal_detected_at_utc": None}
 
     score = match.get("score")
-    if not isinstance(score, dict) or score.get("home") is None or score.get("away") is None:
+    if not isinstance(score, dict):
+        score = {}
+    if score.get("home") is None or score.get("away") is None:
         # A partial snapshot must never erase an active VAR timer or re-enable a purchase.
         if previous_state == "goal_pending":
             return {
@@ -104,6 +106,16 @@ def advance_eligibility(
                 "reason": "goal_confirmation_pending",
                 "goal_detected_at_utc": previous.get("goal_detected_at_utc"),
             }
+        live_statuses = {"live", "in_play", "inplay", "first_half", "second_half", "halftime", "extra_time", "penalties"}
+        live_codes = {"1H", "2H", "LIVE", "ET", "P", "HT", "BT"}
+        if (
+            score.get("home") is None
+            and score.get("away") is None
+            and status not in live_statuses
+            and status_short not in live_codes
+        ):
+            # Upcoming fixtures commonly have no score yet; treat that as 0-0.
+            return {"state": "eligible", "reason": None, "goal_detected_at_utc": None}
         return {"state": "disqualified", "reason": "invalid_score", "goal_detected_at_utc": None}
 
     try:
