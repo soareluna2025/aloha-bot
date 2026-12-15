@@ -12,6 +12,11 @@ This document describes the current backend routes and their actual behavior. A 
 | DELETE | \`/api/v1/integration/aloha/matches/{source_match_id}\` | Implemented | Requires the Bearer token and removes only the named selected fixture. |
 | GET | \`/api/v1/polymarket/status\` | Implemented, read-only | Returns tracked selected fixtures and Over 0.5 YES market state only. |
 | GET | \`/api/v1/telegram/status\` | Implemented, read-only | Reports Telegram configuration, connection state and persistent outbox counts. |
+| GET | /api/v1/paper/status | Implemented, protected | Returns the isolated virtual PAPER account; requires X-Paper-Control-Token. |
+| POST | /api/v1/paper/configure | Implemented, protected | Configures a virtual starting balance only; no wallet or transfer. |
+| POST | /api/v1/paper/start | Implemented, protected | Manually starts the PAPER monitor after reconciliation. |
+| POST | /api/v1/paper/stop | Implemented, protected | Stops new PAPER entries; an open virtual position continues to be managed. |
+| POST | /api/v1/paper/reset-loss | Implemented, protected | Manually resets the persistent PAPER loss latch with a required reason; does not start the monitor. |
 | GET | \`/api/v1/polymarket/matches/{source_match_id}\` | Implemented, read-only | Returns one selected fixture's authorized market state. |
 | GET | \`/api/v1/polymarket/matches/{source_match_id}/history\` | Implemented, read-only | Public history uses Data API v2 `/v2/prices-history` for supported V1 and V2 Over 0.5 YES outcome asset IDs. |
 | POST | \`/api/v1/polymarket/matches/{source_match_id}/refresh\` | Implemented, read-only | Refreshes discovery and the authorized YES order book; does not place orders. |
@@ -112,7 +117,19 @@ Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 - Telegram 429 responses honor `retry_after`; transient errors use bounded exponential backoff (maximum 12 attempts); permanent non-retryable 4xx failures are marked failed.
 - Delivery failures never block Aloha ingestion or Polymarket market-data processing.
 - Current operational alerts cover Aloha selection changes, Aloha API connection changes, Polymarket connectivity transitions, market association changes and market resolution.
-- Trading/order notifications remain unimplemented until a validated execution engine exists; no message may imply an order was executed when no execution system is active.
+- PAPER buy/sell/result/virtual-withdrawal/stop/error notifications are queued by the isolated simulator. They must always be described as simulated; no real order, claim, redeem or withdrawal notification is supported.
+
+## PAPER dashboard and control
+
+The dashboard contains a dedicated PAPER panel. The operator must explicitly enter the server-configured control token and request status before the controls become available. The token is held only in the current page memory and is not written to localStorage, cookies, or the dashboard snapshot.
+
+- The panel displays virtual available/locked balance, closed trade count, state and open virtual position.
+- Configure accepts only a positive virtual starting balance and is available only while the account is unconfigured.
+- START is available only for a configured, stopped account without a loss latch; the backend performs reconciliation again.
+- STOP blocks new entries and preserves management of an open virtual position.
+- Loss-latch reset requires a non-empty operator reason and leaves PAPER stopped.
+- The panel is strictly a PAPER interface. It has no wallet, real order, claim, redeem or withdrawal capability.
+- The old /api/v1/bot/start and /api/v1/bot/stop routes remain disabled; the PAPER panel never calls them.
 
 ## START / STOP and trading safety
 
