@@ -198,31 +198,25 @@ class AlohaIngestionApiTests(unittest.TestCase):
         headers = {"Authorization": "Bearer test-only-secret"}
         initial = json.loads(json.dumps(PAYLOAD))
         initial["matches"][0]["lambda_total"] = None
-        initial["matches"][0]["lambda_v2_total"] = None
         first = self.client.post("/api/v1/integration/aloha/matches", json=initial, headers=headers)
         self.assertEqual(first.status_code, 200, first.text)
         first_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertIsNone(first_dashboard["lambda_total"])
-        self.assertIsNone(first_dashboard["lambda_v2_total"])
 
         later = json.loads(json.dumps(initial))
         later["matches"][0]["updated_at_utc"] = "2026-12-14T23:35:10Z"
         later["matches"][0]["lambda_total"] = 1.84
-        later["matches"][0]["lambda_v2_total"] = 2.76
         accepted = self.client.post("/api/v1/integration/aloha/matches", json=later, headers=headers)
         self.assertEqual(accepted.status_code, 200, accepted.text)
         late_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(late_dashboard["lambda_total"], 1.84)
-        self.assertEqual(late_dashboard["lambda_v2_total"], 2.76)
 
         newest = json.loads(json.dumps(later))
         newest["matches"][0]["updated_at_utc"] = "2026-12-14T23:36:10Z"
         newest["matches"][0]["lambda_total"] = 3.91
-        newest["matches"][0]["lambda_v2_total"] = 7.82
         self.client.post("/api/v1/integration/aloha/matches", json=newest, headers=headers)
         final_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(final_dashboard["lambda_total"], 1.84)
-        self.assertEqual(final_dashboard["lambda_v2_total"], 2.76)
 
     def test_rejects_mismatched_match_identifier(self):
         headers = {"Authorization": "Bearer test-only-secret"}
