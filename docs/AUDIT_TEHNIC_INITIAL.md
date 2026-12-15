@@ -137,3 +137,42 @@ Verificarea VAR pe meci real rămâne separată și în așteptarea confirmării
 - Nu s-a activat PAPER și nu s-a configurat capital virtual în timpul auditului.
 
 **Regulă de continuitate:** nu se reia auditul integral la fiecare conversație. Se pornește de la acest raport și se verifică numai schimbările de cod/deploy sau punctele care au rămas explicit neverificate.
+
+
+## 9. Etapa 2 — revizie statică a fluxului Aloha și datelor sportive
+
+**Revizuită:** ramura Render TEST `test-environment/render`, commit deploy `a3c556aa20945f810e5e8d629bb564d75740bd4b`. Aceasta este o verificare de cod și teste; nu este validare end-to-end cu feed real.
+
+### Confirmat în cod și teste
+- Endpoint: `POST /api/v1/integration/aloha/matches`, protejat cu Bearer token; comparația tokenului folosește `hmac.compare_digest`.
+- Contractul JSON Schema este versiunea 1.0; batch-ul acceptă maximum 50 meciuri.
+- `source_match_id` trebuie să fie egal cu `str(source.fixture_id)`; timestamp-urile trebuie să includă timezone.
+- Batch gol este acceptat ca heartbeat autentificat; feed-ul Aloha devine stale/disconnected după 90 secunde fără ingestie.
+- Actualizările mai vechi sunt ignorate; duplicatele identice sunt numărate; actualizările noi păstrează ordinea locală existentă.
+- `lambda_total` este păstrat ca valoare pre-meci imuabilă; `lambda_v2_total`, `lambda_home` și `lambda_away` sunt eliminate.
+- Datele scorului, minutului, cartonașelor și golurilor sunt mapate în dashboard; eligibilitatea este actualizată la ingestie.
+- Există endpoint separat DELETE pentru eliminarea explicită a unui meci selectat.
+- La inserare/actualizare, serviciul notifică monitorul Polymarket; dashboard-ul este difuzat prin WebSocket.
+
+### Teste relevante existente
+- autentificare Bearer și respingerea identificatorului fixture nepotrivit;
+- ingestie payload reprezentativ, deduplicare și respingerea update-urilor vechi;
+- batch gol ca heartbeat și limita de 50 / respingerea peste 50;
+- eliminare explicită prin DELETE;
+- fereastra VAR de 5 minute și restaurare după revenirea scorului la 0-0;
+- pragul minutului 70;
+- fallback de țară pentru competiții domestice;
+- completarea tardivă o singură dată a `lambda_total`.
+
+### Două puncte care trebuie confirmate înainte de validarea live
+
+1. **Eliminarea din selecția Aloha:** un POST cu lista curentă adaugă/actualizează meciurile, dar omiterea unui meci din batch nu îl șterge automat din Bot. Ștergerea se face prin endpointul DELETE dedicat. Nu avem dovadă în repository-ul Aloha-Bot că senderul extern apelează DELETE când utilizatorul scoate un meci din selecție. Trebuie confirmat acest contract, fără a modifica AlohaScan în această etapă.
+2. **Câmpurile cartonașelor roșii:** JSON Schema nu face obligatorii obiectul `cards` sau câmpurile `home_red` / `away_red`; modelul Pydantic le completează implicit cu zero. Dacă senderul omite aceste valori, aplicația poate interpreta lipsa datelor ca „zero cartonașe roșii”. Trebuie confirmat că senderul transmite explicit ambele numere la fiecare snapshot; dacă nu, contractul trebuie schimbat fail-closed înainte de PAPER.
+
+### Starea reală a integrării
+- Documentația TEST spune că feed-ul AlohaScan nu este conectat la Render TEST; senderul existent continuă să trimită către receiverul Production.
+- Interogarea logurilor Render pentru ruta de ingestie nu a returnat înregistrări de request în fereastra consultată. Absența acestor loguri nu este, singură, dovadă că nu a existat trafic.
+- Nu s-a accesat AlohaScan, nu s-a folosit token de producție și nu s-a trimis un payload către endpointul public TEST.
+- Prin urmare: **revizia statică și acoperirea CI sunt PASS; fluxul real AlohaScan → Render TEST rămâne NEVERIFICAT.**
+
+**Următorul pas pentru etapa 2:** confirmarea contractului de ștergere și a prezenței câmpurilor roșii, apoi o probă controlată de ingestie în TEST cu token de test separat. Nicio modificare AlohaScan și nicio schimbare Production.
