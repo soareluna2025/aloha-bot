@@ -1,6 +1,6 @@
 # Aloha-Bot
 
-Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-data service. It receives the user's manually selected matches from AlohaScan and displays the source-provided match data and Lambda values.
+Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-data service. It receives the user's manually selected matches from an external API and displays the source-provided match data plus the static pre-match `lambda_total` value.
 
 ## Current implementation
 
