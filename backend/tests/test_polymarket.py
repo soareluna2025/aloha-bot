@@ -91,6 +91,7 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_polling_keeps_finished_fixture_selected_while_paper_position_is_open(self):
+        from unittest.mock import patch
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from backend.app.db import Database
