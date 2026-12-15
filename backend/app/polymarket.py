@@ -17,7 +17,6 @@ import websockets
 LOGGER = logging.getLogger(__name__)
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
-DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
@@ -347,17 +346,15 @@ class PolymarketService:
     async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
         if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
             raise ValueError("Market access denied: only Over 0.5 Goals YES is authorized.")
-        if state.get("protocol_version") != "v1":
-            raise ValueError("Price history is currently supported only for Protocol V1 Over 0.5 YES markets.")
-        if interval not in ("1h", "1d", "1w", "max"):
-            raise ValueError("interval must be one of: 1h, 1d, 1w, max.")
+        if interval not in ("1h", "6h", "1d", "1w", "1m", "max"):
+            raise ValueError("interval must be one of: 1h, 6h, 1d, 1w, 1m, max.")
         asset_id = state.get("yes_asset_id")
         if not asset_id:
             raise ValueError("Matched market has no YES outcome asset ID.")
-        params = {"token_id": asset_id, "interval": interval}
-        if interval != "max":
-            params["bucket_seconds"] = 3600
-        return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
+        # CLOB history uses the outcome asset identifier in the market parameter.
+        # The V2 client accepts both legacy TokenId and PolyV2 PositionId assets.
+        params = {"market": asset_id, "interval": interval, "fidelity": 60}
+        return await self._get_json(f"{CLOB_BASE}/prices-history", params)
 
     def _mark_not_selected(self, source_id: str) -> bool:
         # A finished fixture is terminal; removing it from Aloha's active
@@ -761,9 +758,15 @@ class PolymarketService:
             if event_type == "book":
                 book = normalise_book(event)
             elif event_type == "best_bid_ask":
-                book.update({"best_bid": event.get("best_bid"), "best_ask": event.get("best_ask"), "spread": event.get("spread")})
-                # This event carries top-of-book prices, not full depth. Retain
-                # the quote but prohibit estimates from stale bid/ask levels.
+                book.update({
+                    "best_bid": event.get("best_bid"),
+                    "best_ask": event.get("best_ask"),
+                    "spread": event.get("spread"),
+                    "bids": [],
+                    "asks": [],
+                })
+                # This event carries top-of-book prices, not full depth. Drop
+                # stale levels and prohibit estimates until a full book arrives.
                 book["depth_valid"] = False
             elif event_type == "price_change":
                 side = str(event.get("side") or "").casefold()
