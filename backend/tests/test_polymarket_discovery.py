@@ -448,5 +448,34 @@ class PolymarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["protocol_version"], "v2")
         self.assertEqual(result["yes_asset_id"], "over-position")
 
+    async def test_child_market_version_overrides_primary_when_secondary_version_missing(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events/keyset") and params.get("tag_id"):
+                event = self.event()
+                event["version"] = "v1"
+                return {"events": [event], "next_cursor": None}
+            if url.endswith("/events/keyset") and params.get("slug"):
+                market = self.market()
+                market.update({
+                    "version": "v2",
+                    "positionIds": ["under-position", "over-position"],
+                    "clobTokenIds": '["under-token", "over-token"]',
+                })
+                return {
+                    "events": [{"id": "event-more", "markets": [market]}],
+                    "next_cursor": None,
+                }
+            if url.endswith("/events/keyset") and params.get("series_id"):
+                return {"events": [], "next_cursor": None}
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["protocol_version"], "v2")
+        self.assertEqual(result["yes_asset_id"], "over-position")
+
 if __name__ == "__main__":
     unittest.main()
