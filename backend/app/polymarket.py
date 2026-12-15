@@ -17,6 +17,7 @@ import websockets
 LOGGER = logging.getLogger(__name__)
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
+DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
@@ -371,15 +372,18 @@ class PolymarketService:
     async def fetch_history(self, state: dict[str, Any], interval: str = "1d") -> dict[str, Any]:
         if state.get("status") != "matched" or state.get("market_scope") != ALLOWED_MARKET_SCOPE or not _is_over_half_goals(state.get("question")):
             raise ValueError("Market access denied: only Over 0.5 Goals YES is authorized.")
-        if interval not in ("1h", "6h", "1d", "1w", "1m", "max"):
-            raise ValueError("interval must be one of: 1h, 6h, 1d, 1w, 1m, max.")
+        if interval not in ("1h", "6h", "1d", "1w", "1m", "max", "all"):
+            raise ValueError("interval must be one of: 1h, 6h, 1d, 1w, 1m, max, all.")
         asset_id = state.get("yes_asset_id")
         if not asset_id:
             raise ValueError("Matched market has no YES outcome asset ID.")
-        # CLOB history uses the outcome asset identifier in the market parameter.
-        # The V2 client accepts both legacy TokenId and PolyV2 PositionId assets.
-        params = {"market": asset_id, "interval": interval, "fidelity": 60}
-        return await self._get_json(f"{CLOB_BASE}/prices-history", params)
+        # Current Polymarket price history is served by Data API v2. The
+        # token_id parameter is the CLOB outcome asset ID; V1 and V2 identifiers
+        # are passed through unchanged. bucket_seconds is measured in seconds.
+        params = {"token_id": asset_id, "interval": interval}
+        if interval not in ("max", "all"):
+            params["bucket_seconds"] = 3600
+        return await self._get_json(f"{DATA_BASE}/v2/prices-history", params)
 
     def _mark_not_selected(self, source_id: str) -> bool:
         # A finished fixture is terminal; removing it from Aloha's active
