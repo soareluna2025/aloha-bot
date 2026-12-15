@@ -120,7 +120,7 @@ class TelegramService:
         await self._request("getChat", {"chat_id": self.chat_id})
 
     async def send_message(self, message: str, event_id: str | None = None) -> str | None:
-        text = f"{message}\\nRef: {event_id}" if event_id else message
+        text = f"{message}\nRef: {event_id}" if event_id else message
         result = await self._request("sendMessage", {
             "chat_id": self.chat_id,
             "text": text[:4000],
