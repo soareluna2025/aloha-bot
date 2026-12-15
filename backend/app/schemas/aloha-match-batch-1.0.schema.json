@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://aloha-scan.local/schemas/aloha-match-batch-1.0.schema.json",
+  "$id": "urn:aloha:schemas:aloha-match-batch:1.0",
   "title": "AlohaScan Match Batch",
   "description": "Canonical AlohaScan to Aloha-Bot integration payload, schema version 1.0.",
   "type": "object",
