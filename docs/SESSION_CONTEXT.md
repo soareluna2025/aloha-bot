@@ -542,3 +542,12 @@ This section supersedes the earlier statements in section 22 that Protocol V2 wa
 - Telegram connectivity/notifications remain unimplemented and are reported as INFO by the full audit.
 - A real selected-match ingest-to-market trace in the Aloha-Bot service and Safari/iPhone visual validation remain outstanding.
 - Do not merge or deploy to Stockholm/Production without the required explicit user approval.
+
+
+## 24. Lambda field boundary — 15 December 2026
+
+- Aloha-Bot retains and exposes only the source-provided `lambda_total`.
+- `lambda_v2_total`, `lambda_home` and `lambda_away` are explicitly discarded during payload validation; they are not persisted or projected to the dashboard.
+- `lambda_total` is static pre-match information. If the first snapshot has a valid value, later live snapshots cannot change it. If the first snapshot is null, the first later valid value may fill it once; after that it remains immutable.
+- `lambda_total` is displayed only as informational data on the match card. It must never affect match eligibility, buying, selling, execution sizing or any other bot decision.
+- The API validator, database projection and ingestion regression tests were corrected to enforce this boundary. The README, dashboard API contract and project plan were updated to match.
