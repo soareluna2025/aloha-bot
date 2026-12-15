@@ -50,6 +50,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
             conn.execute("DELETE FROM match_eligibility")
             conn.execute("DELETE FROM match_feed_snapshots")
             conn.execute("DELETE FROM audit_log")
+            conn.execute("DELETE FROM service_checks")
+            conn.execute("UPDATE bot_state SET state='stopped',message='test reset' WHERE id=1")
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
@@ -68,6 +70,17 @@ class AlohaIngestionApiTests(unittest.TestCase):
             dashboard = self.client.get("/api/v1/dashboard").json()
             self.assertEqual(dashboard["bot"]["state"], "stopped")
             self.assertTrue(dashboard["bot"]["can_start"])
+
+    def test_aloha_feed_heartbeat_is_marked_stale_after_ninety_seconds(self):
+        with DB.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected','2020-01-01T00:00:00Z','old heartbeat')
+                   ON CONFLICT(service) DO UPDATE SET status=excluded.status,
+                   checked_at_utc=excluded.checked_at_utc,detail=excluded.detail"""
+            )
+        dashboard = self.client.get("/api/v1/dashboard").json()
+        self.assertEqual(dashboard["connectivity"]["aloha_api"]["status"], "stale")
 
     def test_requires_bearer_token(self):
         response = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD)
@@ -105,6 +118,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["goals"][0]["player"], "Jan Kuchta")
         self.assertTrue(match["purchase_suspended"])
         self.assertEqual(match["eligibility_state"], "goal_pending")
+        self.assertEqual(dashboard["connectivity"]["aloha_api"]["status"], "connected")
 
         newer = json.loads(json.dumps(PAYLOAD))
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
