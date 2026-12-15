@@ -30,3 +30,6 @@ jobs:
           name: aloha-bot-full-audit
           path: audit-output/
           if-no-files-found: warn
+      - name: Probe live Polymarket public APIs
+        if: github.ref == 'refs/heads/fix/audit-critical-polymarket'
+        run: python scripts/polymarket_live_smoke.py
