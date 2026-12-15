@@ -70,6 +70,7 @@ class SyntheticPaperSimulator:
                 "home_red": 0,
                 "away_red": 0,
                 "minute": scenario["minute"],
+                "base_minute": scenario["minute"],
                 "best_ask": "0.89",
                 "eligible": False,
                 "decision_reason": "not_evaluated",
@@ -110,7 +111,7 @@ class SyntheticPaperSimulator:
 
         for event in self._events:
             kind = event["kind"]
-            minute = event["minute"] + int(elapsed // 15)
+            minute = event["base_minute"] + int(elapsed // 15)
             home_score = 1 if kind == "score_already_open" or (kind == "goal_after_start" and elapsed >= 60) else 0
             away_score = 0
             home_red = 1 if kind == "red_card" and elapsed >= 40 else 0
