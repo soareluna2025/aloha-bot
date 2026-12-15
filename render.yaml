@@ -14,3 +14,13 @@ services:
         value: /tmp/aloha-bot-test.sqlite3
       - key: APP_TIMEZONE
         value: Europe/Berlin
+      - key: PAPER_TRADING_ENABLED
+        value: "true"
+      - key: PAPER_INITIAL_CAPITAL_USDC
+        value: "50"
+      - key: PAPER_MAX_BUY_PRICE
+        value: "0.85"
+      - key: PAPER_MIN_SELL_PRICE
+        value: "0.99"
+      - key: PAPER_MAX_MATCH_MINUTE
+        value: "70"
