@@ -375,3 +375,34 @@ Cerințe-cheie:
 - Live public Polymarket smoke: PASS — 378 evenimente Soccer, 369 cu metadate V2, două fixture-uri sintetice; V1/V2, CLOB, Market WebSocket, Data API v2 și dashboard validate.
 - Include panoul PAPER și corecția pentru confirmarea POST separată de refresh-ul statusului. Execuția reală rămâne disabled; Telegram neconfigurat.
 - Acest CI nu validează transmisia reală AlohaScan, deploy-ul TEST, acceptanța Safari/iPhone sau Production. Acestea rămân porți separate; nu s-a făcut deploy.
+
+## 13. Starea curentă după reconcilierea cu STOCKHOLM Production — 15 decembrie 2026
+
+**Branch candidat:** fix/audit-critical-polymarket  
+**PR #1:** https://github.com/soareluna2025/aloha-bot/pull/1 — deschis, Draft, neintegrat  
+**Head verificat funcțional:** f03c42e4bdd64c817931903decd8b58976d9e35c  
+**CI exact-head:** run 49475464621 — SUCCESS  
+**Audit:** 14/14 verificări PASS, zero findings  
+**Polymarket public smoke:** PASS — 378 evenimente Soccer, 369 cu metadate V2, două fixture-uri sintetice; V1/V2, CLOB, Market WebSocket, Data API v2 și proiecția dashboard validate.
+
+### Reconciliere și corecții
+- PR #1 a fost retargetat de la feat/realtime-over05-v1-v2 la production/stockholm.
+- Istoricul candidatului a fost reconciliat cu HEAD-ul production/stockholm printr-un merge commit, fără suprascrierea codului funcțional. Compare: ahead 254, behind 0; GitHub raportează PR mergeable.
+- A fost verificată configurația operațională documentată în README: Uvicorn trebuie să rămână pe 100.119.133.60:8081, iar Nginx servește dashboard-ul public pe 8080. O încercare intermediară de revenire la vechiul unit file 0.0.0.0:8080 a fost respinsă de auditul static cu un finding HIGH; configurația privată Tailscale a fost restaurată și exact-head audit a trecut.
+- Fișierul deploy/aloha-bot.service din candidatul actual păstrează bind-ul privat Tailscale.
+
+### Pachet candidat inclus
+- Aloha receiver/SQLite/dashboard și păstrarea Lambda total.
+- Polymarket Gamma V1/V2, potrivirea exclusivă full-match Over 0.5 YES, CLOB, WebSocket și Data API v2.
+- PAPER engine persistent, monitor automat, API de control și interfață PAPER.
+- Telegram outbox și control opțional prin allowlist; încă neconfigurat.
+- Execuția reală rămâne dezactivată; nu există wallet, ordine reale, claim/redeem sau retrageri reale.
+
+### Decizie și limite de instalare
+- Utilizatorul a ales explicit prima instalare completă direct în STOCKHOLM Production deoarece numai acel endpoint primește transmisiunile reale AlohaScan. MEDIUL DE TEST nu primește datele sursei în configurația actuală. Nu modifica AlohaScan.
+- Aceasta este pregătire de cod, nu deploy: Production nu a fost modificată, PR #1 nu a fost integrat, niciun serviciu nu a fost repornit.
+- Instalarea efectivă va necesita acces securizat la server pentru backup SQLite, verificarea statusului/versiunii curente, păstrarea fișierului de environment, instalarea dependențelor, restart controlat și verificarea health + Nginx + transmisiune Aloha. Rollback-ul trebuie pregătit înainte de restart.
+- Telegram, ID autorizat, tokenul PAPER și orice setări/chei de wallet sau retragere se configurează ulterior, după ce aplicația este instalată și funcționează, conform instrucțiunii utilizatorului. Nicio cheie nu se pune în Git sau chat.
+- Smoke-ul CI a folosit payload-uri Aloha sintetice și API-uri Polymarket publice; nu a testat încă o transmitere nouă din AlohaScan. Safari/iPhone visual acceptance rămâne de făcut după instalare.
+
+**Stare:** cod candidat GALBEN (CI exact-head PASS); instalarea Production, fluxul Aloha real și acceptanța iPhone rămân NEVERIFICATE.
