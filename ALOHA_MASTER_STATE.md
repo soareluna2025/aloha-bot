@@ -154,10 +154,12 @@ Aceasta a fost o administrare neclară a PR-ului din partea mea; trebuia să doc
 ## 12. PAPER Telegram BUY/SELL notification hotfix — 15 December 2026
 
 - Production-base branch: `hotfix/paper-buy-sell-notifications-stockholm`, based directly on `production/stockholm` SHA `6b2249851c49ba3fc50f1b88af93737a52bacd2e`.
-- PR #13: https://github.com/soareluna2025/aloha-bot/pull/13, target `production/stockholm`, Draft/open/unmerged.
-- Exact HEAD: `8b537a7e97939db33eed9d8f9f7a06c9878e82cc`.
-- CI run `49626140482`: SUCCESS; audit 14/14 PASS, zero findings; backend unit tests 110/110 PASS.
+- PR #13: https://github.com/soareluna2025/aloha-bot/pull/13, merged în `production/stockholm`. Merge commit `0fa71659e9d81f3dc6209983de3dbf981632d535`.
+- Exact merge commit: `0fa71659e9d81f3dc6209983de3dbf981632d535`.
+- CI run `49626596990` pe merge commit: SUCCESS; audit 14/14 PASS, zero findings; backend unit tests 110/110 PASS.
 - Telegram outbound outbox accepts only versioned PAPER BUY and SELL transaction events. Legacy operational notifications are suppressed before delivery. Successful `/paper_start` is silent; internal event references are not shown to the user.
 - BUY includes teams, Over 0.5 Goals, average executed entry price, local execution time, match minute, shares and invested amount. SELL is sent only after full-position sale and includes teams, shares sold, sale time and realized profit/loss. Resolution/settlement is not described as a sale.
 - No PAPER trading logic, real-order execution, AlohaScan or Lambda integration was changed.
 - No live Stockholm inspection or deployment has occurred. The user explicitly authorized installation on 15 December; the next necessary action is a single read-only Stockholm inventory confirming actual checkout SHA/status, systemd unit/overrides, SQLite integrity/schema and API health. Only after that can a verified backup and rollback be prepared and the deployment performed.
+
+- PR #12, bazat greșit pe `release/unified`, a fost închis ca superseded; nu trebuie folosit pentru instalare.
