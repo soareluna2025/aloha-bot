@@ -4,6 +4,7 @@ import tempfile
 from decimal import Decimal
 from datetime import datetime, timezone
 import unittest
+import httpx
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -476,6 +477,29 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         public = self.service.get_match_state("fixture-depth", budget_usdc="10")
         self.assertEqual(public["paper_buy_estimate"]["estimated_shares"], "0")
         self.assertEqual(public["paper_buy_estimate"]["unfilled_budget_usdc"], "10")
+
+    async def test_public_api_retries_rate_limit_then_succeeds(self):
+        url = "https://gamma-api.polymarket.com/events"
+        request = httpx.Request("GET", url)
+        rate_limited = httpx.Response(429, headers={"Retry-After": "0"}, request=request)
+        success = httpx.Response(200, json={"events": []}, request=request)
+        self.service.client.get = AsyncMock(side_effect=[rate_limited, success])
+
+        result = await self.service._get_json(url, {"tag_id": "100350"})
+
+        self.assertEqual(result, {"events": []})
+        self.assertEqual(self.service.client.get.await_count, 2)
+
+    async def test_public_api_does_not_retry_non_transient_client_errors(self):
+        url = "https://gamma-api.polymarket.com/events"
+        request = httpx.Request("GET", url)
+        bad_request = httpx.Response(400, json={"error": "invalid query"}, request=request)
+        self.service.client.get = AsyncMock(return_value=bad_request)
+
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.service._get_json(url, {"tag_id": "invalid"})
+
+        self.service.client.get.assert_awaited_once()
 
 if __name__ == "__main__":
     unittest.main()
