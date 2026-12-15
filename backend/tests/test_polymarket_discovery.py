@@ -330,5 +330,25 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "All Gamma soccer event queries failed"):
             await discover_soccer_market(self.service, self.match)
 
+    async def test_soccer_tag_index_avoids_scanning_every_league_series(self):
+        calls = []
+
+        async def fake_get(url, params=None):
+            calls.append((url, params))
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("tag_id"):
+                return [self.event()]
+            if url.endswith("/events") and params.get("series_id"):
+                raise AssertionError("series fallback should not run when tag index has events")
+            if url.endswith("/events") and params.get("slug"):
+                return [{"id": "event-more", "markets": [self.market()]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "matched")
+        self.assertFalse(any(params and params.get("series_id") for _, params in calls))
+
 if __name__ == "__main__":
     unittest.main()
