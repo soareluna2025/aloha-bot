@@ -217,5 +217,43 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
                 await self.service.verify()
 
 
+class TelegramTransactionOnlyPolicyTests(unittest.TestCase):
+    def test_only_versioned_paper_buy_and_sell_events_can_be_enqueued(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "policy.sqlite3")
+            database.initialize()
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            self.assertTrue(database.enqueue_telegram_notification("paper-buy:v2:fixture", "BUY", now))
+            self.assertTrue(database.enqueue_telegram_notification("paper-sell:v2:fixture", "SELL", now))
+            self.assertFalse(database.enqueue_telegram_notification("paper-start:1", "START", now))
+            self.assertFalse(database.enqueue_telegram_notification("service:telegram:offline", "OFFLINE", now))
+            self.assertFalse(database.enqueue_telegram_notification("market:associated:1", "MARKET", now))
+            claimed = database.claim_telegram_notifications(now)
+            self.assertEqual(
+                [item["event_id"] for item in claimed],
+                ["paper-buy:v2:fixture", "paper-sell:v2:fixture"],
+            )
+
+    def test_legacy_pending_messages_are_suppressed_before_delivery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "legacy.sqlite3")
+            database.initialize()
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            with database.connection() as conn:
+                conn.execute(
+                    """INSERT INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES('old-network-alert','offline','pending',0,?,?)""",
+                    (now, now),
+                )
+            self.assertEqual(database.claim_telegram_notifications(now), [])
+            with database.connection() as conn:
+                row = conn.execute(
+                    "SELECT status,last_error FROM telegram_outbox WHERE event_id='old-network-alert'"
+                ).fetchone()
+            self.assertEqual(row["status"], "failed")
+            self.assertIn("suppressed_by_transaction_only", row["last_error"])
+
+
 if __name__ == "__main__":
     unittest.main()
