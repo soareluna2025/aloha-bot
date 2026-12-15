@@ -391,6 +391,22 @@ class Database:
         finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
         finished_shorts = ("FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO")
         active_source_id = str(position["source_match_id"]) if position else None
+        active_position = dict(position) if position else None
+        if active_position:
+            active_match = next(
+                (match for match in selected
+                 if str(match.get("source_match_id")) == active_source_id),
+                None,
+            )
+            if active_match:
+                active_position.update({
+                    "home_team": active_match.get("home"),
+                    "away_team": active_match.get("away"),
+                    "red_cards": active_match.get("red_cards"),
+                    "score": active_match.get("score"),
+                    "minute": active_match.get("minute"),
+                    "status_short": active_match.get("status_short"),
+                })
         visible = [
             match for match in selected
             if str(match.get("source_match_id")) != active_source_id
@@ -406,7 +422,7 @@ class Database:
                     "can_stop": bot["state"] in ("running", "stopping"), "message": bot["message"]},
             "capital": {"currency": capital["currency"], "available": capital["available"],
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
-            "active_position": dict(position) if position else None,
+            "active_position": active_position,
             "next_match": next_match,
             "selected_matches": visible,
             "operations": [
