@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .polymarket import ALLOWED_MARKET_SCOPE, _is_over_half_goals
+from .match_eligibility import within_selection_window
 
 DEFAULT_PAPER_CAPITAL = Decimal("50")
 DEFAULT_MAX_BUY_PRICE = Decimal("0.85")
@@ -56,6 +57,8 @@ def evaluate_entry(
         return {"eligible": False, "reason": "one_global_active_position_limit"}
     if available_capital <= 0:
         return {"eligible": False, "reason": "no_available_paper_capital"}
+    if not within_selection_window(match, now):
+        return {"eligible": False, "reason": "outside_selection_window"}
     if market.get("status") != "matched" or market.get("market_scope") != ALLOWED_MARKET_SCOPE:
         return {"eligible": False, "reason": "market_not_authorized"}
     source_updated = match.get("updated_at_utc")
