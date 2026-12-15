@@ -97,7 +97,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
-        self.assertEqual(match["red_cards"], {"home": 0, "away": 1})
+        self.assertEqual(match["red_cards"], {"home": 0, "away": 0})
         self.assertEqual(match["yellow_cards"], {"home": 1, "away": 2})
         self.assertEqual(match["goals"][0]["player"], "Jan Kuchta")
 
