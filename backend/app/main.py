@@ -377,14 +377,35 @@ async def monitor_paper() -> None:
 
 
 async def monitor_synthetic_paper() -> None:
-    previous = json.dumps(SYNTHETIC_PAPER.status(), sort_keys=True, separators=(",", ":"))
+    previous_status = SYNTHETIC_PAPER.status()
+    previous = json.dumps(previous_status, sort_keys=True, separators=(",", ":"))
     while True:
         try:
             current_status = SYNTHETIC_PAPER.tick()
+            closed = current_status.get("closed_position")
+            if closed and not previous_status.get("closed_position"):
+                source_id = str(closed.get("source_match_id") or "unknown")
+                invested = Decimal(str(closed.get("invested") or "0"))
+                proceeds = Decimal(str(closed.get("exit_proceeds") or "0"))
+                profit = Decimal(str(closed.get("realized_profit") or "0"))
+                message = (
+                    "ALOHA-BOT — SYNTHETIC PAPER: POZIȚIE ÎNCHISĂ AUTOMAT\n"
+                    f"Meci: {closed.get('match_name') or source_id}\n"
+                    f"BUY: {Decimal(str(closed.get('average_entry_price') or '0')) * 100:.2f}¢\n"
+                    f"SELL test: {Decimal(str(closed.get('exit_price') or '0')) * 100:.2f}¢\n"
+                    f"Investit: {invested:.6f} USDC\n"
+                    f"Încasare: {proceeds:.6f} USDC\n"
+                    f"Profit realizat: {profit:+.6f} USDC\n"
+                    f"Buget disponibil: {Decimal(str(current_status.get('available_balance') or '0')):.6f} USDC\n"
+                    f"Buget total: {Decimal(str(current_status.get('total_balance') or '0')):.6f} USDC\n"
+                    f"Poziții deschise: {1 if current_status.get('open_position') else 0}"
+                )
+                TELEGRAM.enqueue(f"synthetic-paper-sell:{source_id}", message)
             current = json.dumps(current_status, sort_keys=True, separators=(",", ":"))
             if current != previous:
                 previous = current
                 await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+            previous_status = current_status
         except asyncio.CancelledError:
             raise
         except Exception:

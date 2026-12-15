@@ -50,21 +50,12 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
         self.assertTrue(status["logs"])
 
 
-    def test_completed_position_can_close_and_reconcile_balance_and_profit(self):
+    def test_completed_session_automatically_closes_and_reconciles_balance_and_profit(self):
         self.simulator.start()
         self.simulator._started_monotonic -= 150
-        self.simulator.tick()
-        before = self.simulator.status()
+        after = self.simulator.tick()
 
-        self.assertEqual(before["state"], "completed")
-        self.assertIsNotNone(before["open_position"])
-        self.assertAlmostEqual(float(before["available_balance"]) + float(before["locked_balance"]), 50.0, places=5)
-        self.assertGreater(Decimal(before["locked_balance"]), Decimal("9.99"))
-
-        result = self.simulator.close_position()
-        after = self.simulator.status()
-
-        self.assertTrue(result["ok"])
+        self.assertEqual(after["state"], "completed")
         self.assertIsNone(after["open_position"])
         self.assertEqual(after["closed_position"]["status"], "closed")
         self.assertEqual(after["closed_position"]["exit_price"], "0.99")
@@ -73,6 +64,11 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
         self.assertAlmostEqual(float(after["total_balance"]), 50.0 + float(after["realized_profit"]), places=6)
         self.assertGreater(Decimal(after["realized_profit"]), Decimal("0"))
         self.assertEqual(after["closed_position"]["realized_profit"], after["realized_profit"])
+        self.assertEqual(sum(1 for item in after["logs"] if item["type"] == "VIRTUAL_SELL"), 1)
+
+        second_tick = self.simulator.tick()
+        self.assertEqual(second_tick["closed_position"], after["closed_position"])
+        self.assertEqual(sum(1 for item in second_tick["logs"] if item["type"] == "VIRTUAL_SELL"), 1)
 
     def test_close_is_refused_while_session_is_running(self):
         self.simulator.start()
