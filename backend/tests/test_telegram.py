@@ -54,16 +54,18 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.database.telegram_outbox_counts()["sent"], 1)
         self.assertEqual(self.database.telegram_outbox_counts()["pending"], 0)
 
-    def test_synthetic_paper_close_notifications_are_allowlisted_and_deduplicated(self):
+    def test_synthetic_paper_buy_and_close_notifications_are_allowlisted_and_deduplicated(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        event_id = "synthetic-paper-sell:90001"
-        self.assertTrue(self.database.enqueue_telegram_notification(event_id, "synthetic close", now))
-        self.assertFalse(self.database.enqueue_telegram_notification(event_id, "duplicate", now))
+        buy_id = "synthetic-paper-buy:90001"
+        sell_id = "synthetic-paper-sell:90001"
+        self.assertTrue(self.database.enqueue_telegram_notification(buy_id, "synthetic open", now))
+        self.assertTrue(self.database.enqueue_telegram_notification(sell_id, "synthetic close", now))
+        self.assertFalse(self.database.enqueue_telegram_notification(buy_id, "duplicate", now))
         self.assertFalse(self.database.enqueue_telegram_notification("synthetic-paper-admin:90001", "not allowed", now))
 
         claimed = self.database.claim_telegram_notifications(now, limit=10)
-        self.assertEqual([item["event_id"] for item in claimed], [event_id])
-        self.assertEqual(claimed[0]["message"], "synthetic close")
+        self.assertEqual([item["event_id"] for item in claimed], [buy_id, sell_id])
+        self.assertEqual([item["message"] for item in claimed], ["synthetic open", "synthetic close"])
 
     def test_restart_recovers_notifications_left_in_sending_state(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -91,6 +93,19 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(requests), 1)
         self.assertTrue(requests[0].url.path.endswith("/sendMessage"))
         self.assertEqual(requests[0].read(), b'{"chat_id":"123456","text":"Aloha-Bot test notification","disable_web_page_preview":true}')
+
+    async def test_send_message_enables_html_parse_mode_for_styled_notifications(self):
+        payloads = []
+
+        def handler(request):
+            payloads.append(json.loads(request.read()))
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 43}}, request=request)
+
+        await self.service.client.aclose()
+        self.service.client = self.use_transport(handler)
+        await self.service.send_message("🟢 <b>POZIȚIE DESCHISĂ</b>")
+        self.assertEqual(payloads[0]["parse_mode"], "HTML")
+        self.assertIn("<b>POZIȚIE DESCHISĂ</b>", payloads[0]["text"])
 
     async def test_verify_checks_bot_token_and_destination_chat(self):
         methods = []
