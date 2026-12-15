@@ -74,7 +74,7 @@ class PaperTradingRulesTests(unittest.TestCase):
         self.assertFalse(result["eligible"])
         self.assertEqual(result["reason"], "ask_above_buy_limit_or_missing")
 
-        live = dict(self.match, status_short="2H", elapsed_minute=61)
+        live = dict(self.match, status_short="2H", elapsed_minute=70)
         result = evaluate_entry(
             live, self.market, bot_running=True, active_position_exists=False,
             available_capital=Decimal("50"), now=self.now,

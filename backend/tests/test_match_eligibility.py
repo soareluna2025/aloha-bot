@@ -75,8 +75,8 @@ class MatchEligibilityTests(unittest.TestCase):
             "match_finished",
         )
 
-    def test_stoppage_time_counts_toward_sixty_minute_limit(self):
-        stoppage = dict(self.match, minute=59, added_time=1)
+    def test_stoppage_time_counts_toward_seventy_minute_limit(self):
+        stoppage = dict(self.match, minute=69, added_time=1)
         state = advance_eligibility(stoppage, None, "2026-12-15T10:00:00Z")
         self.assertEqual(state["state"], "disqualified")
         self.assertEqual(state["reason"], "minute_limit_exceeded")
