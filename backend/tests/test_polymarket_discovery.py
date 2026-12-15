@@ -53,6 +53,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     def market(self, question="O/U 0.5"):
         return {
             "id": "market-101",
+            "conditionId": "condition-101",
             "question": question,
             "active": True,
             "closed": False,
@@ -276,6 +277,7 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 slug = params["slug"]
                 market = self.market()
                 market["id"] = f"market-{slug}"
+                market["conditionId"] = f"condition-{slug}"
                 market["clobTokenIds"] = f'["under-{slug}", "over-{slug}"]'
                 return [{"id": f"more-{slug}", "markets": [market]}]
             raise AssertionError((url, params))
@@ -296,6 +298,37 @@ class AlohaScanDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             sum(1 for call in self.service._get_json.await_args_list if call.args[0].endswith("/sports")),
             1,
         )
+
+    async def test_missing_condition_id_is_not_marked_as_a_match(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events") and params.get("series_id"):
+                return [self.event()]
+            if url.endswith("/events") and params.get("tag_id"):
+                return []
+            if url.endswith("/events") and params.get("slug"):
+                market = self.market()
+                market.pop("conditionId", None)
+                return [{"id": "event-more", "markets": [market]}]
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        result = await discover_soccer_market(self.service, self.match)
+        self.assertEqual(result["status"], "unsupported_protocol")
+        self.assertNotIn("yes_asset_id", result)
+
+    async def test_gamma_event_query_failures_are_not_reported_as_no_market(self):
+        async def fake_get(url, params=None):
+            if url.endswith("/sports"):
+                return [{"tags": "100350", "series": "soccer-series"}]
+            if url.endswith("/events"):
+                raise RuntimeError("Gamma events unavailable")
+            raise AssertionError((url, params))
+
+        self.service._get_json = AsyncMock(side_effect=fake_get)
+        with self.assertRaisesRegex(RuntimeError, "All Gamma soccer event queries failed"):
+            await discover_soccer_market(self.service, self.match)
 
 if __name__ == "__main__":
     unittest.main()
