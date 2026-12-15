@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -12,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from jsonschema import Draft202012Validator, FormatChecker
+from pydantic import ValidationError
 
 from .aloha import AlohaMatchBatch
 from .db import Database
@@ -22,6 +25,12 @@ LOGGER = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
+ALOHA_SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "aloha-match-batch-1.0.schema.json"
+with ALOHA_SCHEMA_PATH.open("r", encoding="utf-8") as schema_file:
+    ALOHA_SCHEMA = json.load(schema_file)
+Draft202012Validator.check_schema(ALOHA_SCHEMA)
+ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=FormatChecker())
+
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 
@@ -54,6 +63,28 @@ def require_aloha_token(authorization: str | None) -> None:
     supplied = authorization or ""
     if not supplied.startswith("Bearer ") or not hmac.compare_digest(supplied[7:], expected):
         raise HTTPException(status_code=401, detail="Invalid integration credentials.")
+
+
+def parse_aloha_batch(payload: dict) -> AlohaMatchBatch:
+    errors = sorted(
+        ALOHA_SCHEMA_VALIDATOR.iter_errors(payload),
+        key=lambda error: tuple(str(part) for part in error.absolute_path),
+    )
+    if errors:
+        first = errors[0]
+        path = ".".join(str(part) for part in first.absolute_path) or "$"
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Payload does not match the AlohaScan JSON Schema 1.0 contract.",
+                "path": path,
+                "reason": first.message,
+            },
+        )
+    try:
+        return AlohaMatchBatch.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors(include_url=False)) from exc
 
 
 def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
@@ -189,8 +220,9 @@ def get_dashboard() -> dict:
 
 
 @app.post("/api/v1/integration/aloha/matches")
-async def receive_aloha_matches(batch: AlohaMatchBatch, authorization: str | None = Header(default=None)) -> dict:
+async def receive_aloha_matches(payload: dict, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
+    batch = parse_aloha_batch(payload)
     require_aware_timestamps(batch)
     received_at = iso_utc(utc_now())
     normalized = []
