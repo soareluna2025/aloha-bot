@@ -235,7 +235,7 @@ A fost introdusă regula ca deciziile și modificările importante să fie vizib
 
 **Stare: ROȘU — specificație înregistrată; motorul de tranzacționare nu este implementat și nu este activat.**
 
-Au fost primite și consemnate 36 de poziții de reguli, grupate în activare/securitate, meciuri, intrare, execuție/ieșire, capital/retrageri, control și notificări/jurnal. Referința completă și interpretările sunt în `docs/SESSION_CONTEXT.md`, secțiunea 29.
+Specificația de referință păstrează numerotarea pozițiilor completate din lista inițială; pozițiile goale 1, 4, 6 și 34 au fost eliminate fără renumerotarea celorlalte reguli. Referința completă și interpretările sunt în `docs/SESSION_CONTEXT.md`, secțiunea 29.
 
 Cerințe-cheie:
 - wallet dedicat; cheia privată exclusiv pe server, niciodată în GitHub/loguri/Telegram/API;
@@ -246,10 +246,10 @@ Cerințe-cheie:
 - vânzare la Bid ≥99¢; dacă nu se vinde, păstrare până la rezolvare; fără stop-loss, mediere sau cumpărări suplimentare;
 - pierderea oprește botul, iar repornirea este manuală;
 - reconciliere obligatorie la restart; orice neconcordanță blochează intrările/retragerile;
-- după 10 tranzacții închise, retragere a surplusului peste 100 USDC către adresa fixată, fără poziții deschise;
+- după fiecare 10 tranzacții închise, dacă balanța depășește 100 USDC și nu există poziții deschise, retragere doar a surplusului, lăsând exact 100 USDC pentru compunere;
 - STOP blochează intrările și retragerile noi, dar continuă gestionarea poziției deschise;
 - Telegram limitat la ID-ul autorizat; notificări și jurnal cu timestamp și motiv.
 
-**Puncte deschise:** regulile 1, 4, 6 și 34 sunt goale; trebuie confirmată repetarea retragerii după fiecare grup de 10 tranzacții; trebuie definit „ciclul” pentru regula 32; trebuie configurat securizat ID-ul Telegram și validate operațiunile de claim/redeem/retragere.
+**Puncte deschise:** trebuie definit „ciclul” pentru regula 32; trebuie configurat securizat ID-ul Telegram și validate operațiunile de claim/redeem/retragere.
 
 **Nu s-a schimbat codul, wallet-ul, configurația serverului sau Production.** Nu s-au plasat ordine și nu s-au efectuat retrageri. Execuția reală rămâne dezactivată.
