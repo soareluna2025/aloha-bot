@@ -1,6 +1,8 @@
 import unittest
 
-from backend.app.match_eligibility import advance_eligibility
+from datetime import datetime, timezone, timedelta
+
+from backend.app.match_eligibility import advance_eligibility, within_selection_window
 
 
 class MatchEligibilityTests(unittest.TestCase):
@@ -10,6 +12,17 @@ class MatchEligibilityTests(unittest.TestCase):
             "score": {"home": 0, "away": 0},
             "cards": {"home_red": 0, "away_red": 0, "home_yellow": 3, "away_yellow": 2},
         }
+
+    def test_selection_window_keeps_live_matches_and_upcoming_matches_within_36_hours(self):
+        now = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+        live = {"status_short": "1H", "kickoff_utc": "2026-12-15T08:00:00Z"}
+        upcoming = {"status_short": "NS", "kickoff_utc": "2026-12-16T21:00:00Z"}
+        too_far = {"status_short": "NS", "kickoff_utc": "2026-12-17T23:00:00Z"}
+        too_old = {"status_short": "NS", "kickoff_utc": "2026-12-15T08:00:00Z"}
+        self.assertTrue(within_selection_window(live, now))
+        self.assertTrue(within_selection_window(upcoming, now))
+        self.assertFalse(within_selection_window(too_far, now))
+        self.assertFalse(within_selection_window(too_old, now))
 
     def test_yellow_cards_do_not_disqualify_match(self):
         state = advance_eligibility(self.match, None, "2026-12-15T10:00:00Z")
