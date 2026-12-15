@@ -78,3 +78,15 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Regression tests confirmed the first valid `lambda_total` remains unchanged across subsequent live snapshots.
 - The same run's public Polymarket smoke passed against V2: Gamma discovery, CLOB book, market WebSocket `book` event and Data API v2 history (24 points).
 - No deployment was performed; Production remains unchanged.
+
+
+## 2026-12-15 — Final branch recheck after documentation updates
+
+**GitHub Actions run:** `49452192448` — success  
+**Audit artifact:** `16838227993`
+
+- Re-ran the full audit after all code and documentation commits: 14 checks, 54 tests passed in 2.249 seconds; 0 CRITICAL/HIGH/MEDIUM/LOW findings; one INFO for Telegram not implemented.
+- Re-ran the live public Polymarket probe: 375 soccer events returned, both `v1` and `v2` market versions present, 366 events with V2 market metadata.
+- V2 sample: Al Hazem SC–Al Qadisiyah Saudi Club, `O/U 0.5`; CLOB best ask 0.99; market WebSocket `book` event; Data API v2 history returned 24 points.
+- The probe reports `order_execution: disabled`. No order was placed.
+- PR #1 remains Draft/open and unmerged. No Aloha-Bot TEST or Production deployment was performed.
