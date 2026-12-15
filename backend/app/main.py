@@ -94,8 +94,6 @@ def require_aware_timestamps(batch: AlohaMatchBatch) -> None:
     for match in batch.matches:
         values.extend([match.kickoff_utc, match.updated_at_utc])
         if match.source_match_id != str(match.source.fixture_id):
-            raise HTTPException(status_code=422, detail="source_match_id must match source.fixture_id from AlohaScan.")
-        if match.source_match_id != str(match.source.fixture_id):
             raise HTTPException(
                 status_code=422,
                 detail="source_match_id must match source.fixture_id from AlohaScan.",
@@ -445,6 +443,17 @@ def dashboard_snapshot() -> dict:
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
+    aloha_check = data.get("connectivity", {}).get("aloha_api", {})
+    checked_at = aloha_check.get("checked_at_utc")
+    if checked_at and aloha_check.get("status") == "connected":
+        try:
+            checked = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
+            if checked.tzinfo is None:
+                checked = checked.replace(tzinfo=timezone.utc)
+            if (now - checked.astimezone(timezone.utc)).total_seconds() >= ALOHA_HEARTBEAT_TIMEOUT_SECONDS:
+                aloha_check["status"] = "stale"
+        except (TypeError, ValueError):
+            aloha_check["status"] = "unknown"
     data["paper"] = PAPER.status()
     states = POLYMARKET.store.all()
     data["polymarket"] = {
@@ -496,6 +505,14 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
                 for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
             }
         counts = DB.ingest_aloha_matches(normalized, received_at)
+        with DB.connection() as conn:
+            conn.execute(
+                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                   VALUES('aloha_api','connected',?,?)
+                   ON CONFLICT(service) DO UPDATE SET status=excluded.status,
+                   checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
+                (received_at, f"Authenticated AlohaScan batch accepted; matches={len(normalized)}."),
+            )
         if counts["inserted"] or counts["updated"]:
             POLYMARKET.notify_selection_changed()
         current_queue_count = len(DB.selected_matches())
