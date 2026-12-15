@@ -81,7 +81,7 @@ async def run() -> None:
             candidates = sorted(
                 events,
                 key=lambda item: (
-                    0 if "v2" in (item.get("market_versions") or []) else 1,
+                    0 if item.get("version") == "v2" or "v2" in (item.get("market_versions") or []) else 1,
                     abs(item["timestamp_ms"] - now_ms),
                 ),
             )
@@ -123,7 +123,7 @@ async def run() -> None:
                         for item in events for version in (item.get("market_versions") or [])
                     }),
                     "gamma_v2_events": sum(
-                        1 for item in events if "v2" in (item.get("market_versions") or [])
+                        1 for item in events if item.get("version") == "v2" or "v2" in (item.get("market_versions") or [])
                     ),
                     "events_checked": attempts,
                     "event_slug": result.get("event_slug"),
