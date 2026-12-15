@@ -302,3 +302,13 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Static frontend consistency check: 54 HTML IDs, zero duplicates, zero statically referenced JS IDs missing from the HTML.
 - GitHub Actions exact-HEAD verification was triggered for the updated branch; record the final run ID, audit count and test count only after the run completes.
 - No server, TEST, STOCKHOLM Production, wallet, secret, Telegram configuration, virtual balance, AlohaScan resource, real order or withdrawal was changed.
+
+## 2026-12-15 — PAPER dashboard audit and live smoke
+
+- GitHub Actions run 49472829189 completed SUCCESS on commit aec70613544debae49741f144be410c0b3ea99f9.
+- Full audit artifact 16847618252: 14/14 checks PASS, zero findings. HTML IDs/assets, JavaScript syntax (node --check), Python compileall and secret scan all passed.
+- Backend unit tests: 106/106 PASS in 5.051 seconds.
+- Live public Polymarket smoke PASS: 377 Soccer events, 368 V2 metadata events, two synthetic fixtures; V1/V2 Gamma discovery, CLOB, application Market WebSocket, Data API v2 and dashboard projection verified. Real order execution remained disabled.
+- A later CSS-only desktop grid refinement was committed as a8c22e3eaeac4f6d8e8e6c29d0620a10e3ab349f; it is not covered by the preceding workflow run. No functional JS/Python changes followed the tested commit.
+- PR #1 body updated to describe the PAPER panel and remaining validation gates; PR remains Draft/open/unmerged.
+- No AlohaScan, TEST, STOCKHOLM Production, wallet, secrets, Telegram credentials, virtual balance, real order or withdrawal was accessed/configured/changed.
