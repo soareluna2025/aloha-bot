@@ -46,21 +46,22 @@ class DatabaseFoundationTests(unittest.TestCase):
             engine = PaperEngine(db)
             engine.configure_balance(Decimal("20"), "paper-fund")
             self.assertTrue(engine.start("paper-start")["ok"])
-        now = datetime.now(timezone.utc)
-        stamp = now.isoformat().replace("+00:00", "Z")
-        match = {
-            "source_match_id": "991", "source": {"fixture_id": 991},
-            "kickoff_utc": "2026-12-15T10:00:00Z", "updated_at_utc": stamp,
-            "status": "live", "status_short": "1H", "minute": 10,
-            "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
-        }
-        market = {
-            "status": "matched", "market_scope": "over_0_5_goals_yes",
-            "quote_valid": True, "quote_connection": "websocket", "quote_confirmed_at_utc": stamp,
-            "book": {"depth_valid": True, "best_ask": "0.80", "asks": [{"price": "0.80", "size": "100"}]},
-        }
-        fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
-            self.assertTrue(engine.open_position(match, market, fee, "paper-buy", now)["ok"])
+            now = datetime.now(timezone.utc)
+            stamp = now.isoformat().replace("+00:00", "Z")
+            match = {
+                "source_match_id": "991", "source": {"fixture_id": 991},
+                "kickoff_utc": "2026-12-15T10:00:00Z", "updated_at_utc": stamp,
+                "status": "live", "status_short": "1H", "minute": 10,
+                "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
+            }
+            market = {
+                "status": "matched", "market_scope": "over_0_5_goals_yes",
+                "quote_valid": True, "quote_connection": "websocket", "quote_confirmed_at_utc": stamp,
+                "book": {"depth_valid": True, "best_ask": "0.80", "asks": [{"price": "0.80", "size": "100"}]},
+            }
+            fee = polymarket_fee_calculator(Decimal("0.05"), Decimal("1"))
+            opened = engine.open_position(match, market, fee, "paper-buy", now)
+            self.assertTrue(opened["ok"], opened)
             self.assertEqual(db.paper_open_matches()[0]["source_match_id"], "991")
 
     def test_initialization_is_idempotent_and_adds_aloha_queue(self):
