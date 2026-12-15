@@ -78,6 +78,46 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("capital_ledger", tables)
             self.assertIn("selected_matches", tables)
 
+    def test_upgrade_from_stockholm_schema_v2_preserves_selected_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "stockholm-v2.sqlite3")
+            db.initialize()
+            payload = {
+                "source_match_id": "production-fixture-42",
+                "home": {"name": "Home FC"},
+                "away": {"name": "Away FC"},
+                "lambda_total": 2.15,
+                "updated_at_utc": "2026-12-15T10:00:00Z",
+            }
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO selected_matches
+                       (source_match_id, selection_order, payload_json, source_updated_at_utc, received_at_utc)
+                       VALUES (?,?,?,?,?)""",
+                    ("production-fixture-42", 1, json.dumps(payload),
+                     payload["updated_at_utc"], "2026-12-15T10:00:01Z"),
+                )
+                # Reproduce the Stockholm v2 shape: the original production tables
+                # remain, while PAPER and the Telegram outbox do not yet exist.
+                for table in ("paper_decisions", "paper_ledger", "paper_positions",
+                              "paper_account", "telegram_outbox"):
+                    conn.execute(f"DROP TABLE {table}")
+                conn.execute("PRAGMA user_version = 2")
+
+            db.initialize()
+
+            self.assertEqual(db.health()["schema_version"], 4)
+            self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-fixture-42")
+            self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.15)
+            with db.connection() as conn:
+                tables = {row["name"] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+            self.assertTrue({
+                "paper_account", "paper_positions", "paper_ledger",
+                "paper_decisions", "telegram_outbox",
+            }.issubset(tables))
+
     def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "legacy.sqlite3")
