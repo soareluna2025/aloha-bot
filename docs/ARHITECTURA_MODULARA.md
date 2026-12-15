@@ -97,6 +97,7 @@ Ecrane: „Următorul meci”, „Poziție activă”, „Istoric”, capital ș
 - MEDIUL DE TEST Render: serviciu creat; primul deploy a devenit LIVE.
 - CI pentru commitul inițial al mediului de test: SUCCESS.
 - URL: https://aloha-bot-test-n2hj.onrender.com
+- Deploy Render LIVE: `dep-dcg8c7e0dq7c73abuqf0` (commit `45c13fff`).
 - Testul extern al endpoint-urilor și validarea vizuală pe iPhone: încă necesare.
 - AlohaScan: neconectat la mediul de test; nu există token de ingestie de producție în Render.
 - Polymarket: numai citire; nicio execuție reală.
