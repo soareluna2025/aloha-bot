@@ -150,11 +150,8 @@ class Database:
                     # Keep the first real pre-match Lambda immutable across later live snapshots.
                     previous_payload = json.loads(previous["payload_json"])
                     previous_lambda = previous_payload.get("lambda_total")
-                    previous_lambda_v2 = previous_payload.get("lambda_v2_total")
                     if previous_lambda is not None:
                         match["lambda_total"] = previous_lambda
-                    if previous_lambda_v2 is not None:
-                        match["lambda_v2_total"] = previous_lambda_v2
                     payload = json.dumps(match, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
                     # Updates retain the original local order; AlohaScan does not send selection_order.
                     conn.execute(
@@ -246,7 +243,6 @@ class Database:
                 "country_code": away.get("country_code") or away.get("iso2") or competition.get("country_code"),
             },
             "lambda_total": payload.get("lambda_total"),
-            "lambda_v2_total": payload.get("lambda_v2_total"),
             "competition": competition.get("name") or competition.get("country") or (
                 competition_value if isinstance(competition_value, str) else "Competiție necunoscută"
             ),
