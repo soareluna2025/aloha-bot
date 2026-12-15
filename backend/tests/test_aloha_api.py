@@ -25,6 +25,8 @@ PAYLOAD = {
         "pick": {"market": "over_0_5", "probability": 0.91},
         "lambda_total": 2.37,
         "lambda_v2_total": 3.42,
+        "lambda_home": 1.1,
+        "lambda_away": 1.2,
         "status": "live",
         "status_short": "1H",
         "score": {"home": 1, "away": 0},
@@ -80,9 +82,10 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(match["away"]["name"], "Sparta Prague")
         self.assertEqual(match["competition"], "Czech First League")
         self.assertEqual(match["lambda_total"], 2.37)
-        self.assertEqual(match["lambda_v2_total"], 3.42)
         stored = DB.selected_matches()[0]
-        self.assertEqual(stored["lambda_v2_total"], 3.42)
+        for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
+            self.assertNotIn(forbidden, match)
+            self.assertNotIn(forbidden, stored)
         self.assertEqual(match["home"]["country_code"], "CZ")
         self.assertEqual(match["away"]["country_code"], "CZ")
         self.assertEqual(match["elapsed_minute"], 32)
@@ -95,6 +98,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         newer["matches"][0]["minute"] = 34
         newer["matches"][0]["lambda_total"] = 9.99
         newer["matches"][0]["lambda_v2_total"] = 8.88
+        newer["matches"][0]["lambda_home"] = 9.1
+        newer["matches"][0]["lambda_away"] = 9.2
         newer["matches"][0]["cards"]["away_red"] = 0
         updated = self.client.post("/api/v1/integration/aloha/matches", json=newer, headers=headers)
         self.assertEqual(updated.status_code, 200, updated.text)
@@ -102,7 +107,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["next_match"]["elapsed_minute"], 34)
         self.assertEqual(dashboard["next_match"]["lambda_total"], 2.37)
-        self.assertEqual(dashboard["next_match"]["lambda_v2_total"], 3.42)
+        for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
+            self.assertNotIn(forbidden, dashboard["next_match"])
         self.assertEqual(dashboard["next_match"]["red_cards"], {"home": 0, "away": 0})
 
         older = json.loads(json.dumps(PAYLOAD))
@@ -135,30 +141,39 @@ class AlohaIngestionApiTests(unittest.TestCase):
         initial = json.loads(json.dumps(PAYLOAD))
         initial["matches"][0]["lambda_total"] = None
         initial["matches"][0]["lambda_v2_total"] = None
+        initial["matches"][0]["lambda_home"] = None
+        initial["matches"][0]["lambda_away"] = None
         first = self.client.post("/api/v1/integration/aloha/matches", json=initial, headers=headers)
         self.assertEqual(first.status_code, 200, first.text)
         first_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertIsNone(first_dashboard["lambda_total"])
-        self.assertIsNone(first_dashboard["lambda_v2_total"])
+        for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
+            self.assertNotIn(forbidden, first_dashboard)
 
         later = json.loads(json.dumps(initial))
         later["matches"][0]["updated_at_utc"] = "2026-12-14T23:35:10Z"
         later["matches"][0]["lambda_total"] = 1.84
         later["matches"][0]["lambda_v2_total"] = 2.76
+        later["matches"][0]["lambda_home"] = 0.9
+        later["matches"][0]["lambda_away"] = 0.95
         accepted = self.client.post("/api/v1/integration/aloha/matches", json=later, headers=headers)
         self.assertEqual(accepted.status_code, 200, accepted.text)
         late_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(late_dashboard["lambda_total"], 1.84)
-        self.assertEqual(late_dashboard["lambda_v2_total"], 2.76)
+        for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
+            self.assertNotIn(forbidden, late_dashboard)
 
         newest = json.loads(json.dumps(later))
         newest["matches"][0]["updated_at_utc"] = "2026-12-14T23:36:10Z"
         newest["matches"][0]["lambda_total"] = 3.91
         newest["matches"][0]["lambda_v2_total"] = 7.82
+        newest["matches"][0]["lambda_home"] = 1.5
+        newest["matches"][0]["lambda_away"] = 1.6
         self.client.post("/api/v1/integration/aloha/matches", json=newest, headers=headers)
         final_dashboard = self.client.get("/api/v1/dashboard").json()["next_match"]
         self.assertEqual(final_dashboard["lambda_total"], 1.84)
-        self.assertEqual(final_dashboard["lambda_v2_total"], 2.76)
+        for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
+            self.assertNotIn(forbidden, final_dashboard)
 
     def test_aloha_api_heartbeat_expires_to_disconnected(self):
         with DB.connection() as conn:
