@@ -84,6 +84,9 @@ def advance_eligibility(
     if home_red + away_red > 0:
         return {"state": "disqualified", "reason": "red_card", "goal_detected_at_utc": None}
 
+    if previous_state == "disqualified" and previous_reason != "goal_confirmed_after_grace_period":
+        return {**previous, "state": "disqualified"}
+
     score = match.get("score")
     if not isinstance(score, dict):
         score = {}
