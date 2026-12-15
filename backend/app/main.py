@@ -718,10 +718,21 @@ async def stop_synthetic_paper(x_paper_control_token: str | None = Header(defaul
     return result
 
 
+async def close_synthetic_paper_position(x_paper_control_token: str | None = Header(default=None)) -> dict:
+    require_synthetic_paper_enabled()
+    require_paper_control_token(x_paper_control_token)
+    result = SYNTHETIC_PAPER.close_position()
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER close refused."))
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return result
+
+
 if SYNTHETIC_PAPER_ENABLED:
     app.add_api_route("/api/v1/synthetic-paper/status", get_synthetic_paper_status, methods=["GET"], name="get_synthetic_paper_status")
     app.add_api_route("/api/v1/synthetic-paper/start", start_synthetic_paper, methods=["POST"], name="start_synthetic_paper")
     app.add_api_route("/api/v1/synthetic-paper/stop", stop_synthetic_paper, methods=["POST"], name="stop_synthetic_paper")
+    app.add_api_route("/api/v1/synthetic-paper/close", close_synthetic_paper_position, methods=["POST"], name="close_synthetic_paper_position")
 
 
 @app.get("/api/v1/telegram/status")
