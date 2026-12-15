@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class AlohaSource(BaseModel):
@@ -76,8 +76,17 @@ class AlohaMatch(BaseModel):
     kickoff_utc: datetime
     pick: Pick = Field(default_factory=Pick)
     lambda_total: Optional[float] = Field(default=None, ge=0, le=20)
-    lambda_v2_total: Optional[float] = Field(default=None, ge=0, le=20)
     status: str = Field(min_length=1, max_length=40)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_unapproved_lambda_fields(cls, value):
+        if isinstance(value, dict):
+            cleaned = dict(value)
+            for field in ("lambda_v2_total", "lambda_home", "lambda_away"):
+                cleaned.pop(field, None)
+            return cleaned
+        return value
     status_short: str = Field(default="NS", max_length=20)
     score: Score = Field(default_factory=Score)
     minute: Optional[int] = Field(default=None, ge=0, le=150)
