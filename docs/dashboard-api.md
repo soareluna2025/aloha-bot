@@ -109,7 +109,7 @@ Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 - The worker verifies `getMe` and `getChat` before delivery.
 - Notifications are written to a SQLite outbox with a unique event ID before sending.
 - Pending messages are claimed transactionally; messages left in `sending` during a restart are returned to `pending`. Delivery is at-least-once: an ambiguous failure after Telegram accepts a message but before local acknowledgement can cause a retry; the unique event reference is included in the message.
-- Telegram 429 responses honor `retry_after`; transient errors use bounded exponential backoff; permanent 400/401/403 failures are marked failed.
+- Telegram 429 responses honor `retry_after`; transient errors use bounded exponential backoff (maximum 12 attempts); permanent non-retryable 4xx failures are marked failed.
 - Delivery failures never block Aloha ingestion or Polymarket market-data processing.
 - Current operational alerts cover Aloha selection changes, Aloha API connection changes, Polymarket connectivity transitions, market association changes and market resolution.
 - Trading/order notifications remain unimplemented until a validated execution engine exists; no message may imply an order was executed when no execution system is active.
