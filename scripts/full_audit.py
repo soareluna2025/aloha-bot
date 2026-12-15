@@ -27,7 +27,7 @@ from typing import Any
 ROOT = Path(os.getenv("ALOHABOT_AUDIT_ROOT", str(Path(__file__).resolve().parents[1]))).resolve()
 REQUIRED = [
     ".env.example", "backend/app/main.py", "backend/app/aloha.py",
-    "backend/app/db.py", "backend/app/polymarket.py",
+    "backend/app/db.py", "backend/app/polymarket.py", "backend/app/telegram.py",
     "backend/app/polymarket_discovery.py", "frontend/index.html",
     "frontend/assets/js/app.js", "frontend/assets/css/app.css",
     "deploy/aloha-bot.service",
@@ -99,6 +99,7 @@ def static_audit() -> None:
     poly = read("backend/app/polymarket.py")
     discovery = read("backend/app/polymarket_discovery.py")
     db = read("backend/app/db.py")
+    telegram = read("backend/app/telegram.py")
     service = read("deploy/aloha-bot.service")
     readme = read("README.md")
     api_doc = read("docs/dashboard-api.md")
@@ -187,7 +188,7 @@ def static_audit() -> None:
 
     # Connectivity checks: only Polymarket currently writes its own status.
     writes_aloha = bool(re.search(r"service_checks[\s\S]{0,180}aloha_api|aloha_api[\s\S]{0,100}service_checks", main + poly + db))
-    writes_telegram = bool(re.search(r"service_checks[\s\S]{0,180}telegram|telegram[\s\S]{0,100}service_checks", main + poly + db))
+    writes_telegram = bool(re.search(r"service_checks[\s\S]{0,180}telegram|telegram[\s\S]{0,100}service_checks", main + poly + db + telegram))
     add_check("Aloha API connectivity writer", "PASS" if writes_aloha else "FAIL",
               "Writer găsit." if writes_aloha else "Nu există actualizare de stare pentru aloha_api.")
     if not writes_aloha:
