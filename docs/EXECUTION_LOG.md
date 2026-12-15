@@ -366,3 +366,15 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Identificate: config PAPER din Render nealiniată la modulul runtime `backend.app.paper`; documentație Lambda V2 depășită; documentație PAPER care indică alt modul runtime; SQLite TEST pe `/tmp` fără persistență garantată; feed Aloha real și acceptanță iPhone TEST încă neverificate.
 - Audit exclusiv read-only: fără modificări de cod, variabile Render, baze de date, servicii, restart/deploy, AlohaScan, cont Polymarket sau ordine reale.
 - Referința auditului trebuie reutilizată la sesiunile următoare; nu se reia auditul complet decât dacă există schimbări noi sau contradicții.
+
+
+## 2026-12-15 — Etapa 2: revizie statică a fluxului Aloha
+
+- Revizuite pe ramura TEST `test-environment/render` (deploy `a3c556aa20945f810e5e8d629bb564d75740bd4b`) modelele Aloha, JSON Schema, endpoint-ul de ingestie, persistența SQLite și testele API.
+- Confirmate: Bearer auth cu compare_digest, schema 1.0, max 50 fixtures, ID stabil, timezone-aware timestamps, duplicate/stale handling, selecție ordonată, Lambda total imuabil, heartbeat 90 secunde, update dashboard/WebSocket și endpoint DELETE explicit.
+- Testele CI existente acoperă ingestie reprezentativă, duplicate/stale, batch gol heartbeat, limite batch, DELETE, VAR, minut 70, fallback țară și late Lambda fill.
+- Constatat că POST-ul nu elimină automat meciurile omise din batch; ștergerea cere DELETE separat. Trebuie confirmat că senderul AlohaScan apelează acest endpoint la deselectare.
+- Constatat că schema nu cere `cards.home_red` și `cards.away_red`, iar modelul le completează cu zero. Trebuie confirmată prezența explicită în fiecare payload real pentru a evita tratarea lipsei de date ca lipsă de cartonaș roșu.
+- Documentația Render TEST indică feed AlohaScan neconectat; logurile request pentru endpointul de ingestie nu au returnat înregistrări în fereastra consultată. Nu s-a accesat AlohaScan și nu s-a trimis un payload real.
+- Rezultat: revizie statică PASS; flux real AlohaScan → TEST NEVERIFICAT. Următorul pas este confirmarea contractelor DELETE/red-card și probă controlată pe TEST cu token separat.
+- Fără modificări de cod, Render, Production sau AlohaScan.
