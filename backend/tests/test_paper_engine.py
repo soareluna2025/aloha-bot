@@ -89,8 +89,8 @@ class PaperEnginePersistenceTests(unittest.TestCase):
             "source_match_id": "fixture-moved",
             "home_team": {"name": "Home FC"}, "away_team": {"name": "Away FC"},
             "kickoff_utc": (now + timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
-            "status": "live", "status_short": "1H",
-            "score": {"home": 0, "away": 0}, "minute": 12,
+            "status": "scheduled", "status_short": "NS",
+            "score": {"home": 0, "away": 0}, "minute": None,
             "cards": {"home_red": 0, "away_red": 0},
             "updated_at_utc": now.isoformat().replace("+00:00", "Z"),
         }
@@ -137,8 +137,8 @@ class PaperEnginePersistenceTests(unittest.TestCase):
             "away_team": {"id": 2, "name": "Away FC"},
             "competition": {"name": "Test League"},
             "kickoff_utc": (now + __import__("datetime").timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
-            "status": "scheduled", "status_short": "NS",
-            "score": {"home": 0, "away": 0}, "minute": None,
+            "status": "live", "status_short": "1H",
+            "score": {"home": 0, "away": 0}, "minute": 12,
             "cards": {"home_red": 0, "away_red": 0},
             "updated_at_utc": now.isoformat().replace("+00:00", "Z"),
         }
