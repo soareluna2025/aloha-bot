@@ -248,6 +248,22 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(changed)
         self.assertEqual(self.store.get("fixture-finished"), finished)
 
+    def test_unselected_fixture_with_open_position_keeps_market_subscription(self):
+        class ActivePositionDatabase:
+            @staticmethod
+            def active_position_match_ids():
+                return {"fixture-active"}
+
+        self.service.database = ActivePositionDatabase()
+        original = {
+            "source_match_id": "fixture-active", "status": "matched",
+            "yes_asset_id": "yes-asset", "quote_valid": True,
+        }
+        self.store.save("fixture-active", original)
+        changed = self.service._mark_not_selected("fixture-active")
+        self.assertFalse(changed)
+        self.assertEqual(self.store.get("fixture-active"), original)
+
     def test_unselected_non_finished_fixture_is_marked_not_selected(self):
         self.store.save("fixture-unselected", {
             "source_match_id": "fixture-unselected",
