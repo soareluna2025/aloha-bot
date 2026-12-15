@@ -5,6 +5,8 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
+from .match_eligibility import within_selection_window
+
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 SOCCER_TAG_ID = "100350"
 CACHE_SECONDS = 60
@@ -350,7 +352,7 @@ async def discover_soccer_market(service: Any, match: dict[str, Any]) -> dict[st
     if not fixture_id:
         return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
     fixtures = service.database.selected_matches() if service.database is not None else [match]
-    fixtures = [item for item in fixtures if item.get("eligibility_state") != "disqualified"]
+    fixtures = [item for item in fixtures if item.get("eligibility_state") != "disqualified" and within_selection_window(item)]
     events = await _soccer_events(service)
     matched, ambiguous = _match_events(events, fixtures)
     event = matched.get(fixture_id)
