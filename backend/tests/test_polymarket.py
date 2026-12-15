@@ -175,39 +175,47 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual((await self.service.fetch_resolution(state))["reason"], "market_not_final_binary_yes_no")
 
-    async def test_v2_fee_metadata_uses_market_level_dynamic_schedule(self):
-        self.service._get_json = AsyncMock(return_value={"fd": {"r": "0.05", "e": "1"}, "t": [{"t": "yes-position"}]})
+    async def test_v2_fee_metadata_uses_gamma_market_level_dynamic_schedule(self):
+        self.service._get_json = AsyncMock(return_value={
+            "feesEnabled": True,
+            "feeSchedule": {"rate": "0.05", "exponent": 1, "takerOnly": True, "rebateRate": "0.25"},
+        })
         result = await self.service.fetch_fee_info({
             "status": "matched", "market_scope": "over_0_5_goals_yes",
-            "protocol_version": "v2", "condition_id": "condition-v2", "yes_asset_id": "yes-position",
+            "protocol_version": "v2", "market_id": "gamma-v2",
         })
-        self.assertEqual(result["model"], "v2_dynamic")
+        self.assertEqual(result["model"], "gamma_market_fee_schedule")
         self.assertEqual(result["rate"], "0.05")
         self.assertEqual(result["exponent"], "1")
-        self.service._get_json.assert_awaited_once_with("https://clob.polymarket.com/markets/condition-v2")
+        self.service._get_json.assert_awaited_once_with("https://gamma-api.polymarket.com/markets/gamma-v2")
 
-    async def test_v1_fee_free_market_is_supported_but_nonzero_legacy_fee_fails_closed(self):
+    async def test_v1_fee_free_and_nonzero_gamma_fee_schedules_are_supported(self):
         state = {
             "status": "matched", "market_scope": "over_0_5_goals_yes",
-            "protocol_version": "v1", "yes_asset_id": "yes-token",
+            "protocol_version": "v1", "market_id": "gamma-v1",
         }
-        self.service._get_json = AsyncMock(return_value={"base_fee": 0})
+        self.service._get_json = AsyncMock(return_value={"feesEnabled": False})
         free = await self.service.fetch_fee_info(state)
         self.assertTrue(free["supported"])
-        self.assertEqual(free["model"], "fee_free_v1")
-        self.service._get_json = AsyncMock(return_value={"base_fee": 1000})
+        self.assertEqual(free["rate"], "0")
+        self.service._get_json = AsyncMock(return_value={
+            "feesEnabled": True,
+            "feeSchedule": {"rate": "0.03", "exponent": 1, "takerOnly": True, "rebateRate": "0"},
+        })
         charged = await self.service.fetch_fee_info(state)
-        self.assertFalse(charged["supported"])
-        self.assertEqual(charged["reason"], "v1_nonzero_fee_formula_not_verified")
+        self.assertTrue(charged["supported"])
+        self.assertEqual(charged["rate"], "0.03")
 
-    async def test_v2_missing_or_invalid_fee_metadata_fails_closed(self):
-        self.service._get_json = AsyncMock(return_value={"fd": {"r": "bad", "e": "1"}})
+    async def test_gamma_missing_or_invalid_fee_schedule_fails_closed(self):
+        self.service._get_json = AsyncMock(return_value={
+            "feesEnabled": True, "feeSchedule": {"rate": "bad", "exponent": 1, "takerOnly": True},
+        })
         result = await self.service.fetch_fee_info({
             "status": "matched", "market_scope": "over_0_5_goals_yes",
-            "protocol_version": "v2", "condition_id": "condition-v2", "yes_asset_id": "yes-position",
+            "protocol_version": "v2", "market_id": "gamma-v2",
         })
         self.assertFalse(result["supported"])
-        self.assertEqual(result["reason"], "v2_fee_details_invalid")
+        self.assertEqual(result["reason"], "gamma_fee_schedule_invalid")
 
     async def test_history_uses_current_data_api_v2_contract_for_v1_and_v2_assets(self):
         self.service._get_json = AsyncMock(return_value={

@@ -117,7 +117,7 @@ def evaluate_entry_candidate(
         return EntryDecision(source_id, False, "market_data_missing", kickoff.isoformat(), fixture_id)
     if market.get("status") != "matched" or market.get("market_scope") != ALLOWED_MARKET_SCOPE:
         return EntryDecision(source_id, False, "authorized_over_0_5_yes_market_not_matched", kickoff.isoformat(), fixture_id)
-    if market.get("quote_valid") is not True or market.get("quote_connection") != "websocket":
+    if market.get("quote_valid") is not True or market.get("quote_connection") not in {"websocket", "rest"}:
         return EntryDecision(source_id, False, "market_quote_not_websocket_valid", kickoff.isoformat(), fixture_id)
     quote_time = market.get("quote_confirmed_at_utc") or market.get("last_market_update_at_utc")
     if not _fresh(quote_time, current, MAX_QUOTE_AGE_SECONDS):
@@ -659,7 +659,7 @@ class PaperEngine:
             if market.get("status") != "matched" or market.get("market_scope") != ALLOWED_MARKET_SCOPE:
                 self._decision(conn, source_match_id, False, "exit_market_not_authorized", {}, at)
                 return {"ok": False, "reason": "exit_market_not_authorized"}
-            if market.get("quote_valid") is not True or market.get("quote_connection") != "websocket" or not _fresh(quote_time, datetime.now(timezone.utc), MAX_QUOTE_AGE_SECONDS):
+            if market.get("quote_valid") is not True or market.get("quote_connection") not in {"websocket", "rest"} or not _fresh(quote_time, datetime.now(timezone.utc), MAX_QUOTE_AGE_SECONDS):
                 self._decision(conn, source_match_id, False, "exit_quote_stale_or_invalid", {}, at)
                 return {"ok": False, "reason": "exit_quote_stale_or_invalid"}
             book = market.get("book") if isinstance(market.get("book"), dict) else {}
