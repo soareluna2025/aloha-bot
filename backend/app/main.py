@@ -195,7 +195,7 @@ TELEGRAM.command_handler = handle_telegram_command
 async def paper_monitor_once() -> None:
     account = PAPER.status()
     state = account.get("state")
-    if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip():
+    if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip() and not (TELEGRAM.configured and TELEGRAM.authorized_user_id):
         PAPER.stop(f"paper-control-token-missing:{iso_utc(utc_now())}")
         account = PAPER.status()
         state = account.get("state")
