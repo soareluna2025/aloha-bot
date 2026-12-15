@@ -205,6 +205,14 @@ class Database:
             )
         return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
 
+    def active_position_match_ids(self) -> set[str]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT source_match_id FROM positions
+                   WHERE status IN ('open','partially_filled','closing') AND source_match_id IS NOT NULL"""
+            ).fetchall()
+        return {str(row["source_match_id"]) for row in rows}
+
     def fill_missing_lambda_components(
         self, values: dict[str, tuple[float, float]], updated_at: str
     ) -> int:
