@@ -459,7 +459,7 @@ class PolymarketService:
         # A finished fixture is terminal; removing it from Aloha's active
         # selection queue must never downgrade its persisted lifecycle state.
         existing = self.store.get(source_id) or {}
-        if existing.get("status") == "finished":
+        if existing.get("status") == "finished" or source_id in self.database.active_position_match_ids():
             return False
         self.store.save(source_id, {
             "source_match_id": source_id,
