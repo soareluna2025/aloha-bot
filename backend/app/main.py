@@ -265,6 +265,7 @@ async def paper_monitor_once() -> None:
                 )
                 if result.get("ok"):
                     # Resolution closes/settles the position; it is not a SELL execution.
+                    pass
             return
         if market.get("status") != "matched":
             return
@@ -323,6 +324,7 @@ async def monitor_paper() -> None:
         except Exception as exc:
             LOGGER.exception("PAPER monitor cycle failed")
             # Operational failures stay in server logs; Telegram is transaction-only.
+            pass
         await asyncio.sleep(1)
 
 
