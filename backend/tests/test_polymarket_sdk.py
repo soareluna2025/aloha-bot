@@ -73,6 +73,7 @@ class PolymarketSDKAdapterTests(unittest.IsolatedAsyncioTestCase):
         raw = await sdk.get_order_book(asset_id="asset-1")
 
         self.assertEqual([call[0] for call in client.calls], [
+            "list_markets", "list_events", "get_public_profile",
             "get_market", "get_market", "get_event", "get_order_book"
         ])
         self.assertEqual(raw["asset_id"], "asset-1")
