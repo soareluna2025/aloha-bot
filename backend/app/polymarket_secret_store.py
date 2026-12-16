@@ -14,6 +14,7 @@ CREDENTIAL_NAMES: Final[tuple[str, ...]] = (
     "polymarket-session-key",
 )
 
+
 def _credentials_directory() -> Path | None:
     raw = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
     if not raw:
@@ -25,6 +26,7 @@ def _credentials_directory() -> Path | None:
         return directory.resolve(strict=True)
     except (OSError, RuntimeError):
         return None
+
 
 def read_credential(name: str) -> str | None:
     """Read one allow-listed systemd credential; never fall back to env or disk paths."""
@@ -39,14 +41,19 @@ def read_credential(name: str) -> str | None:
             return None
         if not candidate.is_file():
             return None
-        value = candidate.read_text(encoding="utf-8").rstrip("\\r\\n")
+        value = candidate.read_text(encoding="utf-8").rstrip("\r\n")
         return value if value else None
     except (OSError, UnicodeError, RuntimeError):
         return None
 
+
 def credential_status() -> dict:
     """Return presence-only metadata. Secret material is never returned."""
     present = {name: read_credential(name) is not None for name in CREDENTIAL_NAMES}
-    return {"provider": "systemd_credentials", "available": bool(_credentials_directory()),
-            "credentials": present, "configured_count": sum(present.values()),
-            "required_count": len(CREDENTIAL_NAMES)}
+    return {
+        "provider": "systemd_credentials",
+        "available": bool(_credentials_directory()),
+        "credentials": present,
+        "configured_count": sum(present.values()),
+        "required_count": len(CREDENTIAL_NAMES),
+    }
