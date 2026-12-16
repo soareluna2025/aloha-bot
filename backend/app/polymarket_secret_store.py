@@ -7,7 +7,7 @@ from typing import Final
 # Only the trading-scoped Session Key is retained by the bot.
 # Owner credentials used for authorization/revocation stay off the production host.
 # CLOB API credentials can be derived by the SDK from the Session Key at runtime.
-CREDENTIAL_NAMES: Final[tuple[str, ...]] = ("polymarket-session-key",)
+CREDENTIAL_NAMES: Final[tuple[str, ...]] = ("polymarket-session-key", "polymarket-auth-encryption-key")
 
 
 def _credentials_directory() -> Path | None:
