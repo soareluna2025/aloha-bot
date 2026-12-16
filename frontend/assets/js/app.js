@@ -396,6 +396,35 @@
       }
     };
 
+    renderRows("polymarketPositionsList", Array.isArray(positions.items) ? positions.items.slice(0, 8) : [], position => {
+      const title = position.title || position.name || position.slug || "Poziție Polymarket";
+      const size = position.current_size ?? position.size ?? "";
+      const outcome = [position.outcome, size === "" ? "" : Number(size).toLocaleString("ro-RO") + " shares"].filter(Boolean).join(" · ");
+      const value = position.current_value == null ? "" : money(position.current_value, "USD");
+      return { title, meta: outcome, value };
+    }, positions.status === "synced" ? "Nu există poziții active." : "Pozițiile nu sunt sincronizate.");
+
+    renderRows("polymarketOpenOrdersList", Array.isArray(orders.items) ? orders.items.slice(0, 8) : [], order => {
+      const title = order.market_title || order.title || order.outcome || order.market || order.asset_id || "Ordin Polymarket";
+      const original = Number(order.original_size ?? order.size);
+      const matched = Number(order.size_matched || 0);
+      const remaining = Number.isFinite(original - matched) ? Math.max(0, original - matched) : null;
+      const side = String(order.side || "").toUpperCase();
+      const meta = [side, remaining == null ? "" : remaining.toLocaleString("ro-RO") + " shares rămase"].filter(Boolean).join(" · ");
+      const value = order.price == null ? "" : (Number(order.price) * 100).toFixed(1).replace(".", ",") + "¢";
+      return { title, meta, value };
+    }, orders.status === "synced" ? "Nu există ordine deschise." : "Ordinele private nu sunt sincronizate.");
+
+    renderRows("polymarketRecentActivity", Array.isArray(activity.items) ? activity.items.slice(0, 8) : [], item => {
+      const title = item.title || item.event_title || item.market || item.type || "Activitate Polymarket";
+      const rawTime = Number(item.timestamp || item.created_at);
+      const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleString("ro-RO") : "";
+      const meta = [item.type, item.side, date].filter(Boolean).join(" · ");
+      const amount = item.usdc_size ?? item.amount ?? item.size;
+      const value = amount == null ? "" : money(amount, "USD");
+      return { title, meta, value };
+    }, activity.status === "synced" ? "Nu există activitate recentă." : "Activitatea nu este sincronizată.");
+
     renderRows("polymarketPnlHistory", Array.isArray(pnlHistory.points) ? pnlHistory.points.slice(-14) : [], point => {
       const rawTime = Number(point.timestamp);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO") : "—";
