@@ -14,7 +14,7 @@ class PolymarketAccountScaffoldTests(unittest.TestCase):
             status["profile"]["profile_wallet_address"],
             "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca",
         )
-        self.assertEqual(status["profile"]["profile_wallet_address_kind"], "deposit_wallet")
+        self.assertEqual(status["profile"]["profile_wallet_address_kind"], "proxy_wallet")
         self.assertEqual(status["connection"]["status"], "not_connected")
         self.assertFalse(status["connection"]["authenticated"])
 
@@ -45,7 +45,7 @@ class PolymarketAccountScaffoldTests(unittest.TestCase):
             status["identity"]["signer_address"],
             "0xC9a322421D9107986A6Da226214D4e541ED9741C",
         )
-        self.assertEqual(status["identity"]["wallet_type"], "DEPOSIT_WALLET")
+        self.assertEqual(status["identity"]["wallet_type"], "POLY_PROXY")
         self.assertEqual(
             status["identity"]["identity_status"],
             "known_from_profile_not_authenticated",
