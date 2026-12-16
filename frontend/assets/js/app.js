@@ -359,6 +359,7 @@
     const asset = balance.asset || "USDC";
     text("polymarketBalanceTotal", balance.status === "synced" ? money(balance.total, asset) : "—");
     text("polymarketBalanceAvailable", balance.status === "synced" ? money(balance.available, asset) : "—");
+    text("polymarketBalanceReserved", balance.status === "synced" ? money(balance.reserved, asset) : "—");
     text("polymarketBalanceAllowance", balance.status === "synced" ? money(balance.allowance, asset) : "—");
     text("polymarketPortfolioValue", portfolio.status === "synced" && portfolio.total != null ? money(portfolio.total, portfolio.asset || "USD") : "—");
     text("polymarketPositionsCount", positions.status === "synced" && positions.count != null ? positions.count : "—");
@@ -418,8 +419,11 @@
       authButton.disabled = !state.connected || state.authPending || account.connection?.authenticated === true;
       authButton.textContent = account.connection?.authenticated === true ? "CONT AUTORIZAT" : (state.authPending ? "SE AUTORIZEAZĂ…" : "AUTORIZEAZĂ CU METAMASK");
     }
+    const privateReadsReady = balance.status === "synced" && orders.status === "synced" && trades.status === "synced";
     text("polymarketAuthStatus", account.connection?.authenticated === true
-      ? "Semnătura MetaMask a fost verificată; credențialele CLOB sunt stocate criptat."
+      ? (privateReadsReady
+        ? "MetaMask autorizat. Soldul, ordinele și tranzacțiile private sunt sincronizate."
+        : "MetaMask autorizat; una sau mai multe citiri private sunt încă nesincronizate.")
       : (account.credential_storage?.private_auth_encryption_ready === false
         ? "Cheia de criptare a serverului nu este configurată."
         : "Autorizarea privată nu a fost efectuată."));
