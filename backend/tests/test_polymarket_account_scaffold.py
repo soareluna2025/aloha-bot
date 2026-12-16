@@ -14,7 +14,7 @@ class PolymarketAccountScaffoldTests(unittest.TestCase):
             status["profile"]["profile_wallet_address"],
             "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca",
         )
-        self.assertEqual(status["profile"]["profile_wallet_address_kind"], "profile_api_only")
+        self.assertEqual(status["profile"]["profile_wallet_address_kind"], "deposit_wallet")
         self.assertEqual(status["connection"]["status"], "not_connected")
         self.assertFalse(status["connection"]["authenticated"])
 
@@ -32,14 +32,25 @@ class PolymarketAccountScaffoldTests(unittest.TestCase):
         self.assertEqual(status["profile"]["username"], "Example")
         self.assertEqual(status["profile"]["profile_wallet_address"], "0x" + "1" * 40)
         self.assertFalse(status["connection"]["authenticated"])
-        self.assertIsNone(status["identity"]["signer_address"])
+        self.assertEqual(
+            status["identity"]["signer_address"],
+            "0xC9a322421D9107986A6Da226214D4e541ED9741C",
+        )
+        self.assertFalse(status["connection"]["authenticated"])
 
-    def test_signer_and_wallet_type_are_never_inferred_from_profile_address(self):
+    def test_verified_account_metadata_is_separate_from_authentication(self):
         status = account_status()
 
-        self.assertIsNone(status["identity"]["signer_address"])
-        self.assertEqual(status["identity"]["wallet_type"], "unverified")
-        self.assertEqual(status["identity"]["identity_status"], "pending")
+        self.assertEqual(
+            status["identity"]["signer_address"],
+            "0xC9a322421D9107986A6Da226214D4e541ED9741C",
+        )
+        self.assertEqual(status["identity"]["wallet_type"], "DEPOSIT_WALLET")
+        self.assertEqual(
+            status["identity"]["identity_status"],
+            "known_from_profile_not_authenticated",
+        )
+        self.assertFalse(status["connection"]["authenticated"])
 
     def test_private_account_data_remains_unsynced(self):
         status = account_status()
@@ -53,6 +64,28 @@ class PolymarketAccountScaffoldTests(unittest.TestCase):
         self.assertIsNone(account_data["open_orders"]["count"])
         self.assertEqual(account_data["activity"]["status"], "not_synced")
         self.assertIsNone(account_data["activity"]["count"])
+
+    def test_public_snapshot_does_not_masquerade_as_cash_balance_or_authentication(self):
+        status = account_status({
+            "status": "connected",
+            "positions": [{"asset": "token"}],
+            "activity": [{"type": "TRADE"}],
+            "trades": [{"side": "BUY"}],
+            "pnl": {"points": [{"timestamp": 1, "realized_pnl": 1.5}]},
+            "portfolio_value": {"value": 10.0},
+        })
+        data = status["account_data"]
+
+        self.assertEqual(status["connection"]["status"], "connected")
+        self.assertFalse(status["connection"]["authenticated"])
+        self.assertEqual(data["positions"]["count"], 1)
+        self.assertEqual(data["trades"]["count"], 1)
+        self.assertEqual(data["pnl_history"]["status"], "synced")
+        self.assertEqual(data["portfolio_value"]["total"], 10.0)
+        self.assertEqual(data["balance"]["status"], "not_synced")
+        self.assertIsNone(data["balance"]["total"])
+        self.assertEqual(data["open_orders"]["status"], "not_synced")
+        self.assertFalse(status["connector_enabled"])
 
     def test_credentials_and_privileged_actions_remain_disabled(self):
         status = account_status()
