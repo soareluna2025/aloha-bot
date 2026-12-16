@@ -480,6 +480,72 @@
     open();
   }
 
+
+  let pmAuthPending = false;
+  const pmMoney = value => value == null || !Number.isFinite(Number(value)) ? "—" : Number(value).toLocaleString("ro-RO", {minimumFractionDigits:2, maximumFractionDigits:2}) + " USDC";
+
+  async function refreshPolymarketAccount() {
+    try {
+      const response = await fetch(API_BASE + "/api/v1/polymarket/account/status", {headers:{Accept:"application/json"}, cache:"no-store"});
+      const account = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(account.detail || "Status Polymarket indisponibil.");
+      const authenticated = account.connection?.authenticated === true;
+      text("pmAuthState", authenticated ? "AUTORIZAT" : "NECONECTAT");
+      $("pmAuthState").className = "account-state " + (authenticated ? "online" : "");
+      text("pmBalance", pmMoney(account.balance?.total_usdc));
+      text("pmReserved", pmMoney(account.balance?.reserved_usdc));
+      text("pmAvailable", pmMoney(account.balance?.available_usdc));
+      text("pmOrders", account.open_orders?.count == null ? "—" : account.open_orders.count);
+      text("pmTrades", account.trades?.count == null ? "—" : account.trades.count);
+      $("pmAuthorizeButton").disabled = authenticated || pmAuthPending || account.encryption_ready !== true;
+      text("pmAuthMessage", authenticated
+        ? (account.connection.status === "connected" ? "Cont autorizat. Citirile private CLOB sunt sincronizate." : "Cont autorizat; sincronizarea privată este parțială.")
+        : (account.encryption_ready ? "Apasă pentru autorizare MetaMask." : "Cheia de criptare server nu este configurată."));
+    } catch (error) {
+      text("pmAuthMessage", error.message || "Nu s-a putut citi statusul Polymarket.");
+      $("pmAuthorizeButton").disabled = true;
+    }
+  }
+
+  async function authorizePolymarket() {
+    if (pmAuthPending) return;
+    const provider = window.ethereum;
+    if (!provider || typeof provider.request !== "function") {
+      toast("Deschide Aloha-Bot în browserul MetaMask.");
+      return;
+    }
+    pmAuthPending = true;
+    $("pmAuthorizeButton").disabled = true;
+    text("pmAuthMessage", "Se pregătește autorizarea MetaMask…");
+    try {
+      const challengeResponse = await fetch(API_BASE + "/api/v1/polymarket/account/auth-challenge", {method:"POST",headers:{Accept:"application/json"},cache:"no-store"});
+      const challenge = await challengeResponse.json().catch(() => ({}));
+      if (!challengeResponse.ok) throw new Error(challenge.detail || "Nu s-a putut crea provocarea de autorizare.");
+      const accounts = await provider.request({method:"eth_requestAccounts"});
+      const selected = Array.isArray(accounts) && accounts.length ? String(accounts[0]) : "";
+      const expected = String(challenge.typed_data?.message?.address || "");
+      if (!selected || selected.toLowerCase() !== expected.toLowerCase()) {
+        throw new Error("MetaMask nu are selectat signer-ul configurat pentru Laganenze.");
+      }
+      const signature = await provider.request({method:"eth_signTypedData_v4",params:[selected,JSON.stringify(challenge.typed_data)]});
+      const response = await fetch(API_BASE + "/api/v1/polymarket/account/authorize", {
+        method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},cache:"no-store",
+        body:JSON.stringify({challenge_id:challenge.challenge_id,signature})
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || "Polymarket a respins autorizarea.");
+      toast("Contul Polymarket a fost autorizat.");
+      await refreshPolymarketAccount();
+    } catch (error) {
+      text("pmAuthMessage", error.message || "Autorizarea MetaMask a eșuat.");
+      toast(error.message || "Autorizarea MetaMask a eșuat.");
+    } finally {
+      pmAuthPending = false;
+      await refreshPolymarketAccount();
+    }
+  }
+
+  $("pmAuthorizeButton").addEventListener("click", authorizePolymarket);
   $("nextMatchToggle").addEventListener("click", () => {
     state.nextMatchesExpanded = !state.nextMatchesExpanded;
     if (state.snapshot) renderNextMatch(state.snapshot.next_match || null, state.snapshot.selected_matches);
@@ -498,6 +564,8 @@
   $("paperStop").addEventListener("click", () => paperAction("stop"));
   $("paperResetLoss").addEventListener("click", () => paperAction("reset-loss"));
   refresh();
+  refreshPolymarketAccount();
+  window.setInterval(refreshPolymarketAccount, 60000);
   connectSocket();
   window.setInterval(refresh, 15000);
 })();
