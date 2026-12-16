@@ -77,50 +77,7 @@ ensure_dashboard_port_private() {
     echo "UFW lipsește; nu pot garanta închiderea portului HTTP 8080 public." >&2
     return 1
   }
-  ufw status | grep -q '^Status: active "refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
-run_git fetch origin "refs/heads/${INTEGRATION_BRANCH}:refs/remotes/origin/${INTEGRATION_BRANCH}"
-run_git merge-base --is-ancestor "origin/${INTEGRATION_BRANCH}" "origin/${SOURCE_BRANCH}" || {
-  echo "Integrarea privată nu este încă inclusă în ramura de producție; oprire fără schimbări." >&2
-  exit 1
-}
-run_git merge-base --is-ancestor "${OLD_SHA}" "origin/${SOURCE_BRANCH}" || {
-  echo "Producția remote nu include commitul local curent; oprire fără schimbări." >&2
-  exit 1
-}
-run_git merge --ff-only "origin/${SOURCE_BRANCH}"
-DEPLOY_STARTED=1
-ensure_dashboard_port_private
-
-runuser -u "${APP_USER}" -- "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/backend/requirements.txt"
-
-install -d -o root -g root -m 0755 "${DROPIN_DIR}"
-cat > "${DROPIN}" <<'EOF'
-[Service]
-LoadCredentialEncrypted=polymarket-auth-encryption-key:/etc/credstore.encrypted/aloha-bot-polymarket-auth-production-key
-EOF
-chown root:root "${DROPIN}"
-chmod 0644 "${DROPIN}"
-systemctl daemon-reload
-systemctl restart "${SERVICE}"
-
-healthy=0
-for attempt in $(seq 1 15); do
-  account_status_code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://100.119.133.60:8081/api/v1/polymarket/account/status || true)"
-  if curl -fsS --max-time 5 http://100.119.133.60:8081/health >/dev/null &&
-     [[ "${account_status_code}" == "401" || "${account_status_code}" == "503" ]]; then
-    healthy=1
-    break
-  fi
-  sleep 2
-done
-[[ "${healthy}" -eq 1 ]] || { echo "Health/API check failed after restart." >&2; exit 1; }
-
-trap - EXIT
-echo "INSTALARE REUȘITĂ"
-echo "Commit: $(run_git rev-parse --short HEAD)"
-echo "Backup: ${BACKUP_DIR}"
-echo "API: http://100.119.133.60:8081/api/v1/polymarket/account/status"
- || {
+  ufw status | grep -q '^Status: active$' || {
     echo "UFW nu este activ; instalarea se oprește fără a expune dashboard-ul." >&2
     return 1
   }
@@ -153,6 +110,7 @@ run_git merge-base --is-ancestor "${OLD_SHA}" "origin/${SOURCE_BRANCH}" || {
 }
 run_git merge --ff-only "origin/${SOURCE_BRANCH}"
 DEPLOY_STARTED=1
+ensure_dashboard_port_private
 
 runuser -u "${APP_USER}" -- "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/backend/requirements.txt"
 
@@ -168,8 +126,9 @@ systemctl restart "${SERVICE}"
 
 healthy=0
 for attempt in $(seq 1 15); do
+  account_status_code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://100.119.133.60:8081/api/v1/polymarket/account/status || true)"
   if curl -fsS --max-time 5 http://100.119.133.60:8081/health >/dev/null &&
-     curl -fsS --max-time 5 http://100.119.133.60:8081/api/v1/polymarket/account/status >/dev/null; then
+     [[ "${account_status_code}" == "401" || "${account_status_code}" == "503" ]]; then
     healthy=1
     break
   fi

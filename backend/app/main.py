@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from jsonschema import Draft202012Validator, FormatChecker
@@ -28,7 +28,6 @@ from .match_eligibility import within_selection_window
 from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
 from .polymarket_private_auth import run_private_account_sync
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
-from .api_auth import api_token_configured, api_token_is_valid, require_api_token
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 if SYNTHETIC_PAPER_ENABLED:
@@ -614,7 +613,7 @@ def health() -> dict:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
-@app.get("/api/v1/dashboard", dependencies=[Depends(require_api_token)])
+@app.get("/api/v1/dashboard")
 def get_dashboard() -> dict:
     try:
         return dashboard_snapshot()
@@ -866,7 +865,7 @@ async def get_polymarket_price_history(source_match_id: str, interval: str = Que
     return {"source_match_id": source_match_id, "interval": interval, "history": history}
 
 
-@app.post("/api/v1/polymarket/matches/{source_match_id}/refresh", dependencies=[Depends(require_api_token)])
+@app.post("/api/v1/polymarket/matches/{source_match_id}/refresh")
 async def refresh_polymarket_match(source_match_id: str) -> dict:
     matches = {str(item.get("source_match_id")): item for item in DB.selected_matches()}
     match = matches.get(source_match_id)
@@ -876,12 +875,12 @@ async def refresh_polymarket_match(source_match_id: str) -> dict:
     return POLYMARKET.get_match_state(source_match_id) or state
 
 
-@app.get("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
+@app.get("/api/v1/bot/settings")
 def get_bot_price_settings() -> dict:
     return DB.get_bot_settings()
 
 
-@app.put("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
+@app.put("/api/v1/bot/settings")
 def update_bot_price_settings(payload: dict) -> dict:
     raw_value = payload.get("max_buy_price_cents") if isinstance(payload, dict) else None
     if isinstance(raw_value, bool):
@@ -895,7 +894,7 @@ def update_bot_price_settings(payload: dict) -> dict:
     return DB.update_bot_settings(int(value), iso_utc(utc_now()))
 
 
-@app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
+@app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
     account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     account_ready, blockers = polymarket_account_readiness(account)
@@ -918,7 +917,7 @@ async def start_bot() -> dict:
     )
 
 
-@app.post("/api/v1/bot/stop", dependencies=[Depends(require_api_token)])
+@app.post("/api/v1/bot/stop")
 async def stop_bot() -> dict:
     now = iso_utc(utc_now())
     with DB.connection() as conn:
@@ -947,20 +946,7 @@ async def stop_bot() -> dict:
 
 @app.websocket("/ws/dashboard")
 async def dashboard_websocket(socket: WebSocket) -> None:
-    await socket.accept()
-    if not api_token_configured():
-        await socket.close(code=1013, reason="API authentication is not configured.")
-        return
-    try:
-        authentication = await asyncio.wait_for(socket.receive_json(), timeout=10)
-    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
-        await socket.close(code=4401, reason="Authentication required.")
-        return
-    supplied_token = authentication.get("token") if isinstance(authentication, dict) and authentication.get("type") == "authenticate" else None
-    if not api_token_is_valid(supplied_token):
-        await socket.close(code=4401, reason="Unauthorized.")
-        return
-    sockets.clients.add(socket)
+    await sockets.connect(socket)
     try:
         await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
         while True:
