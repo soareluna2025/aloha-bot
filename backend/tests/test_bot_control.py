@@ -1,0 +1,85 @@
+import unittest
+
+from backend.app.bot_control import bot_dashboard_status, polymarket_account_readiness
+
+
+def ready_account():
+    return {
+        "connector_enabled": True,
+        "identity": {
+            "signer_address": "0x" + "1" * 40,
+            "wallet_type": "deposit_wallet",
+            "identity_status": "verified",
+        },
+        "connection": {"status": "connected", "authenticated": True},
+        "authentication": {"clob_credentials": "configured", "session_key": "active"},
+        "account_data": {
+            "balance": {"status": "synced", "asset": "pUSD", "total": "100", "available": "90", "allowance": "90"},
+            "positions": {"status": "synced", "count": 0, "items": []},
+            "open_orders": {"status": "synced", "count": 0, "items": []},
+            "activity": {"status": "synced", "count": 0, "items": []},
+        },
+        "permissions": {
+            "read_account": True, "read_balance": True, "read_positions": True,
+            "read_orders": True, "read_activity": True, "place_orders": True,
+            "cancel_orders": True,
+        },
+        "safety": {"real_order_execution_enabled": True, "fund_transfers_enabled": False},
+    }
+
+
+class PolymarketReadinessTests(unittest.TestCase):
+    def test_scaffold_account_is_not_ready(self):
+        ready, blockers = polymarket_account_readiness({
+            "connector_enabled": False,
+            "connection": {"status": "not_connected", "authenticated": False},
+            "account_data": {},
+            "permissions": {},
+            "safety": {"real_order_execution_enabled": False, "fund_transfers_enabled": False},
+        })
+        self.assertFalse(ready)
+        self.assertIn("polymarket_connector_disabled", blockers)
+        self.assertIn("polymarket_not_authenticated", blockers)
+        self.assertIn("real_order_execution_not_enabled", blockers)
+
+    def test_fully_connected_account_passes_account_gate(self):
+        ready, blockers = polymarket_account_readiness(ready_account())
+        self.assertTrue(ready)
+        self.assertEqual(blockers, [])
+
+    def test_unverified_allowance_or_transfer_permission_blocks_start(self):
+        account = ready_account()
+        account["account_data"]["balance"]["allowance"] = None
+        account["safety"]["fund_transfers_enabled"] = True
+        ready, blockers = polymarket_account_readiness(account)
+        self.assertFalse(ready)
+        self.assertIn("polymarket_allowance_unverified", blockers)
+        self.assertIn("fund_transfers_must_remain_disabled", blockers)
+
+    def test_start_stays_disabled_until_real_engine_is_implemented(self):
+        class FakeDatabase:
+            def connection(self):
+                from contextlib import contextmanager
+                import sqlite3
+
+                @contextmanager
+                def connect():
+                    conn = sqlite3.connect(":memory:")
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("CREATE TABLE bot_state (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("INSERT INTO bot_state VALUES (1, 'stopped', 'Oprit')")
+                    conn.execute("CREATE TABLE positions (status TEXT)")
+                    try:
+                        yield conn
+                    finally:
+                        conn.close()
+                return connect()
+
+        status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=False)
+        self.assertFalse(status["can_start"])
+        self.assertIn("trading_engine_not_implemented", status["start_blockers"])
+        self.assertTrue(status["account_ready"])
+
+
+if __name__ == "__main__":
+    unittest.main()
