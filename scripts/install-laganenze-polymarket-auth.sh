@@ -68,7 +68,7 @@ runuser -u "${APP_USER}" -- "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/ba
 install -d -o root -g root -m 0755 "${DROPIN_DIR}"
 cat > "${DROPIN}" <<'EOF'
 [Service]
-LoadCredentialEncrypted=polymarket-auth-encryption-key:/etc/credstore.encrypted/aloha-bot-polymarket-auth-key
+LoadCredentialEncrypted=polymarket-auth-encryption-key:/etc/credstore.encrypted/aloha-bot-polymarket-auth-production-key
 EOF
 chown root:root "${DROPIN}"
 chmod 0644 "${DROPIN}"
