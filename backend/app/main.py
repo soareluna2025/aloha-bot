@@ -25,8 +25,7 @@ from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
-from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
-from .polymarket_public_account import PolymarketPublicAccountSync
+from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
@@ -43,7 +42,6 @@ ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=Forma
 DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
-POLYMARKET_ACCOUNT_SYNC = PolymarketPublicAccountSync()
 PAPER = PaperEngine(DB)
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
