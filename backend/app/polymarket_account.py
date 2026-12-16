@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import os
-from fastapi import APIRouter
+import httpx
+from decimal import Decimal, InvalidOperation
+from fastapi import APIRouter, HTTPException
 
 from .polymarket_secret_store import credential_status
 from .polymarket_public_account import PolymarketPublicAccountSync
+from .polymarket_private_auth import (
+    SIGNER_ADDRESS,
+    PRIVATE_ACCOUNT_SNAPSHOT, authorize as authorize_private_account,
+    create_challenge, credentials_configured, encryption_ready,
+    sync_private_account,
+)
 
 router = APIRouter(tags=["Polymarket account"])
 
@@ -14,7 +22,7 @@ DEFAULT_SIGNER_ADDRESS = "0xC9a322421D9107986A6Da226214D4e541ED9741C"
 PUBLIC_ACCOUNT_SYNC = PolymarketPublicAccountSync()
 
 
-def account_status(public_snapshot: dict | None = None) -> dict:
+def _public_account_status(public_snapshot: dict | None = None) -> dict:
     """Expose public wallet data without implying private CLOB authentication."""
     username = os.getenv(
         "ALOHABOT_POLYMARKET_PROFILE_USERNAME", DEFAULT_PROFILE_USERNAME
@@ -126,6 +134,119 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     }
 
 
+def _micro_units(value: object) -> float | None:
+    try:
+        number = Decimal(str(value)) / Decimal("1000000")
+        return float(number) if number.is_finite() else None
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def account_status(public_snapshot: dict | None = None) -> dict:
+    """Combine public profile data with authenticated, read-only CLOB account data."""
+    result = _public_account_status(public_snapshot)
+    private = PRIVATE_ACCOUNT_SNAPSHOT
+    authenticated = credentials_configured()
+    private_status = str(private.get("status") or "not_synced")
+
+    result["integration_stage"] = "private_auth" if authenticated else "private_auth_available"
+    result["profile"]["profile_wallet_address_kind"] = "proxy_wallet"
+    result["identity"]["signer_address"] = SIGNER_ADDRESS
+    result["identity"]["wallet_type"] = "POLY_PROXY"
+    result["identity"]["signature_type"] = 1
+
+    connection = result["connection"]
+    connection["authenticated"] = authenticated
+    connection["checked_at_utc"] = private.get("checked_at_utc") or connection.get("checked_at_utc")
+    if authenticated:
+        connection["status"] = (
+            private_status if private_status in {"connected", "partial", "error"}
+            else "authenticated"
+        )
+
+    authentication = result["authentication"]
+    authentication["clob_credentials"] = "configured" if authenticated else "not_configured"
+    authentication["relayer_credentials"] = authentication.get("relayer_credentials", "not_configured")
+    authentication["session_key"] = authentication.get("session_key", "not_configured")
+
+    data = result["account_data"]
+    raw_balance = private.get("balance") if isinstance(private.get("balance"), dict) else None
+    raw_orders = private.get("open_orders") if isinstance(private.get("open_orders"), list) else None
+    raw_trades = private.get("trades") if isinstance(private.get("trades"), list) else None
+    total = _micro_units(raw_balance.get("balance")) if raw_balance else None
+    allowance_values = raw_balance.get("allowances") if raw_balance else None
+    allowance = None
+    if isinstance(allowance_values, dict):
+        parsed = [value for value in (_micro_units(v) for v in allowance_values.values()) if value is not None]
+        allowance = max(parsed) if parsed else None
+
+    data["balance"] = {
+        "status": "synced" if total is not None else "not_synced",
+        "asset": "USDC",
+        "total": total,
+        "available": float(private["available_usdc"]) if private.get("available_usdc") is not None else None,
+        "reserved": float(private["reserved_usdc"]) if private.get("reserved_usdc") is not None else None,
+        "allowance": allowance,
+        "message": private.get("message") or "Soldul privat CLOB nu este sincronizat.",
+    }
+    data["open_orders"] = {
+        "status": "synced" if raw_orders is not None else "not_synced",
+        "count": len(raw_orders) if raw_orders is not None else None,
+        "items": (raw_orders or [])[:25],
+    }
+    if raw_trades is not None:
+        data["trades"] = {
+            "status": "synced",
+            "count": len(raw_trades),
+            "items": raw_trades[:25],
+        }
+
+    permissions = result["permissions"]
+    permissions["read_account"] = authenticated
+    permissions["read_balance"] = total is not None
+    permissions["read_orders"] = raw_orders is not None
+    permissions["read_trades"] = raw_trades is not None
+    result["private_sync"] = {
+        "status": private_status,
+        "checked_at_utc": private.get("checked_at_utc"),
+        "errors": private.get("errors", []),
+    }
+    if authenticated:
+        result["message"] = private.get("message") or "Autentificare CLOB configurată; sincronizarea privată este în așteptare."
+    return result
+
+
 @router.get("/api/v1/polymarket/account/status")
 def get_polymarket_account_status() -> dict:
     return account_status(PUBLIC_ACCOUNT_SYNC.snapshot())
+
+
+@router.post("/api/v1/polymarket/account/auth-challenge")
+def get_polymarket_auth_challenge() -> dict:
+    try:
+        return create_challenge()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/polymarket/account/authorize")
+async def authorize_polymarket_account(payload: dict) -> dict:
+    signature = str(payload.get("signature") or "").strip() if isinstance(payload, dict) else ""
+    challenge_id = str(payload.get("challenge_id") or "").strip() if isinstance(payload, dict) else ""
+    if not signature or not challenge_id:
+        raise HTTPException(status_code=422, detail="signature and challenge_id are required.")
+    try:
+        result = await authorize_private_account(signature, challenge_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Polymarket CLOB authorization failed (HTTP {exc.response.status_code}).",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Polymarket CLOB could not be reached.") from exc
+    await sync_private_account()
+    return result

@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -318,6 +318,57 @@
     }
   }
 
+  async function connectPolymarketAccount() {
+    const button = $("polymarketConnectButton");
+    if (!window.ethereum || typeof window.ethereum.request !== "function") {
+      toast("MetaMask nu este disponibil în acest browser.");
+      return;
+    }
+    if (state.authInProgress) return;
+    state.authInProgress = true;
+    if (button) { button.disabled = true; button.textContent = "SE CONECTEAZĂ..."; }
+    try {
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      if (!Array.isArray(accounts) || !accounts[0]) throw new Error("MetaMask nu a furnizat un cont.");
+      const signer = String(accounts[0]);
+      const challengeResponse = await fetch(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
+        method: "POST", headers: { Accept: "application/json" }, cache: "no-store"
+      });
+      const challenge = await challengeResponse.json().catch(() => ({}));
+      if (!challengeResponse.ok) throw new Error(challenge.detail || "Serverul nu a putut crea provocarea de autentificare.");
+      const typedData = challenge.typed_data;
+      const expectedSigner = typedData && typedData.message && typedData.message.address;
+      if (!expectedSigner || signer.toLowerCase() !== String(expectedSigner).toLowerCase()) {
+        throw new Error("Contul MetaMask selectat nu corespunde adresei signer configurate pentru Laganenze.");
+      }
+      const signature = await window.ethereum.request({
+        method: "eth_signTypedData_v4",
+        params: [signer, JSON.stringify(typedData)]
+      });
+      const authorizationResponse = await fetch(API_BASE + "/api/v1/polymarket/account/authorize", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ challenge_id: challenge.challenge_id, signature })
+      });
+      const result = await authorizationResponse.json().catch(() => ({}));
+      if (!authorizationResponse.ok) throw new Error(result.detail || "Polymarket a refuzat autentificarea CLOB.");
+      toast("Autentificarea privată a fost confirmată. Se sincronizează contul.");
+      await refresh();
+    } catch (error) {
+      toast(error && error.message ? error.message : "Autentificarea privată nu a reușit.");
+    } finally {
+      state.authInProgress = false;
+      if (button) {
+        button.disabled = false;
+        button.textContent = state.snapshot && state.snapshot.polymarket_account &&
+          state.snapshot.polymarket_account.connection &&
+          state.snapshot.polymarket_account.connection.authenticated === true
+          ? "REAUTENTIFICĂ METAMASK" : "CONECTEAZĂ CU METAMASK";
+      }
+    }
+  }
+
   function renderPolymarketAccount(account) {
     if (!account || typeof account !== "object") return;
     const profile = account.profile || {};
@@ -343,11 +394,22 @@
       ready: "PREGĂTIT",
       revoked: "REVOCAT",
       expired: "EXPIRAT",
-      DEPOSIT_WALLET: "DEPOSIT WALLET"
+      DEPOSIT_WALLET: "DEPOSIT WALLET",
+      POLY_PROXY: "POLY PROXY",
+      partial: "DATE PARȚIALE",
+      error: "EROARE"
     };
     const connectionStatus = String(connection.status || "not_connected");
     text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
-    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true ? "online" : "");
+    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true && connection.status === "connected" ? "online" : "");
+    const connectButton = $("polymarketConnectButton");
+    if (connectButton) {
+      connectButton.disabled = state.authInProgress;
+      connectButton.textContent = connection.authenticated === true ? "REAUTENTIFICĂ METAMASK" : "CONECTEAZĂ CU METAMASK";
+    }
+    text("polymarketAuthHint", connection.authenticated === true
+      ? "Autentificarea CLOB este salvată criptat pe server. Relayer și Session Key rămân independente."
+      : "Semnătura se face în MetaMask. Cheia privată nu părăsește portofelul.");
     text("polymarketAccountUsername", profile.username || "—");
     text("polymarketProfileWallet", profile.profile_wallet_address || "—");
     text("polymarketSignerAddress", identity.signer_address || "NEIDENTIFICAT");
@@ -594,6 +656,7 @@
   $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
   $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
   $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
+  $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("botStatusToggle").addEventListener("click", () => {
     state.botStatusExpanded = !state.botStatusExpanded;
