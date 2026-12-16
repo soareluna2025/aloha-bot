@@ -12,6 +12,7 @@ from typing import Any
 from decimal import Decimal, InvalidOperation
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from eth_account import Account
 from eth_account.messages import encode_typed_data
@@ -97,7 +98,7 @@ def load_credentials() -> dict[str, str] | None:
         ):
             return None
         return {name: payload[name] for name in ("apiKey", "secret", "passphrase")}
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (OSError, ValueError, TypeError, json.JSONDecodeError, InvalidTag):
         return None
 
 
@@ -288,7 +289,7 @@ async def sync_private_account() -> dict[str, Any]:
             )
             response.raise_for_status()
             values["balance"] = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             errors.append("balance")
             import logging
             logging.getLogger(__name__).warning(
