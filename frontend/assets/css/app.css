@@ -229,3 +229,5 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .status-pill.error{color:var(--red);border-color:rgba(255,102,114,.25);background:rgba(255,102,114,.08)}
 .control-note{min-height:30px}
 @media(max-width:390px){.bot-status-grid{gap:5px}.bot-status-grid>div{padding:9px 5px}.bot-status-grid .metric-label{font-size:7px}.bot-status-grid strong{font-size:10px}}
+
+.control-card .control-actions{margin-top:0}
