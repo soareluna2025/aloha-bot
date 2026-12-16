@@ -219,7 +219,7 @@ class SyntheticPaperSimulator:
                 self._execute_sell()
                 traded_ids.add(str(self._closed_position["source_match_id"]))
 
-        if selected and self._position is None and self._trade_sequence < self.MAX_TRADES:
+        if selected and self._position is None and self._trade_sequence < self.MAX_TRADES and elapsed < self.DURATION_SECONDS:
             event = next(item for item in self._events if item["id"] == selected.source_match_id)
             fill = simulate_fok_buy_budget(
                 self.ENTRY_BUDGET,
