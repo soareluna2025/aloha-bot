@@ -114,7 +114,7 @@ class PolymarketSessionAccountSDKTests(unittest.IsolatedAsyncioTestCase):
             [name for name, _ in client.calls],
             ["balance", "positions", "wallet-orders", "activity", "trades"],
         )
-        self.assertEqual(client.calls[0][1]["asset_type"].value, "COLLATERAL")
+        self.assertEqual(client.calls[0][1]["asset_type"], "COLLATERAL")
 
 
 if __name__ == "__main__":
