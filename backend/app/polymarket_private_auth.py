@@ -9,6 +9,7 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+from decimal import Decimal, InvalidOperation
 
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -210,6 +211,59 @@ def _l2_headers(credentials: dict[str, str], method: str, request_path: str, tim
     }
 
 
+async def _fetch_private_pages(
+    client: httpx.AsyncClient,
+    credentials: dict[str, str],
+    timestamp: str,
+    endpoint: str,
+) -> list[dict[str, Any]]:
+    """Read every cursor page using the SDK's endpoint-path HMAC contract."""
+    rows: list[dict[str, Any]] = []
+    cursor = "MA=="
+    for _ in range(100):
+        headers = _l2_headers(credentials, "GET", endpoint, timestamp)
+        response = await client.get(
+            f"{CLOB_BASE}{endpoint}",
+            params={"next_cursor": cursor},
+            headers=headers,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, list):
+            rows.extend(item for item in payload if isinstance(item, dict))
+            return rows
+        if not isinstance(payload, dict):
+            raise RuntimeError("Unexpected Polymarket private page response.")
+        page = payload.get("data")
+        if isinstance(page, list):
+            rows.extend(item for item in page if isinstance(item, dict))
+        next_cursor = payload.get("next_cursor")
+        if not isinstance(next_cursor, str) or not next_cursor or next_cursor in {"LTE=", cursor}:
+            return rows
+        cursor = next_cursor
+    raise RuntimeError("Polymarket private pagination exceeded the safety limit.")
+
+
+def _reserved_buy_collateral(orders: list[dict[str, Any]]) -> Decimal | None:
+    """Calculate USDC reserved by the unfilled remainder of BUY orders only."""
+    reserved = Decimal("0")
+    try:
+        for order in orders:
+            if str(order.get("side") or "").upper() != "BUY":
+                continue
+            price = Decimal(str(order.get("price")))
+            original = Decimal(str(order.get("original_size", order.get("size"))))
+            matched = Decimal(str(order.get("size_matched") or "0"))
+            if not all(value.is_finite() and value >= 0 for value in (price, original, matched)):
+                return None
+            if matched > original:
+                return None
+            reserved += price * (original - matched)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return reserved
+
+
 async def sync_private_account() -> dict[str, Any]:
     """Read-only CLOB account sync. This function never submits, cancels, or signs orders."""
     global PRIVATE_ACCOUNT_SNAPSHOT
@@ -217,50 +271,75 @@ async def sync_private_account() -> dict[str, Any]:
     if credentials is None:
         return dict(PRIVATE_ACCOUNT_SNAPSHOT)
     import datetime
+
     timestamp = str(int(time.time()))
-    requests = (
-        ("balance", "/balance-allowance?asset_type=COLLATERAL&signature_type=1"),
-        ("open_orders", "/data/orders"),
-        ("trades", "/data/trades"),
-    )
     values: dict[str, Any] = {}
     errors: list[str] = []
     async with httpx.AsyncClient(timeout=20.0) as client:
-        for name, request_path in requests:
-            # The HMAC signs the endpoint path; query parameters are passed separately.
-            path_only = request_path.split("?", 1)[0]
-            headers = _l2_headers(credentials, "GET", path_only, timestamp)
+        try:
+            request_path = "/balance-allowance"
+            headers = _l2_headers(credentials, "GET", request_path, timestamp)
+            response = await client.get(
+                f"{CLOB_BASE}{request_path}",
+                params={"asset_type": "COLLATERAL", "signature_type": 1},
+                headers=headers,
+            )
+            response.raise_for_status()
+            values["balance"] = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            errors.append("balance")
+            import logging
+            logging.getLogger(__name__).warning(
+                "Polymarket private balance sync failed: %s", type(exc).__name__
+            )
+
+        for name, endpoint in (("open_orders", "/data/orders"), ("trades", "/data/trades")):
             try:
-                response = await client.get(f"{CLOB_BASE}{request_path}", headers=headers)
-                response.raise_for_status()
-                values[name] = response.json()
-            except httpx.HTTPError as exc:
+                values[name] = await _fetch_private_pages(
+                    client, credentials, timestamp, endpoint
+                )
+            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
                 errors.append(name)
-                # Log only the exception class; never log response bodies or credentials.
                 import logging
-                logging.getLogger(__name__).warning("Polymarket private %s sync failed: %s", name, type(exc).__name__)
-    def _rows(value: Any) -> list:
-        if isinstance(value, list):
-            return value
-        if isinstance(value, dict):
-            for key in ("data", "orders", "trades"):
-                if isinstance(value.get(key), list):
-                    return value[key]
-        return []
+                logging.getLogger(__name__).warning(
+                    "Polymarket private %s sync failed: %s", name, type(exc).__name__
+                )
+
     balance = values.get("balance")
+    orders = values.get("open_orders")
+    reserved = _reserved_buy_collateral(orders) if isinstance(orders, list) else None
+    try:
+        total_usdc = (
+            Decimal(str(balance.get("balance"))) / Decimal("1000000")
+            if isinstance(balance, dict) and balance.get("balance") is not None
+            else None
+        )
+        available_usdc = (
+            max(Decimal("0"), total_usdc - reserved)
+            if total_usdc is not None and reserved is not None
+            else None
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        total_usdc = None
+        available_usdc = None
+
     snapshot = {
         "status": "connected" if len(values) == 3 else ("partial" if values else "error"),
         "balance": balance if isinstance(balance, dict) else None,
-        "open_orders": _rows(values.get("open_orders")) if "open_orders" in values else None,
-        "trades": _rows(values.get("trades")) if "trades" in values else None,
+        "open_orders": orders if isinstance(orders, list) else None,
+        "trades": values.get("trades") if isinstance(values.get("trades"), list) else None,
+        "reserved_usdc": str(reserved) if reserved is not None else None,
+        "available_usdc": str(available_usdc) if available_usdc is not None else None,
         "checked_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
         "errors": errors,
-        "message": "Sincronizare privată CLOB read-only." if not errors else "Sincronizare privată parțială: " + ", ".join(errors),
+        "message": (
+            "Sincronizare privată CLOB read-only."
+            if not errors else "Sincronizare privată parțială: " + ", ".join(errors)
+        ),
     }
     PRIVATE_ACCOUNT_SNAPSHOT.clear()
     PRIVATE_ACCOUNT_SNAPSHOT.update(snapshot)
     return dict(PRIVATE_ACCOUNT_SNAPSHOT)
-
 
 async def run_private_account_sync() -> None:
     import asyncio
