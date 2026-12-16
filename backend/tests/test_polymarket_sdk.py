@@ -14,6 +14,18 @@ class FakePublicClient:
         self.calls: list[tuple[str, dict]] = []
         self.closed = False
 
+    def list_markets(self, **kwargs):
+        self.calls.append(("list_markets", kwargs))
+        return ("markets", kwargs)
+
+    def list_events(self, **kwargs):
+        self.calls.append(("list_events", kwargs))
+        return ("events", kwargs)
+
+    async def get_public_profile(self, **kwargs):
+        self.calls.append(("get_public_profile", kwargs))
+        return {"address": kwargs["address"]}
+
     async def get_market(self, **kwargs):
         self.calls.append(("get_market", kwargs))
         return {"id": kwargs.get("id"), "slug": kwargs.get("slug")}
@@ -46,6 +58,13 @@ class PolymarketSDKAdapterTests(unittest.IsolatedAsyncioTestCase):
         client = FakePublicClient()
         sdk = PolymarketPublicSDK(client=client)
 
+        self.assertEqual(sdk.list_markets(closed=False, version="v1"), (
+            "markets", {"closed": False, "version": "v1"}
+        ))
+        self.assertEqual(sdk.list_events(tag_slug="soccer"), (
+            "events", {"tag_slug": "soccer"}
+        ))
+        self.assertEqual(await sdk.get_public_profile(address="0xabc"), {"address": "0xabc"})
         self.assertEqual(await sdk.get_market(market_id="market-1"),
                          {"id": "market-1", "slug": None})
         self.assertEqual(await sdk.get_market_by_slug(slug="market-slug"),
@@ -78,6 +97,7 @@ class PolymarketSDKAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_public_sdk_facade_rejects_empty_identifiers(self):
         sdk = PolymarketPublicSDK(client=FakePublicClient())
         for method, kwargs in (
+            ("get_public_profile", {"address": ""}),
             ("get_market", {"market_id": ""}),
             ("get_market_by_slug", {"slug": ""}),
             ("get_event", {"event_id": ""}),
