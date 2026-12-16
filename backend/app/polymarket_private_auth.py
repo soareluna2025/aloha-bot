@@ -248,7 +248,7 @@ async def sync_private_account() -> dict[str, Any]:
                     return value[key]
         return []
     balance = values.get("balance")
-    PRIVATE_ACCOUNT_SNAPSHOT = {
+    snapshot = {
         "status": "connected" if len(values) == 3 else ("partial" if values else "error"),
         "balance": balance if isinstance(balance, dict) else None,
         "open_orders": _rows(values.get("open_orders")) if "open_orders" in values else None,
@@ -257,6 +257,8 @@ async def sync_private_account() -> dict[str, Any]:
         "errors": errors,
         "message": "Sincronizare privată CLOB read-only." if not errors else "Sincronizare privată parțială: " + ", ".join(errors),
     }
+    PRIVATE_ACCOUNT_SNAPSHOT.clear()
+    PRIVATE_ACCOUNT_SNAPSHOT.update(snapshot)
     return dict(PRIVATE_ACCOUNT_SNAPSHOT)
 
 
