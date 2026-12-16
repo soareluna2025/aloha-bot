@@ -47,8 +47,12 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     private_trades = private.get("trades") if isinstance(private.get("trades"), list) else None
     try:
         private_balance_total = float(private_balance.get("balance")) / 1_000_000 if private_balance.get("balance") is not None else None
+        private_available = float(private.get("available_usdc")) if private.get("available_usdc") is not None else None
+        private_reserved = float(private.get("reserved_usdc")) if private.get("reserved_usdc") is not None else None
     except (TypeError, ValueError):
         private_balance_total = None
+        private_available = None
+        private_reserved = None
     allowance_values = private_balance.get("allowances") if isinstance(private_balance.get("allowances"), dict) else {}
     try:
         private_allowance = max((float(v) for v in allowance_values.values()), default=None) / 1_000_000 if allowance_values else None
@@ -95,9 +99,10 @@ def account_status(public_snapshot: dict | None = None) -> dict:
                 "status": "synced" if private_balance_total is not None else "not_synced",
                 "asset": "USDC",
                 "total": private_balance_total,
-                "available": None,
+                "available": private_available,
+                "reserved": private_reserved,
                 "allowance": private_allowance,
-                "message": "Sold CLOB brut; soldul disponibil net nu este dedus fără reconcilierea ordinelor blocate.",
+                "message": "Disponibilul este soldul CLOB minus colateralul BUY rămas blocat în ordinele deschise; dacă reconcilierea nu este completă, valoarea rămâne indisponibilă.",
             },
             "portfolio_value": {
                 "status": "synced" if public.get("portfolio_value") is not None else "not_synced",
