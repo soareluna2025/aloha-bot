@@ -469,3 +469,20 @@ Cerințe-cheie:
 - Revizia codului și CI sunt PASS; validarea end-to-end a feed-ului real rămâne deschisă.
 
 **Următorul pas:** confirmarea contractului DELETE și a câmpurilor red-card, apoi probă de ingestie pe TEST cu token separat de test. Fără modificări AlohaScan sau Production.
+
+
+## 17. Real Deposit Wallet — API security and SDK read-only (16 decembrie 2026)
+
+**Stare: CI PASS; verificarea live pe server Stockholm PENDING.**
+
+- Branch: `feat/real-trading-deposit-wallet`; commit după implementarea SDK: `70807b1b786a7157285bdefe9080c0adfb6dfe88`.
+- API: Bearer auth fail-closed pentru dashboard, setările BOT, START/STOP, refresh Polymarket și toate rutele account; WebSocket cere autentificare în primul mesaj, înainte de snapshot.
+- Frontend-ul cere tokenul la runtime și îl ține numai în sesiunea browserului. Nu există token real în surse.
+- Endpoint-ul de ingestie AlohaScan a rămas neschimbat.
+- Scriptul de instalare pregătește UFW: portul 8080 permis doar prin `tailscale0`, deny general. Scriptul nu a fost rulat.
+- SDK 0.24.0 acceptă `credentials=ApiKeyCreds`. Adapterul verifică read-only credențialele CLOB active și obligatoriu `GET relayer-v2 /deployed?address=...&type=WALLET`; numai `deployed: true` permite `AsyncSecureClient.create()`.
+- Identitatea este verificată după create: signer `0xC9a322421D9107986A6Da226214D4e541ED9741C`, wallet `0xe3de7d713fac453f61ff4cd6a82292d17ff33aca`, tip `DEPOSIT_WALLET`.
+- Endpoint protejat de verificare: `GET /api/v1/polymarket/account/sdk-identity`. Adapterul nu este apelat automat de dashboard.
+- Secretul owner key este permis doar ca `polymarket-owner-private-key` în systemd credentials; nu a fost creat/provizionat. MetaMask rămâne activ până la validarea SDK pe server.
+- CI pe commitul `0043f21`: audit 14/14, 0 findings; CI pe commitul `70807b1` a trecut. Testele live Polymarket au rămas SKIPPED.
+- Nu s-au rulat instalarea, UFW, deploy/restart, tranzacții, ordine, transferuri sau retrageri.
