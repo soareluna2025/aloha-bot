@@ -261,3 +261,8 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .account-history-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .account-history-main span{color:var(--muted,#929292);font-size:10px}
 .account-history-value{flex:0 0 auto;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+
+.account-auth-actions{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.account-auth-button{min-height:43px;padding:0 14px;border:1px solid var(--ac3);border-radius:10px;background:var(--ac2);color:var(--ac)!important;font-size:10px;font-weight:900;letter-spacing:.7px}
+.account-auth-button:disabled{opacity:.45;cursor:not-allowed}
+.account-auth-status{font-size:9px;line-height:1.45;color:var(--mu2)}
