@@ -18,6 +18,8 @@ from eth_account.messages import encode_typed_data
 
 CLOB_BASE = "https://clob.polymarket.com"
 CHAIN_ID = 137
+PROFILE_USERNAME = "Laganenze"
+PROFILE_WALLET_ADDRESS = "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca"
 AUTH_MESSAGE = "This message attests that I control the given wallet"
 SIGNER_ADDRESS = os.getenv(
     "ALOHABOT_POLYMARKET_SIGNER_ADDRESS",
