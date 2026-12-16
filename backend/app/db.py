@@ -21,6 +21,14 @@ CREATE TABLE IF NOT EXISTS bot_state (
 );
 INSERT OR IGNORE INTO bot_state (id, state, message, updated_at_utc)
 VALUES (1, 'stopped', 'Motorul de tranzacționare nu este activat.', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+CREATE TABLE IF NOT EXISTS bot_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    max_buy_price_cents INTEGER NOT NULL DEFAULT 85
+        CHECK (max_buy_price_cents BETWEEN 60 AND 95),
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO bot_settings (id, max_buy_price_cents, updated_at_utc)
+VALUES (1, 85, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 CREATE TABLE IF NOT EXISTS capital_state (
     id INTEGER PRIMARY KEY CHECK (id = 1), currency TEXT NOT NULL DEFAULT 'USDC',
     available TEXT, locked TEXT, net_profit TEXT, reconciled_at_utc TEXT
@@ -179,7 +187,7 @@ class Database:
             paper_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_positions)").fetchall()}
             if "match_payload_json" not in paper_columns:
                 conn.execute("ALTER TABLE paper_positions ADD COLUMN match_payload_json TEXT NOT NULL DEFAULT '{}'")
-            conn.execute("PRAGMA user_version = 5")
+            conn.execute("PRAGMA user_version = 6")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -460,6 +468,25 @@ class Database:
         counts.update({str(row["status"]): int(row["count"]) for row in rows})
         return counts
 
+    def get_bot_settings(self) -> dict[str, Any]:
+        with self.connection() as conn:
+            row = conn.execute("SELECT max_buy_price_cents, updated_at_utc FROM bot_settings WHERE id=1").fetchone()
+        if row is None:
+            return {"max_buy_price_cents": 85, "updated_at_utc": None}
+        return {"max_buy_price_cents": int(row["max_buy_price_cents"]), "updated_at_utc": row["updated_at_utc"]}
+
+    def update_bot_settings(self, max_buy_price_cents: int, updated_at_utc: str) -> dict[str, Any]:
+        value = int(max_buy_price_cents)
+        if value < 60 or value > 95:
+            raise ValueError("max_buy_price_cents must be between 60 and 95.")
+        with self.connection() as conn:
+            conn.execute("UPDATE bot_settings SET max_buy_price_cents=?, updated_at_utc=? WHERE id=1", (value, updated_at_utc))
+            conn.execute(
+                "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
+                ("bot_setting_updated", json.dumps({"max_buy_price_cents": value}, separators=(",", ":")), updated_at_utc),
+            )
+        return {"max_buy_price_cents": value, "updated_at_utc": updated_at_utc}
+
     @staticmethod
     def _dashboard_match(
         payload: dict[str, Any], selection_order: int,
@@ -617,4 +644,5 @@ class Database:
                  "timestamp_utc": row["timestamp_utc"]} for row in operations
             ],
             "connectivity": services,
+            "bot_settings": self.get_bot_settings(),
         }

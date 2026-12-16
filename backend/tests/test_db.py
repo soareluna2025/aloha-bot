@@ -69,7 +69,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 5)
+            self.assertEqual(db.health()["schema_version"], 6)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -117,6 +117,29 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "paper_account", "paper_positions", "paper_ledger",
                 "paper_decisions", "telegram_outbox",
             }.issubset(tables))
+
+    def test_max_buy_price_setting_defaults_persists_and_is_audited(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "settings.sqlite3")
+            db.initialize()
+            self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 85)
+            saved = db.update_bot_settings(91, "2026-12-16T12:00:00Z")
+            self.assertEqual(saved["max_buy_price_cents"], 91)
+            db.initialize()
+            self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 91)
+            self.assertEqual(db.dashboard()["bot_settings"]["max_buy_price_cents"], 91)
+            with db.connection() as conn:
+                event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
+            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91})
+
+    def test_max_buy_price_setting_rejects_out_of_range_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "settings-range.sqlite3")
+            db.initialize()
+            for value in (59, 96):
+                with self.assertRaises(ValueError):
+                    db.update_bot_settings(value, "2026-12-16T12:00:00Z")
+            self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 85)
 
     def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
