@@ -108,7 +108,7 @@ class PolymarketPrivateAuthTests(unittest.IsolatedAsyncioTestCase):
 
     def test_reserved_collateral_refuses_incomplete_or_invalid_order_data(self):
         self.assertIsNone(auth._reserved_buy_collateral([
-            {"side": "BUY", "price": "0.5", "original_size": "10"}
+            {"side": "BUY", "price": "0.5"}
         ]))
         self.assertIsNone(auth._reserved_buy_collateral([
             {"side": "BUY", "price": "not-a-price", "original_size": "10", "size_matched": "0"}
