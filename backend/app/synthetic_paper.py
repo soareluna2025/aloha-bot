@@ -200,6 +200,7 @@ class SyntheticPaperSimulator:
                     "shares": str(sum((item["shares"] for item in fill.fills), Decimal("0"))),
                     "invested": str(fill.total_amount),
                     "entry_minute": event["minute"],
+                    "entry_time": _utc(now),
                     "status": "open",
                 }
                 event["action"] = "VIRTUAL_BUY"
@@ -244,6 +245,7 @@ class SyntheticPaperSimulator:
             "status": "closed",
             "exit_price": str(self.SYNTHETIC_EXIT_BID),
             "exit_proceeds": str(proceeds),
+            "exit_time": _utc(datetime.now(timezone.utc)),
             "realized_profit": str(profit),
             "outcome": "synthetic_take_profit",
         }
