@@ -56,6 +56,20 @@ class PolymarketReadinessTests(unittest.TestCase):
         self.assertIn("polymarket_allowance_unverified", blockers)
         self.assertIn("fund_transfers_must_remain_disabled", blockers)
 
+    def test_zero_available_balance_blocks_start(self):
+        account = ready_account()
+        account["account_data"]["balance"]["available"] = "0"
+        ready, blockers = polymarket_account_readiness(account)
+        self.assertFalse(ready)
+        self.assertIn("polymarket_available_balance_empty", blockers)
+
+    def test_invalid_signer_address_blocks_start(self):
+        account = ready_account()
+        account["identity"]["signer_address"] = "0xc9a3...741c"
+        ready, blockers = polymarket_account_readiness(account)
+        self.assertFalse(ready)
+        self.assertIn("polymarket_identity_unverified", blockers)
+
     def test_start_stays_disabled_until_real_engine_is_implemented(self):
         class FakeDatabase:
             def connection(self):
