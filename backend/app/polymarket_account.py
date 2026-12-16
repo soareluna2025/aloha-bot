@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 from fastapi import APIRouter
 
+from .polymarket_secret_store import credential_status
+
 router = APIRouter(tags=["Polymarket account"])
 
 DEFAULT_PROFILE_USERNAME = "Laganenze"
@@ -11,10 +13,9 @@ DEFAULT_PROFILE_WALLET_ADDRESS = "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca"
 
 def account_status() -> dict:
     """
-    Return the stable dashboard contract for the future authenticated account adapter.
+    Return the stable dashboard contract for the authenticated account adapter.
 
-    This scaffold deliberately performs no network requests, wallet inspection,
-    signing, credential derivation, balance reads, or order operations.
+    Credential metadata is presence-only. This function never returns secret values.
     """
     username = os.getenv(
         "ALOHABOT_POLYMARKET_PROFILE_USERNAME", DEFAULT_PROFILE_USERNAME
@@ -26,7 +27,7 @@ def account_status() -> dict:
 
     return {
         "schema_version": 1,
-        "integration_stage": "scaffold_only",
+        "integration_stage": "secret_vault_foundation",
         "connector_enabled": False,
         "profile": {
             "username": username,
@@ -47,6 +48,7 @@ def account_status() -> dict:
             "authenticated": False,
             "checked_at_utc": None,
         },
+        "credential_storage": credential_status(),
         "authentication": {
             "clob_credentials": "not_configured",
             "relayer_credentials": "not_configured",
@@ -78,8 +80,8 @@ def account_status() -> dict:
             "fund_transfers_enabled": False,
         },
         "message": (
-            "Mediul de integrare este pregătit structural. Conectarea contului și "
-            "sincronizarea datelor nu au fost încă implementate."
+            "Stocarea securizată este pregătită în cod. Credențialele nu au fost încă "
+            "provisionate pe server, iar contul nu este conectat."
         ),
     }
 
