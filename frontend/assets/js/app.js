@@ -343,7 +343,8 @@
       ready: "PREGĂTIT",
       revoked: "REVOCAT",
       expired: "EXPIRAT",
-      DEPOSIT_WALLET: "DEPOSIT WALLET",\n      POLY_PROXY: "POLY PROXY",\n      unverified: "NEVERIFICAT"
+      DEPOSIT_WALLET: "DEPOSIT WALLET",
+      POLY_PROXY: "POLY PROXY"
     };
     const connectionStatus = String(connection.status || "not_connected");
     text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
