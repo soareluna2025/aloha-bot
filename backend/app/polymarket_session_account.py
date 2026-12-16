@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from eth_account import Account
-from polymarket import AssetType, AsyncSecureClient
+from polymarket import AsyncSecureClient
 
 
 class PolymarketSessionAccountSDK:
@@ -71,7 +71,7 @@ class PolymarketSessionAccountSDK:
     async def get_collateral_balance_allowance(self) -> Any:
         """Return SDK base-unit balance/allowances; denomination is resolved separately."""
         return await self._client.get_balance_allowance(
-            asset_type=AssetType.COLLATERAL
+            asset_type="COLLATERAL"
         )
 
     def list_positions(self, **filters: Any) -> Any:
