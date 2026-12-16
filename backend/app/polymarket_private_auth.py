@@ -67,7 +67,7 @@ def save_credentials(credentials: dict[str, str]) -> None:
     ciphertext = AESGCM(key).encrypt(nonce, payload, b"aloha-bot:polymarket-clob:v1")
     STORE_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = STORE_PATH.with_suffix(STORE_PATH.suffix + ".tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(b"ALOHAPM1" + nonce + ciphertext)
