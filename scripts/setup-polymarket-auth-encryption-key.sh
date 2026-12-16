@@ -3,7 +3,7 @@ set -euo pipefail
 
 CREDENTIAL_NAME="polymarket-auth-encryption-key"
 CREDENTIAL_DIR="/etc/credstore.encrypted"
-CREDENTIAL_FILE="${CREDENTIAL_DIR}/aloha-bot-polymarket-auth-key"
+CREDENTIAL_FILE="${CREDENTIAL_DIR}/aloha-bot-polymarket-auth-production-key"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Run this script as root." >&2
