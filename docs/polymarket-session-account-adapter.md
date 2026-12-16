@@ -28,14 +28,18 @@ The adapter exposes only:
 - wallet positions;
 - Deposit-Wallet-wide open orders across owner and session signers;
 - wallet activity;
-- account trades/fills.
+- wallet-wide Data API trade history, including manual and bot activity;
+- authenticated Session Key account fills for order-level reconciliation.
 
 Balance and allowance are returned in base units. The asset denomination and
 decimal conversion must be verified from the actual collateral contract before
 displaying USDC or pUSD. No assumption is made from the generic COLLATERAL enum.
 
-For fill reconciliation, use `size_matched` and/or `list_account_trades()`.
-Do not infer that an order is unfilled from an empty deprecated
+For the account dashboard, use wallet-wide positions, activity, and
+`list_wallet_trades()` so manually opened positions are not omitted. Correlate
+bot-managed activity against the bot's own persisted order IDs. Use
+`size_matched` and/or `list_account_trades()` for authenticated signer fill
+reconciliation. Do not infer that an order is unfilled from an empty deprecated
 `associate_trades` field.
 
 ## Session Key permission boundary
