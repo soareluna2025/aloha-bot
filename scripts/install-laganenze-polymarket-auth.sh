@@ -24,6 +24,7 @@ if [[ -n "$(run_git status --porcelain)" ]]; then
 fi
 
 OLD_SHA="$(run_git rev-parse HEAD)"
+DEPLOY_STARTED=0
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="/var/backups/aloha-bot-polymarket-auth-${STAMP}"
 install -d -o root -g root -m 0700 "${BACKUP_DIR}"
@@ -43,7 +44,7 @@ fi
 
 rollback() {
   code=$?
-  if [[ "${code}" -ne 0 ]]; then
+  if [[ "${code}" -ne 0 && "${DEPLOY_STARTED}" -eq 1 ]]; then
     echo "Instalarea a eșuat; revin la commitul ${OLD_SHA}." >&2
     run_git reset --hard "${OLD_SHA}" || true
     if [[ -f "${BACKUP_DIR}/previous-dropin.conf" ]]; then
@@ -63,6 +64,7 @@ run_git merge-base --is-ancestor "${OLD_SHA}" "origin/${BRANCH}" || {
   echo "Ramura de integrare nu este fast-forward față de producția curentă; oprire fără schimbări." >&2; exit 1;
 }
 run_git merge --ff-only "origin/${BRANCH}"
+DEPLOY_STARTED=1
 runuser -u "${APP_USER}" -- "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/backend/requirements.txt"
 
 install -d -o root -g root -m 0755 "${DROPIN_DIR}"
