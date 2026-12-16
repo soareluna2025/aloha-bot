@@ -27,6 +27,7 @@ from .telegram import TelegramService
 from .match_eligibility import within_selection_window
 from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
+from .polymarket_private_auth import run_private_account_sync
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 if SYNTHETIC_PAPER_ENABLED:
@@ -477,6 +478,7 @@ async def lifespan(_: FastAPI):
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
     account_sync_worker = asyncio.create_task(POLYMARKET_ACCOUNT_SYNC.run(), name="polymarket-public-account-sync")
+    private_account_sync_worker = asyncio.create_task(run_private_account_sync(), name="polymarket-private-account-sync")
     synthetic_paper_monitor = (
         asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
         if SYNTHETIC_PAPER_ENABLED else None
@@ -488,6 +490,7 @@ async def lifespan(_: FastAPI):
         aloha_monitor.cancel()
         paper_monitor.cancel()
         account_sync_worker.cancel()
+        private_account_sync_worker.cancel()
         if synthetic_paper_monitor is not None:
             synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
@@ -501,6 +504,10 @@ async def lifespan(_: FastAPI):
             pass
         try:
             await account_sync_worker
+        except asyncio.CancelledError:
+            pass
+        try:
+            await private_account_sync_worker
         except asyncio.CancelledError:
             pass
         if synthetic_paper_monitor is not None:
