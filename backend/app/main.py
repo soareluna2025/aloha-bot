@@ -25,7 +25,7 @@ from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
-from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
+from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
@@ -476,6 +476,7 @@ async def lifespan(_: FastAPI):
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
+    account_sync_worker = asyncio.create_task(POLYMARKET_ACCOUNT_SYNC.run(), name="polymarket-public-account-sync")
     synthetic_paper_monitor = (
         asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
         if SYNTHETIC_PAPER_ENABLED else None
@@ -486,6 +487,7 @@ async def lifespan(_: FastAPI):
     finally:
         aloha_monitor.cancel()
         paper_monitor.cancel()
+        account_sync_worker.cancel()
         if synthetic_paper_monitor is not None:
             synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
@@ -495,6 +497,10 @@ async def lifespan(_: FastAPI):
             pass
         try:
             await paper_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await account_sync_worker
         except asyncio.CancelledError:
             pass
         if synthetic_paper_monitor is not None:
@@ -573,7 +579,7 @@ def dashboard_snapshot() -> dict:
                 aloha_check["status"] = "stale"
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
-    account_status = polymarket_account_status()
+    account_status = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     data["polymarket_account"] = account_status
     data["bot"] = bot_dashboard_status(DB, account_status, engine_available=False)
     data["paper"] = PAPER.status()
@@ -883,7 +889,7 @@ def update_bot_price_settings(payload: dict) -> dict:
 
 @app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
-    account = polymarket_account_status()
+    account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     account_ready, blockers = polymarket_account_readiness(account)
     if not account_ready:
         raise HTTPException(
