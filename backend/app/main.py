@@ -23,6 +23,8 @@ from .db import Database
 from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
+from .polymarket_account import router as polymarket_account_router
+from .polymarket_private_auth import run_private_account_sync
 from .match_eligibility import within_selection_window
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -365,12 +367,14 @@ async def lifespan(_: FastAPI):
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
+    private_account_sync_worker = asyncio.create_task(run_private_account_sync(), name="polymarket-private-account-sync")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
         aloha_monitor.cancel()
         paper_monitor.cancel()
+        private_account_sync_worker.cancel()
         telegram_worker.cancel()
         try:
             await aloha_monitor
@@ -378,6 +382,10 @@ async def lifespan(_: FastAPI):
             pass
         try:
             await paper_monitor
+        except asyncio.CancelledError:
+            pass
+        try:
+            await private_account_sync_worker
         except asyncio.CancelledError:
             pass
         try:
@@ -399,6 +407,7 @@ app = FastAPI(
     description="Aloha selected-match ingestion and dashboard. Trading execution remains disabled.",
     lifespan=lifespan,
 )
+app.include_router(polymarket_account_router)
 
 
 class DashboardSockets:
