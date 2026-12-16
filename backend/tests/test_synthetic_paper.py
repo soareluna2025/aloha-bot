@@ -33,21 +33,21 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
     def test_three_sequential_buy_sell_cycles_use_distinct_eligible_matches(self):
         self.simulator.start()
 
-        first_sell = self.advance_to(8)
+        first_sell = self.advance_to(9)
         self.assertIsNone(first_sell["open_position"])
         self.assertEqual(first_sell["closed_position"]["source_match_id"], "90001")
 
         second_buy = self.advance_to(18)
         self.assertEqual(second_buy["open_position"]["source_match_id"], "90002")
 
-        second_sell = self.advance_to(26)
+        second_sell = self.advance_to(27)
         self.assertIsNone(second_sell["open_position"])
         self.assertEqual(second_sell["closed_position"]["source_match_id"], "90002")
 
         third_buy = self.advance_to(36)
         self.assertEqual(third_buy["open_position"]["source_match_id"], "90003")
 
-        third_sell = self.advance_to(44)
+        third_sell = self.advance_to(45)
         self.assertIsNone(third_sell["open_position"])
         self.assertEqual(third_sell["closed_position"]["source_match_id"], "90003")
 
@@ -93,7 +93,7 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
     def test_each_new_session_gets_a_unique_id_and_resets_history(self):
         self.simulator.start()
         first_session_id = self.simulator.status()["session_id"]
-        self.advance_to(8)
+        self.advance_to(9)
         self.simulator.stop()
         self.simulator.start()
         second = self.simulator.status()
