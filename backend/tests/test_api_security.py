@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from fastapi.websockets import WebSocketDisconnect
@@ -49,6 +50,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
             ("post", "/api/v1/bot/stop", {}),
             ("post", "/api/v1/polymarket/matches/security-test/refresh", {}),
             ("get", "/api/v1/polymarket/account/status", {}),
+            ("get", "/api/v1/polymarket/account/sdk-identity", {}),
             ("post", "/api/v1/polymarket/account/auth-challenge", {}),
             ("post", "/api/v1/polymarket/account/authorize", {"json": {}}),
         )
@@ -73,6 +75,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
             ("post", "/api/v1/bot/stop"),
             ("post", "/api/v1/polymarket/matches/security-test/refresh"),
             ("post", "/api/v1/polymarket/account/auth-challenge"),
+            ("get", "/api/v1/polymarket/account/sdk-identity"),
             ("post", "/api/v1/polymarket/account/authorize"),
         ):
             with self.subTest(method=method, path=path):
@@ -81,6 +84,29 @@ class DashboardApiSecurityTests(unittest.TestCase):
                     kwargs["json"] = {}
                 response = getattr(self.client, method)(path, **kwargs)
                 self.assertNotEqual(response.status_code, 401, response.text)
+
+    def test_sdk_identity_route_returns_only_verified_read_only_identity(self):
+        fake_sdk = SimpleNamespace(
+            signer_address="0xC9a322421D9107986A6Da226214D4e541ED9741C",
+            wallet_address="0xe3de7d713fac453f61ff4cd6a82292d17ff33aca",
+            wallet_type="DEPOSIT_WALLET",
+            get_collateral_balance_allowance=AsyncMock(return_value={"balance": "123"}),
+            close=AsyncMock(),
+        )
+        with patch(
+            "backend.app.polymarket_deposit_wallet.PolymarketDepositWalletSDK.connect_from_server_credentials",
+            new_callable=AsyncMock,
+            return_value=fake_sdk,
+        ) as connect:
+            response = self.client.get("/api/v1/polymarket/account/sdk-identity", headers=AUTH_HEADERS)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["signer_address"], fake_sdk.signer_address)
+        self.assertEqual(response.json()["wallet_address"], fake_sdk.wallet_address)
+        self.assertEqual(response.json()["wallet_type"], "DEPOSIT_WALLET")
+        self.assertTrue(response.json()["read_only"])
+        connect.assert_awaited_once()
+        fake_sdk.get_collateral_balance_allowance.assert_awaited_once()
+        fake_sdk.close.assert_awaited_once()
 
     def test_websocket_requires_first_message_authentication(self):
         with self.assertRaises(WebSocketDisconnect):

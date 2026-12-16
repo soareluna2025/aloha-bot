@@ -217,6 +217,37 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     return result
 
 
+@router.get("/api/v1/polymarket/account/sdk-identity")
+async def verify_polymarket_sdk_identity() -> dict:
+    """Perform an explicitly requested, read-only SDK identity and balance check."""
+    from .polymarket_deposit_wallet import PolymarketDepositWalletSDK
+
+    sdk = None
+    try:
+        sdk = await PolymarketDepositWalletSDK.connect_from_server_credentials()
+        balance = await sdk.get_collateral_balance_allowance()
+        balance_data = (
+            balance.model_dump(mode="json", by_alias=True)
+            if hasattr(balance, "model_dump") else balance
+        )
+        return {
+            "identity_verified": True,
+            "signer_address": sdk.signer_address,
+            "wallet_address": sdk.wallet_address,
+            "wallet_type": sdk.wallet_type,
+            "balance_base_units": balance_data,
+            "read_only": True,
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Deposit Wallet SDK verification failed or is not configured.",
+        ) from exc
+    finally:
+        if sdk is not None:
+            await sdk.close()
+
+
 @router.get("/api/v1/polymarket/account/status")
 def get_polymarket_account_status() -> dict:
     return account_status(PUBLIC_ACCOUNT_SYNC.snapshot())

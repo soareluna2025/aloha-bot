@@ -63,6 +63,9 @@ CLOB credentials through the SDK `credentials` parameter. Before
 status and checks that the saved CLOB API key is active. False, malformed,
 unknown or failed deployment checks stop before SDK initialization. After
 creation it verifies the exact signer, wallet and `DEPOSIT_WALLET` type.
+The protected `/api/v1/polymarket/account/sdk-identity` endpoint performs an
+explicit read-only identity check and collateral balance read, then closes the
+SDK client. It is not called automatically by the dashboard.
 
 The legacy `polymarket_session_account.py` adapter now refuses Session Key
 initialization; no Session Key, Builder Key or Relayer API key is used.
