@@ -6,7 +6,7 @@ APP_USER="alohabot"
 BRANCH="feat/laganenze-polymarket-auth-only-20261216"
 SERVICE="aloha-bot-api.service"
 DB_FILE="/var/lib/aloha-bot/aloha-bot.sqlite3"
-CREDENTIAL="/etc/credstore.encrypted/aloha-bot-polymarket-auth-key"
+CREDENTIAL="/etc/credstore.encrypted/aloha-bot-polymarket-auth-production-key"
 DROPIN_DIR="/etc/systemd/system/${SERVICE}.d"
 DROPIN="${DROPIN_DIR}/20-polymarket-auth.conf"
 
@@ -58,7 +58,7 @@ rollback() {
 }
 trap rollback EXIT
 
-run_git fetch origin "${BRANCH}"
+run_git fetch origin "${BRANCH}:refs/remotes/origin/${BRANCH}"
 run_git merge-base --is-ancestor "${OLD_SHA}" "origin/${BRANCH}" || {
   echo "Ramura de integrare nu este fast-forward față de producția curentă; oprire fără schimbări." >&2; exit 1;
 }
