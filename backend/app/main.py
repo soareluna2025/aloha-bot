@@ -862,6 +862,25 @@ async def refresh_polymarket_match(source_match_id: str) -> dict:
     return POLYMARKET.get_match_state(source_match_id) or state
 
 
+@app.get("/api/v1/bot/settings")
+def get_bot_price_settings() -> dict:
+    return DB.get_bot_settings()
+
+
+@app.put("/api/v1/bot/settings")
+def update_bot_price_settings(payload: dict) -> dict:
+    raw_value = payload.get("max_buy_price_cents") if isinstance(payload, dict) else None
+    if isinstance(raw_value, bool):
+        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
+    try:
+        value = Decimal(str(raw_value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
+    if not value.is_finite() or value != value.to_integral_value() or value < 60 or value > 95:
+        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
+    return DB.update_bot_settings(int(value), iso_utc(utc_now()))
+
+
 @app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
     account = polymarket_account_status()

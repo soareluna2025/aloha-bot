@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -361,6 +361,61 @@
     text("polymarketAccountNote", account.message || "Datele contului vor apărea după implementarea și autorizarea conectorului.");
   }
 
+  function renderBuyPriceSettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const cents = Number(settings.max_buy_price_cents);
+    if (!Number.isInteger(cents) || cents < 60 || cents > 95) return;
+    state.maxBuyPriceCents = cents;
+    if (!state.buyPriceDirty) {
+      $("maxBuyPriceSlider").value = String(cents);
+      $("maxBuyPriceInput").value = String(cents);
+      text("maxBuyPriceValue", cents + "¢");
+      text("buyPriceStatus", "Setare salvată: " + cents + "¢");
+    }
+    $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && !state.buyPriceSavePending);
+  }
+
+  function updateBuyPriceDraft(rawValue, source) {
+    const value = Number(rawValue);
+    const valid = Number.isInteger(value) && value >= 60 && value <= 95;
+    state.buyPriceDirty = true;
+    if (source !== "slider" && valid) $("maxBuyPriceSlider").value = String(value);
+    if (source !== "input" && valid) $("maxBuyPriceInput").value = String(value);
+    text("maxBuyPriceValue", valid ? value + "¢" : "—");
+    text("buyPriceStatus", valid ? "Modificare nesalvată: " + value + "¢" : "Introdu un număr întreg între 60 și 95.");
+    $("saveBuyPriceButton").disabled = !(state.connected && valid && !state.buyPriceSavePending);
+  }
+
+  async function saveBuyPriceSettings() {
+    if (!state.connected || state.buyPriceSavePending) return;
+    const value = Number($("maxBuyPriceInput").value);
+    if (!Number.isInteger(value) || value < 60 || value > 95) {
+      updateBuyPriceDraft($("maxBuyPriceInput").value, "input");
+      toast("Introdu un preț întreg între 60¢ și 95¢.");
+      return;
+    }
+    state.buyPriceSavePending = true;
+    $("saveBuyPriceButton").disabled = true;
+    try {
+      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        cache: "no-store", body: JSON.stringify({ max_buy_price_cents: value })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
+      state.maxBuyPriceCents = Number(payload.max_buy_price_cents);
+      state.buyPriceDirty = false;
+      text("buyPriceStatus", "Setare salvată: " + state.maxBuyPriceCents + "¢");
+      toast("Prețul maxim BUY a fost salvat.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Setarea nu a putut fi salvată.");
+    } finally {
+      state.buyPriceSavePending = false;
+      renderBuyPriceSettings({ max_buy_price_cents: state.maxBuyPriceCents });
+    }
+  }
+
   function renderBot(bot) {
     const current = bot || {};
     const stateName = String(current.state || "stopped");
@@ -430,6 +485,7 @@
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
+    renderBuyPriceSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
@@ -481,6 +537,9 @@
     open();
   }
 
+  $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
+  $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
+  $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("botStatusToggle").addEventListener("click", () => {
     state.botStatusExpanded = !state.botStatusExpanded;

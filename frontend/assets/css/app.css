@@ -231,3 +231,22 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 @media(max-width:390px){.bot-status-grid{gap:5px}.bot-status-grid>div{padding:9px 5px}.bot-status-grid .metric-label{font-size:7px}.bot-status-grid strong{font-size:10px}}
 
 .control-card .control-actions{margin-top:0}
+
+
+/* Persistent maximum BUY price control. */
+.buy-price-card{padding:16px;border-color:rgba(0,212,168,.2)}
+.buy-price-current{color:var(--ac);font-size:21px;font-weight:950;font-variant-numeric:tabular-nums}
+.buy-price-label{display:block;margin:5px 0 4px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
+.buy-price-slider{display:block;width:100%;height:34px;margin:7px 0 12px;accent-color:var(--ac);cursor:pointer}
+.buy-price-manual-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.buy-price-manual-row>label{color:var(--mu2);font-size:10px;font-weight:800}
+.buy-price-input-wrap{display:flex;align-items:center;gap:7px}
+.buy-price-input-wrap input{width:82px;min-height:38px;padding:7px 9px;border:1px solid var(--bor);border-radius:9px;background:var(--sur2);color:var(--tx);font-size:15px;font-weight:900;text-align:right;font-variant-numeric:tabular-nums}
+.buy-price-input-wrap span{color:var(--ac);font-size:13px;font-weight:900}
+.buy-price-help{margin-top:10px;color:var(--mu2);font-size:9px;line-height:1.5}
+.buy-price-save{width:100%;min-height:40px;margin-top:12px;border:1px solid var(--ac3);border-radius:10px;background:var(--ac2);color:var(--ac);font-size:10px;font-weight:900;letter-spacing:.5px}
+.buy-price-save:disabled{opacity:.38;cursor:not-allowed}
+.buy-price-save:not(:disabled){cursor:pointer}
+.buy-price-status{margin-top:8px;color:var(--mu);font-size:9px;line-height:1.4;text-align:center}
+.buy-price-input-wrap input:focus-visible,.buy-price-slider:focus-visible,.buy-price-save:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+@media(min-width:700px){.buy-price-card{grid-column:span 1}}
