@@ -35,6 +35,10 @@ class FakeSecureClient:
         self.calls.append(("activity", kwargs))
         return "activity-paginator"
 
+    def list_trades(self, **kwargs):
+        self.calls.append(("wallet-trades", kwargs))
+        return "wallet-trades-paginator"
+
     def list_account_trades(self, **kwargs):
         self.calls.append(("trades", kwargs))
         return "trades-paginator"
@@ -108,12 +112,14 @@ class PolymarketSessionAccountSDKTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(account.list_positions(status="OPEN"), "positions-paginator")
         self.assertEqual(account.list_wallet_open_orders(), "wallet-orders-paginator")
         self.assertEqual(account.list_activity(), "activity-paginator")
+        self.assertEqual(account.list_wallet_trades(), "wallet-trades-paginator")
         self.assertEqual(account.list_account_trades(), "trades-paginator")
 
         self.assertEqual(
             [name for name, _ in client.calls],
-            ["balance", "positions", "wallet-orders", "activity", "trades"],
+            ["balance", "positions", "wallet-orders", "activity", "wallet-trades", "trades"],
         )
+        self.assertEqual(client.calls[4][1]["user"], "0x2")
         self.assertEqual(client.calls[0][1]["asset_type"], "COLLATERAL")
 
 
