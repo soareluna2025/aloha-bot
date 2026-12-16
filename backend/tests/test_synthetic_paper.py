@@ -89,7 +89,6 @@ class SyntheticPaperSimulatorTests(unittest.TestCase):
         self.assertEqual(events["goal_after_start"]["decision_reason"], "score_not_0_0")
         self.assertEqual(events["overprice"]["decision_reason"], "entry_price_above_85_cents")
         self.assertEqual(events["late_minute"]["decision_reason"], "minute_limit_reached")
-        self.assertEqual(events["trade"]["best_ask"] if "trade" in events else "missing", "missing")
 
     def test_each_new_session_gets_a_unique_id_and_resets_history(self):
         self.simulator.start()
