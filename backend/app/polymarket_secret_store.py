@@ -4,15 +4,10 @@ import os
 from pathlib import Path
 from typing import Final
 
-# Names are mounted by systemd through LoadCredentialEncrypted=.
-# Secret values are never included in status responses or logs.
-CREDENTIAL_NAMES: Final[tuple[str, ...]] = (
-    "polymarket-relayer-api-key",
-    "polymarket-clob-api-key",
-    "polymarket-clob-api-secret",
-    "polymarket-clob-api-passphrase",
-    "polymarket-session-key",
-)
+# Only the trading-scoped Session Key is retained by the bot.
+# Owner credentials used for authorization/revocation stay off the production host.
+# CLOB API credentials can be derived by the SDK from the Session Key at runtime.
+CREDENTIAL_NAMES: Final[tuple[str, ...]] = ("polymarket-session-key",)
 
 
 def _credentials_directory() -> Path | None:
@@ -29,7 +24,7 @@ def _credentials_directory() -> Path | None:
 
 
 def read_credential(name: str) -> str | None:
-    """Read one allow-listed systemd credential; never fall back to env or disk paths."""
+    """Read the single allow-listed systemd credential; never fall back to env or disk paths."""
     if name not in CREDENTIAL_NAMES:
         return None
     directory = _credentials_directory()
