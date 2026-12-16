@@ -252,3 +252,23 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .synthetic-log-empty{font-size:9px;color:var(--mu)}
 #syntheticFeedback{margin-top:10px}
 @media(max-width:390px){.synthetic-event-data{gap:3px}.synthetic-event-data span{padding:6px 2px}.synthetic-event-data strong{font-size:9px}}
+
+/* Polymarket authenticated-account area: deliberately separate from local/PAPER ledgers. */
+.local-ledger-note{margin-top:10px;color:var(--mu2);font-size:10px;line-height:1.45}
+.polymarket-account-card{padding:15px;border-color:rgba(0,212,168,.2)}
+.account-identity{display:grid;gap:12px;padding:12px;background:rgba(22,32,53,.62);border:1px solid var(--bor);border-radius:11px}
+.account-username strong{display:block;margin-top:6px;font-size:19px;font-weight:900;color:var(--tx)}
+.account-address{display:grid;gap:6px;min-width:0}
+.account-address code{display:block;overflow-wrap:anywhere;color:var(--mu2);font-size:10px;line-height:1.5}
+.account-warning{color:#ffcf80;font-size:10px;line-height:1.5}
+.account-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.account-stats>div,.account-data-grid>div{min-width:0;padding:11px 8px;text-align:center;background:rgba(15,23,41,.72);border:1px solid var(--bor);border-radius:10px}
+.account-stats strong{display:block;margin-top:7px;overflow-wrap:anywhere;font-size:clamp(13px,3.7vw,18px);font-weight:900;color:var(--mu2)}
+.account-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.account-detail-grid>div{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:10px;background:rgba(15,23,41,.48);border:1px solid var(--bor);border-radius:9px}
+.account-detail-grid span,.account-data-grid span{color:var(--mu);font-size:9px;font-weight:800;letter-spacing:.3px}
+.account-detail-grid strong{max-width:58%;overflow-wrap:anywhere;text-align:right;color:var(--mu2);font-size:9px;font-weight:900}
+.account-data-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.account-data-grid strong{display:block;margin-top:7px;color:var(--mu2);font-size:16px;font-weight:900}
+.account-note{margin-top:12px;padding:10px 11px;background:rgba(138,155,184,.06);border-radius:9px;color:var(--mu2);font-size:10px;line-height:1.5}
+@media(max-width:420px){.account-detail-grid{grid-template-columns:1fr}.account-detail-grid strong{max-width:62%}.account-stats>div,.account-data-grid>div{padding:10px 5px}}

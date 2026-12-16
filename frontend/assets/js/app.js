@@ -318,6 +318,49 @@
     }
   }
 
+  function renderPolymarketAccount(account) {
+    if (!account || typeof account !== "object") return;
+    const profile = account.profile || {};
+    const identity = account.identity || {};
+    const connection = account.connection || {};
+    const authentication = account.authentication || {};
+    const data = account.account_data || {};
+    const balance = data.balance || {};
+    const positions = data.positions || {};
+    const orders = data.open_orders || {};
+    const activity = data.activity || {};
+    const labels = {
+      not_connected: "NECONECTAT",
+      connected: "CONECTAT",
+      authenticated: "AUTENTIFICAT",
+      not_configured: "NECONFIGURAT",
+      not_synced: "NESINCRONIZAT",
+      pending: "ÎN AȘTEPTARE",
+      unverified: "NEVERIFICAT",
+      ready: "PREGĂTIT",
+      revoked: "REVOCAT",
+      expired: "EXPIRAT"
+    };
+    const connectionStatus = String(connection.status || "not_connected");
+    text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
+    $("polymarketAccountState").className = "paper-state " + (connection.authenticated === true ? "online" : "");
+    text("polymarketAccountUsername", profile.username || "—");
+    text("polymarketProfileWallet", profile.profile_wallet_address || "—");
+    text("polymarketSignerAddress", identity.signer_address || "NEIDENTIFICAT");
+    text("polymarketWalletType", labels[identity.wallet_type] || String(identity.wallet_type || "unverified").replaceAll("_", " ").toUpperCase());
+    text("polymarketClobStatus", labels[authentication.clob_credentials] || String(authentication.clob_credentials || "not_configured").replaceAll("_", " ").toUpperCase());
+    text("polymarketRelayerStatus", labels[authentication.relayer_credentials] || String(authentication.relayer_credentials || "not_configured").replaceAll("_", " ").toUpperCase());
+    text("polymarketSessionStatus", labels[authentication.session_key] || String(authentication.session_key || "not_configured").replaceAll("_", " ").toUpperCase());
+    const asset = balance.asset || "";
+    text("polymarketBalanceTotal", balance.status === "synced" ? money(balance.total, asset) : "—");
+    text("polymarketBalanceAvailable", balance.status === "synced" ? money(balance.available, asset) : "—");
+    text("polymarketBalanceAllowance", balance.status === "synced" ? money(balance.allowance, asset) : "—");
+    text("polymarketPositionsCount", positions.status === "synced" && positions.count != null ? positions.count : "—");
+    text("polymarketOrdersCount", orders.status === "synced" && orders.count != null ? orders.count : "—");
+    text("polymarketActivityCount", activity.status === "synced" && activity.count != null ? activity.count : "—");
+    text("polymarketAccountNote", account.message || "Datele contului vor apărea după implementarea și autorizarea conectorului.");
+  }
+
   function render(snapshot) {
     if (!snapshot || typeof snapshot !== "object") return;
     state.snapshot = snapshot;
@@ -337,6 +380,7 @@
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
+    renderPolymarketAccount(snapshot.polymarket_account);
     if (snapshot.paper) renderPaper(snapshot.paper);
     const syntheticSection = $("syntheticPaperSection");
     const syntheticEnabled = snapshot.synthetic_paper_enabled === true;

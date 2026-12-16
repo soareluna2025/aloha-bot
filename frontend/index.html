@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=synthetic-paper-close-v1">
-  <script src="/assets/js/app.js?v=synthetic-paper-close-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=polymarket-account-scaffold-v1">
+  <script src="/assets/js/app.js?v=polymarket-account-scaffold-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -74,7 +74,7 @@
 
     <section class="card capital-card" aria-labelledby="capitalTitle">
       <div class="section-top compact">
-        <h2 id="capitalTitle">Capital</h2>
+        <h2 id="capitalTitle">Capital local</h2>
         <span class="unit-label" id="currencyLabel">USDC</span>
       </div>
       <div class="capital-grid">
@@ -91,11 +91,48 @@
           <strong class="metric-value" id="capitalProfit">—</strong>
         </div>
       </div>
+      <p class="local-ledger-note">Registru local Aloha-Bot. Aceste valori nu reprezintă soldul autentificat al contului Polymarket.</p>
+    </section>
+
+    <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
+      <div class="section-top compact">
+        <h2 id="polymarketAccountTitle">Cont Polymarket</h2>
+        <span class="paper-state" id="polymarketAccountState">NECONECTAT</span>
+      </div>
+      <div class="account-identity">
+        <div class="account-username">
+          <span class="metric-label">CONT EXISTENT</span>
+          <strong id="polymarketAccountUsername">Laganenze</strong>
+        </div>
+        <div class="account-address">
+          <span class="metric-label">ADRESĂ ASOCIATĂ PROFILULUI · API</span>
+          <code id="polymarketProfileWallet">0xe3de7d713fac453f61ff4cd6a82292d17ff33aca</code>
+        </div>
+        <p class="account-warning">Aceasta este adresa asociată profilului pentru utilizare API, nu o adresă de depunere. Nu trimite fonduri la această adresă.</p>
+      </div>
+      <div class="account-stats">
+        <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
+        <div><span class="metric-label">DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
+        <div><span class="metric-label">ALLOWANCE</span><strong id="polymarketBalanceAllowance">—</strong></div>
+      </div>
+      <div class="account-detail-grid">
+        <div><span>Signer address</span><strong id="polymarketSignerAddress">NEIDENTIFICAT</strong></div>
+        <div><span>Tip portofel</span><strong id="polymarketWalletType">NEVERIFICAT</strong></div>
+        <div><span>Autentificare CLOB</span><strong id="polymarketClobStatus">NECONFIGURATĂ</strong></div>
+        <div><span>Relayer API</span><strong id="polymarketRelayerStatus">NECONFIGURAT</strong></div>
+        <div><span>Session Key</span><strong id="polymarketSessionStatus">NECONFIGURATĂ</strong></div>
+      </div>
+      <div class="account-data-grid">
+        <div><span>Poziții</span><strong id="polymarketPositionsCount">—</strong></div>
+        <div><span>Ordine deschise</span><strong id="polymarketOrdersCount">—</strong></div>
+        <div><span>Tranzacții / activitate</span><strong id="polymarketActivityCount">—</strong></div>
+      </div>
+      <p class="account-note" id="polymarketAccountNote">Mediul este pregătit structural. Contul nu este conectat; nu există sincronizare de sold, poziții sau ordine și execuția reală este dezactivată.</p>
     </section>
 
     <section class="card content-card" aria-labelledby="positionTitle">
       <div class="section-top compact">
-        <h2 id="positionTitle">Poziție activă</h2>
+        <h2 id="positionTitle">Poziție · ledger local</h2>
         <span class="section-meta" id="positionMeta">—</span>
       </div>
       <div class="empty-state" id="positionEmpty">
