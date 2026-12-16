@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from .polymarket_secret_store import credential_status
 from .polymarket_public_account import PolymarketPublicAccountSync
 from .polymarket_private_auth import (
-    SIGNER_ADDRESS, PROFILE_WALLET_ADDRESS, PROFILE_USERNAME,
+    SIGNER_ADDRESS,
     PRIVATE_ACCOUNT_SNAPSHOT, authorize as authorize_private_account,
     create_challenge, credentials_configured, encryption_ready,
     sync_private_account,
@@ -150,8 +150,6 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     private_status = str(private.get("status") or "not_synced")
 
     result["integration_stage"] = "private_auth" if authenticated else "private_auth_available"
-    result["profile"]["username"] = PROFILE_USERNAME
-    result["profile"]["profile_wallet_address"] = PROFILE_WALLET_ADDRESS
     result["profile"]["profile_wallet_address_kind"] = "proxy_wallet"
     result["identity"]["signer_address"] = SIGNER_ADDRESS
     result["identity"]["wallet_type"] = "POLY_PROXY"
@@ -165,8 +163,6 @@ def account_status(public_snapshot: dict | None = None) -> dict:
             private_status if private_status in {"connected", "partial", "error"}
             else "authenticated"
         )
-    elif connection.get("status") == "connected":
-        connection["status"] = "partial"
 
     authentication = result["authentication"]
     authentication["clob_credentials"] = "configured" if authenticated else "not_configured"
