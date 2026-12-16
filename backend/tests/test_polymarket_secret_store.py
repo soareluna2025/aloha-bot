@@ -14,6 +14,8 @@ class PolymarketSecretStoreTests(unittest.TestCase):
             Path(directory, "polymarket-relayer-api-key").write_text("owner-only-secret")
             with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory}, clear=True):
                 self.assertEqual(read_credential("polymarket-owner-private-key"), "owner-private-secret")
+                self.assertEqual(CREDENTIAL_NAMES, ("polymarket-owner-private-key",))
+                self.assertIsNone(read_credential("polymarket-session-key"))
                 self.assertIsNone(read_credential("polymarket-relayer-api-key"))
                 self.assertIsNone(read_credential("polymarket-clob-api-secret"))
                 self.assertIsNone(read_credential("../../etc/passwd"))

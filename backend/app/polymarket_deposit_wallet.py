@@ -58,7 +58,7 @@ async def require_saved_clob_credentials_active(
     http_client_factory: Any | None = None,
 ) -> None:
     """Check the existing CLOB API key with a read-only authenticated endpoint."""
-    if not all(
+    if not isinstance(credentials, dict) or not all(
         isinstance(credentials.get(name), str) and credentials[name]
         for name in ("apiKey", "secret", "passphrase")
     ):
@@ -95,9 +95,9 @@ class PolymarketDepositWalletSDK:
         deployment_http_client_factory: Any | None = None,
         credentials_http_client_factory: Any | None = None,
     ) -> "PolymarketDepositWalletSDK":
-        if not owner_private_key:
+        if not isinstance(owner_private_key, str) or not owner_private_key:
             raise ValueError("The owner private key is required.")
-        if wallet_address.casefold() != PROFILE_WALLET_ADDRESS.casefold():
+        if not isinstance(wallet_address, str) or wallet_address.casefold() != PROFILE_WALLET_ADDRESS.casefold():
             raise RuntimeError("The requested wallet does not match the configured Deposit Wallet.")
         try:
             derived_signer = Account.from_key(owner_private_key).address
@@ -105,6 +105,8 @@ class PolymarketDepositWalletSDK:
             raise RuntimeError("The owner private key is invalid.") from None
         if derived_signer.casefold() != SIGNER_ADDRESS.casefold():
             raise RuntimeError("The owner key does not match the configured signer.")
+        if not isinstance(credentials, dict):
+            raise RuntimeError("Saved CLOB credentials are not available.")
 
         # Mandatory preflight: no SDK construction occurs before this succeeds.
         await require_deposit_wallet_deployed(
@@ -131,15 +133,22 @@ class PolymarketDepositWalletSDK:
             credentials=sdk_credentials,
         )
 
-        actual_signer = str(client.signer)
-        actual_wallet = str(client.wallet)
-        actual_wallet_type = str(client.wallet_type)
-        if (
-            actual_signer.casefold() != SIGNER_ADDRESS.casefold()
-            or actual_wallet.casefold() != wallet_address.casefold()
-            or actual_wallet_type != EXPECTED_WALLET_TYPE
-        ):
-            await client.close()
+        try:
+            actual_signer = str(client.signer)
+            actual_wallet = str(client.wallet)
+            actual_wallet_type = str(client.wallet_type)
+            identity_matches = (
+                actual_signer.casefold() == SIGNER_ADDRESS.casefold()
+                and actual_wallet.casefold() == wallet_address.casefold()
+                and actual_wallet_type == EXPECTED_WALLET_TYPE
+            )
+        except Exception:
+            identity_matches = False
+        if not identity_matches:
+            try:
+                await client.close()
+            except Exception:
+                pass
             raise RuntimeError(
                 "SDK identity does not match the configured signer and Deposit Wallet."
             )

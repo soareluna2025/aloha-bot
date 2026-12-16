@@ -184,6 +184,19 @@ class PolymarketDepositWalletSDKTests(unittest.IsolatedAsyncioTestCase):
         self.factory.create.assert_not_awaited()
         self.assertEqual(self.deployment_http.calls, [])
 
+    async def test_wrong_wallet_address_blocks_preflight_and_create(self):
+        with self.assertRaisesRegex(RuntimeError, "does not match the configured Deposit Wallet"):
+            await PolymarketDepositWalletSDK.connect(
+                owner_private_key="fake-owner-private-key",
+                wallet_address="0x" + "44" * 20,
+                credentials=CLOB_CREDENTIALS,
+                client_factory=self.factory,
+                deployment_http_client_factory=lambda **kwargs: self.deployment_http,
+                credentials_http_client_factory=lambda **kwargs: self.credentials_http,
+            )
+        self.factory.create.assert_not_awaited()
+        self.assertEqual(self.deployment_http.calls, [])
+
     async def test_wallet_type_mismatch_closes_sdk_client(self):
         client = FakeSecureClient(wallet_type="POLY_PROXY")
         factory = FakeSecureClientFactory(client)
