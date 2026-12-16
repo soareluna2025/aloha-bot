@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, authPending: false, buyPriceDirty: false, buyPriceSavePending: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -343,7 +343,7 @@
       ready: "PREGĂTIT",
       revoked: "REVOCAT",
       expired: "EXPIRAT",
-      DEPOSIT_WALLET: "DEPOSIT WALLET"
+      DEPOSIT_WALLET: "DEPOSIT WALLET",\n      POLY_PROXY: "POLY PROXY",\n      unverified: "NEVERIFICAT"
     };
     const connectionStatus = String(connection.status || "not_connected");
     text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
@@ -412,7 +412,17 @@
       return { title, meta: [side, date, size].filter(Boolean).join(" · "), value: price };
     }, trades.status === "synced" ? "Nu există tranzacții în istoricul returnat." : "Istoricul tranzacțiilor nu este sincronizat.");
 
-    text("polymarketAccountNote", account.message || "Date publice Polymarket sincronizate. Soldul cash și ordinele private necesită autentificare separată.");
+    const authButton = $("polymarketAuthorizeButton");
+    if (authButton) {
+      authButton.disabled = !state.connected || state.authPending || account.connection?.authenticated === true;
+      authButton.textContent = account.connection?.authenticated === true ? "CONT AUTORIZAT" : (state.authPending ? "SE AUTORIZEAZĂ…" : "AUTORIZEAZĂ CU METAMASK");
+    }
+    text("polymarketAuthStatus", account.connection?.authenticated === true
+      ? "Semnătura MetaMask a fost verificată; credențialele CLOB sunt stocate criptat."
+      : (account.credential_storage?.private_auth_encryption_ready === false
+        ? "Cheia de criptare a serverului nu este configurată."
+        : "Autorizarea privată nu a fost efectuată."));
+    text("polymarketAccountNote", account.message || "Date publice Polymarket sincronizate. Autorizarea privată este separată.");
   }
 
   function renderBuyPriceSettings(settings) {
@@ -438,6 +448,50 @@
     text("maxBuyPriceValue", valid ? value + "¢" : "—");
     text("buyPriceStatus", valid ? "Modificare nesalvată: " + value + "¢" : "Introdu un număr întreg între 60 și 95.");
     $("saveBuyPriceButton").disabled = !(state.connected && valid && !state.buyPriceSavePending);
+  }
+
+
+  async function authorizePolymarketAccount() {
+    if (!state.connected || state.authPending) return;
+    const provider = window.ethereum;
+    if (!provider || typeof provider.request !== "function") {
+      toast("MetaMask nu este disponibil în acest browser. Deschide Aloha-Bot din browserul MetaMask.");
+      return;
+    }
+    state.authPending = true;
+    if (state.snapshot) renderPolymarketAccount(state.snapshot.polymarket_account);
+    try {
+      const challengeResponse = await fetch(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
+        method: "POST", headers: { Accept: "application/json" }, cache: "no-store"
+      });
+      const challenge = await challengeResponse.json().catch(() => ({}));
+      if (!challengeResponse.ok) throw new Error(challenge.detail || "Nu s-a putut pregăti autorizarea.");
+      const accounts = await provider.request({ method: "eth_requestAccounts" });
+      const selected = Array.isArray(accounts) && accounts.length ? String(accounts[0]) : "";
+      const expected = String(challenge.typed_data?.message?.address || "");
+      if (!selected || selected.toLowerCase() !== expected.toLowerCase()) {
+        throw new Error("MetaMask este conectat la altă adresă decât signer-ul configurat pentru contul Polymarket.");
+      }
+      const signature = await provider.request({
+        method: "eth_signTypedData_v4",
+        params: [selected, JSON.stringify(challenge.typed_data)]
+      });
+      const response = await fetch(API_BASE + "/api/v1/polymarket/account/authorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ challenge_id: challenge.challenge_id, signature })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || "Polymarket a refuzat autorizarea privată.");
+      toast("Autorizarea privată Polymarket a fost finalizată.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Autorizarea MetaMask a eșuat.");
+    } finally {
+      state.authPending = false;
+      if (state.snapshot) renderPolymarketAccount(state.snapshot.polymarket_account);
+    }
   }
 
   async function saveBuyPriceSettings() {
@@ -593,7 +647,7 @@
 
   $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
   $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
-  $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
+  $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);\n  $("polymarketAuthorizeButton").addEventListener("click", authorizePolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("botStatusToggle").addEventListener("click", () => {
     state.botStatusExpanded = !state.botStatusExpanded;
