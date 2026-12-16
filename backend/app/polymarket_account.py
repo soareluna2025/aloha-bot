@@ -4,12 +4,14 @@ import os
 from fastapi import APIRouter
 
 from .polymarket_secret_store import credential_status
+from .polymarket_public_account import PolymarketPublicAccountSync
 
 router = APIRouter(tags=["Polymarket account"])
 
 DEFAULT_PROFILE_USERNAME = "Laganenze"
 DEFAULT_PROFILE_WALLET_ADDRESS = "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca"
 DEFAULT_SIGNER_ADDRESS = "0xC9a322421D9107986A6Da226214D4e541ED9741C"
+PUBLIC_ACCOUNT_SYNC = PolymarketPublicAccountSync()
 
 
 def account_status(public_snapshot: dict | None = None) -> dict:
@@ -126,4 +128,4 @@ def account_status(public_snapshot: dict | None = None) -> dict:
 
 @router.get("/api/v1/polymarket/account/status")
 def get_polymarket_account_status() -> dict:
-    return account_status()
+    return account_status(PUBLIC_ACCOUNT_SYNC.snapshot())
