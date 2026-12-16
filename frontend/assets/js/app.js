@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map(), paperStatus: null, syntheticStatus: null };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -367,12 +367,7 @@
     const marketStates = safeArray(snapshot.polymarket && snapshot.polymarket.markets);
     state.polymarketByMatch = new Map(marketStates.map(item => [String(item.source_match_id), item]));
     const bot = snapshot.bot || {};
-    const capital = snapshot.capital || {};
-    const currency = capital.currency || "USDC";
-    text("currencyLabel", currency);
-    text("capitalAvailable", money(capital.available, currency));
-    text("capitalLocked", money(capital.locked, currency));
-    text("capitalProfit", money(capital.net_profit, currency));
+    const currency = (snapshot.active_position && snapshot.active_position.currency) || "USDC";
     const legacyStart = $("startButton"), legacyStop = $("stopButton");
     if (legacyStart) legacyStart.disabled = !(state.connected && bot.can_start === true);
     if (legacyStop) legacyStop.disabled = !(state.connected && bot.can_stop === true);
@@ -381,11 +376,6 @@
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
-    if (snapshot.paper) renderPaper(snapshot.paper);
-    const syntheticSection = $("syntheticPaperSection");
-    const syntheticEnabled = snapshot.synthetic_paper_enabled === true;
-    if (syntheticSection) syntheticSection.hidden = !syntheticEnabled;
-    if (syntheticEnabled && snapshot.synthetic_paper) renderSynthetic(snapshot.synthetic_paper);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
@@ -398,226 +388,6 @@
       render(data);
     } catch (error) {
       setConnection(false, "API INDISPONIBIL");
-    }
-  }
-
-  function paperToken() { return $("paperToken").value.trim(); }
-
-  function paperFeedback(message, error = false) {
-    const node = $("paperFeedback");
-    node.textContent = message;
-    node.classList.toggle("is-error", error);
-  }
-
-  function renderPaper(status) {
-    if (!status || typeof status !== "object") return;
-    state.paperStatus = status;
-    const stateName = String(status.state || "unknown");
-    const label = {
-      unconfigured: "NECONFIGURAT",
-      stopped: status.loss_latch ? "OPRIT · PIERDERE" : "OPRIT",
-      running: "ACTIV · PAPER",
-      stopping: "STOPPING · POZIȚIE GESTIONATĂ",
-      reconciliation_required: "BLOCAT · RECONCILIERE"
-    }[stateName] || stateName.replaceAll("_", " ").toUpperCase();
-    text("paperState", label);
-    $("paperState").className = "paper-state " + (stateName === "running" ? "online" : (status.loss_latch || stateName === "reconciliation_required" ? "offline" : ""));
-    text("paperAvailable", money(status.available_balance));
-    text("paperLocked", money(status.locked_balance));
-    text("paperClosed", status.closed_trade_count == null ? "—" : status.closed_trade_count);
-    const position = status.open_position;
-    text("paperPosition", position
-      ? "Poziție PAPER deschisă: " + (position.match_name || position.source_match_id) + " · " + position.shares + " shares."
-      : "Nu există poziție PAPER deschisă.");
-    $("paperStart").disabled = stateName !== "stopped" || Boolean(status.loss_latch);
-    $("paperStop").disabled = stateName !== "running";
-    $("paperResetLoss").disabled = !status.loss_latch;
-    $("paperConfigure").disabled = stateName !== "unconfigured";
-    $("paperBalance").disabled = stateName !== "unconfigured";
-  }
-
-  function renderSynthetic(status) {
-    if (!status || typeof status !== "object") return;
-    state.syntheticStatus = status;
-    const stateName = String(status.state || "stopped");
-    const labels = { stopped: "OPRITĂ", running: "ACTIVĂ", completed: "FINALIZATĂ" };
-    $("syntheticState").textContent = labels[stateName] || stateName.toUpperCase();
-    $("syntheticState").className = "paper-state " + (stateName === "running" ? "online" : "");
-    const elapsed = Math.max(0, Number(status.elapsed_seconds) || 0);
-    const duration = Math.max(0, Number(status.duration_seconds) || 150);
-    const clock = value => Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
-    text("syntheticElapsed", clock(Math.min(elapsed, duration)) + " / " + clock(duration));
-    text("syntheticAvailable", money(status.available_balance));
-    const position = status.open_position;
-    text("syntheticPosition", position ? position.match_name : (status.closed_position ? status.closed_position.match_name + " · ÎNCHISĂ" : "NICIUNA"));
-    $("syntheticStart").disabled = stateName === "running";
-    $("syntheticStop").disabled = stateName !== "running";
-    $("syntheticClose").disabled = !position || stateName === "running";
-    const closed = status.closed_position;
-    text("syntheticSettlement", closed
-      ? "POZIȚIE ÎNCHISĂ la " + Math.round(Number(closed.exit_price) * 100) + "¢ · Încasare " + money(closed.exit_proceeds) + " · Profit net " + money(closed.realized_profit)
-      : position ? "Poziție deschisă · " + money(position.invested) + " blocați · ieșire de test disponibilă după finalizarea sesiunii."
-      : "Rezultatul poziției: încă necalculat.");
-
-    const eventsRoot = $("syntheticEvents");
-    eventsRoot.replaceChildren();
-    const kindLabels = {
-      odds_ladder: "SCĂDERE COTE 89¢ → 85¢",
-      red_card: "CARTONAȘ ROȘU",
-      score_already_open: "SCOR 1–0 DE LA START",
-      goal_after_start: "GOL DUPĂ START",
-      control: "EVENIMENT DE CONTROL"
-    };
-    const reasonLabels = {
-      eligible: "ELIGIBIL",
-      score_not_0_0: "RESPINS · SCOR DIFERIT",
-      red_card_present: "RESPINS · CARTONAȘ ROȘU",
-      entry_price_above_85_cents: "RESPINS · PREȚ PESTE 85¢",
-      minute_limit_reached: "RESPINS · LIMITĂ MINUT",
-      not_evaluated: "ÎN AȘTEPTARE"
-    };
-    for (const event of Array.isArray(status.events) ? status.events : []) {
-      const card = document.createElement("article");
-      card.className = "synthetic-event";
-      const head = document.createElement("div");
-      head.className = "synthetic-event-head";
-      const name = document.createElement("strong");
-      name.className = "synthetic-event-name";
-      name.textContent = event.name || "Eveniment sintetic";
-      const kind = document.createElement("span");
-      kind.className = "synthetic-event-kind";
-      kind.textContent = kindLabels[event.kind] || event.kind || "SCENARIU";
-      head.append(name, kind);
-      const data = document.createElement("div");
-      data.className = "synthetic-event-data";
-      const values = [
-        ["MINUT", String(event.minute || 0) + "'"],
-        ["SCOR", String(event.home_score || 0) + "–" + String(event.away_score || 0)],
-        ["ROȘII", String((event.home_red || 0) + (event.away_red || 0))],
-        ["COTA", Math.round(Number(event.best_ask || 0) * 100) + "¢"]
-      ];
-      for (const [label, value] of values) {
-        const cell = document.createElement("span");
-        const small = document.createElement("small");
-        small.textContent = label;
-        const strong = document.createElement("strong");
-        strong.textContent = value;
-        cell.append(small, strong);
-        data.append(cell);
-      }
-      const foot = document.createElement("div");
-      foot.className = "synthetic-event-foot";
-      const decision = document.createElement("span");
-      decision.textContent = reasonLabels[event.decision_reason] || String(event.decision_reason || "—").replaceAll("_", " ").toUpperCase();
-      if (!event.eligible) decision.classList.add("is-ineligible");
-      const action = document.createElement("strong");
-      action.textContent = event.action === "VIRTUAL_BUY" ? "BUY VIRTUAL" :
-        (event.action === "blocked_global_position" ? "BLOCAT · POZIȚIE DESCHISĂ" :
-        (event.action === "virtual_position_open" ? "POZIȚIE DESCHISĂ" : "FĂRĂ BUY"));
-      foot.append(decision, action);
-      card.append(head, data, foot);
-      eventsRoot.append(card);
-    }
-    if (!eventsRoot.children.length) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = "Apasă START PAPER · DATE SINTETICE pentru a încărca cele cinci scenarii.";
-      eventsRoot.append(empty);
-    }
-
-    const logsRoot = $("syntheticLogs");
-    logsRoot.replaceChildren();
-    for (const item of (Array.isArray(status.logs) ? status.logs : []).slice().reverse()) {
-      const line = document.createElement("div");
-      line.className = "synthetic-log";
-      const time = document.createElement("time");
-      time.textContent = clock(Number(item.elapsed_seconds) || 0);
-      const message = document.createElement("span");
-      message.textContent = item.message || item.type || "Actualizare";
-      line.append(time, message);
-      logsRoot.append(line);
-    }
-    if (!logsRoot.children.length) {
-      const empty = document.createElement("span");
-      empty.className = "synthetic-log-empty";
-      empty.textContent = "Așteaptă pornirea simulării.";
-      logsRoot.append(empty);
-    }
-  }
-
-  async function syntheticAction(action) {
-    $("syntheticStart").disabled = true;
-    $("syntheticStop").disabled = true;
-    const feedback = $("syntheticFeedback");
-    try {
-      await paperRequest("/api/v1/synthetic-paper/" + action, "POST", {});
-      const status = await paperRequest("/api/v1/synthetic-paper/status");
-      renderSynthetic(status);
-      feedback.textContent = action === "start"
-        ? "START confirmat de API. Cele cinci scenarii evoluează automat."
-        : action === "stop" ? "STOP confirmat de API. Rezultatele rămân vizibile pentru analiză."
-        : "Închiderea virtuală a fost confirmată. Soldul și profitul au fost reconciliate.";
-      feedback.classList.remove("is-error");
-    } catch (error) {
-      feedback.textContent = "Acțiune sintetică neconfirmată: " + error.message;
-      feedback.classList.add("is-error");
-      if (state.syntheticStatus) renderSynthetic(state.syntheticStatus);
-    }
-  }
-
-  async function paperRequest(path, method = "GET", body = null) {
-    const token = paperToken();
-    if (!token) throw new Error("Introdu tokenul de control PAPER configurat pe server.");
-    const headers = { Accept: "application/json", "X-Paper-Control-Token": token };
-    if (body !== null) headers["Content-Type"] = "application/json";
-    const response = await fetch(API_BASE + path, {
-      method, headers, cache: "no-store",
-      ...(body !== null ? { body: JSON.stringify(body) } : {})
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.detail || result.message || ("HTTP " + response.status));
-    return result;
-  }
-
-  async function paperAction(action) {
-    const buttons = ["paperCheck", "paperConfigure", "paperStart", "paperStop", "paperResetLoss"];
-    buttons.forEach(id => { $(id).disabled = true; });
-    let commandConfirmed = false;
-    try {
-      if (action === "check") {
-        renderPaper(await paperRequest("/api/v1/paper/status"));
-        paperFeedback("Status PAPER verificat de API.");
-        return;
-      }
-      if (action === "configure") {
-        const amount = Number($("paperBalance").value);
-        if (!Number.isFinite(amount) || amount <= 0) throw new Error("Introdu un sold virtual pozitiv.");
-        await paperRequest("/api/v1/paper/configure", "POST", { initial_balance_usdc: String(amount) });
-      } else if (action === "start") {
-        await paperRequest("/api/v1/paper/start", "POST", {});
-      } else if (action === "stop") {
-        await paperRequest("/api/v1/paper/stop", "POST", {});
-      } else if (action === "reset-loss") {
-        const reason = $("paperResetReason").value.trim();
-        if (!reason) throw new Error("Resetarea loss latch necesită un motiv explicit.");
-        await paperRequest("/api/v1/paper/reset-loss", "POST", { reason });
-        $("paperResetReason").value = "";
-      }
-      commandConfirmed = true;
-      try {
-        renderPaper(await paperRequest("/api/v1/paper/status"));
-        paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată de API.");
-      } catch (statusError) {
-        state.paperStatus = null;
-        paperFeedback("Comanda " + action.toUpperCase() + " a fost confirmată; statusul nu a putut fi reîncărcat: " + statusError.message, true);
-      }
-    } catch (error) {
-      paperFeedback((commandConfirmed ? "Comanda a fost confirmată; " : "Acțiune PAPER neconfirmată: ") + error.message, true);
-    } finally {
-      $("paperCheck").disabled = false;
-      if (state.paperStatus) renderPaper(state.paperStatus);
-      else ["paperConfigure", "paperStart", "paperStop", "paperResetLoss"].forEach(id => { $(id).disabled = true; });
-      if (state.snapshot) render(state.snapshot);
     }
   }
 
@@ -669,14 +439,6 @@
     state.connectivityExpanded = !state.connectivityExpanded;
     if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
-  $("paperCheck").addEventListener("click", () => paperAction("check"));
-  $("paperConfigure").addEventListener("click", () => paperAction("configure"));
-  $("paperStart").addEventListener("click", () => paperAction("start"));
-  $("paperStop").addEventListener("click", () => paperAction("stop"));
-  $("paperResetLoss").addEventListener("click", () => paperAction("reset-loss"));
-  $("syntheticStart").addEventListener("click", () => syntheticAction("start"));
-  $("syntheticStop").addEventListener("click", () => syntheticAction("stop"));
-  $("syntheticClose").addEventListener("click", () => syntheticAction("close"));
   refresh();
   connectSocket();
   window.setInterval(refresh, 15000);
