@@ -192,9 +192,9 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .card h2,.card .next-match-title{font-size:13px!important;font-weight:900;color:var(--ac)!important}
 
 /* Shared status label used by the Polymarket account connection state. */
-.paper-state{font-size:9px;font-weight:900;letter-spacing:.7px;color:var(--mu2);text-align:right}
-.paper-state.online{color:var(--ac)}
-.paper-state.offline{color:var(--red)}
+.account-state{font-size:9px;font-weight:900;letter-spacing:.7px;color:var(--mu2);text-align:right}
+.account-state.online{color:var(--ac)}
+.account-state.offline{color:var(--red)}
 
 .match-price-updated{display:block;margin-top:5px;text-align:center;color:var(--mu2,#8b95a7);font-size:9px;line-height:1.25;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 
