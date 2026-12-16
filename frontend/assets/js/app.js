@@ -3,6 +3,26 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
+  const API_TOKEN_STORAGE_KEY = "alohaBotApiToken";
+
+  function getApiToken() {
+    let token = sessionStorage.getItem(API_TOKEN_STORAGE_KEY) || "";
+    if (!token) {
+      token = window.prompt("Introdu tokenul API Aloha-Bot configurat pe server:") || "";
+      token = token.trim();
+      if (token) sessionStorage.setItem(API_TOKEN_STORAGE_KEY, token);
+    }
+    return token;
+  }
+
+  function apiHeaders(headers = {}) {
+    const token = getApiToken();
+    return { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) };
+  }
+
+  function clearApiToken() {
+    sessionStorage.removeItem(API_TOKEN_STORAGE_KEY);
+  }
   const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
@@ -332,7 +352,7 @@
       if (!Array.isArray(accounts) || !accounts[0]) throw new Error("MetaMask nu a furnizat un cont.");
       const signer = String(accounts[0]);
       const challengeResponse = await fetch(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
-        method: "POST", headers: { Accept: "application/json" }, cache: "no-store"
+        method: "POST", headers: apiHeaders({ Accept: "application/json" }), cache: "no-store"
       });
       const challenge = await challengeResponse.json().catch(() => ({}));
       if (!challengeResponse.ok) throw new Error(challenge.detail || "Serverul nu a putut crea provocarea de autentificare.");
@@ -347,7 +367,7 @@
       });
       const authorizationResponse = await fetch(API_BASE + "/api/v1/polymarket/account/authorize", {
         method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        headers: apiHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
         cache: "no-store",
         body: JSON.stringify({ challenge_id: challenge.challenge_id, signature })
       });
@@ -514,7 +534,7 @@
     $("saveBuyPriceButton").disabled = true;
     try {
       const response = await fetch(API_BASE + "/api/v1/bot/settings", {
-        method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
         cache: "no-store", body: JSON.stringify({ max_buy_price_cents: value })
       });
       const payload = await response.json().catch(() => ({}));
@@ -568,7 +588,7 @@
     try {
       const response = await fetch(API_BASE + "/api/v1/bot/" + action, {
         method: "POST",
-        headers: { Accept: "application/json" },
+        headers: apiHeaders({ Accept: "application/json" }),
         cache: "no-store"
       });
       const payload = await response.json().catch(() => ({}));
@@ -606,14 +626,23 @@
   }
 
   async function refresh() {
+    const token = getApiToken();
+    if (!token) {
+      setConnection(false, "AUTENTIFICARE NECESARĂ");
+      return;
+    }
     try {
-      const response = await fetch(API_BASE + "/api/v1/dashboard", { headers: { Accept: "application/json" }, cache: "no-store" });
+      const response = await fetch(API_BASE + "/api/v1/dashboard", { headers: apiHeaders({ Accept: "application/json" }), cache: "no-store" });
+      if (response.status === 401) {
+        clearApiToken();
+        throw new Error("Token API invalid. Reîncarcă pagina și introdu tokenul corect.");
+      }
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
       setConnection(true, "API CONECTAT");
       render(data);
     } catch (error) {
-      setConnection(false, "API INDISPONIBIL");
+      setConnection(false, error && error.message && error.message.includes("Token API") ? "TOKEN INVALID" : "API INDISPONIBIL");
     }
   }
 
@@ -628,8 +657,14 @@
         socket = new WebSocket(protocol + "//" + location.host + "/ws/dashboard");
         state.socket = socket;
         socket.addEventListener("open", () => {
+          const token = getApiToken();
+          if (!token) {
+            socket.close();
+            setConnection(false, "AUTENTIFICARE NECESARĂ");
+            return;
+          }
+          socket.send(JSON.stringify({ type: "authenticate", token }));
           retryDelay = 1000;
-          setConnection(true, "API CONECTAT");
           refresh();
         });
         socket.addEventListener("message", (event) => {
