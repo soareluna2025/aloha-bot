@@ -3,8 +3,9 @@ from __future__ import annotations
 import os
 import httpx
 from decimal import Decimal, InvalidOperation
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from .api_auth import require_api_token
 from .polymarket_secret_store import credential_status
 from .polymarket_public_account import PolymarketPublicAccountSync
 from .polymarket_private_auth import (
@@ -14,7 +15,7 @@ from .polymarket_private_auth import (
     sync_private_account,
 )
 
-router = APIRouter(tags=["Polymarket account"])
+router = APIRouter(tags=["Polymarket account"], dependencies=[Depends(require_api_token)])
 
 DEFAULT_PROFILE_USERNAME = "Laganenze"
 DEFAULT_PROFILE_WALLET_ADDRESS = "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca"
