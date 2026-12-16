@@ -199,7 +199,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-price-updated{display:block;margin-top:5px;text-align:center;color:var(--mu2,#8b95a7);font-size:9px;line-height:1.25;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 
-/* Polymarket authenticated-account area: deliberately separate from local/PAPER ledgers. */
+/* Polymarket authenticated-account area. */
 .polymarket-account-card{padding:15px;border-color:rgba(0,212,168,.2)}
 .account-identity{display:grid;gap:12px;padding:12px;background:rgba(22,32,53,.62);border:1px solid var(--bor);border-radius:11px}
 .account-username strong{display:block;margin-top:6px;font-size:19px;font-weight:900;color:var(--tx)}
