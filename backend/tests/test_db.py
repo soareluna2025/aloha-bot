@@ -106,7 +106,7 @@ class DatabaseFoundationTests(unittest.TestCase):
 
             db.initialize()
 
-            self.assertEqual(db.health()["schema_version"], 5)
+            self.assertEqual(db.health()["schema_version"], 6)
             self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-fixture-42")
             self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.15)
             with db.connection() as conn:
@@ -140,6 +140,9 @@ class DatabaseFoundationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     db.update_bot_settings(value, "2026-12-16T12:00:00Z")
             self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 85)
+            for value in (85.5, True):
+                with self.assertRaises(ValueError):
+                    db.update_bot_settings(value, "2026-12-16T12:00:00Z")
 
     def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
