@@ -401,7 +401,7 @@
     };
     const connectionStatus = String(connection.status || "not_connected");
     text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
-    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true ? "online" : "");
+    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true && connection.status === "connected" ? "online" : "");
     const connectButton = $("polymarketConnectButton");
     if (connectButton) {
       connectButton.disabled = state.authInProgress;
