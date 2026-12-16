@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=buy-price-settings-v1">
-  <script src="/assets/js/app.js?v=buy-price-settings-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=polymarket-private-auth-v1">
+  <script src="/assets/js/app.js?v=polymarket-private-auth-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -75,7 +75,11 @@
           <span class="metric-label">ADRESĂ ASOCIATĂ PROFILULUI · API</span>
           <code id="polymarketProfileWallet">0xe3de7d713fac453f61ff4cd6a82292d17ff33aca</code>
         </div>
-        <p class="account-warning">Aceasta este adresa asociată profilului pentru utilizare API, nu o adresă de depunere. Nu trimite fonduri la această adresă.</p>
+        <p class="account-warning">Aceasta este adresa asociată profilului; nu o folosi ca adresă de depunere.</p>
+      <div class="account-auth-actions">
+        <button class="account-auth-button" id="polymarketAuthorizeButton" type="button" disabled>Autorizează cu MetaMask</button>
+        <span class="account-auth-status" id="polymarketAuthStatus">Se verifică autorizarea privată.</span>
+      </div>
       </div>
       <div class="account-stats">
         <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
