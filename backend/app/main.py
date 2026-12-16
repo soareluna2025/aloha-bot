@@ -26,6 +26,7 @@ from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
 from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
+from .bot_control import bot_dashboard_status, polymarket_account_readiness
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 if SYNTHETIC_PAPER_ENABLED:
@@ -572,7 +573,9 @@ def dashboard_snapshot() -> dict:
                 aloha_check["status"] = "stale"
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
-    data["polymarket_account"] = polymarket_account_status()
+    account_status = polymarket_account_status()
+    data["polymarket_account"] = account_status
+    data["bot"] = bot_dashboard_status(DB, account_status, engine_available=False)
     data["paper"] = PAPER.status()
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
@@ -861,15 +864,52 @@ async def refresh_polymarket_match(source_match_id: str) -> dict:
 
 @app.post("/api/v1/bot/start")
 async def start_bot() -> dict:
+    account = polymarket_account_status()
+    account_ready, blockers = polymarket_account_readiness(account)
+    if not account_ready:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "polymarket_account_not_ready",
+                "message": "START refuzat: contul Polymarket nu este complet conectat și autorizat.",
+                "blockers": blockers,
+            },
+        )
+    # Fail closed until the real trading engine and its execution/reconciliation loop exist.
     raise HTTPException(
-        status_code=409,
-        detail="START este dezactivat. Motorul de tranzacționare nu este încă validat.",
+        status_code=503,
+        detail={
+            "code": "trading_engine_not_implemented",
+            "message": "Contul este pregătit, dar motorul real de tranzacționare nu este încă implementat.",
+        },
     )
 
 
 @app.post("/api/v1/bot/stop")
 async def stop_bot() -> dict:
-    raise HTTPException(status_code=409, detail="Botul nu rulează; nu există o execuție activă.")
+    now = iso_utc(utc_now())
+    with DB.connection() as conn:
+        current = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+        current_state = str(current["state"]) if current else "stopped"
+        if current_state not in {"running", "stopping"}:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "bot_not_running", "message": "Botul nu rulează."},
+            )
+        open_position = conn.execute(
+            "SELECT 1 FROM positions WHERE status IN ('open','partially_filled','closing') LIMIT 1"
+        ).fetchone()
+        next_state = "stopping" if open_position else "stopped"
+        message = (
+            "STOP solicitat: poziția existentă este gestionată până la închidere."
+            if open_position else "Botul este oprit."
+        )
+        conn.execute(
+            "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
+            (next_state, message, now),
+        )
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return {"state": next_state, "message": message}
 
 
 @app.websocket("/ws/dashboard")
