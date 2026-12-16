@@ -150,10 +150,10 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     private_status = str(private.get("status") or "not_synced")
 
     result["integration_stage"] = "private_auth" if authenticated else "private_auth_available"
-    result["profile"]["profile_wallet_address_kind"] = "proxy_wallet"
+    result["profile"]["profile_wallet_address_kind"] = "deposit_wallet"
     result["identity"]["signer_address"] = SIGNER_ADDRESS
-    result["identity"]["wallet_type"] = "POLY_PROXY"
-    result["identity"]["signature_type"] = 1
+    result["identity"]["wallet_type"] = "DEPOSIT_WALLET"
+    result["identity"]["signature_type"] = 3
 
     connection = result["connection"]
     connection["authenticated"] = authenticated
