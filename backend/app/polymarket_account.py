@@ -47,7 +47,7 @@ def account_status() -> dict:
             "authenticated": False,
             "checked_at_utc": None,
         },
-        "authentication": {
+        "credential_storage": credential_status(),\n        "authentication": {
             "clob_credentials": "not_configured",
             "relayer_credentials": "not_configured",
             "session_key": "not_configured",
