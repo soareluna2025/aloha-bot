@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from .paper import evaluate_entry_candidate, simulate_fok_buy_budget, simulate_take_profit_sell
+from .paper import EntryDecision, evaluate_entry_candidate, simulate_fok_buy_budget, simulate_take_profit_sell
 
 
 def _utc(value: datetime) -> str:
@@ -186,10 +186,21 @@ class SyntheticPaperSimulator:
             matches.append(match)
             markets[event["id"]] = market
 
-        decisions = [
-            evaluate_entry_candidate(match, markets.get(str(match["source_match_id"])), now)
-            for match in matches
-        ]
+        decisions = []
+        for match in matches:
+            decision = evaluate_entry_candidate(match, markets.get(str(match["source_match_id"])), now)
+            # The synthetic acceptance contract is deliberately stricter than the
+            # shared PAPER evaluator: no synthetic entry after minute 60.
+            if decision.eligible and int(match["minute"]) > 60:
+                decision = EntryDecision(
+                    decision.source_match_id,
+                    False,
+                    "minute_limit_reached",
+                    decision.kickoff_utc,
+                    decision.fixture_id,
+                    decision.best_ask,
+                )
+            decisions.append(decision)
         decision_by_id = {item.source_match_id: item for item in decisions}
         traded_ids = {item["source_match_id"] for item in self._trade_history if item["type"] == "BUY"}
         eligible_new = [item for item in decisions if item.eligible and item.source_match_id not in traded_ids]
