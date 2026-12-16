@@ -149,6 +149,7 @@ class PolymarketPrivateAuthTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(auth, "encode_typed_data", return_value="signable"), \
              patch.object(auth.Account, "recover_message", return_value=auth.SIGNER_ADDRESS), \
              patch.object(auth.httpx, "AsyncClient", AuthClient), \
+             patch.object(auth.time, "time", return_value=1700000000), \
              patch.object(auth, "save_credentials") as save:
             result = await auth.authorize("0xsignature", challenge_id)
 
