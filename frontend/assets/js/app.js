@@ -394,7 +394,7 @@
       }
     };
 
-    renderRows("polymarketPnlHistory", pnlHistory.points, point => {
+    renderRows("polymarketPnlHistory", Array.isArray(pnlHistory.points) ? pnlHistory.points.slice(-14) : [], point => {
       const rawTime = Number(point.timestamp);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO") : "—";
       const pnl = point.economic_pnl ?? point.realized_pnl ?? point.trade_pnl;
