@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import hmac
+import hashlib
 import secrets
 import time
 from pathlib import Path
@@ -176,3 +178,83 @@ async def authorize(signature: str, challenge_id: str) -> dict[str, Any]:
         "signer_address": recovered,
         "credential_storage": "encrypted_systemd_credential_key",
     }
+
+
+PRIVATE_ACCOUNT_SNAPSHOT: dict[str, Any] = {
+    "status": "not_synced",
+    "balance": None,
+    "open_orders": None,
+    "trades": None,
+    "checked_at_utc": None,
+    "message": "Datele private nu au fost sincronizate.",
+}
+
+
+def _l2_signature(secret: str, timestamp: str, method: str, request_path: str, body: str = "") -> str:
+    try:
+        secret_bytes = base64.urlsafe_b64decode(secret + "=" * (-len(secret) % 4))
+    except Exception as exc:
+        raise RuntimeError("Stored Polymarket API secret is invalid.") from exc
+    message = f"{timestamp}{method.upper()}{request_path}{body}".encode("utf-8")
+    digest = hmac.new(secret_bytes, message, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii")
+
+
+def _l2_headers(credentials: dict[str, str], method: str, request_path: str, timestamp: str) -> dict[str, str]:
+    return {
+        "POLY_ADDRESS": SIGNER_ADDRESS,
+        "POLY_SIGNATURE": _l2_signature(credentials["secret"], timestamp, method, request_path),
+        "POLY_TIMESTAMP": timestamp,
+        "POLY_API_KEY": credentials["apiKey"],
+        "POLY_PASSPHRASE": credentials["passphrase"],
+    }
+
+
+async def sync_private_account() -> dict[str, Any]:
+    """Read-only CLOB account sync. This function never submits, cancels, or signs orders."""
+    global PRIVATE_ACCOUNT_SNAPSHOT
+    credentials = load_credentials()
+    if credentials is None:
+        return dict(PRIVATE_ACCOUNT_SNAPSHOT)
+    import datetime
+    timestamp = str(int(time.time()))
+    requests = (
+        ("balance", "/balance-allowance?asset_type=COLLATERAL&signature_type=1"),
+        ("open_orders", "/data/orders"),
+        ("trades", "/data/trades"),
+    )
+    values: dict[str, Any] = {}
+    errors: list[str] = []
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        for name, request_path in requests:
+            # The HMAC signs the endpoint path; query parameters are passed separately.
+            path_only = request_path.split("?", 1)[0]
+            headers = _l2_headers(credentials, "GET", path_only, timestamp)
+            try:
+                response = await client.get(f"{CLOB_BASE}{request_path}", headers=headers)
+                response.raise_for_status()
+                values[name] = response.json()
+            except httpx.HTTPError as exc:
+                errors.append(name)
+                # Log only the exception class; never log response bodies or credentials.
+                import logging
+                logging.getLogger(__name__).warning("Polymarket private %s sync failed: %s", name, type(exc).__name__)
+    def _rows(value: Any) -> list:
+        if isinstance(value, list):
+            return value
+        if isinstance(value, dict):
+            for key in ("data", "orders", "trades"):
+                if isinstance(value.get(key), list):
+                    return value[key]
+        return []
+    balance = values.get("balance")
+    PRIVATE_ACCOUNT_SNAPSHOT = {
+        "status": "connected" if len(values) == 3 else ("partial" if values else "error"),
+        "balance": balance if isinstance(balance, dict) else None,
+        "open_orders": _rows(values.get("open_orders")) if "open_orders" in values else None,
+        "trades": _rows(values.get("trades")) if "trades" in values else None,
+        "checked_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "errors": errors,
+        "message": "Sincronizare privată CLOB read-only." if not errors else "Sincronizare privată parțială: " + ", ".join(errors),
+    }
+    return dict(PRIVATE_ACCOUNT_SNAPSHOT)
