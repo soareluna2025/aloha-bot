@@ -377,56 +377,46 @@ async def monitor_paper() -> None:
         await asyncio.sleep(1)
 
 
+def _synthetic_local_time(value: str | None) -> str:
+    if not value:
+        return "—"
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return local_timestamp(parsed)[11:19]
+
+
 def _synthetic_paper_buy_message(position: dict, status: dict) -> str:
     match_name = html.escape(str(position.get("match_name") or position.get("source_match_id") or "Meci"))
-    entry_price = Decimal(str(position.get("average_entry_price") or "0")) * Decimal("100")
     invested = Decimal(str(position.get("invested") or "0"))
-    shares = Decimal(str(position.get("shares") or "0"))
+    entry_price = Decimal(str(position.get("average_entry_price") or "0"))
+    entry_minute = position.get("entry_minute")
+    minute_text = f"{entry_minute}'" if entry_minute is not None else "—"
     return (
-        "🟢 <b>ALOHA-BOT · SYNTHETIC PAPER</b>\n"
-        "🟢 <b>POZIȚIE DESCHISĂ</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"⚽ <b>{match_name}</b>\n"
-        f"🛒 Cumpărare: <b>{entry_price:.2f}¢</b>\n"
-        f"📦 Shares: <b>{shares:.6f}</b>\n"
-        f"💵 Investit: <b>{invested:.6f} USDC</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"🟢 Disponibil: <b>{Decimal(str(status.get('available_balance') or '0')):.6f} USDC</b>\n"
-        f"🔒 Blocată: <b>{Decimal(str(status.get('locked_balance') or '0')):.6f} USDC</b>\n"
-        f"💰 Buget total: <b>{Decimal(str(status.get('total_balance') or '0')):.6f} USDC</b>\n"
-        f"📊 Poziții deschise: <b>{1 if status.get('open_position') else 0}</b>"
+        "↓ <b>CUMPĂRARE · BUY</b>\n"
+        f"<b>{match_name}</b>\n"
+        f"<b>+{invested:.2f} $</b>\n"
+        "<b>SUMĂ INVESTITĂ</b>\n"
+        f"Preț cumpărare: <b>{entry_price:.2f} $</b>\n"
+        f"Ora cumpărării: {_synthetic_local_time(position.get('entry_time'))}\n"
+        f"Minutul meciului: {minute_text}"
     )
 
 
 def _synthetic_paper_sell_message(closed: dict, status: dict) -> str:
     source_id = str(closed.get("source_match_id") or "unknown")
     match_name = html.escape(str(closed.get("match_name") or source_id))
-    invested = Decimal(str(closed.get("invested") or "0"))
-    proceeds = Decimal(str(closed.get("exit_proceeds") or "0"))
     profit = Decimal(str(closed.get("realized_profit") or "0"))
-    buy_price = Decimal(str(closed.get("average_entry_price") or "0")) * Decimal("100")
-    sell_price = Decimal(str(closed.get("exit_price") or "0")) * Decimal("100")
-    result_line = (
-        f"🟢 <b>PROFIT REALIZAT: +{profit:.6f} USDC</b>" if profit > 0 else
-        f"🔴 <b>PIERDERE REALIZATĂ: {profit:.6f} USDC</b>" if profit < 0 else
-        "⚪ <b>REZULTAT NET: 0.000000 USDC</b>"
-    )
+    profit_text = f"+{profit:.2f}" if profit >= 0 else f"{profit:.2f}"
+    sell_price = Decimal(str(closed.get("exit_price") or "0"))
+    total_balance = Decimal(str(status.get("total_balance") or "0"))
     return (
-        "🔴 <b>ALOHA-BOT · SYNTHETIC PAPER</b>\n"
-        "🔴 <b>POZIȚIE ÎNCHISĂ AUTOMAT</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"⚽ <b>{match_name}</b>\n"
-        f"🛒 BUY: <b>{buy_price:.2f}¢</b>\n"
-        f"🏁 SELL test: <b>{sell_price:.2f}¢</b>\n"
-        f"💵 Investit: <b>{invested:.6f} USDC</b>\n"
-        f"💰 Încasare: <b>{proceeds:.6f} USDC</b>\n"
-        f"{result_line}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"🟢 Disponibil: <b>{Decimal(str(status.get('available_balance') or '0')):.6f} USDC</b>\n"
-        f"💰 Buget total: <b>{Decimal(str(status.get('total_balance') or '0')):.6f} USDC</b>\n"
-        f"📊 Poziții deschise: <b>{1 if status.get('open_position') else 0}</b>"
+        "↑ <b>VÂNZARE · SELL</b>\n"
+        f"<b>{match_name}</b>\n"
+        f"<b>{profit_text} $</b>\n"
+        "<b>PROFIT REALIZAT</b>\n"
+        f"Preț vânzare: <b>{sell_price:.2f} $</b>\n"
+        f"Ora vânzării: {_synthetic_local_time(closed.get('exit_time'))}\n"
+        f"Sold cont: <b>{total_balance:.2f} $</b>"
     )
-
 
 async def monitor_synthetic_paper() -> None:
     previous_status = SYNTHETIC_PAPER.status()
