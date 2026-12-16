@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 READY_CREDENTIAL_STATES = {"configured", "ready", "active"}
@@ -22,7 +23,13 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
         blockers.append("polymarket_connector_disabled")
 
     identity = account.get("identity") or {}
-    if not identity.get("signer_address") or identity.get("wallet_type") in (None, "", "unverified"):
+    signer = str(identity.get("signer_address") or "")
+    if (
+        len(signer) != 42
+        or not signer.startswith("0x")
+        or any(char not in "0123456789abcdefABCDEF" for char in signer[2:])
+        or identity.get("wallet_type") in (None, "", "unverified")
+    ):
         blockers.append("polymarket_identity_unverified")
     if identity.get("identity_status") not in {"verified", "ready"}:
         blockers.append("polymarket_identity_not_verified")
@@ -43,8 +50,19 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
         blockers.append("polymarket_balance_not_synced")
     if not balance.get("asset") or balance.get("total") is None or balance.get("available") is None:
         blockers.append("polymarket_balance_incomplete")
-    if balance.get("allowance") is None:
-        blockers.append("polymarket_allowance_unverified")
+    try:
+        total = Decimal(str(balance.get("total")))
+        available = Decimal(str(balance.get("available")))
+        allowance = Decimal(str(balance.get("allowance")))
+        if not all(value.is_finite() for value in (total, available, allowance)):
+            raise InvalidOperation
+    except (InvalidOperation, TypeError, ValueError):
+        blockers.append("polymarket_balance_values_invalid")
+    else:
+        if total <= 0 or available <= 0:
+            blockers.append("polymarket_available_balance_empty")
+        if allowance <= 0:
+            blockers.append("polymarket_allowance_zero")
 
     for key, code in (
         ("positions", "polymarket_positions_not_synced"),
