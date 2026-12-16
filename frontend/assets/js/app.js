@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -361,6 +361,59 @@
     text("polymarketAccountNote", account.message || "Datele contului vor apărea după implementarea și autorizarea conectorului.");
   }
 
+  function renderBot(bot) {
+    const current = bot || {};
+    const stateName = String(current.state || "stopped");
+    const labels = { stopped: "OPRIT", running: "ACTIV", stopping: "OPRIRE", error: "EROARE" };
+    const badge = $("botStateBadge");
+    badge.textContent = labels[stateName] || stateName.toUpperCase();
+    badge.classList.toggle("running", stateName === "running");
+    badge.classList.toggle("error", stateName === "error");
+    text("botEngineStatus", current.trading_engine_active === true ? "ACTIV" : "INACTIV");
+    text("botMatchMonitoring", current.match_monitoring_active === true ? "ACTIVĂ" : "INACTIVĂ");
+    text("botPositionStatus", current.position_open === true ? "DA" : "NU");
+
+    const start = $("startButton");
+    const stop = $("stopButton");
+    start.disabled = !(state.connected && current.can_start === true && !state.controlPending);
+    stop.disabled = !(state.connected && current.can_stop === true && !state.controlPending);
+
+    let note = "Botul este oprit.";
+    if (stateName === "running") note = "Botul monitorizează meciurile transmise de AlohaScan.";
+    else if (stateName === "stopping") note = "STOP solicitat. Poziția existentă este gestionată până la închidere.";
+    else if (current.account_ready !== true) note = "START blocat: contul Polymarket trebuie conectat, autentificat, autorizat și sincronizat complet.";
+    else if (current.trading_engine_available !== true) note = "Contul Polymarket este pregătit, dar motorul real de tranzacționare nu este încă implementat.";
+    else if (current.can_start === true) note = "Contul Polymarket și motorul sunt pregătite. START este disponibil.";
+    text("botControlNote", note);
+  }
+
+  async function requestBotAction(action) {
+    if (state.controlPending || !state.connected) return;
+    state.controlPending = true;
+    if (state.snapshot) renderBot(state.snapshot.bot);
+    try {
+      const response = await fetch(API_BASE + "/api/v1/bot/" + action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload.detail;
+        const message = detail && typeof detail === "object" ? detail.message : detail;
+        throw new Error(message || ("Comanda " + action.toUpperCase() + " a fost refuzată (HTTP " + response.status + ")."));
+      }
+      toast(action === "start" ? "Aloha-Bot a pornit." : "Comanda STOP a fost executată.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Comanda nu a putut fi executată.");
+      await refresh();
+    } finally {
+      state.controlPending = false;
+      if (state.snapshot) renderBot(state.snapshot.bot);
+    }
+  }
+
   function render(snapshot) {
     if (!snapshot || typeof snapshot !== "object") return;
     state.snapshot = snapshot;
@@ -368,9 +421,7 @@
     state.polymarketByMatch = new Map(marketStates.map(item => [String(item.source_match_id), item]));
     const bot = snapshot.bot || {};
     const currency = (snapshot.active_position && snapshot.active_position.currency) || "USDC";
-    const legacyStart = $("startButton"), legacyStop = $("stopButton");
-    if (legacyStart) legacyStart.disabled = !(state.connected && bot.can_start === true);
-    if (legacyStop) legacyStop.disabled = !(state.connected && bot.can_stop === true);
+    renderBot(bot);
     renderPosition(snapshot.active_position || null, currency);
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
@@ -427,6 +478,8 @@
     open();
   }
 
+  $("startButton").addEventListener("click", () => requestBotAction("start"));
+  $("stopButton").addEventListener("click", () => requestBotAction("stop"));
   $("nextMatchToggle").addEventListener("click", () => {
     state.nextMatchesExpanded = !state.nextMatchesExpanded;
     if (state.snapshot) renderNextMatch(state.snapshot.next_match || null, state.snapshot.selected_matches);
