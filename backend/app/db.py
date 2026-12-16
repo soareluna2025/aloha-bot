@@ -476,9 +476,11 @@ class Database:
         return {"max_buy_price_cents": int(row["max_buy_price_cents"]), "updated_at_utc": row["updated_at_utc"]}
 
     def update_bot_settings(self, max_buy_price_cents: int, updated_at_utc: str) -> dict[str, Any]:
-        value = int(max_buy_price_cents)
+        if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
+            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+        value = max_buy_price_cents
         if value < 60 or value > 95:
-            raise ValueError("max_buy_price_cents must be between 60 and 95.")
+            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
         with self.connection() as conn:
             conn.execute("UPDATE bot_settings SET max_buy_price_cents=?, updated_at_utc=? WHERE id=1", (value, updated_at_utc))
             conn.execute(
