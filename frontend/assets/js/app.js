@@ -648,7 +648,8 @@
 
   $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
   $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
-  $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);\n  $("polymarketAuthorizeButton").addEventListener("click", authorizePolymarketAccount);
+  $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
+  $("polymarketAuthorizeButton").addEventListener("click", authorizePolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("botStatusToggle").addEventListener("click", () => {
     state.botStatusExpanded = !state.botStatusExpanded;
