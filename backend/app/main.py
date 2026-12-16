@@ -25,6 +25,7 @@ from .polymarket import PolymarketService
 from .paper import PaperEngine, polymarket_fee_calculator
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
+from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 if SYNTHETIC_PAPER_ENABLED:
@@ -519,6 +520,7 @@ app = FastAPI(
     description="Aloha selected-match ingestion and dashboard. Trading execution remains disabled.",
     lifespan=lifespan,
 )
+app.include_router(polymarket_account_router)
 
 
 class DashboardSockets:
@@ -570,6 +572,7 @@ def dashboard_snapshot() -> dict:
                 aloha_check["status"] = "stale"
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
+    data["polymarket_account"] = polymarket_account_status()
     data["paper"] = PAPER.status()
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
