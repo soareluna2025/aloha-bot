@@ -50,10 +50,12 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
         blockers.append("polymarket_balance_not_synced")
     if not balance.get("asset") or balance.get("total") is None or balance.get("available") is None:
         blockers.append("polymarket_balance_incomplete")
+    if balance.get("allowance") is None:
+        blockers.append("polymarket_allowance_unverified")
     try:
         total = Decimal(str(balance.get("total")))
         available = Decimal(str(balance.get("available")))
-        allowance = Decimal(str(balance.get("allowance")))
+        allowance = Decimal(str(balance.get("allowance"))) if balance.get("allowance") is not None else Decimal("0")
         if not all(value.is_finite() for value in (total, available, allowance)):
             raise InvalidOperation
     except (InvalidOperation, TypeError, ValueError):
@@ -61,7 +63,7 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
     else:
         if total <= 0 or available <= 0:
             blockers.append("polymarket_available_balance_empty")
-        if allowance <= 0:
+        if balance.get("allowance") is not None and allowance <= 0:
             blockers.append("polymarket_allowance_zero")
 
     for key, code in (
