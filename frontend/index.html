@@ -19,11 +19,7 @@
   </header>
 
   <main class="dashboard">
-    <section class="card control-card" aria-labelledby="botControlTitle">
-      <div class="section-top compact">
-        <h2 id="botControlTitle">Starea botului</h2>
-        <span class="status-pill" id="botStateBadge">OPRIT</span>
-      </div>
+    <section class="card control-card" aria-label="Comenzi Aloha-Bot">
       <div class="control-actions">
         <button class="action action-start" id="startButton" type="button" disabled>
           <span class="action-icon" aria-hidden="true">▶</span> START
@@ -32,12 +28,24 @@
           <span class="action-icon" aria-hidden="true">■</span> STOP
         </button>
       </div>
-      <div class="bot-status-grid">
-        <div><span class="metric-label">MOTOR TRANZACȚIONARE</span><strong id="botEngineStatus">INACTIV</strong></div>
-        <div><span class="metric-label">MONITORIZARE MECIURI</span><strong id="botMatchMonitoring">INACTIVĂ</strong></div>
-        <div><span class="metric-label">POZIȚIE DESCHISĂ</span><strong id="botPositionStatus">NU</strong></div>
-      </div>
       <p class="control-note" id="botControlNote">Se verifică disponibilitatea contului Polymarket.</p>
+    </section>
+
+    <section class="card content-card collapsible-card" aria-labelledby="botStatusTitle">
+      <button class="next-match-toggle" id="botStatusToggle" type="button" aria-expanded="false" aria-controls="botStatusContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="botStatusTitle">Starea botului</span>
+        </span>
+        <span class="status-pill" id="botStateBadge">OPRIT</span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content" id="botStatusContent" hidden>
+        <div class="bot-status-grid">
+          <div><span class="metric-label">MOTOR TRANZACȚIONARE</span><strong id="botEngineStatus">INACTIV</strong></div>
+          <div><span class="metric-label">MONITORIZARE MECIURI</span><strong id="botMatchMonitoring">INACTIVĂ</strong></div>
+          <div><span class="metric-label">POZIȚIE DESCHISĂ</span><strong id="botPositionStatus">NU</strong></div>
+        </div>
+      </div>
     </section>
     <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
       <div class="section-top compact">
