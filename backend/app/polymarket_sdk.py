@@ -50,6 +50,20 @@ class PolymarketPublicSDK:
         self._client = client if client is not None else AsyncPublicClient()
         self._owns_client = client is None
 
+    def list_markets(self, **filters: Any) -> Any:
+        """Return the SDK paginator for public market discovery."""
+        return self._client.list_markets(**filters)
+
+    def list_events(self, **filters: Any) -> Any:
+        """Return the SDK paginator for public event discovery."""
+        return self._client.list_events(**filters)
+
+    async def get_public_profile(self, *, address: str) -> Any:
+        """Read the public profile associated with an EVM address."""
+        if not address:
+            raise ValueError("address is required")
+        return await self._client.get_public_profile(address=address)
+
     async def get_market(self, *, market_id: str) -> Any:
         if not market_id:
             raise ValueError("market_id is required")
