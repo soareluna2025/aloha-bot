@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -369,6 +369,9 @@
     badge.textContent = labels[stateName] || stateName.toUpperCase();
     badge.classList.toggle("running", stateName === "running");
     badge.classList.toggle("error", stateName === "error");
+    $("botStatusContent").hidden = !state.botStatusExpanded;
+    $("botStatusToggle").setAttribute("aria-expanded", String(state.botStatusExpanded));
+    $("botStatusToggle").classList.toggle("is-expanded", state.botStatusExpanded);
     text("botEngineStatus", current.trading_engine_active === true ? "ACTIV" : "INACTIV");
     text("botMatchMonitoring", current.match_monitoring_active === true ? "ACTIVĂ" : "INACTIVĂ");
     text("botPositionStatus", current.position_open === true ? "DA" : "NU");
@@ -479,6 +482,10 @@
   }
 
   $("startButton").addEventListener("click", () => requestBotAction("start"));
+  $("botStatusToggle").addEventListener("click", () => {
+    state.botStatusExpanded = !state.botStatusExpanded;
+    if (state.snapshot) renderBot(state.snapshot.bot);
+  });
   $("stopButton").addEventListener("click", () => requestBotAction("stop"));
   $("nextMatchToggle").addEventListener("click", () => {
     state.nextMatchesExpanded = !state.nextMatchesExpanded;
