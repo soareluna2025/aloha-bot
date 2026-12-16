@@ -62,7 +62,7 @@ def account_status(public_snapshot: dict | None = None) -> dict:
         "profile": {
             "username": username,
             "profile_wallet_address": profile_wallet_address,
-            "profile_wallet_address_kind": "profile_proxy_wallet_unverified",
+            "profile_wallet_address_kind": "profile_wallet_type_unverified",
             "profile_wallet_warning": "Adresă asociată profilului Polymarket; nu o folosi ca adresă de depunere.",
         },
         "identity": {
@@ -71,8 +71,8 @@ def account_status(public_snapshot: dict | None = None) -> dict:
             "identity_status": "signer_configured_not_wallet_type_verified",
         },
         "connection": {
-            "status": "connected" if private_authenticated else (
-                "partial" if public_status == "partial" or public_connected else (
+            "status": "connected" if public_connected else (
+                "partial" if public_status == "partial" or private_authenticated else (
                     "error" if public_status == "error" else "not_connected"
                 )
             ),
