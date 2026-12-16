@@ -258,3 +258,18 @@ async def sync_private_account() -> dict[str, Any]:
         "message": "Sincronizare privată CLOB read-only." if not errors else "Sincronizare privată parțială: " + ", ".join(errors),
     }
     return dict(PRIVATE_ACCOUNT_SNAPSHOT)
+
+
+async def run_private_account_sync() -> None:
+    import asyncio
+    import logging
+    logger = logging.getLogger(__name__)
+    while True:
+        try:
+            if credentials_configured():
+                await sync_private_account()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Polymarket private account sync cycle failed: %s", type(exc).__name__)
+        await asyncio.sleep(60)
