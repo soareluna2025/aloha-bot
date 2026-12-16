@@ -86,8 +86,12 @@ class PolymarketSessionAccountSDK:
         """Return read-only wallet activity, including deposits/withdrawals."""
         return self._client.list_activity(**filters)
 
+    def list_wallet_trades(self, **filters: Any) -> Any:
+        """Return wallet-wide Data API trades, including manual and bot activity."""
+        return self._client.list_trades(user=self.wallet_address, **filters)
+
     def list_account_trades(self, **filters: Any) -> Any:
-        """Return account fills; use these or size_matched for reconciliation."""
+        """Return authenticated signer fills; use these or size_matched for reconciliation."""
         return self._client.list_account_trades(**filters)
 
     async def close(self) -> None:
