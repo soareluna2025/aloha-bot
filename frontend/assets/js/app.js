@@ -343,7 +343,7 @@
     };
     const connectionStatus = String(connection.status || "not_connected");
     text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
-    $("polymarketAccountState").className = "paper-state " + (connection.authenticated === true ? "online" : "");
+    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true ? "online" : "");
     text("polymarketAccountUsername", profile.username || "—");
     text("polymarketProfileWallet", profile.profile_wallet_address || "—");
     text("polymarketSignerAddress", identity.signer_address || "NEIDENTIFICAT");
