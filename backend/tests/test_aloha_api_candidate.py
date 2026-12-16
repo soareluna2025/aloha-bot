@@ -9,6 +9,7 @@ import sqlite3
 TEST_HOME = tempfile.TemporaryDirectory()
 os.environ["ALOHABOT_DB_PATH"] = os.path.join(TEST_HOME.name, "aloha-test.sqlite3")
 os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "test-only-secret"
+os.environ["ALOHABOT_API_TOKEN"] = "test-only-api-token"
 
 from fastapi.testclient import TestClient
 from backend.app.main import DB, POLYMARKET, app, mark_aloha_api_stale
@@ -46,7 +47,7 @@ PAYLOAD = {
 
 class AlohaIngestionApiTests(unittest.TestCase):
     def setUp(self):
-        self.client_context = TestClient(app)
+        self.client_context = TestClient(app, headers={"Authorization": "Bearer test-only-api-token"})
         self.client = self.client_context.__enter__()
         with DB.connection() as conn:
             conn.execute("DELETE FROM selected_matches")
