@@ -4,7 +4,7 @@ set -Eeuo pipefail
 APP_DIR="/home/alohabot/aloha-bot"
 APP_USER="alohabot"
 SOURCE_BRANCH="fix/stockholm-telegram-20261215"
-TARGET_BRANCH="fix/laganenze-private-auth-on-stockholm-20261216"
+INTEGRATION_BRANCH="fix/laganenze-private-auth-on-stockholm-20261216"
 SERVICE="aloha-bot-api.service"
 DB_FILE="/var/lib/aloha-bot/aloha-bot.sqlite3"
 CREDENTIAL="/etc/credstore.encrypted/aloha-bot-polymarket-auth-production-key"
@@ -23,8 +23,8 @@ fi
 
 run_git() { runuser -u "${APP_USER}" -- git -C "${APP_DIR}" "$@"; }
 CURRENT_BRANCH="$(run_git branch --show-current)"
-if [[ "${CURRENT_BRANCH}" != "${SOURCE_BRANCH}" && "${CURRENT_BRANCH}" != "${TARGET_BRANCH}" ]]; then
-  echo "Branch neașteptat: ${CURRENT_BRANCH}; instalarea acceptă ${SOURCE_BRANCH} sau ${TARGET_BRANCH}." >&2
+if [[ "${CURRENT_BRANCH}" != "${SOURCE_BRANCH}" ]]; then
+  echo "Branch neașteptat: ${CURRENT_BRANCH}; instalarea cere ${SOURCE_BRANCH}." >&2
   exit 1
 fi
 if [[ -n "$(run_git status --porcelain)" ]]; then
@@ -72,12 +72,17 @@ rollback() {
 }
 trap rollback EXIT
 
-run_git fetch origin "${TARGET_BRANCH}"
-run_git merge-base --is-ancestor "${OLD_SHA}" FETCH_HEAD || {
-  echo "Versiunea de integrare nu include commitul local curent; oprire fără schimbări." >&2
+run_git fetch origin "refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
+run_git fetch origin "refs/heads/${INTEGRATION_BRANCH}:refs/remotes/origin/${INTEGRATION_BRANCH}"
+run_git merge-base --is-ancestor "origin/${INTEGRATION_BRANCH}" "origin/${SOURCE_BRANCH}" || {
+  echo "Integrarea privată nu este încă inclusă în ramura de producție; oprire fără schimbări." >&2
   exit 1
 }
-run_git merge --ff-only FETCH_HEAD
+run_git merge-base --is-ancestor "${OLD_SHA}" "origin/${SOURCE_BRANCH}" || {
+  echo "Producția remote nu include commitul local curent; oprire fără schimbări." >&2
+  exit 1
+}
+run_git merge --ff-only "origin/${SOURCE_BRANCH}"
 DEPLOY_STARTED=1
 
 runuser -u "${APP_USER}" -- "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/backend/requirements.txt"
