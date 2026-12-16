@@ -4,10 +4,10 @@ import os
 from pathlib import Path
 from typing import Final
 
-# Only the trading-scoped Session Key is retained by the bot.
-# Owner credentials used for authorization/revocation stay off the production host.
-# CLOB API credentials can be derived by the SDK from the Session Key at runtime.
-CREDENTIAL_NAMES: Final[tuple[str, ...]] = ("polymarket-session-key",)
+# The owner signer is loaded only as an encrypted systemd credential.
+# CLOB API credentials remain separately encrypted in polymarket-auth.enc.
+# Session Keys, Builder Keys and Relayer API keys are not used by this integration.
+CREDENTIAL_NAMES: Final[tuple[str, ...]] = ("polymarket-owner-private-key",)
 
 
 def _credentials_directory() -> Path | None:
@@ -24,7 +24,7 @@ def _credentials_directory() -> Path | None:
 
 
 def read_credential(name: str) -> str | None:
-    """Read the single allow-listed systemd credential; never fall back to env or disk paths."""
+    """Read the allow-listed systemd owner credential; never fall back to env or disk paths."""
     if name not in CREDENTIAL_NAMES:
         return None
     directory = _credentials_directory()

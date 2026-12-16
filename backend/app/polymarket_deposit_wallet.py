@@ -1,0 +1,203 @@
+"""Guarded read-only SDK access to the existing Polymarket Deposit Wallet.
+
+The official SDK's AsyncSecureClient.create() calls wallet-readiness logic that
+can deploy an undeployed Deposit Wallet. This adapter performs an explicit
+read-only relayer preflight first and never calls create() unless deployment is
+confirmed with the exact boolean value deployed=true.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import httpx
+from eth_account import Account
+from polymarket import ApiKeyCreds, AsyncSecureClient
+
+from .polymarket_private_auth import (
+    CLOB_BASE,
+    PROFILE_WALLET_ADDRESS,
+    SIGNER_ADDRESS,
+    _l2_headers,
+    load_credentials,
+)
+from .polymarket_secret_store import read_credential
+
+RELAYER_BASE = "https://relayer-v2.polymarket.com"
+OWNER_PRIVATE_KEY_CREDENTIAL = "polymarket-owner-private-key"
+EXPECTED_WALLET_TYPE = "DEPOSIT_WALLET"
+DEPLOYMENT_TIMEOUT_SECONDS = 10.0
+CREDENTIALS_TIMEOUT_SECONDS = 10.0
+
+
+async def require_deposit_wallet_deployed(
+    wallet_address: str,
+    *,
+    http_client_factory: Any | None = None,
+) -> dict[str, Any]:
+    """Return deployment metadata only when the relayer confirms deployed is true."""
+    factory = http_client_factory or httpx.AsyncClient
+    async with factory(timeout=DEPLOYMENT_TIMEOUT_SECONDS) as client:
+        response = await client.get(
+            f"{RELAYER_BASE}/deployed",
+            params={"address": wallet_address, "type": "WALLET"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    if not isinstance(payload, dict) or payload.get("deployed") is not True:
+        raise RuntimeError(
+            "Deposit Wallet deployment is not confirmed; AsyncSecureClient.create() was blocked."
+        )
+    return payload
+
+
+async def require_saved_clob_credentials_active(
+    *,
+    credentials: dict[str, str],
+    http_client_factory: Any | None = None,
+) -> None:
+    """Check the existing CLOB API key with a read-only authenticated endpoint."""
+    if not all(
+        isinstance(credentials.get(name), str) and credentials[name]
+        for name in ("apiKey", "secret", "passphrase")
+    ):
+        raise RuntimeError("Saved CLOB credentials are incomplete.")
+    request_path = "/auth/api-keys"
+    timestamp = str(int(time.time()))
+    headers = _l2_headers(credentials, "GET", request_path, timestamp)
+    factory = http_client_factory or httpx.AsyncClient
+    async with factory(timeout=CREDENTIALS_TIMEOUT_SECONDS) as client:
+        response = await client.get(f"{CLOB_BASE}{request_path}", headers=headers)
+        response.raise_for_status()
+        payload = response.json()
+    api_keys = payload.get("apiKeys") if isinstance(payload, dict) else None
+    if not isinstance(api_keys, list) or credentials["apiKey"] not in api_keys:
+        raise RuntimeError(
+            "Saved CLOB API credentials are not confirmed active; SDK initialization was blocked."
+        )
+
+
+class PolymarketDepositWalletSDK:
+    """Read-only authenticated view of the existing Deposit Wallet."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    @classmethod
+    async def connect(
+        cls,
+        *,
+        owner_private_key: str,
+        wallet_address: str = PROFILE_WALLET_ADDRESS,
+        credentials: dict[str, str],
+        client_factory: Any | None = None,
+        deployment_http_client_factory: Any | None = None,
+        credentials_http_client_factory: Any | None = None,
+    ) -> "PolymarketDepositWalletSDK":
+        if not owner_private_key:
+            raise ValueError("The owner private key is required.")
+        if wallet_address.casefold() != PROFILE_WALLET_ADDRESS.casefold():
+            raise RuntimeError("The requested wallet does not match the configured Deposit Wallet.")
+        try:
+            derived_signer = Account.from_key(owner_private_key).address
+        except (TypeError, ValueError):
+            raise RuntimeError("The owner private key is invalid.") from None
+        if derived_signer.casefold() != SIGNER_ADDRESS.casefold():
+            raise RuntimeError("The owner key does not match the configured signer.")
+
+        # Mandatory preflight: no SDK construction occurs before this succeeds.
+        await require_deposit_wallet_deployed(
+            wallet_address,
+            http_client_factory=deployment_http_client_factory,
+        )
+        await require_saved_clob_credentials_active(
+            credentials=credentials,
+            http_client_factory=credentials_http_client_factory,
+        )
+        try:
+            sdk_credentials = ApiKeyCreds.model_validate({
+                "apiKey": credentials["apiKey"],
+                "secret": credentials["secret"],
+                "passphrase": credentials["passphrase"],
+            })
+        except Exception:
+            raise RuntimeError("Saved CLOB credentials have an invalid SDK format.") from None
+
+        factory = client_factory or AsyncSecureClient
+        client = await factory.create(
+            private_key=owner_private_key,
+            wallet=wallet_address,
+            credentials=sdk_credentials,
+        )
+
+        actual_signer = str(client.signer)
+        actual_wallet = str(client.wallet)
+        actual_wallet_type = str(client.wallet_type)
+        if (
+            actual_signer.casefold() != SIGNER_ADDRESS.casefold()
+            or actual_wallet.casefold() != wallet_address.casefold()
+            or actual_wallet_type != EXPECTED_WALLET_TYPE
+        ):
+            await client.close()
+            raise RuntimeError(
+                "SDK identity does not match the configured signer and Deposit Wallet."
+            )
+        return cls(client)
+
+    @classmethod
+    async def connect_from_server_credentials(
+        cls,
+        *,
+        client_factory: Any | None = None,
+        deployment_http_client_factory: Any | None = None,
+        credentials_http_client_factory: Any | None = None,
+    ) -> "PolymarketDepositWalletSDK":
+        """Load the owner key from systemd credentials and CLOB creds from encrypted storage."""
+        owner_private_key = read_credential(OWNER_PRIVATE_KEY_CREDENTIAL)
+        if owner_private_key is None:
+            raise RuntimeError("The owner private key systemd credential is not configured.")
+        credentials = load_credentials()
+        if credentials is None:
+            raise RuntimeError("Saved encrypted CLOB credentials are not available.")
+        return await cls.connect(
+            owner_private_key=owner_private_key,
+            wallet_address=PROFILE_WALLET_ADDRESS,
+            credentials=credentials,
+            client_factory=client_factory,
+            deployment_http_client_factory=deployment_http_client_factory,
+            credentials_http_client_factory=credentials_http_client_factory,
+        )
+
+    @property
+    def signer_address(self) -> str:
+        return str(self._client.signer)
+
+    @property
+    def wallet_address(self) -> str:
+        return str(self._client.wallet)
+
+    @property
+    def wallet_type(self) -> str:
+        return str(self._client.wallet_type)
+
+    async def get_collateral_balance_allowance(self) -> Any:
+        return await self._client.get_balance_allowance(asset_type="COLLATERAL")
+
+    def list_positions(self, **filters: Any) -> Any:
+        return self._client.list_positions(**filters)
+
+    def list_wallet_open_orders(self, **filters: Any) -> Any:
+        return self._client.list_wallet_open_orders(**filters)
+
+    def list_activity(self, **filters: Any) -> Any:
+        return self._client.list_activity(**filters)
+
+    def list_wallet_trades(self, **filters: Any) -> Any:
+        return self._client.list_trades(user=self.wallet_address, **filters)
+
+    def list_account_trades(self, **filters: Any) -> Any:
+        return self._client.list_account_trades(**filters)
+
+    async def close(self) -> None:
+        await self._client.close()

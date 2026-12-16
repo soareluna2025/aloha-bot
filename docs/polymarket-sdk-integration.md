@@ -27,9 +27,10 @@ needed for these public-data tests.
 
 ## Known SDK caveats for the authenticated phase
 
-- `SecureClient.create()` requires a private key and calls wallet-readiness
-  logic that can deploy a default Deposit Wallet. It must not be used for
-  read-only identity discovery or casually initialized in production.
+- `AsyncSecureClient.create()` requires a private key and calls wallet-readiness
+  logic that can deploy a default Deposit Wallet. Production code must first
+  perform the read-only relayer `/deployed?address=...&type=WALLET` check and
+  continue only for an unambiguous `deployed: true` response.
 - `authorize_session_key()` is an owner operation: it requires an owner
   Deposit Wallet client and a Builder/Relayer API key, signs a relayed wallet
   authorization, and waits for confirmation. It is not a harmless read call.
@@ -54,17 +55,23 @@ No authenticated connector or order execution is enabled by this adapter.
 
 ## Authenticated account adapter prepared (not activated)
 
-`backend/app/polymarket_session_account.py` provides a guarded, read-only
-Session Key account adapter. It is not imported by application startup and is
-not wired into the dashboard. It requires an explicitly supplied Session Key
-and verified Deposit Wallet address, then checks that the SDK reports the
-expected signer, exact wallet, and `DEPOSIT_WALLET` type before returning.
+`backend/app/polymarket_deposit_wallet.py` provides a guarded, read-only
+Deposit Wallet adapter. It reads the owner private key only from the
+`polymarket-owner-private-key` systemd credential and reuses the saved encrypted
+CLOB credentials through the SDK `credentials` parameter. Before
+`AsyncSecureClient.create()`, it verifies the exact wallet's relayer deployment
+status and checks that the saved CLOB API key is active. False, malformed,
+unknown or failed deployment checks stop before SDK initialization. After
+creation it verifies the exact signer, wallet and `DEPOSIT_WALLET` type.
+
+The legacy `polymarket_session_account.py` adapter now refuses Session Key
+initialization; no Session Key, Builder Key or Relayer API key is used.
 
 It exposes only:
 - collateral balance/allowance (raw base units);
 - wallet-wide positions and activity;
-- wallet-wide open orders across owner/session signers;
-- wallet-wide trades, plus authenticated Session Key fills.
+- wallet-wide open orders;
+- wallet-wide trades and account fills.
 
 The balance denomination/decimals must still be verified from the actual
 collateral asset before the UI labels it USDC or pUSD. Wallet-wide trade history
@@ -73,18 +80,16 @@ will be identified by correlating persisted bot order IDs.
 
 ## Secret minimization and owner authorization
 
-The production vault allowlist is reduced to one secret:
-`polymarket-session-key`. The SDK derives that Session Key's CLOB API
-credentials at runtime; they are not separately persisted.
+The production secret allowlist contains only `polymarket-owner-private-key`,
+provided through an encrypted systemd credential. The saved CLOB `apiKey`,
+`secret` and `passphrase` remain encrypted in `polymarket-auth.enc`; the SDK
+receives them as `ApiKeyCreds` via `credentials=`. The SDK's `create()` validates
+provided credentials and may otherwise derive credentials, so the adapter
+first verifies the existing API key with a read-only `/auth/api-keys` request
+and fails closed if it is not active.
 
-The owner's primary private key and the Relayer/Builder credential used for
-Session Key authorization/revocation remain outside the production bot. The
-owner authorization must be performed separately, with the CLOB venue scope
-only. That scope is not market- or budget-specific: Aloha's Over 0.5 YES,
-price, and budget restrictions must be enforced by its own order gate. A
-Session Key cannot withdraw funds, but a compromised CLOB-scoped key could
-still trade other CLOB markets unless the application gate is functioning.
-
-No owner key, Relayer/Builder credential, Session Key, or CLOB credential has
-been created or provisioned. No authenticated account call, real order,
-cancellation, deposit, withdrawal, or transfer has been performed.
+No Session Key, Builder Key or Relayer API key is configured. MetaMask
+authorization remains enabled until the SDK path has been verified on the
+Stockholm server. The owner private key has not been added or provisioned by
+this code change. No live SDK connection, order, cancellation, wallet
+Deployment, deposit, withdrawal or transfer has been performed.

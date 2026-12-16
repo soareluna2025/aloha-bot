@@ -8,6 +8,7 @@ INTEGRATION_BRANCH="fix/laganenze-private-auth-on-stockholm-20261216"
 SERVICE="aloha-bot-api.service"
 DB_FILE="/var/lib/aloha-bot/aloha-bot.sqlite3"
 CREDENTIAL="/etc/credstore.encrypted/aloha-bot-polymarket-auth-production-key"
+OWNER_PRIVATE_KEY_CREDENTIAL="/etc/credstore.encrypted/aloha-bot-polymarket-owner-private-key"
 DROPIN_DIR="/etc/systemd/system/${SERVICE}.d"
 DROPIN="${DROPIN_DIR}/20-polymarket-auth.conf"
 
@@ -119,6 +120,9 @@ cat > "${DROPIN}" <<'EOF'
 [Service]
 LoadCredentialEncrypted=polymarket-auth-encryption-key:/etc/credstore.encrypted/aloha-bot-polymarket-auth-production-key
 EOF
+if [[ -f "${OWNER_PRIVATE_KEY_CREDENTIAL}" ]]; then
+  printf 'LoadCredentialEncrypted=polymarket-owner-private-key:%s\n' "${OWNER_PRIVATE_KEY_CREDENTIAL}" >> "${DROPIN}"
+fi
 chown root:root "${DROPIN}"
 chmod 0644 "${DROPIN}"
 systemctl daemon-reload

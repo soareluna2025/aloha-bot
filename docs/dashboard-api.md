@@ -1,4 +1,16 @@
-# Dashboard API contract (v1)
+# Dashboard API
+
+## Server-side API authentication
+
+The dashboard API requires `ALOHABOT_API_TOKEN` on the server. An empty or
+missing value fails closed with HTTP 503; a missing or invalid Bearer token
+returns HTTP 401. The frontend asks the operator for the token at runtime and
+keeps it only in the current browser session. It is never embedded in source,
+returned in dashboard data, or placed in a URL. The `/ws/dashboard` WebSocket
+requires an `authenticate` first message and sends no snapshot before the token
+is verified. AlohaScan ingestion remains separately protected by
+`ALOHABOT_ALOHA_INGEST_TOKEN` and is not covered by the dashboard token.
+ contract (v1)
 
 This document describes the current backend routes and their actual behavior. A planned or disabled feature is not represented as an implemented capability.
 
