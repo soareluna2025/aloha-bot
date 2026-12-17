@@ -79,7 +79,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 8)
+            self.assertEqual(db.health()["schema_version"], 9)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -774,7 +774,7 @@ class DatabaseFoundationTests(unittest.TestCase):
 
             db.initialize()
 
-            self.assertEqual(db.health()["schema_version"], 8)
+            self.assertEqual(db.health()["schema_version"], 9)
             self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-fixture-42")
             self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.15)
             with db.connection() as conn:
