@@ -331,6 +331,26 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine._bot_state(), "stopping")
         self.assertEqual(len(self.db.live_open_positions()), 1)
 
+    async def test_stop_rechecks_geoblock_before_sell_even_when_previous_gate_was_open(self):
+        await self._create_open_position()
+        self.engine._trading_allowed = True
+        self.engine._geoblock_allowed = True
+        self.engine._last_geoblock_check = self.now
+
+        async def blocked_geoblock():
+            return {"blocked": True, "ip": "192.0.2.10", "country": "US"}
+
+        self.engine.geoblock_checker = blocked_geoblock
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+
+        await self.engine.run_once(sdk=self.sdk)
+
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.engine._bot_state(), "stopping")
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
     async def test_stop_detects_position_sold_manually_and_does_not_submit_duplicate_sell(self):
         await self._create_open_position()
         self.sdk.positions = []
