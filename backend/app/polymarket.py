@@ -249,6 +249,8 @@ class PolymarketService:
         self._ws_task: asyncio.Task | None = None
         self._last_error: str | None = None
         self._update_callback = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._update_callback_pending = False
         self._books: dict[str, dict[str, Any]] = {}
         self._ws_connected = False
         self._ws_last_pong_at: str | None = None
@@ -259,11 +261,29 @@ class PolymarketService:
         self._update_callback = callback
 
     def _emit_update(self) -> None:
-        if self._update_callback is not None:
+        if self._update_callback is None:
+            return
+        loop = self._loop
+        if loop is None or loop.is_closed():
             try:
-                asyncio.get_running_loop().create_task(self._update_callback())
+                loop = asyncio.get_running_loop()
             except RuntimeError:
-                pass
+                return
+            self._loop = loop
+        if self._update_callback_pending:
+            return
+        self._update_callback_pending = True
+
+        def dispatch() -> None:
+            self._update_callback_pending = False
+            callback = self._update_callback
+            if callback is not None and not loop.is_closed():
+                loop.create_task(callback())
+
+        try:
+            loop.call_soon_threadsafe(dispatch)
+        except RuntimeError:
+            self._update_callback_pending = False
 
     def initialize(self) -> None:
         self.store.initialize()
@@ -272,6 +292,11 @@ class PolymarketService:
                 "User-Agent": "Aloha-Bot/1.0 read-only market-data",
                 "Accept": "application/json",
             })
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
+        self._update_callback_pending = False
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._ws_task = None
