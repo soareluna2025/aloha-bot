@@ -328,7 +328,7 @@ def static_audit() -> None:
     deploy_flag_at = installer.find("DEPLOY_STARTED=1")
     installer_safe = bool(
         syntax is not None and syntax.returncode == 0
-        and '\u0024{TARGET_SHA}" != "\u0024{EXPECTED_TARGET_SHA' in installer
+        and '${TARGET_SHA}" != "\u0024{EXPECTED_TARGET_SHA' in installer
         and merge_at >= 0 and deploy_flag_at >= 0 and deploy_flag_at < merge_at
         and '"integrity_check"' in installer
         and '"quick_check"' in installer
@@ -341,10 +341,17 @@ def static_audit() -> None:
         and "setup_trading_approvals" not in installer
         and "/api/v1/bot/start" not in installer
     )
+    exact_pin = ("$" + "{TARGET_SHA}") in installer and ("$" + "{EXPECTED_TARGET_SHA}") in installer
+    rollback_before_merge = deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at
+    backup_checks = (
+        "integrity_check" in installer and "quick_check" in installer
+        and "sha256sum -c database-backup.sha256" in installer
+    )
+    no_system_mutation = "ufw " not in installer.lower() and "systemctl daemon-reload" not in installer
     add_check(
         "Safe installer syntax, rollback and backup gates",
         "PASS" if installer_safe else "FAIL",
-        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={ '\u0024{TARGET_SHA}' in installer and '\u0024{EXPECTED_TARGET_SHA}' in installer }; rollback armed before merge={deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at }; SQLite integrity/quick/hash checks={ 'integrity_check' in installer and 'quick_check' in installer and 'sha256sum -c database-backup.sha256' in installer }; no firewall/systemd mutation={ 'ufw ' not in installer.lower() and 'systemctl daemon-reload' not in installer }",
+        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={exact_pin}; rollback armed before merge={rollback_before_merge}; SQLite integrity/quick/hash checks={backup_checks}; no firewall/systemd mutation={no_system_mutation}",
     )
     if not installer_safe:
         finding(
