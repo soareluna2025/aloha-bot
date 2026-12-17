@@ -969,6 +969,10 @@ async def start_bot() -> dict:
     LIVE_START_IN_PROGRESS = True
     LIVE_START_CANCEL_REQUESTED = False
     try:
+        try:
+            await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        except Exception:
+            LOGGER.exception("Could not broadcast LIVE start-preflight state")
         return await _start_bot_impl()
     finally:
         LIVE_START_IN_PROGRESS = False
