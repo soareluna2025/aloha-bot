@@ -165,6 +165,20 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
 
+    async def test_preflight_requires_closed_only_mode_explicitly_false(self):
+        self.sdk.closed_only = None
+        with self.assertRaisesRegex(LiveTradingPreflightError, "could not be confirmed disabled"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_worker_does_not_submit_when_approval_gate_is_closed(self):
+        self.sdk.approved = False
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertTrue(any("trading_approvals_missing" in message for _, message in self.telegram.messages))
+
     async def test_preflight_blocks_untracked_wallet_positions(self):
         self.sdk.positions = [{
             "condition_id": "manual-condition", "asset_id": "manual-asset",
