@@ -39,7 +39,7 @@
       </div>
       <label class="buy-price-label" for="maxBuyPriceSlider">LIMITĂ BUY · 60,00–95,00 CENTI</label>
       <input class="buy-price-slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-describedby="buyPriceHelp">
-      <div class="buy-price-manual-row"><label for="maxBuyPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="number" inputmode="decimal" min="60" max="95" step="0.01" value="85.00" aria-describedby="buyPriceHelp"><span>¢</span></div></div>
+      <div class="buy-price-manual-row"><label for="maxBuyPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00" aria-describedby="buyPriceHelp"><span>¢</span></div></div>
       <p class="buy-price-help" id="buyPriceHelp">Preț maxim acceptat pentru ordine BUY viitoare. Precizie de 0,01 cenți. Ordinele deja plasate nu sunt modificate.</p>
       <button class="buy-price-save" id="saveBuyPriceButton" type="button" disabled>Salvează prețul maxim</button>
       <p class="buy-price-status" id="buyPriceStatus" role="status" aria-live="polite">Setare salvată: 85,00¢</p>
@@ -52,7 +52,7 @@
       </div>
       <label class="buy-price-label" for="minSellPriceSlider">LIMITĂ SELL · 80,00–99,99 CENTI</label>
       <input class="buy-price-slider" id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900" aria-describedby="sellPriceHelp">
-      <div class="buy-price-manual-row"><label for="minSellPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="number" inputmode="decimal" min="80" max="99.99" step="0.01" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div></div>
+      <div class="buy-price-manual-row"><label for="minSellPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div></div>
       <p class="buy-price-help" id="sellPriceHelp">Preț minim acceptat pentru ordine SELL. Dacă prețul este sub prag, botul așteaptă și reîncearcă; poziția rămâne activă până la vânzarea integrală confirmată.</p>
       <button class="buy-price-save" id="saveSellPriceButton" type="button" disabled>Salvează prețul minim</button>
       <p class="buy-price-status" id="sellPriceStatus" role="status" aria-live="polite">Setare salvată: 99,00¢</p>
