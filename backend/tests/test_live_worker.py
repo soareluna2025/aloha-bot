@@ -433,7 +433,8 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(row)
         self.assertEqual(row["status"], "rejected")
         self.assertIn("submission_blocked_before_post", row["last_error"])
-        self.assertEqual(self.engine._bot_state(), "stopping")
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(self.engine._bot_state(), "stopped")
 
     async def test_stop_during_buy_post_waits_for_result_and_never_reposts(self):
         class BlockingPostSDK(FakeSDK):
@@ -498,10 +499,10 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         stop = asyncio.create_task(self.engine.request_stop(self.stamp))
         for _ in range(100):
-            if self.engine._bot_state() == "stopped":
+            if self.engine._bot_state() == "stopping":
                 break
             await asyncio.sleep(0)
-        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertEqual(self.engine._bot_state(), "stopping")
         self.assertFalse(stop.done())
 
         self.sdk.release_scan.set()
