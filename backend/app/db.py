@@ -380,6 +380,146 @@ class Database:
             ).fetchall()
         return {str(row["source_match_id"]) for row in rows}
 
+    def record_live_order_fills(
+        self, order_id: str, fills: list[dict[str, Any]], recorded_at_utc: str,
+        *, terminal_status: str | None = None,
+    ) -> dict[str, Any]:
+        """Idempotently persist exchange fills and update order/position aggregates."""
+        from decimal import Decimal, InvalidOperation
+
+        if not isinstance(fills, list) or not recorded_at_utc:
+            raise ValueError("LIVE fills and recording timestamp are required")
+        if terminal_status not in {None, "filled", "partially_filled", "no_fill", "cancelled"}:
+            raise ValueError("invalid terminal LIVE order status")
+        normalized = []
+        for item in fills:
+            if not isinstance(item, dict):
+                raise ValueError("LIVE fill must be an object")
+            fill_id = str(item.get("trade_id") or item.get("id") or "")
+            side = str(item.get("side") or "").upper()
+            try:
+                shares, price, fee = (Decimal(str(item.get(k))) for k in ("shares", "price", "fee"))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("LIVE fill amounts are invalid")
+            if (not fill_id or side not in {"BUY", "SELL"} or
+                not shares.is_finite() or shares <= 0 or
+                not price.is_finite() or price <= 0 or price >= 1 or
+                not fee.is_finite() or fee < 0):
+                raise ValueError("LIVE fill fields are outside allowed bounds")
+            normalized.append((fill_id, side, shares, price, fee,
+                               str(item.get("filled_at_utc") or recorded_at_utc)))
+        inserted = 0
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            order = conn.execute(
+                "SELECT id,position_id,side,status FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if order is None or not order["position_id"]:
+                raise ValueError("LIVE order or its position does not exist")
+            order_side = str(order["side"])
+            if any(item[1] != order_side for item in normalized):
+                raise ValueError("fill side does not match persisted order side")
+            for fill_id, side, shares, price, fee, filled_at in normalized:
+                cursor = conn.execute(
+                    """INSERT OR IGNORE INTO order_fills
+                       (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (str(uuid.uuid4()), order_id, fill_id, side, str(shares),
+                     str(price), str(fee), filled_at),
+                )
+                if cursor.rowcount:
+                    inserted += 1
+                    gross = shares * price
+                    if side == "BUY":
+                        conn.execute(
+                            """INSERT OR IGNORE INTO capital_ledger
+                               (event_type,amount,currency,order_id,external_ref,created_at_utc)
+                               VALUES ('buy_fill',?,'USDC',?,?,?)""",
+                            (str(-gross), order_id, "live-fill-buy:" + fill_id, filled_at),
+                        )
+                    else:
+                        conn.execute(
+                            """INSERT OR IGNORE INTO capital_ledger
+                               (event_type,amount,currency,order_id,external_ref,created_at_utc)
+                               VALUES ('sell_proceeds',?,'USDC',?,?,?)""",
+                            (str(gross), order_id, "live-fill-sell:" + fill_id, filled_at),
+                        )
+                    if fee > 0:
+                        conn.execute(
+                            """INSERT OR IGNORE INTO capital_ledger
+                               (event_type,amount,currency,order_id,external_ref,created_at_utc)
+                               VALUES ('fee',?,'USDC',?,?,?)""",
+                            (str(-fee), order_id, "live-fill-fee:" + fill_id, filled_at),
+                        )
+            totals = conn.execute(
+                """SELECT side,COALESCE(SUM(CAST(shares AS REAL)),0) AS shares,
+                          COALESCE(SUM(CAST(shares AS REAL)*CAST(price AS REAL)),0) AS gross,
+                          COALESCE(SUM(CAST(fee AS REAL)),0) AS fees,
+                          COUNT(*) AS fills
+                   FROM order_fills WHERE order_id=? GROUP BY side""", (order_id,)
+            ).fetchall()
+            aggregate = {str(row["side"]): row for row in totals}
+            row = aggregate.get(order_side)
+            if row:
+                total_shares = Decimal(str(row["shares"]))
+                gross = Decimal(str(row["gross"]))
+                fees = Decimal(str(row["fees"]))
+                avg = gross / total_shares if total_shares else Decimal("0")
+                status = terminal_status or ("partially_filled" if order["status"] in
+                    {"pending_submit", "submitted", "submission_unknown"} else str(order["status"]))
+                conn.execute(
+                    """UPDATE orders SET status=?,filled_shares=?,average_price=?,fees=?,
+                       updated_at_utc=? WHERE id=?""",
+                    (status, str(total_shares), str(avg), str(fees), recorded_at_utc, order_id),
+                )
+                conn.execute(
+                    """UPDATE live_order_metadata SET reconcile_status='complete',
+                       trade_ids_json=?,last_error=NULL,updated_at_utc=? WHERE order_id=?""",
+                    (json.dumps([x[0] for x in normalized], separators=(",", ":")),
+                     recorded_at_utc, order_id),
+                )
+            position_id = str(order["position_id"])
+            buy = conn.execute(
+                """SELECT COALESCE(SUM(CAST(f.shares AS REAL)),0) AS shares,
+                          COALESCE(SUM(CAST(f.shares AS REAL)*CAST(f.price AS REAL)),0) AS gross,
+                          COALESCE(SUM(CAST(f.fee AS REAL)),0) AS fees
+                   FROM order_fills f JOIN orders o ON o.id=f.order_id
+                   WHERE o.position_id=? AND f.side='BUY'""", (position_id,)
+            ).fetchone()
+            sell = conn.execute(
+                """SELECT COALESCE(SUM(CAST(f.shares AS REAL)),0) AS shares,
+                          COALESCE(SUM(CAST(f.shares AS REAL)*CAST(f.price AS REAL)),0) AS gross,
+                          COALESCE(SUM(CAST(f.fee AS REAL)),0) AS fees
+                   FROM order_fills f JOIN orders o ON o.id=f.order_id
+                   WHERE o.position_id=? AND f.side='SELL'""", (position_id,)
+            ).fetchone()
+            bought, sold = Decimal(str(buy["shares"])), Decimal(str(sell["shares"]))
+            remaining = max(Decimal("0"), bought - sold)
+            buy_gross, buy_fees = Decimal(str(buy["gross"])), Decimal(str(buy["fees"]))
+            sell_gross, sell_fees = Decimal(str(sell["gross"])), Decimal(str(sell["fees"]))
+            avg_entry = buy_gross / bought if bought else Decimal("0")
+            invested = buy_gross + buy_fees
+            pos_status = "closed" if bought > 0 and remaining <= Decimal("0.0000001") else (
+                "open" if bought > 0 else "pending_entry"
+            )
+            conn.execute(
+                """UPDATE positions SET status=?,average_entry_price=?,filled_shares=?,
+                   invested=?,updated_at_utc=?,closed_at_utc=CASE WHEN ?='closed' THEN ? ELSE closed_at_utc END
+                   WHERE id=?""",
+                (pos_status, str(avg_entry), str(remaining), str(invested),
+                 recorded_at_utc, pos_status, recorded_at_utc, position_id),
+            )
+            conn.execute(
+                """UPDATE live_position_metadata SET original_invested=?,sold_shares=?,
+                   sell_proceeds=?,sell_fees=?,updated_at_utc=? WHERE position_id=?""",
+                (str(invested), str(sold), str(sell_gross), str(sell_fees),
+                 recorded_at_utc, position_id),
+            )
+        return {"inserted_fills": inserted, "order_side": order_side,
+                "position_id": position_id, "buy_shares": str(bought),
+                "sold_shares": str(sold), "remaining_shares": str(remaining),
+                "position_status": pos_status}
+
     def live_open_matches(self) -> list[dict[str, Any]]:
         """Return persisted source snapshots for live positions, even after queue removal."""
         with self.connection() as conn:
