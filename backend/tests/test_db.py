@@ -69,7 +69,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 7)
+            self.assertEqual(db.health()["schema_version"], 8)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -77,6 +77,42 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("order_fills", tables)
             self.assertIn("capital_ledger", tables)
             self.assertIn("selected_matches", tables)
+
+    def test_live_position_snapshot_survives_selected_match_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-position.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            payload = {"source_match_id": "1001", "minute": 30, "status": "live"}
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO positions
+                       (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    ("position-1", "1001", "Home vs Away", "Over 0.5", "open", stamp, stamp),
+                )
+                conn.execute(
+                    """INSERT INTO live_position_metadata
+                       (position_id,source_match_id,market_id,condition_id,asset_id,
+                        match_payload_json,updated_at_utc)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    ("position-1", "1001", "market-1", "condition-1", "asset-1",
+                     json.dumps(payload), stamp),
+                )
+                conn.execute("DELETE FROM selected_matches WHERE source_match_id='1001'")
+            self.assertEqual(db.active_position_match_ids(), {"1001"})
+            self.assertEqual(db.live_open_matches(), [payload])
+
+    def test_live_execution_metadata_tables_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-metadata.sqlite3")
+            db.initialize()
+            with db.connection() as conn:
+                tables = {row["name"] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+            self.assertIn("live_order_metadata", tables)
+            self.assertIn("live_position_metadata", tables)
 
     def test_upgrade_from_stockholm_schema_v2_preserves_selected_matches(self):
         with tempfile.TemporaryDirectory() as tmp:
