@@ -1181,8 +1181,10 @@ async def dashboard_websocket(socket: WebSocket) -> None:
         initial_snapshot = await asyncio.to_thread(dashboard_snapshot)
         await socket.send_json({"type": "dashboard", "data": initial_snapshot})
         while True:
-            await asyncio.sleep(25)
-            await socket.send_json({"type": "heartbeat", "at_utc": iso_utc(utc_now())})
+            try:
+                await asyncio.wait_for(socket.receive_text(), timeout=25)
+            except asyncio.TimeoutError:
+                await socket.send_json({"type": "heartbeat", "at_utc": iso_utc(utc_now())})
     except WebSocketDisconnect:
         sockets.disconnect(socket)
     except Exception:
