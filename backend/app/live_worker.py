@@ -155,6 +155,32 @@ class LiveTradingEngine:
                 "polymarket_untracked_open_orders",
                 "Deposit Wallet has open orders not owned by the LIVE engine; reconcile them first.",
             )
+        known_positions = {
+            (str(item.get("condition_id") or ""), str(item.get("asset_id") or ""))
+            for item in self.database.live_open_positions()
+        }
+        wallet_positions = await sdk.list_positions_all()
+        unknown_positions = []
+        for item in wallet_positions:
+            try:
+                size = Decimal(str(_field(item, "current_size", "0") or "0"))
+            except Exception:
+                raise LiveTradingPreflightError(
+                    "polymarket_position_state_invalid",
+                    "Deposit Wallet returned an invalid position size.",
+                )
+            if size > 0:
+                identity = (
+                    str(_field(item, "condition_id", "") or ""),
+                    str(_field(item, "asset_id", "") or ""),
+                )
+                if identity not in known_positions:
+                    unknown_positions.append(identity)
+        if unknown_positions:
+            raise LiveTradingPreflightError(
+                "polymarket_untracked_positions",
+                "Deposit Wallet has open positions not owned by the LIVE engine.",
+            )
         return {
             "server_ip": geoblock.get("ip"),
             "country": geoblock.get("country"),
