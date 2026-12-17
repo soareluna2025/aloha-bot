@@ -468,10 +468,15 @@ class Database:
                        updated_at_utc=? WHERE id=?""",
                     (status, str(order_shares), str(avg), str(order_fees), recorded_at_utc, order_id),
                 )
+                reconcile_status = (
+                    "complete" if terminal_status in {"filled", "no_fill", "cancelled"}
+                    else "pending"
+                )
                 conn.execute(
-                    """UPDATE live_order_metadata SET reconcile_status='complete',
+                    """UPDATE live_order_metadata SET reconcile_status=?,
                        trade_ids_json=?,last_error=NULL,updated_at_utc=? WHERE order_id=?""",
-                    (json.dumps([row["exchange_fill_id"] for row in order_fill_rows], separators=(",", ":")),
+                    (reconcile_status,
+                     json.dumps([row["exchange_fill_id"] for row in order_fill_rows], separators=(",", ":")),
                      recorded_at_utc, order_id),
                 )
             position_id = str(order["position_id"])
