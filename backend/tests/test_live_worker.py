@@ -153,6 +153,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_running_bot_state_does_not_activate_live_worker(self):
         with self.db.connection() as conn:
             conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
         self.assertEqual(self.engine._bot_state(), "stopped")
         await self.engine.run_once(sdk=self.sdk)
         self.assertEqual(self.sdk.create_calls, [])
