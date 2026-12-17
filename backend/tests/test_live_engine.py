@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from backend.app.db import Database
+from backend.app.live_engine import reconcile_persisted_order, submit_persisted_order
+
+
+STAMP = "2026-12-17T10:00:00Z"
+
+
+def create_buy_intent(db: Database, source_id: str = "7001") -> dict:
+    with db.connection() as conn:
+        conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+        conn.execute(
+            """INSERT INTO match_eligibility
+               (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
+               VALUES (?,'eligible',NULL,NULL,?)""",
+            (source_id, STAMP),
+        )
+    return db.prepare_live_buy_intent(
+        idempotency_key=f"live-buy:{source_id}:test",
+        source_match_id=source_id,
+        match_name="Home vs Away",
+        market="Over 0.5 Goals YES",
+        market_id="market-7",
+        condition_id="condition-7",
+        asset_id="asset-7",
+        match_payload={"source_match_id": source_id},
+        request={"side": "BUY", "order_type": "FAK"},
+        now_utc=STAMP,
+    )
+
+
+class FakeSDK:
+    def __init__(self, response=None, post_error=None, signing_error=None,
+                 trades=None, open_orders=None, exchange_order=None):
+        self.response = response or {
+            "ok": True, "order_id": "exchange-7001", "status": "matched",
+            "making_amount": "10", "taking_amount": "20", "trade_ids": [],
+        }
+        self.post_error = post_error
+        self.signing_error = signing_error
+        self.trades = [] if trades is None else trades
+        self.open_orders = [] if open_orders is None else open_orders
+        self.exchange_order = exchange_order
+        self.create_calls = 0
+        self.post_calls = 0
+        self.trade_calls = 0
+        self.open_order_calls = 0
+        self.get_order_calls = 0
+
+    async def create_market_order(self, **kwargs):
+        self.create_calls += 1
+        if self.signing_error:
+            raise self.signing_error
+        return {"signed": True, "kwargs": kwargs}
+
+    async def post_order(self, signed_order):
+        self.post_calls += 1
+        if self.post_error:
+            raise self.post_error
+        return self.response
+
+    async def list_account_trades_all(self, *, asset_id, market):
+        self.trade_calls += 1
+        return self.trades
+
+    async def list_wallet_open_orders_all(self):
+        self.open_order_calls += 1
+        return self.open_orders
+
+    async def get_order(self, order_id):
+        self.get_order_calls += 1
+        return self.exchange_order
+
+
+class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.database = Database(Path(self.tmp.name) / "live-engine.sqlite3")
+        self.database.initialize()
+
+    async def asyncTearDown(self):
+        self.tmp.cleanup()
+
+    async def test_accepted_order_is_signed_then_persisted_and_posted_once(self):
+        intent = create_buy_intent(self.database)
+        sdk = FakeSDK()
+        result = await submit_persisted_order(
+            self.database, sdk, order_id=intent["order_id"],
+            order_arguments={"side": "BUY", "order_type": "FAK"},
+            side="BUY", now_utc=STAMP,
+        )
+        self.assertEqual(result["status"], "submitted")
+        self.assertEqual(sdk.create_calls, 1)
+        self.assertEqual(sdk.post_calls, 1)
+        with self.database.connection() as conn:
+            row = conn.execute(
+                "SELECT status,exchange_order_id FROM orders WHERE id=?",
+                (intent["order_id"],),
+            ).fetchone()
+        self.assertEqual(row["status"], "submitted")
+        self.assertEqual(row["exchange_order_id"], "exchange-7001")
+
+    async def test_post_timeout_is_unknown_and_never_retried(self):
+        intent = create_buy_intent(self.database)
+        sdk = FakeSDK(post_error=TimeoutError("timeout"))
+        result = await submit_persisted_order(
+            self.database, sdk, order_id=intent["order_id"],
+            order_arguments={"side": "BUY", "order_type": "FAK"},
+            side="BUY", now_utc=STAMP,
+        )
+        self.assertEqual(result["status"], "submission_unknown")
+        queued = self.database.live_orders_requiring_reconciliation()
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["status"], "submission_unknown")
+        reconciled = await reconcile_persisted_order(
+            self.database, sdk, queued[0], reconciled_at_utc=STAMP,
+        )
+        self.assertEqual(reconciled["status"], "unresolved")
+        self.assertEqual(reconciled["reason"], "exchange_order_id_missing")
+        self.assertEqual(sdk.post_calls, 1)
+        self.assertEqual(sdk.trade_calls, 0)
+
+    async def test_signing_failure_is_definite_no_submit(self):
+        intent = create_buy_intent(self.database)
+        sdk = FakeSDK(signing_error=ValueError("invalid signing input"))
+        result = await submit_persisted_order(
+            self.database, sdk, order_id=intent["order_id"],
+            order_arguments={"side": "BUY", "order_type": "FAK"},
+            side="BUY", now_utc=STAMP,
+        )
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(sdk.post_calls, 0)
+        with self.database.connection() as conn:
+            row = conn.execute(
+                "SELECT status FROM positions WHERE id=?", (intent["position_id"],)
+            ).fetchone()
+        self.assertEqual(row["status"], "closed")
+
+    async def test_complete_wallet_absence_after_trade_query_confirms_no_fill(self):
+        intent = create_buy_intent(self.database)
+        self.database.mark_live_order_submission(
+            intent["order_id"], status="submitted",
+            exchange_order_id="exchange-7001", response={"accepted": True},
+            submitted_at_utc=STAMP,
+        )
+        queued = self.database.live_orders_requiring_reconciliation()
+        sdk = FakeSDK(exchange_order=None)
+        result = await reconcile_persisted_order(
+            self.database, sdk, queued[0], reconciled_at_utc=STAMP,
+        )
+        self.assertEqual(result["status"], "no_fill")
+        self.assertEqual(sdk.trade_calls, 1)
+        self.assertEqual(sdk.open_order_calls, 1)
+        self.assertEqual(sdk.get_order_calls, 1)
+        with self.database.connection() as conn:
+            position = conn.execute(
+                "SELECT status FROM positions WHERE id=?", (intent["position_id"],)
+            ).fetchone()
+            order = conn.execute(
+                "SELECT status FROM orders WHERE id=?", (intent["order_id"],)
+            ).fetchone()
+        self.assertEqual(position["status"], "closed")
+        self.assertEqual(order["status"], "no_fill")
+
+
+if __name__ == "__main__":
+    unittest.main()
