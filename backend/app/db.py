@@ -1102,7 +1102,7 @@ class Database:
             position = conn.execute(
                 """SELECT source_match_id, status, match_name, market, average_entry_price, filled_shares,
                           invested, entry_minute
-                   FROM positions WHERE status IN ('open','partially_filled','closing')
+                   FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing')
                    ORDER BY updated_at_utc DESC LIMIT 1"""
             ).fetchone()
             operations = conn.execute(
