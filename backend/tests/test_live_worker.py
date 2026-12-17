@@ -159,6 +159,17 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
 
+    async def test_worker_cycle_checks_low_queue_telegram_warning(self):
+        self.sdk.approved = False
+        await self.engine.run_once(sdk=self.sdk)
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT event_id FROM telegram_outbox WHERE event_id LIKE 'live-queue-low:v1:%'"
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
     async def test_preflight_is_read_only_and_requires_approvals(self):
         self.sdk.approved = False
         with self.assertRaisesRegex(LiveTradingPreflightError, "approvals"):
