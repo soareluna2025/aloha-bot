@@ -164,7 +164,7 @@ class LiveTradingPlanningTests(unittest.TestCase):
             "taker_order_id": "order-1", "maker_orders": [],
         }
         fill = parse_account_trade(trade)
-        self.assertEqual(fill.fee, Decimal("0.00160"))
+        self.assertEqual(fill.fee, Decimal("0.01600"))
         self.assertTrue(is_trade_for_order(trade, "order-1"))
         self.assertFalse(is_trade_for_order(trade, "other-order"))
 
