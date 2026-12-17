@@ -180,7 +180,11 @@ Example update:
 ```
 
 The LIVE worker uses the saved BUY ceiling when planning entries and the saved
-SELL floor when submitting normal FAK exits. A partial SELL leaves the position
+SELL floor when submitting normal FAK exits. Both are aligned to the active
+market tick size: BUY ceilings are rounded down (never above the saved ceiling),
+while SELL floors are rounded up (never below the saved floor). If no valid
+market price can satisfy the saved SELL floor, the worker waits instead of
+submitting an invalid or lower-priced order. A partial SELL leaves the position
 open; the worker reconciles fills and retries only the remaining shares. The
 next BUY is blocked while any position or order remains open or requires
 reconciliation. The STOP exit path remains separate and retains its dedicated
