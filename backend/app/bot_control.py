@@ -96,7 +96,7 @@ def bot_dashboard_status(database: Any, account: dict[str, Any], engine_availabl
     with database.connection() as conn:
         bot = conn.execute("SELECT state, message FROM bot_state WHERE id=1").fetchone()
         position = conn.execute(
-            "SELECT 1 FROM positions WHERE status IN ('open','partially_filled','closing') LIMIT 1"
+            "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
         ).fetchone()
 
     state = str(bot["state"]) if bot else "stopped"
