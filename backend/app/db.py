@@ -743,8 +743,8 @@ class Database:
                 raise ValueError("LIVE redemption position does not exist")
             if str(row["status"]) not in {"open", "partially_filled"}:
                 raise RuntimeError("LIVE position is not eligible for redemption")
-            if str(row["redeem_status"]) not in {"not_started", "reconciliation_required"}:
-                raise RuntimeError("LIVE redemption is already submitted or terminal")
+            if str(row["redeem_status"]) != "not_started":
+                raise RuntimeError("LIVE redemption is already submitted, unresolved, or terminal")
             conn.execute(
                 """UPDATE live_position_metadata SET redeem_status='submitting',
                    updated_at_utc=? WHERE position_id=?""",
@@ -816,6 +816,47 @@ class Database:
                  "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
                  completed_at_utc, completed_at_utc),
             )
+
+    def mark_live_redeem_reconciled(
+        self, position_id: str, outcome: str, reconciled_at_utc: str,
+        tx_hash: str | None = None,
+    ) -> None:
+        """Resolve an ambiguous relayer result only after external proof."""
+        if outcome not in {"redeemed", "not_started", "lost"}:
+            raise ValueError("invalid LIVE redemption reconciliation outcome")
+        if not position_id or not reconciled_at_utc or (outcome == "redeemed" and not tx_hash):
+            raise ValueError("LIVE redemption reconciliation evidence is incomplete")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["redeem_status"]) != "reconciliation_required":
+                raise RuntimeError("LIVE redemption does not require reconciliation")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status=?,redeem_tx_hash=?,
+                   updated_at_utc=? WHERE position_id=?""",
+                (outcome, tx_hash if outcome == "redeemed" else None,
+                 reconciled_at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_reconciled",
+                 json.dumps({"position_id": position_id, "outcome": outcome,
+                             "tx_hash": tx_hash}, separators=(",", ":")), reconciled_at_utc),
+            )
+            if outcome == "redeemed":
+                conn.execute(
+                    """INSERT OR IGNORE INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES (?,?, 'pending',0,?,?)""",
+                    (f"live-redeem:v1:{position_id}",
+                     "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
+                     reconciled_at_utc, reconciled_at_utc),
+                )
 
     def mark_live_position_lost(self, position_id: str, at_utc: str) -> None:
         if not position_id or not at_utc:
