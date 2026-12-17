@@ -185,6 +185,59 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(row["reconcile_status"], "reconciliation_required")
             self.assertEqual(row["last_error"], "network timeout")
 
+    def test_live_fill_recording_is_idempotent_and_updates_position(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-fills.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:fill-test", source_match_id="2001",
+                match_name="Home vs Away", market="Over 0.5 YES",
+                market_id="market-1", condition_id="condition-1", asset_id="asset-1",
+                match_payload={"source_match_id": "2001"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                intent["order_id"], status="submitted", exchange_order_id="exchange-1",
+                response={"ok": True}, submitted_at_utc=stamp,
+            )
+            fill = {"trade_id": "trade-1", "side": "BUY", "shares": "10",
+                    "price": "0.80", "fee": "0.01600", "filled_at_utc": stamp}
+            first = db.record_live_order_fills(intent["order_id"], [fill], stamp)
+            second = db.record_live_order_fills(intent["order_id"], [fill], stamp)
+            self.assertEqual(first["inserted_fills"], 1)
+            self.assertEqual(second["inserted_fills"], 0)
+            self.assertEqual(first["remaining_shares"], "10")
+            self.assertEqual(first["position_status"], "open")
+            with db.connection() as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM order_fills").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM capital_ledger").fetchone()[0], 2)
+                pos = conn.execute("SELECT filled_shares,status FROM positions").fetchone()
+            self.assertEqual(pos["filled_shares"], "10")
+            self.assertEqual(pos["status"], "open")
+
+    def test_live_fill_side_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-fill-side.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:side-test", source_match_id="2002",
+                match_name="Home vs Away", market="Over 0.5 YES",
+                market_id="market-1", condition_id="condition-1", asset_id="asset-1",
+                match_payload={"source_match_id": "2002"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                db.record_live_order_fills(intent["order_id"], [{
+                    "trade_id": "wrong-side", "side": "SELL", "shares": "1",
+                    "price": "0.99", "fee": "0",
+                }], stamp)
+
     def test_live_execution_metadata_tables_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-metadata.sqlite3")
