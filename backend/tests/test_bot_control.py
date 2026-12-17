@@ -110,7 +110,8 @@ class PolymarketReadinessTests(unittest.TestCase):
                     conn.execute("INSERT INTO live_engine_control VALUES (1, 'stopped', 'Stopped')")
                     conn.execute("CREATE TABLE positions (id TEXT, status TEXT)")
                     conn.execute("CREATE TABLE live_position_metadata (position_id TEXT)")
-                    conn.execute("INSERT INTO positions VALUES ('pending_entry')")
+                    conn.execute("INSERT INTO positions VALUES ('pos-1', 'pending_entry')")
+                    conn.execute("INSERT INTO live_position_metadata VALUES ('pos-1')")
                     try:
                         yield conn
                     finally:
@@ -168,7 +169,8 @@ class PolymarketReadinessTests(unittest.TestCase):
                     conn.row_factory = sqlite3.Row
                     conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
                     conn.execute("INSERT INTO live_engine_control VALUES (1, 'stopped', 'Oprit')")
-                    conn.execute("CREATE TABLE positions (status TEXT)")
+                    conn.execute("CREATE TABLE positions (id TEXT, status TEXT)")
+                    conn.execute("CREATE TABLE live_position_metadata (position_id TEXT)")
                     try:
                         yield conn
                     finally:
