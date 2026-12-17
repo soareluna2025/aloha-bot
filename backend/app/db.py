@@ -1225,7 +1225,7 @@ class Database:
                 if eligibility is None or str(eligibility["state"]) != "eligible":
                     raise RuntimeError("LIVE BUY blocked because match eligibility changed before POST")
                 snapshot = conn.execute(
-                    """SELECT s.payload_json FROM selected_matches s
+                    """SELECT s.payload_json,o.match_id FROM selected_matches s
                        JOIN orders o ON o.match_id=s.source_match_id WHERE o.id=?""",
                     (order_id,),
                 ).fetchone()
@@ -1255,7 +1255,7 @@ class Database:
                     ).total_seconds()
                     from .paper import MAX_MATCH_AGE_SECONDS
                     valid_snapshot = (
-                        source_id == str(match.get("source_match_id") or "")
+                        source_id == str(snapshot["match_id"])
                         and bool(source_id) and fixture_id == source_id
                         and (status in {"live", "in_play", "inplay"}
                              or status_short in {"1H", "2H", "ET", "LIVE"})
