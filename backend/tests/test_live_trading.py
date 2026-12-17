@@ -85,9 +85,10 @@ class LiveTradingPlanningTests(unittest.TestCase):
         shallow = plan_live_entry(match(), market("0.87", "1"), settings, Decimal("20"), fee, NOW)
         self.assertTrue(shallow.decision.eligible)
         self.assertEqual(shallow.bankroll_budget, Decimal("10"))
-        self.assertEqual(shallow.gross_order_amount, Decimal("0.87"))
+        self.assertEqual(shallow.gross_order_amount, Decimal("10"))
+        self.assertEqual(shallow.estimated_total, Decimal("0.87"))
         args = build_fak_buy_arguments(shallow)
-        self.assertEqual(args["amount"], "0.87000000")
+        self.assertEqual(args["amount"], "10")
         self.assertEqual(args["max_spend"], "10")
 
     def test_fak_entry_rejects_when_no_ask_is_within_saved_price_limit(self):
