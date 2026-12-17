@@ -652,7 +652,7 @@ class Database:
                 "SELECT state FROM match_eligibility WHERE source_match_id=?",
                 (source_match_id,),
             ).fetchone()
-            if eligibility is not None and str(eligibility["state"]) != "eligible":
+            if eligibility is None or str(eligibility["state"]) != "eligible":
                 raise RuntimeError("match is not eligible for a new LIVE entry")
             conn.execute(
                 """INSERT INTO positions
@@ -777,7 +777,7 @@ class Database:
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT position_id FROM orders WHERE id=?", (order_id,)
+                "SELECT position_id,side FROM orders WHERE id=?", (order_id,)
             ).fetchone()
             if row is None:
                 raise ValueError("LIVE order intent does not exist")
@@ -797,6 +797,26 @@ class Database:
                     "UPDATE positions SET status='pending_entry',updated_at_utc=? WHERE id=?",
                     (submitted_at_utc, row["position_id"]),
                 )
+            elif status == "rejected" and str(row["side"]) == "BUY" and row["position_id"]:
+                position_id = str(row["position_id"])
+                other_pending = conn.execute(
+                    """SELECT COUNT(*) FROM orders o
+                       JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE o.position_id=? AND o.id<>?
+                         AND (m.reconcile_status IN ('pending','reconciliation_required')
+                              OR o.status IN ('pending_submit','submitted','submission_unknown','partially_filled'))""",
+                    (position_id, order_id),
+                ).fetchone()[0]
+                any_fills = conn.execute(
+                    "SELECT COUNT(*) FROM order_fills WHERE order_id IN (SELECT id FROM orders WHERE position_id=?)",
+                    (position_id,),
+                ).fetchone()[0]
+                if not other_pending and not any_fills:
+                    conn.execute(
+                        """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                           WHERE id=? AND status='pending_entry'""",
+                        (submitted_at_utc, submitted_at_utc, position_id),
+                    )
 
     def paper_open_matches(self) -> list[dict[str, Any]]:
         """Return original match snapshots needed to manage open paper positions."""
