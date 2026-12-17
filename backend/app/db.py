@@ -599,8 +599,18 @@ class Database:
         """Return persisted source snapshots for live positions, even after queue removal."""
         with self.connection() as conn:
             rows = conn.execute(
-                """SELECT m.match_payload_json FROM live_position_metadata m
+                """SELECT
+                       COALESCE(
+                           (SELECT f.payload_json FROM match_feed_snapshots f
+                            WHERE f.source='aloha' AND f.source_match_id=m.source_match_id
+                            ORDER BY f.received_at_utc DESC LIMIT 1),
+                           m.match_payload_json
+                       ) AS match_payload_json,
+                       e.state AS eligibility_state,e.reason AS eligibility_reason,
+                       e.goal_detected_at_utc
+                   FROM live_position_metadata m
                    JOIN positions p ON p.id=m.position_id
+                   LEFT JOIN match_eligibility e ON e.source_match_id=m.source_match_id
                    WHERE p.status IN ('pending_entry','open','partially_filled','closing')
                    ORDER BY p.created_at_utc"""
             ).fetchall()
@@ -609,6 +619,10 @@ class Database:
             try:
                 payload = json.loads(row["match_payload_json"])
                 if isinstance(payload, dict) and payload.get("source_match_id"):
+                    payload["eligibility_state"] = row["eligibility_state"] or "eligible"
+                    payload["eligibility_reason"] = row["eligibility_reason"]
+                    payload["goal_detected_at_utc"] = row["goal_detected_at_utc"]
+                    payload["purchase_suspended"] = payload["eligibility_state"] == "goal_pending"
                     matches.append(payload)
             except (TypeError, ValueError):
                 continue
