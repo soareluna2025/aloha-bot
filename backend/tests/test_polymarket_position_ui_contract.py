@@ -15,7 +15,7 @@ class PolymarketPositionUiContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("item.current_size ?? item.size ?? 0", source)
-        self.assertIn('displayed.redeemable === true', source)
+        self.assertIn('item.redeemable === true', source)
         self.assertIn('"REDEEMABLE"', source)
         self.assertIn('"RĂSCUMPĂRABILĂ"', source)
         self.assertIn("displayed.total_cost_usdc", source)
