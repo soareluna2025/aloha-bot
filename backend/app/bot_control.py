@@ -94,7 +94,10 @@ def bot_dashboard_status(database: Any, account: dict[str, Any], engine_availabl
     with database.connection() as conn:
         bot = conn.execute("SELECT state, message FROM live_engine_control WHERE id=1").fetchone()
         position = conn.execute(
-            "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
+            """SELECT 1 FROM positions p
+               JOIN live_position_metadata pm ON pm.position_id=p.id
+               WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+               LIMIT 1"""
         ).fetchone()
     account_ready, blockers = polymarket_account_readiness(
         account, allow_zero_collateral=position is not None,
