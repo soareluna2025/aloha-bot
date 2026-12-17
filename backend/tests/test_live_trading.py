@@ -156,6 +156,31 @@ class LiveTradingPlanningTests(unittest.TestCase):
         }
         self.assertEqual(parse_account_trade(trade).fee, Decimal("1.05000"))
 
+    def test_collect_fills_uses_only_exact_order_associations_and_deduplicates(self):
+        from backend.app.live_trading import collect_fills_for_order
+        trade = {
+            "id": "trade-a", "side": "BUY", "size": "5", "price": "0.80",
+            "fee_rate_bps": "100", "trader_side": "TAKER",
+            "matched_at": "2026-12-17T10:00:01Z",
+            "taker_order_id": "order-a", "maker_orders": [],
+        }
+        unrelated = dict(trade, id="trade-b", taker_order_id="other-order")
+        fills = collect_fills_for_order([trade, unrelated, trade], "order-a", "BUY")
+        self.assertEqual(len(fills), 1)
+        self.assertEqual(fills[0].trade_id, "trade-a")
+        self.assertEqual(fills[0].fee, Decimal("0.00080"))
+
+    def test_collect_fills_rejects_side_mismatch(self):
+        from backend.app.live_trading import collect_fills_for_order
+        trade = {
+            "id": "trade-sell", "side": "SELL", "size": "1", "price": "0.99",
+            "fee_rate_bps": "100", "trader_side": "TAKER",
+            "matched_at": "2026-12-17T10:00:01Z",
+            "taker_order_id": "order-buy", "maker_orders": [],
+        }
+        with self.assertRaisesRegex(ValueError, "side does not match"):
+            collect_fills_for_order([trade], "order-buy", "BUY")
+
     def test_trade_fee_and_order_association_are_parsed(self):
         trade = {
             "id": "trade-1", "side": "BUY", "size": "10", "price": "0.80",
