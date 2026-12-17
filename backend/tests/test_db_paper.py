@@ -69,7 +69,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 10)
+            self.assertEqual(db.health()["schema_version"], 11)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -106,7 +106,7 @@ class DatabaseFoundationTests(unittest.TestCase):
 
             db.initialize()
 
-            self.assertEqual(db.health()["schema_version"], 10)
+            self.assertEqual(db.health()["schema_version"], 11)
             self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-fixture-42")
             self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.15)
             with db.connection() as conn:
@@ -176,7 +176,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 conn.execute("PRAGMA user_version = 4")
 
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 10)
+            self.assertEqual(db.health()["schema_version"], 11)
             self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-v4-fixture")
             self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.41)
             with db.connection() as conn:
@@ -189,7 +189,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 })
 
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 10)
+            self.assertEqual(db.health()["schema_version"], 11)
             with db.connection() as conn:
                 self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
