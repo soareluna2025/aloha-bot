@@ -23,6 +23,9 @@ DATA_BASE = "https://data-api.polymarket.com"
 MARKET_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 DISCOVERY_RETRY_SECONDS = 60
 POLL_SECONDS = 10
+WS_HEARTBEAT_INTERVAL_SECONDS = 10
+WS_HEARTBEAT_TIMEOUT_SECONDS = 10
+WS_RECONNECT_DELAY_SECONDS = 2
 CONNECTIVITY_STALE_SECONDS = 30
 QUOTE_STALE_SECONDS = 30
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
@@ -795,47 +798,107 @@ class PolymarketService:
             if not asset_ids:
                 await asyncio.sleep(2)
                 continue
+            disconnect_reason = "connection_closed"
             try:
                 async with websockets.connect(MARKET_WS, ping_interval=None, close_timeout=5, max_size=2**20) as ws:
                     await ws.send(json.dumps({"assets_ids": asset_ids, "type": "market", "custom_feature_enabled": True}))
                     self._ws_connected = True
-                    missed_pong = False
                     await self._resync_assets(asset_ids)
-                    while not self._stop.is_set():
-                        if sorted(self.store.asset_ids()) != asset_ids:
-                            break
-                        try:
-                            message = await asyncio.wait_for(ws.recv(), timeout=10)
-                        except asyncio.TimeoutError:
-                            if missed_pong:
-                                raise ConnectionError("Polymarket WebSocket heartbeat timed out.")
-                            await ws.send("PING")
-                            missed_pong = True
-                            continue
-                        if message == "PONG":
-                            missed_pong = False
-                            self._ws_last_pong_at = utc_now()
-                            self._set_connectivity("connected", "Polymarket WebSocket heartbeat confirmed.")
-                            continue
-                        if message == "PING":
-                            await ws.send("PONG")
-                            continue
-                        try:
-                            events = json.loads(message)
-                        except (TypeError, ValueError):
-                            continue
-                        for event in (events if isinstance(events, list) else [events]):
-                            if isinstance(event, dict):
-                                self._apply_market_event(event)
+                    pong_received = asyncio.Event()
+                    send_lock = asyncio.Lock()
+
+                    async def receive_messages() -> None:
+                        while not self._stop.is_set():
+                            if sorted(self.store.asset_ids()) != asset_ids:
+                                return
+                            message = await ws.recv()
+                            if message == "PONG":
+                                pong_received.set()
+                                self._ws_last_pong_at = utc_now()
+                                self._set_connectivity("connected", "Polymarket WebSocket heartbeat confirmed.")
+                                continue
+                            if message == "PING":
+                                async with send_lock:
+                                    await ws.send("PONG")
+                                continue
+                            try:
+                                events = json.loads(message)
+                            except (TypeError, ValueError):
+                                continue
+                            for event in (events if isinstance(events, list) else [events]):
+                                if isinstance(event, dict):
+                                    self._apply_market_event(event)
+
+                    async def send_heartbeats() -> None:
+                        while not self._stop.is_set():
+                            await asyncio.sleep(WS_HEARTBEAT_INTERVAL_SECONDS)
+                            if self._stop.is_set():
+                                return
+                            # Clear before sending so a delayed PONG from an earlier
+                            # heartbeat cannot satisfy the current heartbeat.
+                            pong_received.clear()
+                            async with send_lock:
+                                await ws.send("PING")
+                            try:
+                                await asyncio.wait_for(
+                                    pong_received.wait(),
+                                    timeout=WS_HEARTBEAT_TIMEOUT_SECONDS,
+                                )
+                            except asyncio.TimeoutError as exc:
+                                raise ConnectionError(
+                                    "Polymarket WebSocket heartbeat timed out: PONG not received."
+                                ) from exc
+
+                    receiver_task = asyncio.create_task(
+                        receive_messages(), name="polymarket-market-ws-receiver"
+                    )
+                    heartbeat_task = asyncio.create_task(
+                        send_heartbeats(), name="polymarket-market-ws-heartbeat"
+                    )
+                    tasks = {receiver_task, heartbeat_task}
+                    try:
+                        done, pending = await asyncio.wait(
+                            tasks, return_when=asyncio.FIRST_COMPLETED
+                        )
+                        for task in done:
+                            task.result()
+                        if self._stop.is_set():
+                            disconnect_reason = "service_stopping"
+                        elif sorted(self.store.asset_ids()) != asset_ids:
+                            disconnect_reason = "subscription_changed"
+                        else:
+                            raise ConnectionError(
+                                "Polymarket WebSocket receiver stopped unexpectedly."
+                            )
+                    finally:
+                        for task in tasks:
+                            if not task.done():
+                                task.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)
             except asyncio.CancelledError:
+                disconnect_reason = "service_stopping"
+                self._invalidate_quotes(disconnect_reason)
+                LOGGER.info(
+                    "Polymarket market WebSocket disconnected at %s: %s",
+                    utc_now(), disconnect_reason,
+                )
                 raise
             except Exception as exc:
-                LOGGER.warning("Polymarket market WebSocket disconnected: %s", exc)
-                self._invalidate_quotes("WebSocket disconnected")
-                await asyncio.sleep(2)
+                disconnect_reason = f"{type(exc).__name__}: {exc}"
+                LOGGER.warning(
+                    "Polymarket market WebSocket disconnected at %s: %s",
+                    utc_now(), disconnect_reason,
+                )
+                self._invalidate_quotes(disconnect_reason)
+                await asyncio.sleep(WS_RECONNECT_DELAY_SECONDS)
             else:
-                self._invalidate_quotes("WebSocket subscription changed")
-                await asyncio.sleep(0.1)
+                LOGGER.info(
+                    "Polymarket market WebSocket disconnected at %s: %s",
+                    utc_now(), disconnect_reason,
+                )
+                self._invalidate_quotes(disconnect_reason)
+                if disconnect_reason == "subscription_changed":
+                    await asyncio.sleep(0.1)
 
     async def _resync_assets(self, asset_ids: list[str]) -> None:
         states = {
