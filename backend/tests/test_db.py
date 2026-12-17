@@ -69,7 +69,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 6)
+            self.assertEqual(db.health()["schema_version"], 7)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -106,7 +106,7 @@ class DatabaseFoundationTests(unittest.TestCase):
 
             db.initialize()
 
-            self.assertEqual(db.health()["schema_version"], 6)
+            self.assertEqual(db.health()["schema_version"], 7)
             self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-fixture-42")
             self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.15)
             with db.connection() as conn:
@@ -130,7 +130,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(db.dashboard()["bot_settings"]["max_buy_price_cents"], 91)
             with db.connection() as conn:
                 event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
-            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91})
+            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "stake_mode": "fixed", "stake_amount_usdc": 100})
 
     def test_max_buy_price_setting_rejects_out_of_range_values(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -143,6 +143,33 @@ class DatabaseFoundationTests(unittest.TestCase):
             for value in (85.5, True):
                 with self.assertRaises(ValueError):
                     db.update_bot_settings(value, "2026-12-16T12:00:00Z")
+
+    def test_stake_mode_and_amount_persist_across_initialization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "stake-settings.sqlite3")
+            db.initialize()
+            defaults = db.get_bot_settings()
+            self.assertEqual(defaults["stake_mode"], "fixed")
+            self.assertEqual(defaults["stake_amount_usdc"], 100)
+            saved = db.update_bot_settings(88, "2026-12-17T10:00:00Z", "unlimited", 100)
+            self.assertEqual(saved["stake_mode"], "unlimited")
+            self.assertEqual(saved["stake_amount_usdc"], 100)
+            db.initialize()
+            persisted = db.get_bot_settings()
+            self.assertEqual(persisted["stake_mode"], "unlimited")
+            self.assertEqual(persisted["stake_amount_usdc"], 100)
+            self.assertEqual(persisted["max_buy_price_cents"], 88)
+
+    def test_stake_settings_reject_invalid_mode_and_amount(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "stake-settings-range.sqlite3")
+            db.initialize()
+            for mode in ("", "unlimited-ish", None):
+                with self.assertRaises(ValueError):
+                    db.update_bot_settings(85, "2026-12-17T10:00:00Z", mode, 100)
+            for amount in (0, 5001, 1.5, True):
+                with self.assertRaises(ValueError):
+                    db.update_bot_settings(85, "2026-12-17T10:00:00Z", "fixed", amount)
 
     def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
