@@ -398,8 +398,11 @@ def static_audit() -> None:
         and '"${STAKE_SETTINGS_AFTER}" == "${STAKE_SETTINGS_BEFORE}"' in installer
         and "stake-settings.before.txt" in installer
         and "stake-settings.after.txt" in installer
-        and 'SAVED_STAKE_MODE}" != "fixed"' in installer
-        and 'SAVED_STAKE_AMOUNT}" != "1"' in installer
+        # Accept both supported stake modes and the documented 1-5000 USDC range.
+        and 'mode not in {"fixed", "unlimited"}' in installer
+        and "not 1 <= amount <= 5000" in installer
+        # The installer must not force operators to fixed / 1 USDC.
+        and 'if [[ "${SAVED_STAKE_MODE}" != "fixed" || "${SAVED_STAKE_AMOUNT}" != "1" ]]; then' not in installer
         and "UPDATE bot_settings SET max_buy_price_cents=?,stake_mode=?,stake_amount_usdc=?" in installer
         and "systemctl daemon-reload" not in installer
         and "ufw " not in installer.lower()
