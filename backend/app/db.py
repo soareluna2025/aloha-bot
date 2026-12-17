@@ -408,7 +408,16 @@ class Database:
             ).fetchall()
             processed = {
                 str(row["source_match_id"]) for row in conn.execute(
-                    "SELECT DISTINCT source_match_id FROM positions WHERE source_match_id IS NOT NULL"
+                    """SELECT DISTINCT p.source_match_id FROM positions p
+                       WHERE p.source_match_id IS NOT NULL
+                         AND (
+                             p.status IN ('pending_entry','open','partially_filled','closing')
+                             OR EXISTS (
+                                 SELECT 1 FROM orders o
+                                 JOIN order_fills f ON f.order_id=o.id
+                                 WHERE o.position_id=p.id AND o.side='BUY'
+                             )
+                         )"""
                 ).fetchall()
             }
             remaining = 0
