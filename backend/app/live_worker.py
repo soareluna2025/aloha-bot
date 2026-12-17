@@ -89,6 +89,7 @@ class LiveTradingEngine:
         self._last_entry_scan_at: datetime | None = None
         self._trading_allowed = False
         self._geoblock_allowed = False
+        self._last_gate_blocker: str | None = None
         self._startup_recovery_done = False
 
     def _bot_state(self) -> str:
@@ -261,14 +262,29 @@ class LiveTradingEngine:
                 and fully_approved
             )
             if not self._trading_allowed:
+                if not self._geoblock_allowed:
+                    blocker = "server_ip_geoblock"
+                elif closed_only is not False:
+                    blocker = "closed_only_mode"
+                else:
+                    blocker = "trading_approvals_missing"
                 LOGGER.error(
                     "LIVE CLOB execution gate closed: geoblock=%s closed_only=%s approvals=%s",
                     geoblock.get("blocked") if isinstance(geoblock, dict) else "unknown",
                     closed_only, fully_approved,
                 )
+                if blocker != self._last_gate_blocker:
+                    self._enqueue_error("execution-gate", blocker)
+                self._last_gate_blocker = blocker
+            else:
+                self._last_gate_blocker = None
         except Exception as exc:
             self._trading_allowed = False
             self._geoblock_allowed = False
+            blocker = "preflight_" + type(exc).__name__
+            if blocker != self._last_gate_blocker:
+                self._enqueue_error("execution-gate", blocker)
+            self._last_gate_blocker = blocker
             LOGGER.exception("LIVE CLOB execution preflight failed: %s", type(exc).__name__)
         return self._trading_allowed
 
