@@ -207,6 +207,10 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
               "price": "0.80", "fee": "0", "filled_at_utc": self.stamp}],
             self.stamp, terminal_status="filled",
         )
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "5",
+        }]
         return intent
 
     async def test_goal_confirmed_and_bid_at_99_cents_creates_bounded_fak_sell(self):
