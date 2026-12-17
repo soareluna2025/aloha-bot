@@ -179,6 +179,23 @@ rollback() {
     if [[ -f "${DB_FILE}" ]]; then
       chown "${DB_OWNER}" "${DB_FILE}" || true
       chmod "${DB_MODE}" "${DB_FILE}" || true
+      if [[ -f "${BACKUP_DIR}/stake-settings.before.txt" ]]; then
+        IFS='|' read -r old_price old_mode old_amount < "${BACKUP_DIR}/stake-settings.before.txt"
+        python3 - "${DB_FILE}" "${old_price}" "${old_mode}" "${old_amount}" <<'PY' || true
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], timeout=10)
+try:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(bot_settings)")}
+    if {"max_buy_price_cents", "stake_mode", "stake_amount_usdc"}.issubset(columns):
+        conn.execute(
+            "UPDATE bot_settings SET max_buy_price_cents=?,stake_mode=?,stake_amount_usdc=? WHERE id=1",
+            (int(sys.argv[2]), sys.argv[3], int(sys.argv[4])),
+        )
+        conn.commit()
+finally:
+    conn.close()
+PY
+      fi
     fi
     systemctl start "${SERVICE}" || true
     echo "Codul a fost restaurat; baza de date a fost păstrată pentru a nu pierde operațiuni noi." >&2
