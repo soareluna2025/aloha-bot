@@ -730,6 +730,24 @@ class Database:
 
         self.maybe_enqueue_live_queue_low_notification(reconciled_at_utc)
 
+    def recover_live_redeem_submissions(self, recovered_at_utc: str) -> int:
+        """Convert interrupted relayer submissions into locked reconciliation state."""
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='reconciliation_required',
+                   updated_at_utc=? WHERE redeem_status='submitting'""",
+                (recovered_at_utc,),
+            )
+            if cursor.rowcount:
+                conn.execute(
+                    "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                    ("live_redeem_restart_recovery",
+                     json.dumps({"positions": cursor.rowcount}, separators=(",", ":")),
+                     recovered_at_utc),
+                )
+            return cursor.rowcount
+
     def live_open_positions(self) -> list[dict[str, Any]]:
         """Return persisted LIVE positions with their market and redemption state."""
         with self.connection() as conn:
@@ -821,10 +839,27 @@ class Database:
                 raise ValueError("LIVE redemption position does not exist")
             if str(row["redeem_status"]) != "submitting":
                 raise RuntimeError("LIVE redemption is not in the submitting state")
+            position = conn.execute(
+                "SELECT filled_shares FROM positions WHERE id=?", (position_id,)
+            ).fetchone()
+            if position is None:
+                raise ValueError("LIVE redemption position is missing")
+            payout = Decimal(str(position["filled_shares"] or "0"))
             conn.execute(
                 """UPDATE live_position_metadata SET redeem_status='redeemed',
                    redeem_tx_hash=?,updated_at_utc=? WHERE position_id=?""",
                 (tx_hash, completed_at_utc, position_id),
+            )
+            conn.execute(
+                """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                   WHERE id=?""",
+                (completed_at_utc, completed_at_utc, position_id),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO capital_ledger
+                   (event_type,amount,currency,external_ref,created_at_utc)
+                   VALUES ('settlement',?,'USDC',?,?)""",
+                (str(payout), "live-redeem:" + position_id, completed_at_utc),
             )
             conn.execute(
                 "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
@@ -860,6 +895,25 @@ class Database:
                 raise ValueError("LIVE redemption position does not exist")
             if str(row["redeem_status"]) != "reconciliation_required":
                 raise RuntimeError("LIVE redemption does not require reconciliation")
+            if outcome in {"redeemed", "lost"}:
+                position = conn.execute(
+                    "SELECT filled_shares FROM positions WHERE id=?", (position_id,)
+                ).fetchone()
+                if position is None:
+                    raise ValueError("LIVE redemption position is missing")
+                conn.execute(
+                    """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                       WHERE id=?""",
+                    (reconciled_at_utc, reconciled_at_utc, position_id),
+                )
+                if outcome == "redeemed":
+                    payout = Decimal(str(position["filled_shares"] or "0"))
+                    conn.execute(
+                        """INSERT OR IGNORE INTO capital_ledger
+                           (event_type,amount,currency,external_ref,created_at_utc)
+                           VALUES ('settlement',?,'USDC',?,?)""",
+                        (str(payout), "live-redeem:" + position_id, reconciled_at_utc),
+                    )
             conn.execute(
                 """UPDATE live_position_metadata SET redeem_status=?,redeem_tx_hash=?,
                    updated_at_utc=? WHERE position_id=?""",
@@ -899,6 +953,11 @@ class Database:
                 """UPDATE live_position_metadata SET redeem_status='lost',
                    updated_at_utc=? WHERE position_id=?""",
                 (at_utc, position_id),
+            )
+            conn.execute(
+                """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                   WHERE id=?""",
+                (at_utc, at_utc, position_id),
             )
             conn.execute(
                 "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
