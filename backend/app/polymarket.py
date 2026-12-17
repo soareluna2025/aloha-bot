@@ -256,6 +256,7 @@ class PolymarketService:
         self._ws_last_pong_at: str | None = None
         self._wake = asyncio.Event()
         self._book_versions: dict[str, int] = {}
+        self._match_locks: dict[str, asyncio.Lock] = {}
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -297,6 +298,7 @@ class PolymarketService:
         except RuntimeError:
             self._loop = None
         self._update_callback_pending = False
+        self._match_locks = {}
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._ws_task = None
@@ -559,6 +561,14 @@ class PolymarketService:
             self._books[asset_id] = book
 
     async def refresh_match(self, match: dict[str, Any]) -> dict[str, Any]:
+        match_id = str(match.get("source_match_id") or "")
+        if not match_id:
+            return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
+        lock = self._match_locks.setdefault(match_id, asyncio.Lock())
+        async with lock:
+            return await self._refresh_match_locked(match)
+
+    async def _refresh_match_locked(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
         if not match_id:
             return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
