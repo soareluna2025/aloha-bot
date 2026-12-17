@@ -9,7 +9,7 @@ from typing import Optional
 
 from fastapi import Header, HTTPException, Request
 
-SESSION_COOKIE_NAME = "__Host-aloha_dashboard_session"
+SESSION_COOKIE_NAME = "aloha_dashboard_session"
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
 
 
