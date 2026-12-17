@@ -343,6 +343,8 @@ def static_audit() -> None:
         and '"${STAKE_SETTINGS_AFTER}" == "${STAKE_SETTINGS_BEFORE}"' in installer
         and "stake-settings.before.txt" in installer
         and "stake-settings.after.txt" in installer
+        and 'SAVED_STAKE_MODE}" != "fixed"' in installer
+        and 'SAVED_STAKE_AMOUNT}" != "1"' in installer
         and "UPDATE bot_settings SET max_buy_price_cents=?,stake_mode=?,stake_amount_usdc=?" in installer
         and "systemctl daemon-reload" not in installer
         and "ufw " not in installer.lower()
