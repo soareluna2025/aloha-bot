@@ -401,7 +401,7 @@ class Database:
                 return {"remaining": None, "notified": False, "reason": "bot_not_running"}
             rows = conn.execute(
                 """SELECT s.source_match_id,s.payload_json,
-                          COALESCE(e.state,'eligible') AS eligibility_state
+                          e.state AS eligibility_state
                    FROM selected_matches s LEFT JOIN match_eligibility e
                      ON e.source_match_id=s.source_match_id
                    ORDER BY s.selection_order,s.received_at_utc"""
