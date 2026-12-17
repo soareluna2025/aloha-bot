@@ -58,6 +58,30 @@ fi
 OLD_SHA="$(run_git rev-parse HEAD)"
 DB_OWNER="$(stat -c '%u:%g' "${DB_FILE}")"
 DB_MODE="$(stat -c '%a' "${DB_FILE}")"
+STAKE_SETTINGS_BEFORE="$(python3 - "${DB_FILE}" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+try:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(bot_settings)")}
+    required = {"max_buy_price_cents", "stake_mode", "stake_amount_usdc"}
+    if not required.issubset(columns):
+        raise SystemExit("Saved stake settings are missing; refusing deployment.")
+    row = conn.execute(
+        "SELECT max_buy_price_cents,stake_mode,stake_amount_usdc FROM bot_settings WHERE id=1"
+    ).fetchone()
+    if row is None:
+        raise SystemExit("Saved bot_settings row is missing; refusing deployment.")
+    price, mode, amount = int(row[0]), str(row[1]), int(row[2])
+    if not 60 <= price <= 95 or mode not in {"fixed", "unlimited"} or not 1 <= amount <= 5000:
+        raise SystemExit("Saved stake settings are invalid; refusing deployment.")
+    print(f"{price}|{mode}|{amount}")
+finally:
+    conn.close()
+PY
+)"
+[[ "${STAKE_SETTINGS_BEFORE}" =~ ^[0-9]+\|(fixed|unlimited)\|[0-9]+$ ]] || {
+  echo "Nu pot confirma setările de miză salvate; instalarea este oprită." >&2; exit 1;
+}
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="/var/backups/aloha-bot-safe-install-${STAMP}"
 install -d -o root -g root -m 0700 "${BACKUP_DIR}"
@@ -65,6 +89,8 @@ chmod 0700 "${BACKUP_DIR}"
 printf '%s\n' "${OLD_SHA}" > "${BACKUP_DIR}/previous-commit.txt"
 printf '%s\n' "${DB_OWNER}" > "${BACKUP_DIR}/database-owner.txt"
 printf '%s\n' "${DB_MODE}" > "${BACKUP_DIR}/database-mode.txt"
+printf '%s\n' "${STAKE_SETTINGS_BEFORE}" > "${BACKUP_DIR}/stake-settings.before.txt"
+chmod 0600 "${BACKUP_DIR}/stake-settings.before.txt"
 
 preserve_manifest() {
   local output="$1"
@@ -226,6 +252,25 @@ PY
 [[ "${DB_SCHEMA_AFTER}" == "${EXPECTED_DB_SCHEMA_VERSION}" ]] || {
   echo "Versiune SQLite neașteptată: ${DB_SCHEMA_AFTER}; expected ${EXPECTED_DB_SCHEMA_VERSION}." >&2; exit 1;
 }
+STAKE_SETTINGS_AFTER="$(python3 - "${DB_FILE}" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+try:
+    row = conn.execute(
+        "SELECT max_buy_price_cents,stake_mode,stake_amount_usdc FROM bot_settings WHERE id=1"
+    ).fetchone()
+    if row is None:
+        raise SystemExit("Saved bot_settings row is missing after migration.")
+    print(f"{int(row[0])}|{str(row[1])}|{int(row[2])}")
+finally:
+    conn.close()
+PY
+)"
+[[ "${STAKE_SETTINGS_AFTER}" == "${STAKE_SETTINGS_BEFORE}" ]] || {
+  echo "Setările de miză/preț s-au modificat neașteptat: înainte=${STAKE_SETTINGS_BEFORE}, după=${STAKE_SETTINGS_AFTER}; rollback." >&2; exit 1;
+}
+printf '%s\n' "${STAKE_SETTINGS_AFTER}" > "${BACKUP_DIR}/stake-settings.after.txt"
+chmod 0600 "${BACKUP_DIR}/stake-settings.after.txt"
 case "${LIVE_CONTROL_STATE_AFTER}" in
   stopped|running|stopping|error) ;;
   *) echo "Stare LIVE invalidă după migrare: ${LIVE_CONTROL_STATE_AFTER}" >&2; exit 1 ;;
