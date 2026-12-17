@@ -454,7 +454,7 @@ class Database:
             remaining = 0
             for row in rows:
                 source_id = str(row["source_match_id"])
-                if source_id in processed or str(row["eligibility_state"]) != "eligible":
+                if source_id in processed or str(row["eligibility_state"]) not in {"eligible", "goal_pending"}:
                     continue
                 try:
                     match = json.loads(row["payload_json"])
