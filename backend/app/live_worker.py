@@ -87,6 +87,7 @@ class LiveTradingEngine:
         self._last_geoblock_check: datetime | None = None
         self._resolution_checked_at: dict[str, datetime] = {}
         self._trading_allowed = False
+        self._geoblock_allowed = False
         self._startup_recovery_done = False
 
     def _bot_state(self) -> str:
@@ -229,10 +230,13 @@ class LiveTradingEngine:
                 if isinstance(approvals, dict)
                 else getattr(approvals, "is_fully_approved", False) is True
             )
-            self._trading_allowed = (
+            self._geoblock_allowed = (
                 isinstance(geoblock, dict)
                 and geoblock.get("blocked") is False
                 and bool(str(geoblock.get("ip") or "").strip())
+            )
+            self._trading_allowed = (
+                self._geoblock_allowed
                 and closed_only is False
                 and fully_approved
             )
@@ -244,6 +248,7 @@ class LiveTradingEngine:
                 )
         except Exception as exc:
             self._trading_allowed = False
+            self._geoblock_allowed = False
             LOGGER.exception("LIVE CLOB execution preflight failed: %s", type(exc).__name__)
         return self._trading_allowed
 
@@ -398,6 +403,8 @@ class LiveTradingEngine:
                     self.database.mark_live_position_lost(position_id, now_utc)
                 return
             if resolution.get("outcome") == "yes" and redeem_state == "not_started":
+                if not self._geoblock_allowed:
+                    return
                 identity = self.database.mark_live_redeem_started(position_id, now_utc)
                 try:
                     outcome = await sdk.redeem_positions(condition_id=identity["condition_id"])
