@@ -203,7 +203,7 @@ def plan_live_entry(
                              Decimal("0"), Decimal("0"), Decimal("0"), max_price, asset_id)
     return LiveEntryPlan(
         decision, str(settings.get("stake_mode")), budget,
-        fill.gross_amount, fill.fees, fill.total_amount, max_price, asset_id,
+        budget, fill.fees, fill.total_amount, max_price, asset_id,
     )
 
 
