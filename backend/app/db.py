@@ -944,6 +944,11 @@ class Database:
             raise ValueError("LIVE redemption position and timestamp are required")
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            if not live_state or str(live_state["state"]) != "running":
+                raise RuntimeError("LIVE redemption is blocked unless the engine is running")
             row = conn.execute(
                 """SELECT p.status,pm.condition_id,pm.redeem_status
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1252,7 +1257,7 @@ class Database:
 
     def prepare_live_sell_intent(
         self, *, idempotency_key: str, position_id: str, request: dict[str, Any],
-        now_utc: str,
+        now_utc: str, allow_stopping: bool = False,
     ) -> dict[str, Any]:
         """Persist a SELL intent against an existing open position before posting it."""
         from decimal import Decimal, InvalidOperation
@@ -1273,8 +1278,9 @@ class Database:
             live_state = conn.execute(
                 "SELECT state FROM live_engine_control WHERE id=1"
             ).fetchone()
-            if not live_state or str(live_state["state"]) not in {"running", "stopping"}:
-                raise RuntimeError("LIVE SELL requires an explicitly running or stopping engine")
+            current_state = str(live_state["state"]) if live_state else "stopped"
+            if current_state != "running" and not (allow_stopping and current_state == "stopping"):
+                raise RuntimeError("LIVE SELL requires running state unless it is an explicit STOP exit")
             position = conn.execute(
                 """SELECT p.status,p.filled_shares,pm.asset_id
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1326,7 +1332,9 @@ class Database:
         return {"created": True, "order_id": order_id, "position_id": position_id,
                 "status": "pending_submit"}
 
-    def mark_live_order_submission_started(self, order_id: str, started_at_utc: str) -> None:
+    def mark_live_order_submission_started(
+        self, order_id: str, started_at_utc: str, *, allow_stopping: bool = False,
+    ) -> None:
         """Persist the transition immediately before POST; a crash afterward is ambiguous."""
         if not order_id or not started_at_utc:
             raise ValueError("LIVE order ID and submission timestamp are required")
@@ -1346,6 +1354,10 @@ class Database:
             side = str(row["side"]).upper()
             if side == "BUY" and live_state != "running":
                 raise RuntimeError("LIVE BUY blocked because explicit START is no longer active")
+            if side == "SELL" and live_state != "running" and not (
+                allow_stopping and live_state == "stopping"
+            ):
+                raise RuntimeError("LIVE SELL blocked outside running state unless it is a STOP exit")
             if side == "BUY":
                 eligibility = conn.execute(
                     """SELECT e.state FROM match_eligibility e
