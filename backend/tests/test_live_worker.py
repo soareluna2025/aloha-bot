@@ -391,12 +391,13 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             except asyncio.CancelledError:
                 pass
 
-    async def test_stop_request_serializes_with_the_final_buy_submission_lock(self):
-        await self.engine._entry_lock.acquire()
+    async def test_stop_state_is_persisted_immediately_and_waits_for_active_cycle(self):
+        await self.engine._cycle_lock.acquire()
         task = asyncio.create_task(self.engine.request_stop(self.stamp))
         await asyncio.sleep(0)
-        self.assertEqual(self.engine._bot_state(), "running")
-        self.engine._entry_lock.release()
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertFalse(task.done())
+        self.engine._cycle_lock.release()
         result = await task
         self.assertTrue(result["ok"])
         self.assertEqual(result["state"], "stopped")
