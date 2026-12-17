@@ -557,6 +557,44 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.engine._bot_state(), "stopping")
 
+    async def test_stop_during_redemption_preflight_blocks_redeem_and_switches_to_stop_sell(self):
+        await self._create_open_position()
+        self.market.resolution = {"resolved": True, "outcome": "yes"}
+        geoblock_started = asyncio.Event()
+        release_geoblock = asyncio.Event()
+        calls = 0
+
+        async def delayed_geoblock():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {"blocked": False, "ip": "192.0.2.10", "country": "US"}
+            geoblock_started.set()
+            await release_geoblock.wait()
+            return {"blocked": False, "ip": "192.0.2.10", "country": "US"}
+
+        self.engine.geoblock_checker = delayed_geoblock
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(geoblock_started.wait(), timeout=1.0)
+
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        for _ in range(100):
+            if self.engine._bot_state() == "stopping":
+                break
+            await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "stopping")
+
+        release_geoblock.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(len(self.sdk.create_calls), 1)
+        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
+        self.assertEqual(self.engine._bot_state(), "stopping")
+
     async def test_ambiguous_redemption_blocks_any_followup_sell(self):
         intent = await self._create_open_position()
         position = self.db.live_open_positions()[0]
