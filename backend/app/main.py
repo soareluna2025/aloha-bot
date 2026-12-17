@@ -952,14 +952,14 @@ async def start_bot() -> dict:
 
     now = iso_utc(utc_now())
     with DB.connection() as conn:
-        current = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+        current = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
         if current and str(current["state"]) != "stopped":
             raise HTTPException(
                 status_code=409,
                 detail={"code": "bot_not_stopped", "message": "Botul nu este în starea stopped."},
             )
         conn.execute(
-            "UPDATE bot_state SET state='running',message=?,updated_at_utc=? WHERE id=1",
+            "UPDATE live_engine_control SET state='running',message=?,updated_at_utc=? WHERE id=1",
             ("LIVE pornit după verificările read-only ale contului și portofelului.", now),
         )
         conn.execute(
@@ -978,7 +978,7 @@ async def start_bot() -> dict:
 async def stop_bot() -> dict:
     now = iso_utc(utc_now())
     with DB.connection() as conn:
-        current = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+        current = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
         current_state = str(current["state"]) if current else "stopped"
         if current_state not in {"running", "stopping"}:
             raise HTTPException(
@@ -1000,7 +1000,7 @@ async def stop_bot() -> dict:
             if open_position else "Botul este oprit."
         )
         conn.execute(
-            "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
+            "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
             (next_state, message, now),
         )
     try:
