@@ -246,6 +246,11 @@ class Database:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # WAL lets dashboard readers proceed while the ingestion and trading workers write.
+        with sqlite3.connect(self.path, timeout=10) as wal_conn:
+            journal_mode = str(wal_conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]).casefold()
+            if journal_mode != "wal":
+                raise RuntimeError(f"SQLite WAL mode could not be enabled (got {journal_mode!r}).")
         with self.connection() as conn:
             conn.executescript(SCHEMA)
             paper_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_positions)").fetchall()}
@@ -278,6 +283,7 @@ class Database:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 10000")
+        conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
             conn.commit()
@@ -291,6 +297,7 @@ class Database:
         with self.connection() as conn:
             conn.execute("SELECT 1").fetchone()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            journal_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).casefold()
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -300,7 +307,7 @@ class Database:
                    detail=excluded.detail""",
                 (checked_at,),
             )
-        return {"status": "connected", "schema_version": version}
+        return {"status": "connected", "schema_version": version, "journal_mode": journal_mode}
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
         inserted = updated = duplicates = stale = 0
