@@ -300,7 +300,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db.mark_live_redeem_started(position["id"], stamp)
             with self.assertRaisesRegex(RuntimeError, "already submitted"):
                 db.mark_live_redeem_started(position["id"], stamp)
-            db.mark_live_redeem_unknown(position["id"], stamp, "timeout")
+            self.assertEqual(db.recover_live_redeem_submissions(stamp), 1)
             with self.assertRaisesRegex(RuntimeError, "unresolved"):
                 db.mark_live_redeem_started(position["id"], stamp)
             db.mark_live_redeem_reconciled(position["id"], "not_started", stamp)
@@ -308,8 +308,14 @@ class DatabaseFoundationTests(unittest.TestCase):
             db.mark_live_redeem_completed(position["id"], "0xredeemtx", stamp)
             with db.connection() as conn:
                 row = conn.execute(
-                    "SELECT redeem_status,redeem_tx_hash FROM live_position_metadata WHERE position_id=?",
+                    """SELECT m.redeem_status,m.redeem_tx_hash,p.status AS position_status
+                       FROM live_position_metadata m JOIN positions p ON p.id=m.position_id
+                       WHERE m.position_id=?""",
                     (position["id"],),
+                ).fetchone()
+                settlement = conn.execute(
+                    "SELECT amount FROM capital_ledger WHERE external_ref=?",
+                    ("live-redeem:" + position["id"],),
                 ).fetchone()
                 alerts = conn.execute(
                     "SELECT COUNT(*) FROM telegram_outbox WHERE event_id=?",
@@ -317,6 +323,8 @@ class DatabaseFoundationTests(unittest.TestCase):
                 ).fetchone()[0]
             self.assertEqual(row["redeem_status"], "redeemed")
             self.assertEqual(row["redeem_tx_hash"], "0xredeemtx")
+            self.assertEqual(row["position_status"], "closed")
+            self.assertEqual(settlement["amount"], "5")
             self.assertEqual(alerts, 1)
 
     def test_live_queue_telegram_alert_fires_at_ten_remaining_once_per_cycle(self):
