@@ -299,6 +299,24 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["side"], "SELL")
         self.assertEqual(row["status"], "submitted")
 
+    async def test_stop_keeps_managing_existing_position_but_never_opens_a_new_buy(self):
+        await self._create_open_position()
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.99"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(len(self.sdk.create_calls), 1)
+        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
+        self.assertEqual(self.sdk.post_calls, [{"signed": True}])
+        self.assertEqual(self.engine._bot_state(), "stopping")
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
     async def test_ambiguous_redemption_blocks_any_followup_sell(self):
         intent = await self._create_open_position()
         position = self.db.live_open_positions()[0]
