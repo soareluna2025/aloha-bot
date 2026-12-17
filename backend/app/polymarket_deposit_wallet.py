@@ -27,7 +27,35 @@ from .polymarket_secret_store import read_credential
 RELAYER_BASE = "https://relayer-v2.polymarket.com"
 OWNER_PRIVATE_KEY_CREDENTIAL = "polymarket-owner-private-key"
 EXPECTED_WALLET_TYPE = "DEPOSIT_WALLET"
+GEOBLOCK_URL = "https://polymarket.com/api/geoblock"
+GEOBLOCK_TIMEOUT_SECONDS = 10.0
 DEPLOYMENT_TIMEOUT_SECONDS = 10.0
+
+
+async def fetch_geoblock_state(*, http_client_factory: Any | None = None) -> dict[str, Any]:
+    """Check the server's outbound IP against Polymarket's official geoblock endpoint."""
+    factory = http_client_factory or httpx.AsyncClient
+    async with factory(timeout=GEOBLOCK_TIMEOUT_SECONDS) as client:
+        response = await client.get(GEOBLOCK_URL)
+        response.raise_for_status()
+        payload = response.json()
+    if not isinstance(payload, dict) or type(payload.get("blocked")) is not bool:
+        raise RuntimeError("Polymarket geoblock response is missing a boolean blocked field.")
+    ip = payload.get("ip")
+    country = payload.get("country")
+    region = payload.get("region")
+    if not isinstance(ip, str) or not ip.strip():
+        raise RuntimeError("Polymarket geoblock response is missing the detected server IP.")
+    if not isinstance(country, str) or len(country.strip()) != 2:
+        raise RuntimeError("Polymarket geoblock response is missing the detected server country.")
+    if region is not None and not isinstance(region, str):
+        raise RuntimeError("Polymarket geoblock response contains an invalid region.")
+    return {
+        "blocked": payload["blocked"],
+        "ip": ip.strip(),
+        "country": country.strip().upper(),
+        "region": region.strip() if isinstance(region, str) else None,
+    }
 CREDENTIALS_TIMEOUT_SECONDS = 10.0
 
 
