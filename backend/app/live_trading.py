@@ -14,7 +14,7 @@ from .paper import (
     PaperFill,
     evaluate_entry_candidate,
     polymarket_fee_calculator,
-    simulate_fok_buy_budget,
+    PaperFill,
 )
 
 LIVE_MAX_ENTRY_MINUTE = 60
@@ -88,6 +88,69 @@ def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -
     raise ValueError("unknown stake mode")
 
 
+def simulate_fak_buy_budget(
+    budget: Decimal,
+    asks: list[dict[str, Any]],
+    fee_calculator: Any,
+    max_price: Decimal,
+) -> PaperFill:
+    """Estimate a FAK BUY: consume available depth up to the budget and allow partial fills."""
+    if not budget.is_finite() or budget <= 0:
+        return PaperFill(False, "available_balance_must_be_positive")
+    if fee_calculator is None:
+        return PaperFill(False, "fee_model_unverified")
+    levels: list[tuple[Decimal, Decimal]] = []
+    try:
+        for level in asks:
+            price, size = _decimal(level.get("price")), _decimal(level.get("size"))
+            if price is None or size is None or price <= 0 or price > 1 or size <= 0:
+                return PaperFill(False, "order_book_level_invalid")
+            levels.append((price, size))
+    except (AttributeError, TypeError):
+        return PaperFill(False, "order_book_invalid")
+    levels.sort(key=lambda item: item[0])
+
+    remaining = budget
+    gross = Decimal("0")
+    fees = Decimal("0")
+    fills: list[dict[str, Decimal]] = []
+    share_unit = Decimal("0.000001")
+    dust_limit = Decimal("0.00001")
+
+    for price, size in levels:
+        if remaining <= dust_limit or price > max_price:
+            break
+        max_units = int((min(size, remaining / price) / share_unit).to_integral_value(rounding=ROUND_DOWN))
+        low, high, best = 0, max_units, 0
+        while low <= high:
+            mid = (low + high) // 2
+            quantity = share_unit * mid
+            try:
+                fee = _decimal(fee_calculator(price, quantity))
+            except Exception:
+                return PaperFill(False, "fee_calculation_failed")
+            if fee is None or fee < 0:
+                return PaperFill(False, "fee_calculation_invalid")
+            if price * quantity + fee <= remaining:
+                best, low = mid, mid + 1
+            else:
+                high = mid - 1
+        if best == 0:
+            continue
+        quantity = share_unit * best
+        fee = _decimal(fee_calculator(price, quantity))
+        if fee is None or fee < 0:
+            return PaperFill(False, "fee_calculation_invalid")
+        fills.append({"price": price, "shares": quantity, "fee": fee})
+        gross += price * quantity
+        fees += fee
+        remaining -= price * quantity + fee
+
+    if not fills:
+        return PaperFill(False, "fak_no_fill_available")
+    return PaperFill(True, "fak_fillable", tuple(fills), gross, fees, gross + fees)
+
+
 def plan_live_entry(
     match: dict[str, Any],
     market: dict[str, Any] | None,
@@ -126,7 +189,7 @@ def plan_live_entry(
     budget = resolve_stake_budget(settings, available_balance)
     book = market.get("book") if isinstance(market.get("book"), dict) else {}
     fee_calculator = polymarket_fee_calculator(rate, exponent)
-    fill: PaperFill = simulate_fok_buy_budget(
+    fill: PaperFill = simulate_fak_buy_budget(
         budget,
         book.get("asks") if isinstance(book.get("asks"), list) else [],
         fee_calculator,
