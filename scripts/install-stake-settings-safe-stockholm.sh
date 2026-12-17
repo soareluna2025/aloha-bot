@@ -137,6 +137,10 @@ finally:
     conn.close()
 PY
 )"
+if [[ "${LIVE_CONTROL_TABLE_BEFORE}" != "missing" && "${LIVE_CONTROL_TABLE_BEFORE}" != "stopped" ]]; then
+  echo "LIVE trebuie să fie stopped înainte de instalare; starea curentă este ${LIVE_CONTROL_TABLE_BEFORE}. Instalarea este oprită." >&2
+  exit 1
+fi
 
 python3 - "${DB_FILE}" "${BACKUP_DIR}/aloha-bot.sqlite3" "${BACKUP_DIR}/database-schema-version.txt" <<'PY'
 import sqlite3, sys
@@ -295,8 +299,8 @@ PY
 printf '%s\n' "${STAKE_SETTINGS_AFTER}" > "${BACKUP_DIR}/stake-settings.after.txt"
 chmod 0600 "${BACKUP_DIR}/stake-settings.after.txt"
 case "${LIVE_CONTROL_STATE_AFTER}" in
-  stopped|running|stopping|error) ;;
-  *) echo "Stare LIVE invalidă după migrare: ${LIVE_CONTROL_STATE_AFTER}" >&2; exit 1 ;;
+  stopped) ;;
+  *) echo "LIVE nu a rămas stopped după migrare: ${LIVE_CONTROL_STATE_AFTER}; rollback." >&2; exit 1 ;;
 esac
 if [[ "${LIVE_CONTROL_TABLE_BEFORE}" == "missing" && "${LIVE_CONTROL_STATE_AFTER}" != "stopped" ]]; then
   echo "Prima migrare LIVE nu a pornit în starea stopped; rollback." >&2; exit 1
