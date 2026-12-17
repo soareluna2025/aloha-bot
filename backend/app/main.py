@@ -158,8 +158,8 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
 async def monitor_aloha_api() -> None:
     while True:
         try:
-            if mark_aloha_api_stale():
-                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+            if await asyncio.to_thread(mark_aloha_api_stale):
+                await sockets.request_dashboard_update()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -379,7 +379,7 @@ async def monitor_paper() -> None:
             current = _paper_status_signature()
             if current != previous:
                 previous = current
-                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+                await sockets.request_dashboard_update()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -458,7 +458,7 @@ async def monitor_synthetic_paper() -> None:
             current = json.dumps(current_status, sort_keys=True, separators=(",", ":"))
             if current != previous:
                 previous = current
-                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+                await sockets.request_dashboard_update()
             previous_status = current_status
         except asyncio.CancelledError:
             raise
@@ -482,6 +482,7 @@ async def lifespan(_: FastAPI):
             TELEGRAM._command_polling_healthy = False
             LOGGER.exception("Initial Telegram command-control verification failed")
     PAPER.reconcile()
+    await sockets.start()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
     paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
@@ -496,6 +497,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        await sockets.stop()
         live_worker.cancel()
         aloha_monitor.cancel()
         paper_monitor.cancel()
@@ -553,8 +555,52 @@ app.include_router(polymarket_account_router)
 
 
 class DashboardSockets:
+    BROADCAST_INTERVAL_SECONDS = 1.0
+
     def __init__(self) -> None:
         self.clients: set[WebSocket] = set()
+        self._update_requested = asyncio.Event()
+        self._update_task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        if self._update_task is None or self._update_task.done():
+            self._update_task = asyncio.create_task(self._run_updates(), name="dashboard-broadcast-coalescer")
+
+    async def stop(self) -> None:
+        task = self._update_task
+        self._update_task = None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def request_dashboard_update(self) -> None:
+        if self._update_task is None or self._update_task.done():
+            payload = await asyncio.to_thread(dashboard_snapshot)
+            await self.broadcast({"type": "dashboard", "data": payload})
+            return
+        self._update_requested.set()
+
+    async def _run_updates(self) -> None:
+        loop = asyncio.get_running_loop()
+        last_broadcast = 0.0
+        while True:
+            await self._update_requested.wait()
+            self._update_requested.clear()
+            delay = max(0.0, self.BROADCAST_INTERVAL_SECONDS - (loop.time() - last_broadcast))
+            if delay:
+                await asyncio.sleep(delay)
+            self._update_requested.clear()
+            try:
+                snapshot = await asyncio.to_thread(dashboard_snapshot)
+                await self.broadcast({"type": "dashboard", "data": snapshot})
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("Dashboard snapshot broadcast failed")
+            last_broadcast = loop.time()
 
     async def connect(self, socket: WebSocket) -> None:
         await socket.accept()
@@ -578,7 +624,7 @@ sockets = DashboardSockets()
 
 
 async def broadcast_market_update() -> None:
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
 
 
 POLYMARKET._update_callback = broadcast_market_update
@@ -623,7 +669,7 @@ def dashboard_snapshot() -> dict:
         "tracked_matches": len(states),
         "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
         "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
-        "markets": [POLYMARKET.get_match_state(source_id) for source_id in states],
+        "markets": [POLYMARKET.get_match_state(source_id, cached_state=market_state) for source_id, market_state in states.items()],
     }
     return data
 
@@ -636,7 +682,7 @@ async def dashboard_login(payload: dict) -> JSONResponse:
     now = utc_now()
     token = secrets.token_urlsafe(48)
     expires = now + timedelta(days=30)
-    create_dashboard_session(token, iso_utc(now), iso_utc(expires))
+    await asyncio.to_thread(create_dashboard_session, token, iso_utc(now), iso_utc(expires))
     result = JSONResponse({"authenticated": True, "expires_at_utc": iso_utc(expires)})
     result.set_cookie(
         key=SESSION_COOKIE_NAME, value=token, max_age=30 * 24 * 60 * 60,
@@ -671,9 +717,9 @@ def health() -> dict:
 
 
 @app.get("/api/v1/dashboard", dependencies=[Depends(require_api_token)])
-def get_dashboard() -> dict:
+async def get_dashboard() -> dict:
     try:
-        return dashboard_snapshot()
+        return await asyncio.to_thread(dashboard_snapshot)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Dashboard data unavailable") from exc
 
@@ -731,7 +777,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
                 f"service:aloha_api:connected:{received_at}",
                 "ALOHA-BOT — conexiunea Aloha API a fost RESTABILITĂ.",
             )
-        await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        await sockets.request_dashboard_update()
         return {
             "status": "accepted",
             "batch_id": batch.batch_id,
@@ -756,7 +802,7 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
         f"aloha-match-removed:{source_match_id}:{removed_at}",
         f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
     )
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return {"status": "removed", "source_match_id": source_match_id}
 
 
@@ -834,7 +880,7 @@ async def start_synthetic_paper(x_paper_control_token: str | None = Header(defau
     result = SYNTHETIC_PAPER.start()
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER start refused."))
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return result
 
 
@@ -844,7 +890,7 @@ async def stop_synthetic_paper(x_paper_control_token: str | None = Header(defaul
     result = SYNTHETIC_PAPER.stop()
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER stop refused."))
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return result
 
 
@@ -854,7 +900,7 @@ async def close_synthetic_paper_position(x_paper_control_token: str | None = Hea
     result = SYNTHETIC_PAPER.close_position()
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER close refused."))
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return result
 
 
@@ -1001,7 +1047,7 @@ async def start_bot() -> dict:
     LIVE_START_CANCEL_REQUESTED = False
     try:
         try:
-            await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+            await sockets.request_dashboard_update()
         except Exception:
             LOGGER.exception("Could not broadcast LIVE start-preflight state")
         return await _start_bot_impl()
@@ -1080,7 +1126,7 @@ async def _start_bot_impl() -> dict:
         DB.maybe_enqueue_live_queue_low_notification(now)
     except Exception:
         LOGGER.exception("Could not enqueue low-match Telegram warning on LIVE start")
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return {"state": "running", "message": "LIVE bot pornit.", "preflight": preflight}
 
 
@@ -1090,7 +1136,7 @@ async def stop_bot() -> dict:
     if LIVE_START_IN_PROGRESS and LIVE_ENGINE._bot_state() == "stopped":
         LIVE_START_CANCEL_REQUESTED = True
         message = "START a fost anulat înainte ca motorul LIVE să pornească."
-        await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        await sockets.request_dashboard_update()
         return {"state": "stopped", "message": message}
     now = iso_utc(utc_now())
     result = await LIVE_ENGINE.request_stop(now)
@@ -1105,7 +1151,7 @@ async def stop_bot() -> dict:
         TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
     except Exception:
         LOGGER.exception("Could not enqueue Telegram STOP notification")
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return {"state": next_state, "message": message}
 
 
@@ -1113,7 +1159,12 @@ async def stop_bot() -> dict:
 async def dashboard_websocket(socket: WebSocket) -> None:
     await socket.accept()
     cookie_token = socket.cookies.get(SESSION_COOKIE_NAME)
-    if not dashboard_session_is_valid(cookie_token):
+    try:
+        cookie_valid = await asyncio.to_thread(dashboard_session_is_valid, cookie_token)
+    except HTTPException:
+        await socket.close(code=1011, reason="Session store unavailable.")
+        return
+    if not cookie_valid:
         try:
             authentication = await asyncio.wait_for(socket.receive_json(), timeout=10)
         except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
@@ -1125,10 +1176,11 @@ async def dashboard_websocket(socket: WebSocket) -> None:
             return
     sockets.clients.add(socket)
     try:
-        await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
+        initial_snapshot = await asyncio.to_thread(dashboard_snapshot)
+        await socket.send_json({"type": "dashboard", "data": initial_snapshot})
         while True:
-            await asyncio.sleep(15)
-            await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
+            await asyncio.sleep(25)
+            await socket.send_json({"type": "heartbeat", "at_utc": iso_utc(utc_now())})
     except WebSocketDisconnect:
         sockets.disconnect(socket)
     except Exception:
