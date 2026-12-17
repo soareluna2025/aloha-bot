@@ -341,6 +341,8 @@ def static_audit() -> None:
         and "sha256sum -c database-backup.sha256" in installer
         and 'chmod 0600 "${BACKUP_DIR}/aloha-bot.sqlite3"' in installer
         and "LIVE_CONTROL_STATE_AFTER" in installer
+        and "LIVE trebuie să fie stopped înainte de instalare" in installer
+        and 'stopped) ;;' in installer
         and "EXPECTED_DB_SCHEMA_VERSION" in installer
         and "STAKE_SETTINGS_BEFORE" in installer
         and "STAKE_SETTINGS_AFTER" in installer
