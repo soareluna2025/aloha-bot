@@ -21,7 +21,7 @@ AUTH_HEADERS = {"Authorization": f"Bearer {API_TOKEN}"}
 
 class DashboardApiSecurityTests(unittest.TestCase):
     def setUp(self):
-        self.client_context = TestClient(app)
+        self.client_context = TestClient(app, base_url="https://testserver")
         self.client = self.client_context.__enter__()
         self.environment = patch.dict(os.environ, {"ALOHABOT_API_TOKEN": API_TOKEN})
         self.environment.start()
