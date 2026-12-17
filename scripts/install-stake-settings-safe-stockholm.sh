@@ -5,7 +5,8 @@ APP_DIR="/home/alohabot/aloha-bot"
 APP_USER="alohabot"
 PRODUCTION_BRANCH="fix/stockholm-telegram-20261215"
 TARGET_BRANCH="feat/real-trading-deposit-wallet"
-MINIMUM_COMMIT="140a8b20c20934960c3ae4c3d61b4ad54e8fd345"
+MINIMUM_COMMIT="0b89f31269a102753705152b52b04c968e3d40fd"
+EXPECTED_DB_SCHEMA_VERSION="9"
 SERVICE="aloha-bot-api.service"
 DB_FILE="/var/lib/aloha-bot/aloha-bot.sqlite3"
 ENV_FILE="/etc/aloha-bot/aloha-bot.env"
@@ -59,6 +60,7 @@ DB_MODE="$(stat -c '%a' "${DB_FILE}")"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="/var/backups/aloha-bot-safe-install-${STAMP}"
 install -d -o root -g root -m 0700 "${BACKUP_DIR}"
+chmod 0700 "${BACKUP_DIR}"
 printf '%s\n' "${OLD_SHA}" > "${BACKUP_DIR}/previous-commit.txt"
 printf '%s\n' "${DB_OWNER}" > "${BACKUP_DIR}/database-owner.txt"
 printf '%s\n' "${DB_MODE}" > "${BACKUP_DIR}/database-mode.txt"
@@ -67,20 +69,44 @@ preserve_manifest() {
   local output="$1"
   {
     for path in "${ENV_FILE}" "${UNIT_FILE}"; do
-      if [[ -f "${path}" ]]; then sha256sum "${path}"; else printf 'MISSING %s\n' "${path}"; fi
+      if [[ -f "${path}" ]]; then
+        sha256sum "${path}"
+        stat -c 'MODE_OWNER %a %u:%g %n' "${path}"
+      else
+        printf 'MISSING %s\n' "${path}"
+      fi
     done
     if [[ -d "${DROPIN_DIR}" ]]; then
       find "${DROPIN_DIR}" -maxdepth 1 -type f -print0 | sort -z | xargs -0 -r sha256sum
+      find "${DROPIN_DIR}" -maxdepth 1 -type f -exec stat -c 'MODE_OWNER %a %u:%g %n' {} \; | sort
     fi
     if [[ -d "${CREDENTIAL_DIR}" ]]; then
       find "${CREDENTIAL_DIR}" -maxdepth 1 -type f -name 'aloha-bot-*' -print0 | sort -z | xargs -0 -r sha256sum
+      find "${CREDENTIAL_DIR}" -maxdepth 1 -type f -name 'aloha-bot-*' -exec stat -c 'MODE_OWNER %a %u:%g %n' {} \; | sort
     fi
   } > "${output}"
 }
 
 preserve_manifest "${BACKUP_DIR}/protected-files.before.sha256"
 
-python3 - "${DB_FILE}" "${BACKUP_DIR}/aloha-bot.sqlite3" <<'PY'
+LIVE_CONTROL_TABLE_BEFORE="$(python3 - "${DB_FILE}" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+try:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_engine_control'"
+    ).fetchone()
+    if not exists:
+        print("missing")
+    else:
+        row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+        print(row[0] if row else "missing_row")
+finally:
+    conn.close()
+PY
+)"
+
+python3 - "${DB_FILE}" "${BACKUP_DIR}/aloha-bot.sqlite3" "${BACKUP_DIR}/database-schema-version.txt" <<'PY'
 import sqlite3, sys
 source = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
 target = sqlite3.connect(sys.argv[2])
@@ -91,14 +117,21 @@ finally:
     source.close()
 check = sqlite3.connect("file:" + sys.argv[2] + "?mode=ro", uri=True)
 try:
-    result = check.execute("PRAGMA integrity_check").fetchone()[0]
-    if result != "ok":
-        raise SystemExit("SQLite backup integrity_check failed: " + str(result))
+    for pragma in ("integrity_check", "quick_check"):
+        result = check.execute("PRAGMA " + pragma).fetchone()[0]
+        if result != "ok":
+            raise SystemExit("SQLite backup " + pragma + " failed: " + str(result))
+    with open(sys.argv[3], "w", encoding="utf-8") as output:
+        output.write(str(check.execute("PRAGMA user_version").fetchone()[0]) + "\\n")
 finally:
     check.close()
 PY
-chown root:root "${BACKUP_DIR}/aloha-bot.sqlite3"
-chmod 0600 "${BACKUP_DIR}/aloha-bot.sqlite3"
+chown root:root "${BACKUP_DIR}/aloha-bot.sqlite3" "${BACKUP_DIR}/database-schema-version.txt"
+chmod 0600 "${BACKUP_DIR}/aloha-bot.sqlite3" "${BACKUP_DIR}/database-schema-version.txt"
+BACKUP_SIZE="$(stat -c '%s' "${BACKUP_DIR}/aloha-bot.sqlite3")"
+[[ "${BACKUP_SIZE}" -gt 0 ]] || { echo "Backup SQLite este gol." >&2; exit 1; }
+sha256sum "${BACKUP_DIR}/aloha-bot.sqlite3" > "${BACKUP_DIR}/database-backup.sha256"
+chmod 0600 "${BACKUP_DIR}/database-backup.sha256"
 
 DEPLOY_STARTED=0
 rollback() {
@@ -150,6 +183,46 @@ for attempt in $(seq 1 15); do
 done
 [[ "${healthy}" -eq 1 ]] || { echo "Verificarea serviciului/API a eșuat după restart." >&2; exit 1; }
 
+DB_OWNER_AFTER="$(stat -c '%u:%g' "${DB_FILE}")"
+DB_MODE_AFTER="$(stat -c '%a' "${DB_FILE}")"
+[[ "${DB_OWNER_AFTER}" == "${DB_OWNER}" ]] || {
+  echo "Proprietarul bazei SQLite s-a schimbat după instalare." >&2; exit 1;
+}
+[[ "${DB_MODE_AFTER}" == "${DB_MODE}" ]] || {
+  echo "Permisiunile bazei SQLite s-au schimbat după instalare." >&2; exit 1;
+}
+read -r DB_SCHEMA_AFTER LIVE_CONTROL_STATE_AFTER < <(python3 - "${DB_FILE}" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+try:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_engine_control'"
+    ).fetchone()
+    if not exists:
+        raise SystemExit("live_engine_control table is missing after migration")
+    row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+    if row is None:
+        raise SystemExit("live_engine_control safety row is missing after migration")
+    print(version, row[0])
+finally:
+    conn.close()
+PY
+)
+[[ "${DB_SCHEMA_AFTER}" == "${EXPECTED_DB_SCHEMA_VERSION}" ]] || {
+  echo "Versiune SQLite neașteptată: ${DB_SCHEMA_AFTER}; expected ${EXPECTED_DB_SCHEMA_VERSION}." >&2; exit 1;
+}
+case "${LIVE_CONTROL_STATE_AFTER}" in
+  stopped|running|stopping|error) ;;
+  *) echo "Stare LIVE invalidă după migrare: ${LIVE_CONTROL_STATE_AFTER}" >&2; exit 1 ;;
+esac
+if [[ "${LIVE_CONTROL_TABLE_BEFORE}" == "missing" && "${LIVE_CONTROL_STATE_AFTER}" != "stopped" ]]; then
+  echo "Prima migrare LIVE nu a pornit în starea stopped; rollback." >&2; exit 1
+fi
+if [[ "${LIVE_CONTROL_TABLE_BEFORE}" != "missing" && "${LIVE_CONTROL_TABLE_BEFORE}" != "${LIVE_CONTROL_STATE_AFTER}" ]]; then
+  echo "Starea LIVE persistentă s-a modificat neașteptat în timpul instalării; rollback." >&2; exit 1
+fi
+
 preserve_manifest "${BACKUP_DIR}/protected-files.after.sha256"
 if ! diff -u "${BACKUP_DIR}/protected-files.before.sha256" "${BACKUP_DIR}/protected-files.after.sha256"; then
   echo "Un fișier de configurare/credential protejat s-a modificat; rollback." >&2
@@ -164,4 +237,6 @@ echo "Health: HTTP ${health_code}"
 echo "Endpoint settings protejat: HTTP ${settings_code} fără token"
 echo "Configurație, drop-in-uri systemd și credentiale: nemodificate"
 echo "Backup root-only: ${BACKUP_DIR}"
-echo "Notă: START rămâne blocat până la implementarea și validarea motorului LIVE."
+echo "Backup SQLite: ${BACKUP_SIZE} bytes; SHA256 verificabil în database-backup.sha256"
+echo "Schema SQLite: ${DB_SCHEMA_AFTER}; stare LIVE păstrată: ${LIVE_CONTROL_STATE_AFTER}"
+echo "Motorul LIVE nu este armat de instalator; START necesită acțiunea explicită a utilizatorului."
