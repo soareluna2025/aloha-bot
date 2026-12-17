@@ -925,7 +925,12 @@ def update_bot_price_settings(payload: dict) -> dict:
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
     account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
-    account_ready, blockers = polymarket_account_readiness(account)
+    live_work_pending = bool(
+        DB.live_open_positions() or DB.live_orders_requiring_reconciliation()
+    )
+    account_ready, blockers = polymarket_account_readiness(
+        account, allow_zero_collateral=live_work_pending,
+    )
     if not account_ready:
         raise HTTPException(
             status_code=409,
