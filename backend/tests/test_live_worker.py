@@ -391,6 +391,48 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             except asyncio.CancelledError:
                 pass
 
+    async def test_stop_during_buy_signing_blocks_post_order(self):
+        class BlockingSignSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.sign_started = asyncio.Event()
+                self.release_sign = asyncio.Event()
+
+            async def create_market_order(self, **kwargs):
+                self.create_calls.append(kwargs)
+                self.sign_started.set()
+                await self.release_sign.wait()
+                return {"signed": True}
+
+        self.sdk = BlockingSignSDK()
+        self.engine.sdk_factory = lambda: self._sdk_factory()
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(self.sdk.sign_started.wait(), timeout=1.0)
+
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        for _ in range(100):
+            if self.engine._bot_state() == "stopping":
+                break
+            await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "stopping")
+        self.assertFalse(stop.done())
+
+        self.sdk.release_sign.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.sdk.create_calls[0]["side"], "BUY")
+        self.assertEqual(self.sdk.post_calls, [])
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT status,error FROM orders WHERE side='BUY' ORDER BY created_at_utc DESC LIMIT 1"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "rejected")
+        self.assertIn("submission_blocked_before_post", row["error"])
+        self.assertEqual(self.engine._bot_state(), "stopping")
+
     async def test_stop_state_is_persisted_immediately_and_waits_for_active_cycle(self):
         await self.engine._cycle_lock.acquire()
         task = asyncio.create_task(self.engine.request_stop(self.stamp))
