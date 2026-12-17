@@ -40,7 +40,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -748,8 +748,9 @@
 
     const start = $("startButton");
     const stop = $("stopButton");
-    start.disabled = !(state.connected && current.can_start === true && !state.controlPending);
-    stop.disabled = !(state.connected && current.can_stop === true && !state.controlPending);
+    start.disabled = !(state.connected && current.can_start === true && !state.startPending && !state.stopPending);
+    const stopDuringStart = state.startPending && current.start_in_progress === true;
+    stop.disabled = !(state.connected && (current.can_stop === true || stopDuringStart) && !state.stopPending);
 
     let note = "Botul este oprit.";
     if (stateName === "starting") note = "START verifică în siguranță contul și portofelul. STOP poate anula pornirea.";
@@ -762,7 +763,16 @@
   }
 
   async function requestBotAction(action) {
-    if (state.controlPending || !state.connected) return;
+    if (!state.connected) return;
+    if (action === "start") {
+      if (state.startPending || state.stopPending) return;
+      state.startPending = true;
+    } else {
+      if (state.stopPending) return;
+      const startWasAcknowledged = state.startPending && state.snapshot && state.snapshot.bot && state.snapshot.bot.start_in_progress === true;
+      if (state.startPending && !startWasAcknowledged) return;
+      state.stopPending = true;
+    }
     state.controlPending = true;
     if (state.snapshot) renderBot(state.snapshot.bot);
     try {
@@ -774,16 +784,23 @@
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = payload.detail;
+        const code = detail && typeof detail === "object" ? detail.code : "";
         const message = detail && typeof detail === "object" ? detail.message : detail;
-        throw new Error(message || ("Comanda " + action.toUpperCase() + " a fost refuzată (HTTP " + response.status + ")."));
+        if (!(action === "start" && code === "start_cancelled_by_stop")) {
+          throw new Error(message || ("Comanda " + action.toUpperCase() + " a fost refuzată (HTTP " + response.status + ")."));
+        }
+        toast("Pornirea LIVE a fost anulată de STOP.");
+      } else {
+        toast(action === "start" ? "Aloha-Bot a pornit." : "Comanda STOP a fost executată.");
       }
-      toast(action === "start" ? "Aloha-Bot a pornit." : "Comanda STOP a fost executată.");
       await refresh();
     } catch (error) {
       toast(error.message || "Comanda nu a putut fi executată.");
       await refresh();
     } finally {
-      state.controlPending = false;
+      if (action === "start") state.startPending = false;
+      else state.stopPending = false;
+      state.controlPending = state.startPending || state.stopPending;
       if (state.snapshot) renderBot(state.snapshot.bot);
     }
   }
