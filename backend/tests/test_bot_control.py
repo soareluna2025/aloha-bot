@@ -90,9 +90,15 @@ class PolymarketReadinessTests(unittest.TestCase):
                         conn.close()
                 return connect()
 
-        status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=True)
+        account = ready_account()
+        account["account_data"]["balance"]["total"] = "0"
+        account["account_data"]["balance"]["available"] = "0"
+        account["account_data"]["balance"]["allowance"] = "0"
+        status = bot_dashboard_status(FakeDatabase(), account, engine_available=True)
+        self.assertTrue(status["account_ready"])
         self.assertTrue(status["position_open"])
         self.assertTrue(status["can_stop"])
+        self.assertTrue(status["can_start"])
 
     def test_start_requires_integrated_engine_and_explicit_live_state(self):
         class FakeDatabase:
