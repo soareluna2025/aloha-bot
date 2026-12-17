@@ -178,9 +178,8 @@ def account_status(public_snapshot: dict | None = None) -> dict:
 
     authentication = result["authentication"]
     authentication["clob_credentials"] = "configured" if authenticated else "not_configured"
-    authentication["relayer_credentials"] = authentication.get("relayer_credentials", "not_configured")
-    authentication["session_key"] = "not_required" if connector_ready else "not_configured"
-    authentication["relayer_credentials"] = "not_required" if connector_ready else "not_configured"
+    authentication["relayer_credentials"] = "not_required"
+    authentication["session_key"] = "not_required"
 
     data = result["account_data"]
     raw_balance = private.get("balance") if isinstance(private.get("balance"), dict) else None

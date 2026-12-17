@@ -94,6 +94,7 @@ class LiveTradingEngine:
         self._startup_recovery_done = False
         # Serialize the final BUY submission boundary against an explicit STOP request.
         self._entry_lock = asyncio.Lock()
+        self._last_stop_cancel_at: datetime | None = None
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
@@ -405,7 +406,11 @@ class LiveTradingEngine:
                 LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
 
         # STOP cancels only open orders owned by this engine; manual orders are untouched.
-        if self._bot_state() == "stopping":
+        if self._bot_state() == "stopping" and (
+            self._last_stop_cancel_at is None
+            or (now - self._last_stop_cancel_at).total_seconds() >= 5
+        ):
+            self._last_stop_cancel_at = now
             try:
                 await self._cancel_owned_open_orders(sdk)
             except Exception as exc:

@@ -131,8 +131,8 @@ class PolymarketAccountScaffoldTests(unittest.TestCase):
         status = account_status()
 
         self.assertEqual(status["authentication"]["clob_credentials"], "not_configured")
-        self.assertEqual(status["authentication"]["relayer_credentials"], "not_configured")
-        self.assertEqual(status["authentication"]["session_key"], "not_configured")
+        self.assertEqual(status["authentication"]["relayer_credentials"], "not_required")
+        self.assertEqual(status["authentication"]["session_key"], "not_required")
         self.assertTrue(all(value is False for value in status["permissions"].values()))
         self.assertFalse(status["safety"]["real_order_execution_enabled"])
         self.assertFalse(status["safety"]["fund_transfers_enabled"])

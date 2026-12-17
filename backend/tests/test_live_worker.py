@@ -358,11 +358,12 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             response={"accepted": True, "shares": "1", "trade_ids": []},
             submitted_at_utc=self.stamp,
         )
-        self.sdk.open_orders = [{"id": "exchange-pending-stop"}]
+        self.sdk.open_orders = [{"id": "exchange-pending-stop"}, {"id": "manual-order"}]
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
         await self.engine.run_once(sdk=self.sdk)
         self.assertEqual(self.sdk.cancel_calls, [["exchange-pending-stop"]])
+        self.assertEqual(self.sdk.open_orders, [{"id": "manual-order"}])
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.engine._bot_state(), "stopping")
 
