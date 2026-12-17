@@ -328,7 +328,7 @@ def static_audit() -> None:
     deploy_flag_at = installer.find("DEPLOY_STARTED=1")
     installer_safe = bool(
         syntax is not None and syntax.returncode == 0
-        and 'TARGET_SHA" != "EXPECTED_TARGET_SHA' in installer
+        and '\u0024{TARGET_SHA}" != "\u0024{EXPECTED_TARGET_SHA' in installer
         and merge_at >= 0 and deploy_flag_at >= 0 and deploy_flag_at < merge_at
         and "PRAGMA integrity_check" in installer
         and "PRAGMA quick_check" in installer
