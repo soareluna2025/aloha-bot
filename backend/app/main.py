@@ -948,7 +948,7 @@ async def stop_bot() -> dict:
                 detail={"code": "bot_not_running", "message": "Botul nu rulează."},
             )
         open_position = conn.execute(
-            "SELECT 1 FROM positions WHERE status IN ('open','partially_filled','closing') LIMIT 1"
+            "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
         ).fetchone()
         next_state = "stopping" if open_position else "stopped"
         message = (
