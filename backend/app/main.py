@@ -958,7 +958,13 @@ async def start_bot() -> dict:
     now = iso_utc(utc_now())
     with DB.connection() as conn:
         current = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
-        if current and str(current["state"]) != "stopped":
+        if current is None:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "live_engine_control_missing",
+                        "message": "Starea de siguranță LIVE nu este inițializată."},
+            )
+        if str(current["state"]) != "stopped":
             raise HTTPException(
                 status_code=409,
                 detail={"code": "bot_not_stopped", "message": "Botul nu este în starea stopped."},
