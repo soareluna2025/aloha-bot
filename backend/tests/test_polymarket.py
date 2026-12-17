@@ -763,6 +763,46 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ping_received.is_set())
         self.assertTrue(resync_started.is_set())
 
+    async def test_websocket_ping_cadence_is_not_stretched_by_pong_latency(self):
+        from unittest.mock import patch
+
+        self.store.save("fixture-ws-cadence", {
+            "source_match_id": "fixture-ws-cadence",
+            "status": "matched",
+            "yes_asset_id": "asset-ws-cadence",
+        })
+        self.service._resync_assets = AsyncMock()
+        ping_times = []
+        incoming = asyncio.Queue()
+
+        class FakeWebSocket:
+            async def __aenter__(inner):
+                return inner
+
+            async def __aexit__(inner, exc_type, exc, tb):
+                return False
+
+            async def send(inner, message):
+                if message == "PING":
+                    ping_times.append(asyncio.get_running_loop().time())
+                    await incoming.put("PONG")
+
+            async def recv(inner):
+                message = await incoming.get()
+                await asyncio.sleep(0.03)
+                if len(ping_times) >= 3:
+                    self.service._stop.set()
+                return message
+
+        with patch("backend.app.polymarket.websockets.connect", return_value=FakeWebSocket()), patch(
+            "backend.app.polymarket.WS_HEARTBEAT_INTERVAL_SECONDS", 0.05
+        ), patch("backend.app.polymarket.WS_HEARTBEAT_TIMEOUT_SECONDS", 0.2):
+            await self.service._websocket_loop()
+
+        self.assertGreaterEqual(len(ping_times), 3)
+        intervals = [right - left for left, right in zip(ping_times, ping_times[1:])]
+        self.assertTrue(all(0.04 <= interval < 0.07 for interval in intervals), intervals)
+
     async def test_websocket_reconnects_when_heartbeat_pong_is_missing(self):
         from unittest.mock import patch
 
