@@ -51,6 +51,34 @@ CREATE TABLE IF NOT EXISTS orders (
     exchange_order_id TEXT UNIQUE, created_at_utc TEXT NOT NULL, updated_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, updated_at_utc);
+CREATE TABLE IF NOT EXISTS live_order_metadata (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    request_json TEXT NOT NULL DEFAULT '{}',
+    response_json TEXT,
+    trade_ids_json TEXT NOT NULL DEFAULT '[]',
+    reconcile_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (reconcile_status IN ('pending','complete','no_fill','reconciliation_required')),
+    last_error TEXT,
+    submitted_at_utc TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_position_metadata (
+    position_id TEXT PRIMARY KEY REFERENCES positions(id),
+    source_match_id TEXT NOT NULL UNIQUE,
+    market_id TEXT NOT NULL,
+    condition_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL,
+    match_payload_json TEXT NOT NULL DEFAULT '{}',
+    sold_shares TEXT NOT NULL DEFAULT '0',
+    sell_proceeds TEXT NOT NULL DEFAULT '0',
+    sell_fees TEXT NOT NULL DEFAULT '0',
+    redeem_status TEXT NOT NULL DEFAULT 'not_started'
+        CHECK (redeem_status IN ('not_started','submitting','redeemed','lost','reconciliation_required')),
+    redeem_tx_hash TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_position_metadata_source
+    ON live_position_metadata(source_match_id);
 CREATE TABLE IF NOT EXISTS order_fills (
     id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), exchange_fill_id TEXT NOT NULL UNIQUE,
     side TEXT NOT NULL CHECK (side IN ('BUY','SELL')), shares TEXT NOT NULL, price TEXT NOT NULL,
@@ -196,7 +224,7 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
             if "stake_amount_usdc" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
-            conn.execute("PRAGMA user_version = 7")
+            conn.execute("PRAGMA user_version = 8")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -340,6 +368,34 @@ class Database:
             payload["purchase_suspended"] = payload["eligibility_state"] == "goal_pending"
             result.append(payload)
         return result
+
+    def active_position_match_ids(self) -> set[str]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT source_match_id FROM positions
+                   WHERE source_match_id IS NOT NULL
+                     AND status IN ('pending_entry','open','partially_filled','closing')"""
+            ).fetchall()
+        return {str(row["source_match_id"]) for row in rows}
+
+    def live_open_matches(self) -> list[dict[str, Any]]:
+        """Return persisted source snapshots for live positions, even after queue removal."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT m.match_payload_json FROM live_position_metadata m
+                   JOIN positions p ON p.id=m.position_id
+                   WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+                   ORDER BY p.created_at_utc"""
+            ).fetchall()
+        matches: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                payload = json.loads(row["match_payload_json"])
+                if isinstance(payload, dict) and payload.get("source_match_id"):
+                    matches.append(payload)
+            except (TypeError, ValueError):
+                continue
+        return matches
 
     def paper_open_matches(self) -> list[dict[str, Any]]:
         """Return original match snapshots needed to manage open paper positions."""
