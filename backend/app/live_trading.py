@@ -1,0 +1,237 @@
+"""Fail-closed LIVE trading primitives.
+
+This module contains deterministic planning and SDK response reconciliation helpers.
+It deliberately does not start a worker or submit orders on import.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from typing import Any, Literal
+
+from .paper import (
+    EntryDecision,
+    PaperFill,
+    evaluate_entry_candidate,
+    polymarket_fee_calculator,
+    simulate_fok_buy_budget,
+)
+
+LIVE_MAX_ENTRY_MINUTE = 60
+LIVE_MAX_QUOTE_AGE_SECONDS = 15
+LIVE_TAKE_PROFIT_PRICE = Decimal("0.99")
+USDC_BASE_UNITS = Decimal("1000000")
+
+
+@dataclass(frozen=True)
+class LiveEntryPlan:
+    decision: EntryDecision
+    stake_mode: str
+    bankroll_budget: Decimal
+    gross_order_amount: Decimal
+    estimated_fees: Decimal
+    estimated_total: Decimal
+    max_price: Decimal
+    asset_id: str
+
+
+@dataclass(frozen=True)
+class LiveFill:
+    trade_id: str
+    side: Literal["BUY", "SELL"]
+    shares: Decimal
+    price: Decimal
+    fee: Decimal
+    filled_at: str
+
+
+def _decimal(value: Any) -> Decimal | None:
+    try:
+        result = Decimal(str(value))
+        return result if result.is_finite() else None
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def collateral_usdc_from_base_units(value: Any) -> Decimal:
+    """SDK collateral balance is an integer base-unit amount (six decimals)."""
+    if isinstance(value, bool):
+        raise ValueError("collateral balance must be integer base units")
+    try:
+        raw = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("collateral balance must be integer base units") from exc
+    if raw < 0:
+        raise ValueError("collateral balance cannot be negative")
+    return Decimal(raw) / USDC_BASE_UNITS
+
+
+def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -> Decimal:
+    """FIXED never scales down; UNLIMITED uses all available collateral to cents."""
+    if not available_balance.is_finite() or available_balance <= 0:
+        raise ValueError("available collateral must be positive")
+    mode = settings.get("stake_mode")
+    if mode == "fixed":
+        amount = _decimal(settings.get("stake_amount_usdc"))
+        if amount is None or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
+            raise ValueError("fixed stake must be an integer from 1 to 5000 USDC")
+        if available_balance < amount:
+            raise ValueError("available collateral is below the saved fixed stake")
+        return amount
+    if mode == "unlimited":
+        # The SDK order amount is cent-precision; retain sub-cent dust rather than
+        # rounding up and risking an overdraft.
+        budget = available_balance.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        if budget <= 0:
+            raise ValueError("available collateral is below one cent")
+        return budget
+    raise ValueError("unknown stake mode")
+
+
+def plan_live_entry(
+    match: dict[str, Any],
+    market: dict[str, Any] | None,
+    settings: dict[str, Any],
+    available_balance: Decimal,
+    fee_info: dict[str, Any],
+    now: Any = None,
+) -> LiveEntryPlan:
+    """Build a bounded FAK BUY plan; no SDK calls or side effects occur here."""
+    max_price_cents = settings.get("max_buy_price_cents")
+    if isinstance(max_price_cents, bool) or not isinstance(max_price_cents, int) or not 60 <= max_price_cents <= 95:
+        raise ValueError("max_buy_price_cents must be an integer from 60 to 95")
+    max_price = Decimal(max_price_cents) / Decimal("100")
+    decision = evaluate_entry_candidate(
+        match,
+        market,
+        now,
+        max_live_minute=LIVE_MAX_ENTRY_MINUTE,
+        max_entry_price=max_price,
+        max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
+    )
+    if not decision.eligible:
+        return LiveEntryPlan(decision, str(settings.get("stake_mode")), Decimal("0"),
+                             Decimal("0"), Decimal("0"), Decimal("0"), max_price, "")
+    if not isinstance(market, dict):
+        raise ValueError("matched market data is required")
+    asset_id = str(market.get("yes_asset_id") or "")
+    if not asset_id:
+        raise ValueError("authorized YES asset ID is missing")
+    if not isinstance(fee_info, dict) or fee_info.get("supported") is not True:
+        raise ValueError("authoritative market fee schedule is not verified")
+    rate = _decimal(fee_info.get("rate"))
+    exponent = _decimal(fee_info.get("exponent"))
+    if rate is None or exponent is None or rate < 0 or exponent < 0:
+        raise ValueError("authoritative market fee schedule is invalid")
+    budget = resolve_stake_budget(settings, available_balance)
+    book = market.get("book") if isinstance(market.get("book"), dict) else {}
+    fee_calculator = polymarket_fee_calculator(rate, exponent)
+    fill: PaperFill = simulate_fok_buy_budget(
+        budget,
+        book.get("asks") if isinstance(book.get("asks"), list) else [],
+        fee_calculator,
+        max_price,
+    )
+    if not fill.accepted:
+        rejected = EntryDecision(
+            decision.source_match_id, False, fill.reason,
+            decision.kickoff_utc, decision.fixture_id, decision.best_ask,
+        )
+        return LiveEntryPlan(rejected, str(settings.get("stake_mode")), budget,
+                             Decimal("0"), Decimal("0"), Decimal("0"), max_price, asset_id)
+    return LiveEntryPlan(
+        decision, str(settings.get("stake_mode")), budget,
+        fill.gross_amount, fill.fees, fill.total_amount, max_price, asset_id,
+    )
+
+
+def build_fak_buy_arguments(plan: LiveEntryPlan) -> dict[str, Any]:
+    if not plan.decision.eligible or not plan.asset_id or plan.gross_order_amount <= 0:
+        raise ValueError("cannot create an order from a rejected entry plan")
+    return {
+        "asset_id": plan.asset_id,
+        "side": "BUY",
+        "amount": str(plan.gross_order_amount),
+        "max_spend": str(plan.bankroll_budget),
+        "max_price": str(plan.max_price),
+        "order_type": "FAK",
+    }
+
+
+def build_fak_sell_arguments(asset_id: str, shares: Decimal) -> dict[str, Any]:
+    if not asset_id or not shares.is_finite() or shares <= 0:
+        raise ValueError("asset ID and positive share amount are required")
+    return {
+        "asset_id": asset_id,
+        "side": "SELL",
+        "shares": str(shares),
+        "min_price": str(LIVE_TAKE_PROFIT_PRICE),
+        "order_type": "FAK",
+    }
+
+
+def parse_order_response(response: Any, side: Literal["BUY", "SELL"]) -> dict[str, Any]:
+    """Normalize SDK AcceptedOrder/RejectedOrder without assuming raw wire casing."""
+    if hasattr(response, "model_dump"):
+        data = response.model_dump(mode="json")
+    elif isinstance(response, dict):
+        data = dict(response)
+    else:
+        data = {
+            "ok": getattr(response, "ok", None),
+            "order_id": getattr(response, "order_id", None),
+            "status": getattr(response, "status", None),
+            "making_amount": getattr(response, "making_amount", None),
+            "taking_amount": getattr(response, "taking_amount", None),
+            "trade_ids": getattr(response, "trade_ids", ()),
+            "code": getattr(response, "code", None),
+            "message": getattr(response, "message", None),
+        }
+    if data.get("ok") is not True:
+        return {"accepted": False, "code": data.get("code", "unknown"),
+                "message": data.get("message", "Order rejected")}
+    making = _decimal(data.get("making_amount"))
+    taking = _decimal(data.get("taking_amount"))
+    if making is None or taking is None or making < 0 or taking < 0:
+        raise ValueError("SDK accepted order returned invalid matched amounts")
+    if side == "BUY":
+        spend, shares = making, taking
+    else:
+        shares, spend = making, taking
+    price = spend / shares if shares > 0 else Decimal("0")
+    trade_ids = data.get("trade_ids") or ()
+    return {
+        "accepted": True,
+        "order_id": str(data.get("order_id") or ""),
+        "status": str(data.get("status") or ""),
+        "shares": shares,
+        "gross_collateral": spend,
+        "average_price": price,
+        "trade_ids": tuple(str(item) for item in trade_ids),
+    }
+
+
+def parse_account_trade(trade: Any) -> LiveFill:
+    data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
+    trade_id = str(data.get("id") or "")
+    side = str(data.get("side") or "").upper()
+    shares = _decimal(data.get("size"))
+    price = _decimal(data.get("price"))
+    fee_bps = _decimal(data.get("fee_rate_bps"))
+    matched_at = data.get("matched_at") or data.get("match_time")
+    if not trade_id or side not in {"BUY", "SELL"} or shares is None or shares <= 0:
+        raise ValueError("account trade record is incomplete")
+    if price is None or price <= 0 or price > 1 or fee_bps is None or fee_bps < 0:
+        raise ValueError("account trade price or fee is invalid")
+    fee = (shares * price * fee_bps / Decimal("10000")).quantize(Decimal("0.000001"))
+    return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
+
+
+def is_trade_for_order(trade: Any, order_id: str) -> bool:
+    data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
+    if str(data.get("taker_order_id") or "") == order_id:
+        return True
+    for maker in data.get("maker_orders") or ():
+        if str(maker.get("order_id") if isinstance(maker, dict) else getattr(maker, "order_id", "")) == order_id:
+            return True
+    return False
