@@ -696,6 +696,8 @@ class Database:
         now_utc: str,
     ) -> dict[str, Any]:
         """Persist a SELL intent against an existing open position before posting it."""
+        from decimal import Decimal, InvalidOperation
+
         if not idempotency_key or not position_id or not now_utc or not isinstance(request, dict):
             raise ValueError("LIVE sell intent is missing required fields")
         if str(request.get("side") or "").upper() != "SELL":
