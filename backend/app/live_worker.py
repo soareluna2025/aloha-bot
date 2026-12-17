@@ -14,6 +14,7 @@ from .live_trading import (
     parse_account_trade,
     is_trade_for_order,
     plan_live_entry,
+    resolve_sell_minimum_price,
 )
 from .match_eligibility import within_selection_window
 from .polymarket_deposit_wallet import (
@@ -891,7 +892,21 @@ class LiveTradingEngine:
                     or not 8000 <= min_sell_x100 <= 9999):
                 self._enqueue_error(position_id, "minimum_sell_price_setting_invalid")
                 return
-            min_sell_price = Decimal(min_sell_x100) / Decimal("10000")
+            configured_min_sell_price = Decimal(min_sell_x100) / Decimal("10000")
+            tick_size = None
+            try:
+                tick_size = Decimal(str(book.get("tick_size")))
+            except Exception:
+                pass
+            if tick_size is None or not tick_size.is_finite() or tick_size <= 0 or tick_size >= 1:
+                self._enqueue_error(position_id, "market_tick_size_missing_or_invalid")
+                return
+            min_sell_price = resolve_sell_minimum_price(configured_min_sell_price, tick_size)
+            if min_sell_price is None:
+                # The configured floor cannot be represented within this market's valid price grid.
+                # Never lower the operator's floor to force an order.
+                self._enqueue_error(position_id, "minimum_sell_price_not_supported_by_market_tick")
+                return
             if best_bid >= min_sell_price and shares > 0:
                 if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
