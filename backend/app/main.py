@@ -746,23 +746,31 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
         item["updated_at_utc"] = iso_utc(match.updated_at_utc)
         normalized.append(item)
     try:
-        with DB.connection() as conn:
-            previous_aloha = conn.execute(
-                "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
-            ).fetchone()
-            previous_match_ids = {
-                str(row["source_match_id"])
-                for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
-            }
-        counts = DB.ingest_aloha_matches(normalized, received_at)
-        with DB.connection() as conn:
-            conn.execute(
-                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
-                   VALUES('aloha_api','connected',?,?)
-                   ON CONFLICT(service) DO UPDATE SET status=excluded.status,
-                   checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
-                (received_at, f"Authenticated AlohaScan batch accepted; matches={len(normalized)}."),
-            )
+        def load_ingest_context():
+            with DB.connection() as conn:
+                previous = conn.execute(
+                    "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
+                ).fetchone()
+                match_ids = {
+                    str(row["source_match_id"])
+                    for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
+                }
+            return previous, match_ids
+
+        previous_aloha, previous_match_ids = await asyncio.to_thread(load_ingest_context)
+        counts = await asyncio.to_thread(DB.ingest_aloha_matches, normalized, received_at)
+
+        def record_ingest_heartbeat():
+            with DB.connection() as conn:
+                conn.execute(
+                    """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                       VALUES('aloha_api','connected',?,?)
+                       ON CONFLICT(service) DO UPDATE SET status=excluded.status,
+                       checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
+                    (received_at, f"Authenticated AlohaScan batch accepted; matches={len(normalized)}."),
+                )
+
+        await asyncio.to_thread(record_ingest_heartbeat)
         if counts["inserted"] or counts["updated"]:
             POLYMARKET.notify_selection_changed()
         if counts["inserted"] > 0:
@@ -775,14 +783,16 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             ))
             fingerprint = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()[:24]
             event_id = f"aloha-ingest:{batch.batch_id or fingerprint}"
-            TELEGRAM.enqueue(
+            await asyncio.to_thread(
+                TELEGRAM.enqueue,
                 event_id,
                 "ALOHA-BOT — selecția de meciuri a fost sincronizată. "
                 f"Noi: {counts['inserted']}; actualizate: {counts['updated']}; "
                 f"duplicate: {counts['duplicates']}; învechite: {counts['stale']}.",
             )
         if previous_aloha and previous_aloha["status"] != "connected":
-            TELEGRAM.enqueue(
+            await asyncio.to_thread(
+                TELEGRAM.enqueue,
                 f"service:aloha_api:connected:{received_at}",
                 "ALOHA-BOT — conexiunea Aloha API a fost RESTABILITĂ.",
             )
@@ -803,11 +813,12 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
 async def remove_aloha_match(source_match_id: str, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
     removed_at = iso_utc(utc_now())
-    removed = DB.remove_selected_match(source_match_id, removed_at)
+    removed = await asyncio.to_thread(DB.remove_selected_match, source_match_id, removed_at)
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
     POLYMARKET.notify_selection_changed()
-    TELEGRAM.enqueue(
+    await asyncio.to_thread(
+        TELEGRAM.enqueue,
         f"aloha-match-removed:{source_match_id}:{removed_at}",
         f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
     )
