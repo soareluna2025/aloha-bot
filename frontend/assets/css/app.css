@@ -294,3 +294,6 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 #stakeSlider{accent-color:var(--ac)}
 #stakeInput:disabled{opacity:.55}
 #stakeUnit.is-unlimited{color:var(--ac)}
+
+/* Local ledger stays available to backend reconciliation, not on the user-facing dashboard. */
+.legacy-local-position{display:none!important}
