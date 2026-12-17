@@ -136,6 +136,23 @@ class PaperRulesTests(unittest.TestCase):
         decision = evaluate_entry_candidate(match(minute=70), market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
 
+    def test_live_minute_cutoff_can_be_set_to_sixty_without_changing_paper_default(self):
+        self.assertTrue(evaluate_entry_candidate(match(minute=59), market(), NOW, max_live_minute=60).eligible)
+        self.assertEqual(
+            evaluate_entry_candidate(match(minute=60), market(), NOW, max_live_minute=60).reason,
+            "minute_limit_reached",
+        )
+        self.assertTrue(evaluate_entry_candidate(match(minute=69), market(), NOW).eligible)
+
+    def test_live_max_buy_price_uses_saved_setting(self):
+        self.assertTrue(
+            evaluate_entry_candidate(match(), market("0.87"), NOW, max_entry_price=Decimal("0.90")).eligible
+        )
+        self.assertEqual(
+            evaluate_entry_candidate(match(), market("0.87"), NOW).reason,
+            "entry_price_above_85_cents",
+        )
+
     def test_added_time_counts_toward_seventy_minute_cutoff(self):
         decision = evaluate_entry_candidate(match(minute=69, added_time=1), market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
