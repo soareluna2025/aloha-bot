@@ -23,7 +23,7 @@
   function clearApiToken() {
     sessionStorage.removeItem(API_TOKEN_STORAGE_KEY);
   }
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -557,18 +557,20 @@
     const mode = settings.stake_mode === "unlimited" ? "unlimited" : "fixed";
     const amount = Number(settings.stake_amount_usdc);
     if (!Number.isInteger(amount) || amount < 1 || amount > 5000) return;
+    if (state.stakeDirty) {
+      $("saveStakeButton").disabled = !(state.connected && state.stakeDraftValid && !state.stakeSavePending);
+      return;
+    }
     state.stakeMode = mode;
     state.stakeAmountUsdc = amount;
-    if (!state.stakeDirty) {
-      $("stakeSlider").value = mode === "unlimited" ? "5001" : String(amount);
-      $("stakeInput").value = mode === "unlimited" ? "" : String(amount);
-      $("stakeInput").disabled = mode === "unlimited";
-      $("stakeUnit").textContent = mode === "unlimited" ? "Nelimitat" : "USDC";
-      $("stakeUnit").classList.toggle("is-unlimited", mode === "unlimited");
-      text("stakeCurrentValue", mode === "unlimited" ? "Nelimitat" : amount.toLocaleString("ro-RO") + " USDC");
-      text("stakeStatus", "Setare salvată: " + (mode === "unlimited" ? "Nelimitat" : amount + " USDC"));
-    }
-    $("saveStakeButton").disabled = !(state.connected && state.stakeDirty && !state.stakeSavePending);
+    $("stakeSlider").value = mode === "unlimited" ? "5001" : String(amount);
+    $("stakeInput").value = mode === "unlimited" ? "" : String(amount);
+    $("stakeInput").disabled = mode === "unlimited";
+    $("stakeUnit").textContent = mode === "unlimited" ? "Nelimitat" : "USDC";
+    $("stakeUnit").classList.toggle("is-unlimited", mode === "unlimited");
+    text("stakeCurrentValue", mode === "unlimited" ? "Nelimitat" : amount.toLocaleString("ro-RO") + " USDC");
+    text("stakeStatus", "Setare salvată: " + (mode === "unlimited" ? "Nelimitat" : amount + " USDC"));
+    $("saveStakeButton").disabled = true;
   }
 
   function updateStakeDraft(rawValue, source) {
@@ -576,6 +578,7 @@
     const amount = Number(rawValue);
     const valid = unlimited || (Number.isInteger(amount) && amount >= 1 && amount <= 5000);
     state.stakeDirty = true;
+    state.stakeDraftValid = valid;
     if (unlimited) {
       state.stakeMode = "unlimited";
       $("stakeSlider").value = "5001";
@@ -630,6 +633,7 @@
       state.stakeMode = payload.stake_mode;
       state.stakeAmountUsdc = Number(payload.stake_amount_usdc);
       state.stakeDirty = false;
+      state.stakeDraftValid = false;
       renderStakeSettings(payload);
       toast("Setarea sumei per cumpărare a fost salvată.");
       await refresh();
