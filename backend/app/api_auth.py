@@ -43,8 +43,9 @@ def dashboard_session_is_valid(token: str | None) -> bool:
             return row is not None
         finally:
             conn.close()
-    except sqlite3.Error:
-        return False
+    except sqlite3.Error as exc:
+        # A storage failure is an availability problem, not an invalid credential.
+        raise HTTPException(status_code=503, detail="Dashboard session store unavailable.") from exc
 
 
 def create_dashboard_session(token: str, created_at_utc: str, expires_at_utc: str) -> None:
