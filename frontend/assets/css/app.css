@@ -267,3 +267,9 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .account-connect-button{width:100%;min-height:42px;padding:11px 14px;border:1px solid rgba(0,212,168,.38);border-radius:10px;background:rgba(0,212,168,.10);color:var(--ac);font-family:inherit;font-size:11px;font-weight:900;line-height:1.2;letter-spacing:.5px;cursor:pointer}
 .account-connect-button:disabled{opacity:.62;cursor:wait}
 .account-connect-hint{color:var(--mu2);font-size:10px;line-height:1.45}
+
+
+/* Fixed / unlimited stake panel reuses the maximum BUY price visual system. */
+#stakeSlider{accent-color:var(--ac)}
+#stakeInput:disabled{opacity:.55}
+#stakeUnit.is-unlimited{color:var(--ac)}
