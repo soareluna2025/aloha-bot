@@ -11,6 +11,7 @@ from .live_trading import (
     build_fak_buy_arguments,
     build_fak_sell_arguments,
     collateral_usdc_from_base_units,
+    parse_account_trade,
     plan_live_entry,
 )
 from .match_eligibility import within_selection_window
@@ -95,6 +96,7 @@ class LiveTradingEngine:
         # Serialize the final BUY submission boundary against an explicit STOP request.
         self._entry_lock = asyncio.Lock()
         self._last_stop_cancel_at: datetime | None = None
+        self._wake_event = asyncio.Event()
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
@@ -347,17 +349,28 @@ class LiveTradingEngine:
             LOGGER.exception("LIVE CLOB execution preflight failed: %s", type(exc).__name__)
         return self._trading_allowed
 
+    def notify_start(self) -> None:
+        """Wake the worker immediately after the API persists an explicit START."""
+        self._wake_event.set()
+
+    async def _wait_for_next_cycle(self) -> None:
+        try:
+            await asyncio.wait_for(self._wake_event.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+            pass
+        self._wake_event.clear()
+
     async def run(self) -> None:
-        """Background loop. It is inert while the persisted bot state is stopped."""
+        """Background loop. START wakes it immediately; STOP runs only its exit path."""
         while not self._stop.is_set():
             state = self._bot_state()
             if state not in {"running", "stopping"}:
                 await self._close_sdk()
-                await self.sleep(1)
+                await self._wait_for_next_cycle()
                 continue
             try:
                 sdk = await self._connect_sdk()
-                if not self._startup_recovery_done:
+                if state == "running" and not self._startup_recovery_done:
                     self.database.recover_live_redeem_submissions(_iso(_utc_now()))
                     self._startup_recovery_done = True
                 await self.run_once(sdk=sdk)
@@ -366,34 +379,198 @@ class LiveTradingEngine:
             except Exception as exc:
                 LOGGER.exception("LIVE trading worker cycle failed: %s", type(exc).__name__)
                 self._enqueue_error("worker", type(exc).__name__)
-            await self.sleep(1)
+            await self._wait_for_next_cycle()
         await self._close_sdk()
 
     async def close(self) -> None:
         self._stop.set()
+        self._wake_event.set()
         await self._close_sdk()
 
     async def _cancel_owned_open_orders(self, sdk: Any) -> None:
-        """Cancel only exchange orders whose IDs are tracked by the LIVE ledger."""
-        tracked_ids = {
+        """Cancel only tracked BUY orders; leave user orders and existing SELLs untouched."""
+        tracked_buy_ids = {
             str(item.get("exchange_order_id") or "").strip()
             for item in self.database.live_orders_requiring_reconciliation()
-            if str(item.get("exchange_order_id") or "").strip()
+            if str(item.get("side") or "").upper() == "BUY"
+            and str(item.get("exchange_order_id") or "").strip()
         }
-        if not tracked_ids:
+        if not tracked_buy_ids:
             return
         open_orders = await sdk.list_wallet_open_orders_all()
         cancel_ids = sorted({
             _order_id(item) for item in open_orders
-            if _order_id(item) and _order_id(item) in tracked_ids
+            if _order_id(item) in tracked_buy_ids
+            and str(_field(item, "side", "") or "").upper() == "BUY"
         })
         if cancel_ids:
             await sdk.cancel_wallet_orders(cancel_ids)
 
+    def _wallet_position_shares(
+        self, wallet_positions: list[Any], *, asset_id: str, condition_id: str,
+    ) -> Decimal:
+        total = Decimal("0")
+        for item in wallet_positions:
+            if (str(_field(item, "asset_id", "") or "") != asset_id
+                    or str(_field(item, "condition_id", "") or "") != condition_id):
+                continue
+            try:
+                size = Decimal(str(_field(item, "current_size", "0") or "0"))
+            except Exception as exc:
+                raise ValueError("Polymarket wallet returned an invalid position size") from exc
+            if not size.is_finite() or size < 0:
+                raise ValueError("Polymarket wallet returned an invalid position size")
+            total += size
+        return total
+
+    async def _run_stop_cycle(self, sdk: Any, now: datetime, now_text: str) -> None:
+        """STOP mode: cancel pending BUYs, reconcile fills, and only sell remaining shares at 99c."""
+        if (
+            self._last_stop_cancel_at is None
+            or (now - self._last_stop_cancel_at).total_seconds() >= 5
+        ):
+            self._last_stop_cancel_at = now
+            try:
+                await self._cancel_owned_open_orders(sdk)
+            except Exception as exc:
+                LOGGER.exception("Could not cancel tracked LIVE BUY orders during STOP")
+                self._enqueue_error("stop-cancel", type(exc).__name__)
+
+        for order in self.database.live_orders_requiring_reconciliation():
+            try:
+                await reconcile_persisted_order(
+                    self.database, sdk, order, reconciled_at_utc=now_text,
+                )
+            except Exception as exc:
+                LOGGER.exception("LIVE order reconciliation during STOP failed for %s", order.get("id"))
+                self._enqueue_error(str(order.get("id") or "stop-reconcile"), type(exc).__name__)
+
+        pending = self.database.live_orders_requiring_reconciliation()
+        pending_position_ids = {str(item.get("position_id") or "") for item in pending}
+        try:
+            wallet_positions = await sdk.list_positions_all()
+        except Exception as exc:
+            LOGGER.exception("Could not verify wallet positions during STOP")
+            self._enqueue_error("stop-wallet-read", type(exc).__name__)
+            return
+
+        for position in self.database.live_open_positions():
+            position_id = str(position["id"])
+            if position_id in pending_position_ids:
+                continue
+            if str(position.get("redeem_status") or "") in {
+                "submitting", "reconciliation_required",
+            }:
+                # An earlier redemption has an ambiguous outcome; never overlap it with a SELL.
+                continue
+            asset_id = str(position.get("asset_id") or "")
+            condition_id = str(position.get("condition_id") or "")
+            if not asset_id or not condition_id:
+                self._enqueue_error(position_id, "stop_position_identity_incomplete")
+                continue
+
+            try:
+                trades = await sdk.list_account_trades_all(
+                    asset_id=asset_id, market=condition_id,
+                )
+                for trade in trades:
+                    raw = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else trade
+                    if not isinstance(raw, dict) or str(raw.get("side") or "").upper() != "SELL":
+                        continue
+                    fill = parse_account_trade(trade)
+                    external = self.database.prepare_live_external_sell_intent(
+                        position_id=position_id, asset_id=asset_id,
+                        fill={
+                            "trade_id": fill.trade_id, "side": fill.side,
+                            "shares": str(fill.shares), "price": str(fill.price),
+                            "fee": str(fill.fee), "filled_at_utc": fill.filled_at,
+                        },
+                        now_utc=now_text,
+                    )
+                    if external.get("created"):
+                        self.database.record_live_order_fills(
+                            external["order_id"],
+                            [{
+                                "trade_id": fill.trade_id, "side": fill.side,
+                                "shares": str(fill.shares), "price": str(fill.price),
+                                "fee": str(fill.fee), "filled_at_utc": fill.filled_at,
+                            }],
+                            now_text, terminal_status="filled",
+                        )
+            except Exception as exc:
+                LOGGER.exception("Could not reconcile manual wallet sales for %s", position_id)
+                self._enqueue_error(position_id, "stop-manual-sale-reconcile")
+                continue
+
+            try:
+                wallet_shares = self._wallet_position_shares(
+                    wallet_positions, asset_id=asset_id, condition_id=condition_id,
+                )
+            except ValueError:
+                self._enqueue_error(position_id, "stop_wallet_position_invalid")
+                continue
+            refreshed = next(
+                (item for item in self.database.live_open_positions()
+                 if str(item.get("id")) == position_id),
+                None,
+            )
+            if refreshed is None:
+                continue
+            try:
+                local_shares = Decimal(str(refreshed.get("filled_shares") or "0"))
+            except Exception:
+                self._enqueue_error(position_id, "stop_persisted_shares_invalid")
+                continue
+            tolerance = Decimal("0.000001")
+            if wallet_shares <= tolerance:
+                self.database.mark_live_position_wallet_absent(position_id, now_text)
+                continue
+            if local_shares <= 0 or wallet_shares + tolerance < local_shares:
+                # Wallet has fewer shares than the ledger and no matching external fill
+                # explained the difference. Wait rather than risk a duplicate/oversized SELL.
+                self._enqueue_error(position_id, "stop_wallet_shares_not_reconciled")
+                continue
+            sell_shares = min(local_shares, wallet_shares)
+            if not self._trading_allowed:
+                await self._refresh_execution_gate(sdk, now, force=True)
+            else:
+                await self._refresh_execution_gate(sdk, now)
+            if not self._trading_allowed:
+                continue
+            arguments = build_fak_sell_arguments(asset_id, sell_shares)
+            intent = self.database.prepare_live_sell_intent(
+                idempotency_key=f"live-stop-sell:v1:{position_id}:{sell_shares}:{now_text}",
+                position_id=position_id, request=arguments, now_utc=now_text,
+            )
+            if intent.get("created"):
+                await submit_persisted_order(
+                    self.database, sdk, order_id=intent["order_id"],
+                    order_arguments=arguments, side="SELL", now_utc=now_text,
+                )
+
+        remaining_positions = self.database.live_open_positions()
+        remaining_orders = self.database.live_orders_requiring_reconciliation()
+        if not remaining_positions and not remaining_orders:
+            self._set_bot_state(
+                "stopped", "STOP finalizat: toate pozițiile LIVE sunt închise sau confirmate absente din portofel.",
+                now_text,
+            )
+            self.telegram.enqueue(
+                f"live-stop:v1:completed:{now_text[:16]}",
+                "ALOHA-BOT — STOP finalizat. Nu mai există poziții LIVE deschise.",
+            )
+
     async def run_once(self, *, sdk: Any | None = None) -> None:
+        state = self._bot_state()
+        if state != "running" and state != "stopping":
+            return
         sdk = sdk or await self._connect_sdk()
         now = _utc_now()
         now_text = _iso(now)
+        if state == "stopping":
+            await self._run_stop_cycle(sdk, now, now_text)
+            return
+
         await self._refresh_execution_gate(sdk, now)
         if (
             self._last_queue_alert_check is None
@@ -405,19 +582,6 @@ class LiveTradingEngine:
             except Exception:
                 LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
 
-        # STOP cancels only open orders owned by this engine; manual orders are untouched.
-        if self._bot_state() == "stopping" and (
-            self._last_stop_cancel_at is None
-            or (now - self._last_stop_cancel_at).total_seconds() >= 5
-        ):
-            self._last_stop_cancel_at = now
-            try:
-                await self._cancel_owned_open_orders(sdk)
-            except Exception as exc:
-                LOGGER.exception("Could not cancel tracked LIVE orders during STOP")
-                self._enqueue_error("stop-cancel", type(exc).__name__)
-
-        # Reconcile every durable intent before considering another BUY.
         for order in self.database.live_orders_requiring_reconciliation():
             try:
                 await reconcile_persisted_order(
@@ -429,9 +593,7 @@ class LiveTradingEngine:
 
         pending = self.database.live_orders_requiring_reconciliation()
         pending_position_ids = {str(item.get("position_id") or "") for item in pending}
-
-        positions = self.database.live_open_positions()
-        for position in positions:
+        for position in self.database.live_open_positions():
             try:
                 await self._manage_position(
                     sdk, position, pending_position_ids=pending_position_ids,
@@ -441,18 +603,11 @@ class LiveTradingEngine:
                 LOGGER.exception("LIVE position management failed for %s", position.get("id"))
                 self._enqueue_error(str(position.get("id") or "position"), type(exc).__name__)
 
-        state = self._bot_state()
+        if self._bot_state() != "running":
+            return
         positions = self.database.live_open_positions()
         pending = self.database.live_orders_requiring_reconciliation()
-        if state == "stopping":
-            if not positions and not pending:
-                self._set_bot_state("stopped", "STOP finalizat: toate pozițiile sunt închise.", now_text)
-                self.telegram.enqueue(
-                    f"live-stop:v1:completed:{now_text[:16]}",
-                    "ALOHA-BOT — STOP finalizat. Nu mai există poziții LIVE deschise.",
-                )
-            return
-        if state != "running" or positions or pending or not self._trading_allowed:
+        if positions or pending or not self._trading_allowed:
             return
         await self._maybe_buy(sdk, now, now_text)
 
