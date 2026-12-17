@@ -23,7 +23,7 @@
   function clearApiToken() {
     sessionStorage.removeItem(API_TOKEN_STORAGE_KEY);
   }
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -552,6 +552,98 @@
     }
   }
 
+  function renderStakeSettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const mode = settings.stake_mode === "unlimited" ? "unlimited" : "fixed";
+    const amount = Number(settings.stake_amount_usdc);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 5000) return;
+    state.stakeMode = mode;
+    state.stakeAmountUsdc = amount;
+    if (!state.stakeDirty) {
+      $("stakeSlider").value = mode === "unlimited" ? "5001" : String(amount);
+      $("stakeInput").value = mode === "unlimited" ? "" : String(amount);
+      $("stakeInput").disabled = mode === "unlimited";
+      $("stakeUnit").textContent = mode === "unlimited" ? "Nelimitat" : "USDC";
+      $("stakeUnit").classList.toggle("is-unlimited", mode === "unlimited");
+      text("stakeCurrentValue", mode === "unlimited" ? "Nelimitat" : amount.toLocaleString("ro-RO") + " USDC");
+      text("stakeStatus", "Setare salvată: " + (mode === "unlimited" ? "Nelimitat" : amount + " USDC"));
+    }
+    $("saveStakeButton").disabled = !(state.connected && state.stakeDirty && !state.stakeSavePending);
+  }
+
+  function updateStakeDraft(rawValue, source) {
+    const unlimited = source === "slider" && Number(rawValue) === 5001;
+    const amount = Number(rawValue);
+    const valid = unlimited || (Number.isInteger(amount) && amount >= 1 && amount <= 5000);
+    state.stakeDirty = true;
+    if (unlimited) {
+      state.stakeMode = "unlimited";
+      $("stakeSlider").value = "5001";
+      $("stakeInput").value = "";
+      $("stakeInput").disabled = true;
+      $("stakeUnit").textContent = "Nelimitat";
+      $("stakeUnit").classList.add("is-unlimited");
+      text("stakeCurrentValue", "Nelimitat");
+      text("stakeStatus", "Modificare nesalvată: Nelimitat");
+    } else if (valid) {
+      state.stakeMode = "fixed";
+      state.stakeAmountUsdc = amount;
+      if (source !== "slider") $("stakeSlider").value = String(amount);
+      if (source !== "input") $("stakeInput").value = String(amount);
+      $("stakeInput").disabled = false;
+      $("stakeUnit").textContent = "USDC";
+      $("stakeUnit").classList.remove("is-unlimited");
+      text("stakeCurrentValue", amount.toLocaleString("ro-RO") + " USDC");
+      text("stakeStatus", "Modificare nesalvată: " + amount + " USDC per eveniment");
+    } else {
+      text("stakeCurrentValue", "—");
+      text("stakeStatus", "Introdu un număr întreg între 1 și 5.000 USDC.");
+    }
+    $("saveStakeButton").disabled = !(state.connected && valid && !state.stakeSavePending);
+  }
+
+  async function saveStakeSettings() {
+    if (!state.connected || state.stakeSavePending) return;
+    if (state.stakeMode === "fixed") {
+      const amount = Number($("stakeInput").value);
+      if (!Number.isInteger(amount) || amount < 1 || amount > 5000) {
+        updateStakeDraft($("stakeInput").value, "input");
+        toast("Introdu o sumă între 1 și 5.000 USDC.");
+        return;
+      }
+      state.stakeAmountUsdc = amount;
+    }
+    state.stakeSavePending = true;
+    $("saveStakeButton").disabled = true;
+    try {
+      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT",
+        headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store",
+        body: JSON.stringify({
+          stake_mode: state.stakeMode,
+          stake_amount_usdc: state.stakeAmountUsdc
+        })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea sumei nu a putut fi salvată.");
+      state.stakeMode = payload.stake_mode;
+      state.stakeAmountUsdc = Number(payload.stake_amount_usdc);
+      state.stakeDirty = false;
+      renderStakeSettings(payload);
+      toast("Setarea sumei per cumpărare a fost salvată.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Setarea sumei nu a putut fi salvată.");
+    } finally {
+      state.stakeSavePending = false;
+      renderStakeSettings({
+        stake_mode: state.stakeMode,
+        stake_amount_usdc: state.stakeAmountUsdc
+      });
+    }
+  }
+
   function renderBot(bot) {
     const current = bot || {};
     const stateName = String(current.state || "stopped");
@@ -622,6 +714,7 @@
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
     renderBuyPriceSettings(snapshot.bot_settings);
+    renderStakeSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
@@ -691,6 +784,9 @@
   $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
   $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
   $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
+  $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
+  $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
+  $("saveStakeButton").addEventListener("click", saveStakeSettings);
   $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("botStatusToggle").addEventListener("click", () => {
