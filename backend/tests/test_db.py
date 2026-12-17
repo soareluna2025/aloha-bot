@@ -103,6 +103,88 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(db.active_position_match_ids(), {"1001"})
             self.assertEqual(db.live_open_matches(), [payload])
 
+    def test_live_buy_intent_is_atomic_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-intent.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            args = {
+                "idempotency_key": "live-buy:1001:entry-1",
+                "source_match_id": "1001", "match_name": "Home vs Away",
+                "market": "Over 0.5 Goals YES", "market_id": "market-1",
+                "condition_id": "condition-1", "asset_id": "asset-1",
+                "match_payload": {"source_match_id": "1001", "minute": 20},
+                "request": {"side": "BUY", "amount": "10", "order_type": "FAK"},
+                "now_utc": stamp,
+            }
+            first = db.prepare_live_buy_intent(**args)
+            second = db.prepare_live_buy_intent(**args)
+            self.assertTrue(first["created"])
+            self.assertFalse(second["created"])
+            self.assertEqual(first["order_id"], second["order_id"])
+            with db.connection() as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
+                metadata = conn.execute(
+                    "SELECT request_json,reconcile_status FROM live_order_metadata WHERE order_id=?",
+                    (first["order_id"],),
+                ).fetchone()
+            self.assertEqual(json.loads(metadata["request_json"])["amount"], "10")
+            self.assertEqual(metadata["reconcile_status"], "pending")
+
+    def test_live_buy_intent_refuses_second_active_position_and_stopped_bot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-guard.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            args = {
+                "idempotency_key": "live-buy:1001:entry-1",
+                "source_match_id": "1001", "match_name": "Home vs Away",
+                "market": "Over 0.5 Goals YES", "market_id": "market-1",
+                "condition_id": "condition-1", "asset_id": "asset-1",
+                "match_payload": {"source_match_id": "1001"},
+                "request": {"side": "BUY"}, "now_utc": stamp,
+            }
+            with self.assertRaisesRegex(RuntimeError, "not running"):
+                db.prepare_live_buy_intent(**args)
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            db.prepare_live_buy_intent(**args)
+            second = dict(args, idempotency_key="live-buy:1002:entry-1", source_match_id="1002")
+            with self.assertRaisesRegex(RuntimeError, "another LIVE position"):
+                db.prepare_live_buy_intent(**second)
+
+    def test_unknown_live_submission_is_marked_for_reconciliation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-unknown.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:1001:entry-1", source_match_id="1001",
+                match_name="Home vs Away", market="Over 0.5 Goals YES",
+                market_id="market-1", condition_id="condition-1", asset_id="asset-1",
+                match_payload={"source_match_id": "1001"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                intent["order_id"], status="submission_unknown", exchange_order_id=None,
+                response=None, submitted_at_utc=stamp, error="network timeout",
+                outcome_unknown=True,
+            )
+            with db.connection() as conn:
+                row = conn.execute(
+                    """SELECT o.status,m.reconcile_status,m.last_error
+                       FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE o.id=?""", (intent["order_id"],)
+                ).fetchone()
+            self.assertEqual(row["status"], "submission_unknown")
+            self.assertEqual(row["reconcile_status"], "reconciliation_required")
+            self.assertEqual(row["last_error"], "network timeout")
+
     def test_live_execution_metadata_tables_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-metadata.sqlite3")
