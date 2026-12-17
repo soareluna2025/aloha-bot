@@ -289,10 +289,10 @@ def _paper_sell_message(result: dict) -> str:
 
 
 async def paper_monitor_once() -> None:
-    account = PAPER.status()
+    account = await asyncio.to_thread(PAPER.status)
     state = account.get("state")
     if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip() and not TELEGRAM.command_control_ready:
-        PAPER.stop(f"paper-control-token-missing:{iso_utc(utc_now())}")
+        await asyncio.to_thread(PAPER.stop, f"paper-control-token-missing:{iso_utc(utc_now())}")
         account = PAPER.status()
         state = account.get("state")
     if state not in {"running", "stopping"}:
@@ -300,13 +300,14 @@ async def paper_monitor_once() -> None:
     open_position = account.get("open_position")
     if open_position:
         source_id = str(open_position.get("source_match_id") or "")
-        market = POLYMARKET.get_match_state(source_id)
+        market = await asyncio.to_thread(POLYMARKET.get_match_state, source_id)
         if not market:
             return
         if market.get("status") == "market_resolved" or market.get("market_closed") is True:
             resolution = await POLYMARKET.fetch_resolution(market)
             if resolution.get("resolved") is True:
-                result = PAPER.resolve_position(
+                result = await asyncio.to_thread(
+                    PAPER.resolve_position,
                     source_id, str(resolution["outcome"]), True,
                     f"paper-resolution:{source_id}:{resolution['outcome']}",
                 )
@@ -325,11 +326,13 @@ async def paper_monitor_once() -> None:
         if best_bid < Decimal("0.99"):
             return
         fee_info = await POLYMARKET.fetch_fee_info(market)
-        result = PAPER.close_take_profit(
+        result = await asyncio.to_thread(
+            PAPER.close_take_profit,
             source_id, market, _paper_fee_calculator(fee_info), f"paper-sell:{source_id}",
         )
         if result.get("ok"):
-            TELEGRAM.enqueue(
+            await asyncio.to_thread(
+                TELEGRAM.enqueue,
                 f"paper-sell:v2:{source_id}",
                 _paper_sell_message(result),
             )
@@ -337,18 +340,20 @@ async def paper_monitor_once() -> None:
 
     if state != "running":
         return
-    selected = DB.selected_matches()
+    selected = await asyncio.to_thread(DB.selected_matches)
     eligible_selected = [
         match for match in selected
         if match.get("eligibility_state", "eligible") == "eligible"
         and match.get("purchase_suspended") is not True
         and within_selection_window(match)
     ]
-    markets = {
-        str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
-        for match in eligible_selected if match.get("source_match_id")
-    }
-    queue = PAPER.evaluate_queue(eligible_selected, markets)
+    markets = await asyncio.to_thread(
+        lambda: {
+            str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
+            for match in eligible_selected if match.get("source_match_id")
+        }
+    )
+    queue = await asyncio.to_thread(PAPER.evaluate_queue, eligible_selected, markets)
     source_id = queue.get("selected")
     if not source_id:
         return
@@ -357,11 +362,13 @@ async def paper_monitor_once() -> None:
     if not match or not market:
         return
     fee_info = await POLYMARKET.fetch_fee_info(market)
-    result = PAPER.open_position(
+    result = await asyncio.to_thread(
+        PAPER.open_position,
         match, market, _paper_fee_calculator(fee_info), f"paper-buy:{source_id}",
     )
     if result.get("ok"):
-        TELEGRAM.enqueue(
+        await asyncio.to_thread(
+            TELEGRAM.enqueue,
             f"paper-buy:v2:{source_id}",
             _paper_buy_message(result.get("match_name") or source_id, result),
         )
@@ -372,11 +379,11 @@ def _paper_status_signature() -> str:
 
 
 async def monitor_paper() -> None:
-    previous = _paper_status_signature()
+    previous = await asyncio.to_thread(_paper_status_signature)
     while True:
         try:
             await paper_monitor_once()
-            current = _paper_status_signature()
+            current = await asyncio.to_thread(_paper_status_signature)
             if current != previous:
                 previous = current
                 await sockets.request_dashboard_update()
@@ -481,7 +488,7 @@ async def lifespan(_: FastAPI):
         except Exception:
             TELEGRAM._command_polling_healthy = False
             LOGGER.exception("Initial Telegram command-control verification failed")
-    PAPER.reconcile()
+    await asyncio.to_thread(PAPER.reconcile)
     await sockets.start()
     worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
