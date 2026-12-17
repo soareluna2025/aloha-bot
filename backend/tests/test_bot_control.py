@@ -70,6 +70,30 @@ class PolymarketReadinessTests(unittest.TestCase):
         self.assertFalse(ready)
         self.assertIn("polymarket_identity_unverified", blockers)
 
+    def test_pending_entry_is_kept_active_for_stop_and_dashboard(self):
+        class FakeDatabase:
+            def connection(self):
+                from contextlib import contextmanager
+                import sqlite3
+
+                @contextmanager
+                def connect():
+                    conn = sqlite3.connect(":memory:")
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("CREATE TABLE bot_state (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("INSERT INTO bot_state VALUES (1, 'running', 'LIVE')")
+                    conn.execute("CREATE TABLE positions (status TEXT)")
+                    conn.execute("INSERT INTO positions VALUES ('pending_entry')")
+                    try:
+                        yield conn
+                    finally:
+                        conn.close()
+                return connect()
+
+        status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=True)
+        self.assertTrue(status["position_open"])
+        self.assertTrue(status["can_stop"])
+
     def test_start_stays_disabled_until_real_engine_is_implemented(self):
         class FakeDatabase:
             def connection(self):
