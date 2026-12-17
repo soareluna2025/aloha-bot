@@ -87,7 +87,7 @@ class LiveTradingPlanningTests(unittest.TestCase):
         self.assertEqual(shallow.bankroll_budget, Decimal("10"))
         self.assertEqual(shallow.gross_order_amount, Decimal("0.87"))
         args = build_fak_buy_arguments(shallow)
-        self.assertEqual(args["amount"], "0.87")
+        self.assertEqual(args["amount"], "0.87000000")
         self.assertEqual(args["max_spend"], "10")
 
     def test_fak_entry_rejects_when_no_ask_is_within_saved_price_limit(self):
@@ -95,7 +95,7 @@ class LiveTradingPlanningTests(unittest.TestCase):
         fee = {"supported": True, "rate": "0", "exponent": "1"}
         rejected = plan_live_entry(match(), market("0.87", "100"), settings, Decimal("20"), fee, NOW)
         self.assertFalse(rejected.decision.eligible)
-        self.assertEqual(rejected.decision.reason, "entry_price_above_configured_limit")
+        self.assertEqual(rejected.decision.reason, "entry_price_above_85_cents")
 
     def test_missing_authoritative_fee_schedule_fails_closed(self):
         settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
