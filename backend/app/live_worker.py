@@ -86,6 +86,7 @@ class LiveTradingEngine:
         self._stop = asyncio.Event()
         self._last_geoblock_check: datetime | None = None
         self._resolution_checked_at: dict[str, datetime] = {}
+        self._last_entry_scan_at: datetime | None = None
         self._trading_allowed = False
         self._geoblock_allowed = False
         self._startup_recovery_done = False
@@ -339,7 +340,14 @@ class LiveTradingEngine:
         await self._maybe_buy(sdk, now, now_text)
 
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
-        if not await self._refresh_execution_gate(sdk, now, force=True):
+        if (
+            self._last_entry_scan_at is not None
+            and (now - self._last_entry_scan_at).total_seconds() < 3
+        ):
+            return
+        self._last_entry_scan_at = now
+        matches = self.database.eligible_selected_matches()
+        if not matches:
             return
         wallet_orders = await sdk.list_wallet_open_orders_all()
         if wallet_orders:
@@ -354,7 +362,7 @@ class LiveTradingEngine:
         balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
         available = collateral_usdc_from_base_units(balance_data.get("balance"))
         settings = self.database.get_bot_settings()
-        for match in self.database.eligible_selected_matches():
+        for match in matches:
             if not within_selection_window(match, now):
                 continue
             source_id = str(match.get("source_match_id") or "")
@@ -369,6 +377,8 @@ class LiveTradingEngine:
                 continue
             if not plan.decision.eligible:
                 continue
+            if not await self._refresh_execution_gate(sdk, now, force=True):
+                return
             arguments = build_fak_buy_arguments(plan)
             market_id = str(market.get("market_id") or "")
             condition_id = str(market.get("condition_id") or "")
