@@ -87,6 +87,32 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.service.initialize()
         self.assertFalse(self.service.client.is_closed)
 
+    async def test_concurrent_refreshes_for_same_match_are_serialized(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def delayed_discover(match):
+            started.set()
+            await release.wait()
+            return {"status": "ambiguous", "reason": "test discovery"}
+
+        self.service.discover = AsyncMock(side_effect=delayed_discover)
+        match = {
+            "source_match_id": "concurrent-refresh",
+            "source": {"fixture_id": 12345},
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": "2026-12-17T20:00:00Z",
+        }
+        first = asyncio.create_task(self.service.refresh_match(match))
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        second = asyncio.create_task(self.service.refresh_match(match))
+        release.set()
+        results = await asyncio.gather(first, second)
+
+        self.assertEqual(len(results), 2)
+        self.service.discover.assert_awaited_once()
+
 
 
 
