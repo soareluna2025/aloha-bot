@@ -127,6 +127,36 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(self.client.get("/api/v1/dashboard").json()["selected_matches"], [])
 
+    def test_empty_authenticated_batch_refreshes_heartbeat_without_removing_selection(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        first = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        with DB.connection() as conn:
+            before = conn.execute(
+                "SELECT checked_at_utc FROM service_checks WHERE service='aloha_api'"
+            ).fetchone()["checked_at_utc"]
+            selected_before = conn.execute("SELECT COUNT(*) FROM selected_matches").fetchone()[0]
+
+        heartbeat = {
+            "schema_version": "1.0",
+            "generated_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "matches": [],
+        }
+        response = self.client.post(
+            "/api/v1/integration/aloha/matches", json=heartbeat, headers=headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["matches_received"], 0)
+        with DB.connection() as conn:
+            after = conn.execute(
+                "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
+            ).fetchone()
+            selected_after = conn.execute("SELECT COUNT(*) FROM selected_matches").fetchone()[0]
+        self.assertEqual(after["status"], "connected")
+        self.assertGreater(datetime.fromisoformat(after["checked_at_utc"].replace("Z", "+00:00")),
+                           datetime.fromisoformat(before.replace("Z", "+00:00")))
+        self.assertEqual(selected_after, selected_before)
+
     def test_domestic_competition_country_fallback_is_exposed_for_both_teams(self):
         headers = {"Authorization": "Bearer test-only-secret"}
         domestic = json.loads(json.dumps(PAYLOAD))
