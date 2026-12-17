@@ -584,6 +584,44 @@ class DatabaseFoundationTests(unittest.TestCase):
                 ).fetchone()
             self.assertEqual(row["status"], "pending_submit")
 
+    def test_minute_60_or_red_card_update_blocks_buy_at_pre_post_boundary(self):
+        for changed_field, changed_value in (
+            ("minute", 60),
+            ("cards", {"home_red": 1, "away_red": 0}),
+        ):
+            with self.subTest(changed_field=changed_field), tempfile.TemporaryDirectory() as tmp:
+                db = Database(Path(tmp) / f"changed-{changed_field}.sqlite3")
+                db.initialize()
+                stamp = "2026-12-17T10:00:00Z"
+                with db.connection() as conn:
+                    conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+                mark_live_eligible(db, "5102", stamp)
+                intent = db.prepare_live_buy_intent(
+                    idempotency_key=f"live-buy:changed-{changed_field}",
+                    source_match_id="5102", match_name="Home vs Away",
+                    market="Over 0.5 Goals YES", market_id="market-5102",
+                    condition_id="condition-5102", asset_id="asset-5102",
+                    match_payload={"source_match_id": "5102"},
+                    request={"side": "BUY"}, now_utc=stamp,
+                )
+                with db.connection() as conn:
+                    row = conn.execute(
+                        "SELECT payload_json FROM selected_matches WHERE source_match_id='5102'"
+                    ).fetchone()
+                    match = json.loads(row["payload_json"])
+                    match[changed_field] = changed_value
+                    conn.execute(
+                        "UPDATE selected_matches SET payload_json=? WHERE source_match_id='5102'",
+                        (json.dumps(match),),
+                    )
+                with self.assertRaisesRegex(RuntimeError, "latest match is no longer"):
+                    db.mark_live_order_submission_started(intent["order_id"], stamp)
+                with db.connection() as conn:
+                    order = conn.execute(
+                        "SELECT status FROM orders WHERE id=?", (intent["order_id"],)
+                    ).fetchone()
+                self.assertEqual(order["status"], "pending_submit")
+
     def test_live_submission_boundary_is_persisted_before_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-submitting.sqlite3")
