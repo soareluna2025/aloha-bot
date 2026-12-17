@@ -211,6 +211,11 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(second["inserted_fills"], 0)
             self.assertEqual(first["remaining_shares"], "10")
             self.assertEqual(first["position_status"], "open")
+            self.assertEqual(len(db.live_orders_requiring_reconciliation()), 1)
+            db.record_live_order_fills(
+                intent["order_id"], [fill], stamp, terminal_status="filled",
+            )
+            self.assertEqual(db.live_orders_requiring_reconciliation(), [])
             with db.connection() as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM order_fills").fetchone()[0], 1)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM capital_ledger").fetchone()[0], 2)
