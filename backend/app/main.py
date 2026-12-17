@@ -966,7 +966,7 @@ def get_polymarket_match(source_match_id: str, budget_usdc: str | None = Query(d
 
 @app.get("/api/v1/polymarket/matches/{source_match_id}/history")
 async def get_polymarket_price_history(source_match_id: str, interval: str = Query(default="1d")) -> dict:
-    state = POLYMARKET.store.get(source_match_id)
+    state = await asyncio.to_thread(POLYMARKET.store.get, source_match_id)
     if state is None:
         raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
     try:
@@ -980,12 +980,13 @@ async def get_polymarket_price_history(source_match_id: str, interval: str = Que
 
 @app.post("/api/v1/polymarket/matches/{source_match_id}/refresh", dependencies=[Depends(require_api_token)])
 async def refresh_polymarket_match(source_match_id: str) -> dict:
-    matches = {str(item.get("source_match_id")): item for item in DB.selected_matches()}
+    selected_matches = await asyncio.to_thread(DB.selected_matches)
+    matches = {str(item.get("source_match_id")): item for item in selected_matches}
     match = matches.get(source_match_id)
     if match is None:
         raise HTTPException(status_code=404, detail="Fixture is not in the Aloha selection queue.")
     state = await POLYMARKET.refresh_match(match)
-    return POLYMARKET.get_match_state(source_match_id) or state
+    return await asyncio.to_thread(POLYMARKET.get_match_state, source_match_id) or state
 
 
 @app.get("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
