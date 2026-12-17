@@ -104,6 +104,15 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("capital_ledger", tables)
             self.assertIn("selected_matches", tables)
 
+    def test_database_uses_wal_for_concurrent_dashboard_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "wal.sqlite3")
+            db.initialize()
+            with db.connection() as conn:
+                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(str(mode).casefold(), "wal")
+            self.assertEqual(db.health()["journal_mode"], "wal")
+
     def test_live_position_snapshot_survives_selected_match_removal(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-position.sqlite3")
