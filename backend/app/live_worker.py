@@ -114,6 +114,27 @@ class LiveTradingEngine:
             except Exception:
                 LOGGER.exception("Could not close LIVE Deposit Wallet SDK")
 
+    def _has_untracked_wallet_positions(self, wallet_positions: list[Any]) -> bool:
+        known_positions = {
+            (str(item.get("condition_id") or ""), str(item.get("asset_id") or ""))
+            for item in self.database.live_open_positions()
+        }
+        for item in wallet_positions:
+            try:
+                size = Decimal(str(_field(item, "current_size", "0") or "0"))
+            except Exception as exc:
+                raise ValueError("Deposit Wallet returned an invalid position size.") from exc
+            if not size.is_finite() or size < 0:
+                raise ValueError("Deposit Wallet returned an invalid position size.")
+            if size > 0:
+                identity = (
+                    str(_field(item, "condition_id", "") or ""),
+                    str(_field(item, "asset_id", "") or ""),
+                )
+                if identity not in known_positions:
+                    return True
+        return False
+
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
         geoblock = await self.geoblock_checker()
         if not isinstance(geoblock, dict) or geoblock.get("blocked") is not False:
@@ -155,28 +176,14 @@ class LiveTradingEngine:
                 "polymarket_untracked_open_orders",
                 "Deposit Wallet has open orders not owned by the LIVE engine; reconcile them first.",
             )
-        known_positions = {
-            (str(item.get("condition_id") or ""), str(item.get("asset_id") or ""))
-            for item in self.database.live_open_positions()
-        }
         wallet_positions = await sdk.list_positions_all()
-        unknown_positions = []
-        for item in wallet_positions:
-            try:
-                size = Decimal(str(_field(item, "current_size", "0") or "0"))
-            except Exception:
-                raise LiveTradingPreflightError(
-                    "polymarket_position_state_invalid",
-                    "Deposit Wallet returned an invalid position size.",
-                )
-            if size > 0:
-                identity = (
-                    str(_field(item, "condition_id", "") or ""),
-                    str(_field(item, "asset_id", "") or ""),
-                )
-                if identity not in known_positions:
-                    unknown_positions.append(identity)
-        if unknown_positions:
+        try:
+            untracked_positions = self._has_untracked_wallet_positions(wallet_positions)
+        except ValueError as exc:
+            raise LiveTradingPreflightError(
+                "polymarket_position_state_invalid", str(exc),
+            ) from exc
+        if untracked_positions:
             raise LiveTradingPreflightError(
                 "polymarket_untracked_positions",
                 "Deposit Wallet has open positions not owned by the LIVE engine.",
@@ -305,6 +312,13 @@ class LiveTradingEngine:
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
         wallet_orders = await sdk.list_wallet_open_orders_all()
         if wallet_orders:
+            return
+        try:
+            wallet_positions = await sdk.list_positions_all()
+            if self._has_untracked_wallet_positions(wallet_positions):
+                return
+        except Exception:
+            LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
             return
         balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
         available = collateral_usdc_from_base_units(balance_data.get("balance"))
