@@ -117,7 +117,7 @@ class PolymarketReadinessTests(unittest.TestCase):
         account = ready_account()
         account["account_data"]["balance"]["total"] = "0"
         account["account_data"]["balance"]["available"] = "0"
-        account["account_data"]["balance"]["allowance"] = "0"
+        account["account_data"]["balance"]["allowance"] = None
         status = bot_dashboard_status(FakeDatabase(), account, engine_available=True)
         self.assertTrue(status["account_ready"])
         self.assertTrue(status["position_open"])
