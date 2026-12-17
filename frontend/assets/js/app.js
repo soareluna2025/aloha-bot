@@ -734,7 +734,7 @@
   function renderBot(bot) {
     const current = bot || {};
     const stateName = String(current.state || "stopped");
-    const labels = { stopped: "OPRIT", running: "ACTIV", stopping: "OPRIRE", error: "EROARE" };
+    const labels = { stopped: "OPRIT", starting: "PORNIRE", running: "ACTIV", stopping: "OPRIRE", error: "EROARE" };
     const badge = $("botStateBadge");
     badge.textContent = labels[stateName] || stateName.toUpperCase();
     badge.classList.toggle("running", stateName === "running");
@@ -752,7 +752,8 @@
     stop.disabled = !(state.connected && current.can_stop === true && !state.controlPending);
 
     let note = "Botul este oprit.";
-    if (stateName === "running") note = "Botul monitorizează meciurile transmise de AlohaScan.";
+    if (stateName === "starting") note = "START verifică în siguranță contul și portofelul. STOP poate anula pornirea.";
+    else if (stateName === "running") note = "Botul monitorizează meciurile transmise de AlohaScan.";
     else if (stateName === "stopping") note = "STOP solicitat. Poziția existentă este gestionată până la închidere.";
     else if (current.account_ready !== true) note = "START blocat: contul Polymarket trebuie conectat, autentificat, autorizat și sincronizat complet.";
     else if (current.trading_engine_available !== true) note = "Contul Polymarket este pregătit, dar motorul real de tranzacționare nu este încă implementat.";
