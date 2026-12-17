@@ -541,6 +541,34 @@ class DatabaseFoundationTests(unittest.TestCase):
                 ).fetchone()
             self.assertEqual(row["status"], "pending_submit")
 
+    def test_goal_or_var_update_blocks_buy_at_pre_post_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "eligibility-before-post.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+            mark_live_eligible(db, "5101", stamp)
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:eligibility-changed",
+                source_match_id="5101", match_name="Home vs Away",
+                market="Over 0.5 Goals YES", market_id="market-5101",
+                condition_id="condition-5101", asset_id="asset-5101",
+                match_payload={"source_match_id": "5101"},
+                request={"side": "BUY"}, now_utc=stamp,
+            )
+            with db.connection() as conn:
+                conn.execute(
+                    "UPDATE match_eligibility SET state='goal_pending',reason='goal_confirmation_pending' WHERE source_match_id='5101'"
+                )
+            with self.assertRaisesRegex(RuntimeError, "eligibility changed before POST"):
+                db.mark_live_order_submission_started(intent["order_id"], stamp)
+            with db.connection() as conn:
+                row = conn.execute(
+                    "SELECT status FROM orders WHERE id=?", (intent["order_id"],)
+                ).fetchone()
+            self.assertEqual(row["status"], "pending_submit")
+
     def test_live_submission_boundary_is_persisted_before_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-submitting.sqlite3")
