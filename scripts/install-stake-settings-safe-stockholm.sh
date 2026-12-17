@@ -30,6 +30,7 @@ done
 [[ -x "${APP_DIR}/.venv/bin/python" ]] || { echo "Mediul Python existent lipsește." >&2; exit 1; }
 [[ -f "${DB_FILE}" ]] || { echo "Baza SQLite lipsește: ${DB_FILE}" >&2; exit 1; }
 [[ -f "${ENV_FILE}" ]] || { echo "Fișierul de configurare existent lipsește: ${ENV_FILE}" >&2; exit 1; }
+[[ -f "${UNIT_FILE}" ]] || { echo "Unitatea systemd existentă lipsește: ${UNIT_FILE}" >&2; exit 1; }
 id "${APP_USER}" >/dev/null 2>&1 || { echo "Utilizatorul aplicației lipsește: ${APP_USER}" >&2; exit 1; }
 
 run_git() {
@@ -89,6 +90,7 @@ chmod 0600 "${BACKUP_DIR}/aloha-bot.sqlite3"
 DEPLOY_STARTED=0
 rollback() {
   code=$?
+  trap - EXIT
   if [[ "${code}" -ne 0 && "${DEPLOY_STARTED}" -eq 1 ]]; then
     echo "Instalarea a eșuat; restaurez codul și baza de date anterioare." >&2
     systemctl stop "${SERVICE}" || true
@@ -100,6 +102,7 @@ rollback() {
     systemctl start "${SERVICE}" || true
     echo "Rollback executat. Backup: ${BACKUP_DIR}" >&2
   fi
+  exit "${code}"
 }
 trap rollback EXIT
 
@@ -124,7 +127,7 @@ systemctl restart "${SERVICE}"
 healthy=0
 for attempt in $(seq 1 15); do
   health_code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "${HEALTH_BASE}/health" || true)"
-  settings_code="$(curl -sS --max-time 5 -X PUT -o /dev/null -w '%{http_code}' "${HEALTH_BASE}/api/v1/bot/settings" || true)"
+  settings_code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "${HEALTH_BASE}/api/v1/bot/settings" || true)"
   if systemctl is-active --quiet "${SERVICE}" && [[ "${health_code}" == "200" ]] && [[ "${settings_code}" == "401" ]]; then
     healthy=1
     break
