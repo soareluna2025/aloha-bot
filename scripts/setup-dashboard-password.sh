@@ -12,9 +12,9 @@ command -v python3 >/dev/null
 command -v systemctl >/dev/null
 install -d -o root -g root -m 0700 "${ENV_DIR}"
 install -d -o root -g root -m 0755 "${DROPIN_DIR}"
-read -r -s -p "Alege parola dashboard (minimum 14 caractere): " PASSWORD; echo
+read -r -s -p "Alege parola dashboard (minimum 10 caractere): " PASSWORD; echo
 read -r -s -p "Confirmă parola: " CONFIRM; echo
-if [[ "${PASSWORD}" != "${CONFIRM}" || ${#PASSWORD} -lt 14 ]]; then
+if [[ "${PASSWORD}" != "${CONFIRM}" || ${#PASSWORD} -lt 10 ]]; then
   unset PASSWORD CONFIRM
   echo "Parolele nu coincid sau sunt prea scurte." >&2
   exit 1
