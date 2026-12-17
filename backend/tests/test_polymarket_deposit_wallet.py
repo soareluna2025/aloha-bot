@@ -94,6 +94,14 @@ class PolymarketDepositWalletSDKTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.signer_patch.stop()
 
+    async def test_closed_only_unknown_response_is_not_coerced_to_false(self):
+        sdk = object.__new__(PolymarketDepositWalletSDK)
+        sdk._client = SimpleNamespace(
+            get_closed_only_mode=AsyncMock(return_value=None),
+        )
+        with self.assertRaisesRegex(RuntimeError, "not a confirmed boolean"):
+            await sdk.get_closed_only_mode()
+
     async def test_geoblock_uses_server_detected_ip_and_country(self):
         client = FakeHttpClient()
         result = await fetch_geoblock_state(http_client_factory=lambda **kwargs: client)
