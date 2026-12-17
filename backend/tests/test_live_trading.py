@@ -114,6 +114,26 @@ class LiveTradingPlanningTests(unittest.TestCase):
         self.assertEqual(args["max_spend"], "10")
         self.assertEqual(args["asset_id"], "123456789")
 
+    def test_fractional_cent_buy_limit_is_used_in_live_entry_plan(self):
+        settings = {
+            "stake_mode": "fixed", "stake_amount_usdc": 10,
+            "max_buy_price_cents_x100": 8512,
+        }
+        fee = {"supported": True, "rate": "0", "exponent": "1"}
+        plan = plan_live_entry(match(), market("0.8512"), settings, Decimal("20"), fee, NOW)
+        self.assertTrue(plan.decision.eligible)
+        self.assertEqual(plan.max_price, Decimal("0.8512"))
+        rejected = plan_live_entry(match(), market("0.8513"), settings, Decimal("20"), fee, NOW)
+        self.assertFalse(rejected.decision.eligible)
+
+    def test_sell_order_uses_configured_fractional_cent_minimum(self):
+        args = build_fak_sell_arguments(
+            "123456789", Decimal("12.5"), min_price=Decimal("0.9912"),
+        )
+        self.assertEqual(args["min_price"], "0.9912")
+        with self.assertRaisesRegex(ValueError, "minimum SELL price"):
+            build_fak_sell_arguments("123456789", Decimal("1"), min_price=Decimal("1.0"))
+
     def test_sell_order_is_fak_with_minimum_price_ninety_nine_cents(self):
         args = build_fak_sell_arguments("123456789", Decimal("12.5"))
         self.assertEqual(args["side"], "SELL")
