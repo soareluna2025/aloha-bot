@@ -138,14 +138,33 @@ class LiveTradingPlanningTests(unittest.TestCase):
         self.assertFalse(parsed["accepted"])
         self.assertEqual(parsed["code"], "unmatched")
 
+    def test_maker_trade_has_no_protocol_fee(self):
+        trade = {
+            "id": "trade-maker", "side": "BUY", "size": "10", "price": "0.80",
+            "fee_rate_bps": "500", "trader_side": "MAKER",
+            "matched_at": "2026-12-17T10:00:01Z",
+            "taker_order_id": "other-order", "maker_orders": [],
+        }
+        self.assertEqual(parse_account_trade(trade).fee, Decimal("0"))
+
+    def test_trade_fee_uses_symmetric_price_curve_and_five_decimal_precision(self):
+        trade = {
+            "id": "trade-curve", "side": "BUY", "size": "100", "price": "0.30",
+            "fee_rate_bps": "500", "trader_side": "TAKER",
+            "matched_at": "2026-12-17T10:00:01Z",
+            "taker_order_id": "order-curve", "maker_orders": [],
+        }
+        self.assertEqual(parse_account_trade(trade).fee, Decimal("1.05000"))
+
     def test_trade_fee_and_order_association_are_parsed(self):
         trade = {
             "id": "trade-1", "side": "BUY", "size": "10", "price": "0.80",
-            "fee_rate_bps": "100", "matched_at": "2026-12-17T10:00:01Z",
+            "fee_rate_bps": "100", "trader_side": "TAKER",
+            "matched_at": "2026-12-17T10:00:01Z",
             "taker_order_id": "order-1", "maker_orders": [],
         }
         fill = parse_account_trade(trade)
-        self.assertEqual(fill.fee, Decimal("0.080000"))
+        self.assertEqual(fill.fee, Decimal("0.00160"))
         self.assertTrue(is_trade_for_order(trade, "order-1"))
         self.assertFalse(is_trade_for_order(trade, "other-order"))
 
