@@ -518,7 +518,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.engine._cycle_lock.acquire()
         task = asyncio.create_task(self.engine.request_stop(self.stamp))
         await asyncio.sleep(0)
-        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertEqual(self.engine._bot_state(), "stopping")
         self.assertFalse(task.done())
         self.engine._cycle_lock.release()
         result = await task
