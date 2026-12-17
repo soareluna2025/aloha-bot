@@ -53,6 +53,7 @@ async def submit_persisted_order(
     order_arguments: dict[str, Any],
     side: str,
     now_utc: str,
+    allow_stopping: bool = False,
 ) -> dict[str, Any]:
     """Sign, persist the pre-POST boundary, then post exactly once.
 
@@ -71,7 +72,18 @@ async def submit_persisted_order(
         )
         return {"status": "rejected", "reason": "signing_failed"}
 
-    database.mark_live_order_submission_started(order_id, now_utc)
+    try:
+        database.mark_live_order_submission_started(
+            order_id, now_utc, allow_stopping=allow_stopping,
+        )
+    except Exception as exc:
+        database.mark_live_order_submission(
+            order_id, status="rejected", exchange_order_id=None,
+            response={"stage": "pre_post", "error_type": type(exc).__name__},
+            submitted_at_utc=now_utc,
+            error=f"submission_blocked_before_post:{type(exc).__name__}",
+        )
+        return {"status": "rejected", "reason": "submission_blocked_before_post"}
     try:
         response = await sdk.post_order(signed_order)
     except Exception as exc:
