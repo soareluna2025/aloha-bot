@@ -16,8 +16,10 @@ REQUIRED_PERMISSIONS = (
 )
 
 
-def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[str]]:
-    """Fail-closed readiness gate for enabling the main trading bot."""
+def polymarket_account_readiness(
+    account: dict[str, Any], *, allow_zero_collateral: bool = False,
+) -> tuple[bool, list[str]]:
+    """Fail-closed readiness gate; existing LIVE positions may resume without free USDC."""
     blockers: list[str] = []
     if account.get("connector_enabled") is not True:
         blockers.append("polymarket_connector_disabled")
@@ -61,9 +63,9 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
     except (InvalidOperation, TypeError, ValueError):
         blockers.append("polymarket_balance_values_invalid")
     else:
-        if total <= 0 or available <= 0:
+        if not allow_zero_collateral and (total <= 0 or available <= 0):
             blockers.append("polymarket_available_balance_empty")
-        if balance.get("allowance") is not None and allowance <= 0:
+        if not allow_zero_collateral and balance.get("allowance") is not None and allowance <= 0:
             blockers.append("polymarket_allowance_zero")
 
     for key, code in (
@@ -89,15 +91,16 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
 
 
 def bot_dashboard_status(database: Any, account: dict[str, Any], engine_available: bool = False) -> dict[str, Any]:
-    account_ready, blockers = polymarket_account_readiness(account)
-    if not engine_available:
-        blockers.append("trading_engine_not_implemented")
-
     with database.connection() as conn:
         bot = conn.execute("SELECT state, message FROM live_engine_control WHERE id=1").fetchone()
         position = conn.execute(
             "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
         ).fetchone()
+    account_ready, blockers = polymarket_account_readiness(
+        account, allow_zero_collateral=position is not None,
+    )
+    if not engine_available:
+        blockers.append("trading_engine_not_implemented")
 
     state = str(bot["state"]) if bot else "stopped"
     return {
