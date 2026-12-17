@@ -29,6 +29,20 @@ def ready_account():
 
 
 class PolymarketReadinessTests(unittest.TestCase):
+    def test_owner_signer_deposit_wallet_does_not_require_session_key(self):
+        account = ready_account()
+        account["authentication"]["session_key"] = "not_required"
+        ready, blockers = polymarket_account_readiness(account)
+        self.assertTrue(ready)
+        self.assertEqual(blockers, [])
+
+    def test_non_deposit_wallet_type_blocks_start(self):
+        account = ready_account()
+        account["identity"]["wallet_type"] = "POLY_PROXY"
+        ready, blockers = polymarket_account_readiness(account)
+        self.assertFalse(ready)
+        self.assertIn("polymarket_identity_unverified", blockers)
+
     def test_scaffold_account_is_not_ready(self):
         ready, blockers = polymarket_account_readiness({
             "connector_enabled": False,

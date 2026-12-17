@@ -607,8 +607,8 @@ def dashboard_snapshot() -> dict:
         data["synthetic_paper"] = SYNTHETIC_PAPER.status()
     states = POLYMARKET.store.all()
     data["polymarket"] = {
-        "mode": "read_only",
-        "order_execution_enabled": False,
+        "mode": "live" if account_status["safety"]["real_order_execution_enabled"] is True else "read_only",
+        "order_execution_enabled": account_status["safety"]["real_order_execution_enabled"] is True,
         "tracked_matches": len(states),
         "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
         "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
@@ -1014,34 +1014,14 @@ async def start_bot() -> dict:
 @app.post("/api/v1/bot/stop", dependencies=[Depends(require_api_token)])
 async def stop_bot() -> dict:
     now = iso_utc(utc_now())
-    with DB.connection() as conn:
-        current = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
-        current_state = str(current["state"]) if current else "stopped"
-        if current_state not in {"running", "stopping"}:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "bot_not_running", "message": "Botul nu rulează."},
-            )
-        open_position = conn.execute(
-            "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
-        ).fetchone()
-        pending_order = conn.execute(
-            """SELECT 1 FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
-               WHERE m.reconcile_status IN ('pending','reconciliation_required')
-                  OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
-               LIMIT 1"""
-        ).fetchone()
-        next_state = "stopping" if open_position or pending_order else "stopped"
-        if open_position:
-            message = "STOP solicitat: poziția existentă este gestionată până la închidere."
-        elif pending_order:
-            message = "STOP solicitat: ordinul în curs este reconciliat înainte de oprire."
-        else:
-            message = "Botul este oprit."
-        conn.execute(
-            "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
-            (next_state, message, now),
+    result = await LIVE_ENGINE.request_stop(now)
+    if result.get("ok") is not True:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": result.get("code") or "bot_not_running", "message": "Botul nu rulează."},
         )
+    next_state = str(result["state"])
+    message = str(result["message"])
     try:
         TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
     except Exception:

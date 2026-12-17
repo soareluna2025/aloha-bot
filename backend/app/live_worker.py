@@ -92,6 +92,8 @@ class LiveTradingEngine:
         self._geoblock_allowed = False
         self._last_gate_blocker: str | None = None
         self._startup_recovery_done = False
+        # Serialize the final BUY submission boundary against an explicit STOP request.
+        self._entry_lock = asyncio.Lock()
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
@@ -104,6 +106,39 @@ class LiveTradingEngine:
                 "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
                 (state, message, now_utc),
             )
+
+    async def request_stop(self, now_utc: str) -> dict[str, Any]:
+        """Serialize STOP with final BUY submission so no BUY starts after STOP returns."""
+        async with self._entry_lock:
+            with self.database.connection() as conn:
+                current = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+                current_state = str(current["state"]) if current else "stopped"
+                if current_state not in {"running", "stopping"}:
+                    return {"ok": False, "code": "bot_not_running", "state": current_state}
+                open_position = conn.execute(
+                    """SELECT 1 FROM positions p
+                       JOIN live_position_metadata pm ON pm.position_id=p.id
+                       WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+                       LIMIT 1"""
+                ).fetchone()
+                pending_order = conn.execute(
+                    """SELECT 1 FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE m.reconcile_status IN ('pending','reconciliation_required')
+                          OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
+                       LIMIT 1"""
+                ).fetchone()
+                next_state = "stopping" if open_position or pending_order else "stopped"
+                if open_position:
+                    message = "STOP solicitat: poziția LIVE existentă este gestionată până la închidere."
+                elif pending_order:
+                    message = "STOP solicitat: ordinele LIVE proprii sunt anulate/reconciliate înainte de oprire."
+                else:
+                    message = "Botul este oprit."
+                conn.execute(
+                    "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
+                    (next_state, message, now_utc),
+                )
+            return {"ok": True, "state": next_state, "message": message}
 
     async def _connect_sdk(self) -> Any:
         if self._sdk is None:
@@ -337,6 +372,23 @@ class LiveTradingEngine:
         self._stop.set()
         await self._close_sdk()
 
+    async def _cancel_owned_open_orders(self, sdk: Any) -> None:
+        """Cancel only exchange orders whose IDs are tracked by the LIVE ledger."""
+        tracked_ids = {
+            str(item.get("exchange_order_id") or "").strip()
+            for item in self.database.live_orders_requiring_reconciliation()
+            if str(item.get("exchange_order_id") or "").strip()
+        }
+        if not tracked_ids:
+            return
+        open_orders = await sdk.list_wallet_open_orders_all()
+        cancel_ids = sorted({
+            _order_id(item) for item in open_orders
+            if _order_id(item) and _order_id(item) in tracked_ids
+        })
+        if cancel_ids:
+            await sdk.cancel_wallet_orders(cancel_ids)
+
     async def run_once(self, *, sdk: Any | None = None) -> None:
         sdk = sdk or await self._connect_sdk()
         now = _utc_now()
@@ -351,6 +403,14 @@ class LiveTradingEngine:
                 self.database.maybe_enqueue_live_queue_low_notification(now_text)
             except Exception:
                 LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
+
+        # STOP cancels only open orders owned by this engine; manual orders are untouched.
+        if self._bot_state() == "stopping":
+            try:
+                await self._cancel_owned_open_orders(sdk)
+            except Exception as exc:
+                LOGGER.exception("Could not cancel tracked LIVE orders during STOP")
+                self._enqueue_error("stop-cancel", type(exc).__name__)
 
         # Reconcile every durable intent before considering another BUY.
         for order in self.database.live_orders_requiring_reconciliation():
@@ -440,24 +500,28 @@ class LiveTradingEngine:
             asset_id = str(market.get("yes_asset_id") or "")
             if not market_id or not condition_id or not asset_id:
                 continue
-            intent = self.database.prepare_live_buy_intent(
-                idempotency_key=f"live-buy:v1:{source_id}:{market_id}",
-                source_match_id=source_id,
-                match_name=_match_name(match),
-                market="Over 0.5 Goals YES",
-                market_id=market_id,
-                condition_id=condition_id,
-                asset_id=asset_id,
-                match_payload=match,
-                request=arguments,
-                now_utc=now_text,
-            )
-            if not intent.get("created"):
-                continue
-            await submit_persisted_order(
-                self.database, sdk, order_id=intent["order_id"],
-                order_arguments=arguments, side="BUY", now_utc=now_text,
-            )
+            # STOP and the final BUY sign+POST sequence are mutually exclusive.
+            async with self._entry_lock:
+                if self._bot_state() != "running":
+                    return
+                intent = self.database.prepare_live_buy_intent(
+                    idempotency_key=f"live-buy:v1:{source_id}:{market_id}",
+                    source_match_id=source_id,
+                    match_name=_match_name(match),
+                    market="Over 0.5 Goals YES",
+                    market_id=market_id,
+                    condition_id=condition_id,
+                    asset_id=asset_id,
+                    match_payload=match,
+                    request=arguments,
+                    now_utc=now_text,
+                )
+                if not intent.get("created"):
+                    continue
+                await submit_persisted_order(
+                    self.database, sdk, order_id=intent["order_id"],
+                    order_arguments=arguments, side="BUY", now_utc=now_text,
+                )
             return
 
     async def _manage_position(

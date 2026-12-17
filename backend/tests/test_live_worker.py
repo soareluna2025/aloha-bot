@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -17,6 +18,8 @@ class FakeSDK:
         self.create_calls = []
         self.post_calls = []
         self.positions = []
+        self.open_orders = []
+        self.cancel_calls = []
         self.balance = "100000000"
         self.redeem_calls = []
         self.order_response = {
@@ -36,7 +39,12 @@ class FakeSDK:
         return {"balance": self.balance}
 
     async def list_wallet_open_orders_all(self):
-        return []
+        return list(self.open_orders)
+
+    async def cancel_wallet_orders(self, order_ids):
+        self.cancel_calls.append(list(order_ids))
+        self.open_orders = [item for item in self.open_orders if item.get("id") not in order_ids]
+        return {"canceled": list(order_ids)}
 
     async def list_positions_all(self):
         return self.positions
@@ -316,6 +324,47 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.post_calls, [{"signed": True}])
         self.assertEqual(self.engine._bot_state(), "stopping")
         self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_stop_request_serializes_with_the_final_buy_submission_lock(self):
+        await self.engine._entry_lock.acquire()
+        task = asyncio.create_task(self.engine.request_stop(self.stamp))
+        await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "running")
+        self.engine._entry_lock.release()
+        result = await task
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(self.engine._bot_state(), "stopped")
+
+    async def test_stop_request_keeps_live_position_in_stopping_state(self):
+        await self._create_open_position()
+        result = await self.engine.request_stop(self.stamp)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "stopping")
+        self.assertEqual(self.engine._bot_state(), "stopping")
+
+    async def test_stop_cancels_only_tracked_engine_order_before_reconciliation(self):
+        intent = self.db.prepare_live_buy_intent(
+            idempotency_key="live-buy:stop-cancel-test",
+            source_match_id="1001", match_name="Home FC vs Away FC",
+            market="Over 0.5 Goals YES", market_id="market-1001",
+            condition_id="condition-1001", asset_id="asset-1001",
+            match_payload={"source_match_id": "1001"},
+            request={"side": "BUY", "order_type": "FAK"}, now_utc=self.stamp,
+        )
+        self.db.mark_live_order_submission(
+            intent["order_id"], status="submitted",
+            exchange_order_id="exchange-pending-stop",
+            response={"accepted": True, "shares": "1", "trade_ids": []},
+            submitted_at_utc=self.stamp,
+        )
+        self.sdk.open_orders = [{"id": "exchange-pending-stop"}]
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.cancel_calls, [["exchange-pending-stop"]])
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.engine._bot_state(), "stopping")
 
     async def test_ambiguous_redemption_blocks_any_followup_sell(self):
         intent = await self._create_open_position()

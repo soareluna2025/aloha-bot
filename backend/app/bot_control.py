@@ -4,7 +4,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 READY_CREDENTIAL_STATES = {"configured", "ready", "active"}
-READY_SESSION_STATES = {"active", "authorized", "ready"}
 REQUIRED_PERMISSIONS = (
     "read_account",
     "read_balance",
@@ -30,10 +29,10 @@ def polymarket_account_readiness(
         len(signer) != 42
         or not signer.startswith("0x")
         or any(char not in "0123456789abcdefABCDEF" for char in signer[2:])
-        or identity.get("wallet_type") in (None, "", "unverified")
+        or str(identity.get("wallet_type") or "").upper() != "DEPOSIT_WALLET"
     ):
         blockers.append("polymarket_identity_unverified")
-    if identity.get("identity_status") not in {"verified", "ready"}:
+    if identity.get("identity_status") not in {"verified", "ready", "configured"}:
         blockers.append("polymarket_identity_not_verified")
 
     connection = account.get("connection") or {}
@@ -43,8 +42,6 @@ def polymarket_account_readiness(
     authentication = account.get("authentication") or {}
     if authentication.get("clob_credentials") not in READY_CREDENTIAL_STATES:
         blockers.append("polymarket_clob_credentials_missing")
-    if authentication.get("session_key") not in READY_SESSION_STATES:
-        blockers.append("polymarket_session_key_not_active")
 
     account_data = account.get("account_data") or {}
     balance = account_data.get("balance") or {}

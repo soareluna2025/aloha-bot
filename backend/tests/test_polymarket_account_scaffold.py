@@ -5,6 +5,45 @@ from backend.app.polymarket_account import account_status
 
 
 class PolymarketAccountScaffoldTests(unittest.TestCase):
+    def test_owner_signer_deposit_wallet_maps_private_sync_to_readiness(self):
+        private_snapshot = {
+            "status": "connected",
+            "balance": {"balance": "1000000", "allowances": {"exchange": "5000000"}},
+            "open_orders": [],
+            "trades": [],
+            "reserved_usdc": "0",
+            "available_usdc": "1",
+            "checked_at_utc": "2026-12-17T00:00:00Z",
+            "errors": [],
+            "message": "read-only sync",
+        }
+        public_snapshot = {"status": "connected", "positions": [], "activity": [], "trades": []}
+        module = __import__("backend.app.polymarket_account", fromlist=["PRIVATE_ACCOUNT_SNAPSHOT"])
+        owner_credential_status = {
+            "provider": "systemd_credentials",
+            "available": True,
+            "credentials": {"polymarket-owner-private-key": True},
+            "configured_count": 1,
+            "required_count": 1,
+        }
+        with patch("backend.app.polymarket_account.credentials_configured", return_value=True):
+            with patch("backend.app.polymarket_account.credential_status", return_value=owner_credential_status):
+                with patch.object(module, "PRIVATE_ACCOUNT_SNAPSHOT", private_snapshot):
+                    with patch.dict("os.environ", {"ALOHABOT_REAL_ORDER_EXECUTION_ENABLED": "1"}):
+                        status = account_status(public_snapshot)
+
+        self.assertTrue(status["connector_enabled"])
+        self.assertEqual(status["identity"]["identity_status"], "configured")
+        self.assertEqual(status["authentication"]["session_key"], "not_required")
+        self.assertEqual(status["authentication"]["relayer_credentials"], "not_required")
+        self.assertTrue(status["permissions"]["place_orders"])
+        self.assertTrue(status["permissions"]["cancel_orders"])
+        self.assertTrue(status["permissions"]["read_positions"])
+        self.assertTrue(status["permissions"]["read_activity"])
+        self.assertTrue(status["safety"]["real_order_execution_enabled"])
+        self.assertFalse(status["safety"]["fund_transfers_enabled"])
+        self.assertEqual(status["account_data"]["balance"]["available"], 1.0)
+
     def test_existing_profile_identity_is_displayed_without_claiming_connection(self):
         with patch.dict("os.environ", {}, clear=True):
             status = account_status()

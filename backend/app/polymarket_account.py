@@ -20,6 +20,11 @@ router = APIRouter(tags=["Polymarket account"], dependencies=[Depends(require_ap
 DEFAULT_PROFILE_USERNAME = "Laganenze"
 DEFAULT_PROFILE_WALLET_ADDRESS = "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca"
 DEFAULT_SIGNER_ADDRESS = "0xC9a322421D9107986A6Da226214D4e541ED9741C"
+
+
+def _real_order_execution_configured() -> bool:
+    value = os.getenv("ALOHABOT_REAL_ORDER_EXECUTION_ENABLED", "1").strip().lower()
+    return value in {"1", "true", "yes", "on"}
 PUBLIC_ACCOUNT_SYNC = PolymarketPublicAccountSync()
 
 
@@ -149,12 +154,18 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     private = PRIVATE_ACCOUNT_SNAPSHOT
     authenticated = credentials_configured()
     private_status = str(private.get("status") or "not_synced")
+    owner_key = (result.get("credential_storage") or {}).get("credentials") or {}
+    owner_key_configured = owner_key.get("polymarket-owner-private-key") is True
+    connector_ready = authenticated and owner_key_configured and private_status == "connected"
 
     result["integration_stage"] = "private_auth" if authenticated else "private_auth_available"
     result["profile"]["profile_wallet_address_kind"] = "deposit_wallet"
     result["identity"]["signer_address"] = SIGNER_ADDRESS
     result["identity"]["wallet_type"] = "DEPOSIT_WALLET"
     result["identity"]["signature_type"] = 3
+    # The configured Owner Signer + Deposit Wallet identity is re-verified by the SDK
+    # during the read-only START preflight; this architecture does not use a Session Key.
+    result["identity"]["identity_status"] = "configured" if connector_ready else "known_from_profile_not_authenticated"
 
     connection = result["connection"]
     connection["authenticated"] = authenticated
@@ -168,7 +179,8 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     authentication = result["authentication"]
     authentication["clob_credentials"] = "configured" if authenticated else "not_configured"
     authentication["relayer_credentials"] = authentication.get("relayer_credentials", "not_configured")
-    authentication["session_key"] = authentication.get("session_key", "not_configured")
+    authentication["session_key"] = "not_required" if connector_ready else "not_configured"
+    authentication["relayer_credentials"] = "not_required" if connector_ready else "not_configured"
 
     data = result["account_data"]
     raw_balance = private.get("balance") if isinstance(private.get("balance"), dict) else None
@@ -207,6 +219,13 @@ def account_status(public_snapshot: dict | None = None) -> dict:
     permissions["read_balance"] = total is not None
     permissions["read_orders"] = raw_orders is not None
     permissions["read_trades"] = raw_trades is not None
+    permissions["read_positions"] = data["positions"]["status"] == "synced"
+    permissions["read_activity"] = data["activity"]["status"] == "synced"
+    # These are connector capabilities; START still runs the live SDK safety preflight.
+    permissions["place_orders"] = connector_ready
+    permissions["cancel_orders"] = connector_ready
+    result["connector_enabled"] = connector_ready
+    result["safety"]["real_order_execution_enabled"] = connector_ready and _real_order_execution_configured()
     result["private_sync"] = {
         "status": private_status,
         "checked_at_utc": private.get("checked_at_utc"),
