@@ -195,7 +195,7 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
     if command in {"/paper_help", "/help"}:
         return "Comenzi PAPER: /paper_status, /paper_configure <USDC>, /paper_start, /paper_stop, /paper_reset_loss <motiv>. Nu există comenzi pentru ordine reale."
     if command == "/paper_status":
-        status = PAPER.status()
+        status = await asyncio.to_thread(PAPER.status)
         position = status.get("open_position")
         position_text = (
             f"Poziție: {position['source_match_id']} ({position['shares']} shares)."
@@ -211,30 +211,30 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
             amount = Decimal(argument)
         except (InvalidOperation, ValueError):
             return "Format invalid. Folosește /paper_configure 200"
-        result = PAPER.configure_balance(amount, event_key)
+        result = await asyncio.to_thread(PAPER.configure_balance, amount, event_key)
         if not result.get("ok"):
             return f"Configurare refuzată: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
+        await asyncio.to_thread(TELEGRAM.enqueue, f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
         return f"Balanța virtuală PAPER a fost configurată la {amount} USDC. Motorul este încă oprit."
     if command == "/paper_start":
-        result = PAPER.start(event_key)
+        result = await asyncio.to_thread(PAPER.start, event_key)
         if not result.get("ok"):
             return f"START refuzat: {result.get('reason')}."
         # A successful /paper_start is intentionally silent: only BUY/SELL alerts are sent.
         return ""
     if command == "/paper_stop":
-        result = PAPER.stop(event_key)
+        result = await asyncio.to_thread(PAPER.stop, event_key)
         if not result.get("ok"):
             return f"STOP refuzat: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-stop:{update_id}", f"PAPER — STOP manual; stare: {result['state']}.")
+        await asyncio.to_thread(TELEGRAM.enqueue, f"paper-stop:{update_id}", f"PAPER — STOP manual; stare: {result['state']}.")
         return f"PAPER STOP: stare {result['state']}. Poziția deschisă va fi gestionată până la închidere/rezoluție."
     if command == "/paper_reset_loss":
         if not argument:
             return "Reset refuzat: adaugă motivul manual, de exemplu /paper_reset_loss verificare finalizată."
-        result = PAPER.manual_reset_loss_latch(event_key, argument, operator_confirmed=True)
+        result = await asyncio.to_thread(PAPER.manual_reset_loss_latch, event_key, argument, operator_confirmed=True)
         if not result.get("ok"):
             return f"Reset refuzat: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-loss-reset:{update_id}", "PAPER — loss latch resetat manual prin Telegram.")
+        await asyncio.to_thread(TELEGRAM.enqueue, f"paper-loss-reset:{update_id}", "PAPER — loss latch resetat manual prin Telegram.")
         return "Loss latch resetat manual. PAPER rămâne oprit; folosește /paper_start separat."
     return "Comandă necunoscută. Folosește /paper_help."
 
@@ -448,7 +448,8 @@ async def monitor_synthetic_paper() -> None:
             if opened and not previous_opened:
                 source_id = str(opened.get("source_match_id") or "unknown")
                 event_id = f"synthetic-paper-buy:{session_id}:{source_id}"
-                if not TELEGRAM.enqueue(
+                if not await asyncio.to_thread(
+                    TELEGRAM.enqueue,
                     event_id,
                     _synthetic_paper_buy_message(opened, current_status),
                 ):
@@ -457,7 +458,8 @@ async def monitor_synthetic_paper() -> None:
             if closed and not previous_status.get("closed_position"):
                 source_id = str(closed.get("source_match_id") or "unknown")
                 event_id = f"synthetic-paper-sell:{session_id}:{source_id}"
-                if not TELEGRAM.enqueue(
+                if not await asyncio.to_thread(
+                    TELEGRAM.enqueue,
                     event_id,
                     _synthetic_paper_sell_message(closed, current_status),
                 ):
