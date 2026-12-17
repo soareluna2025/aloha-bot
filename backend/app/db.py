@@ -535,7 +535,7 @@ class Database:
                    LEFT JOIN positions p ON p.id=o.position_id
                    LEFT JOIN live_position_metadata pm ON pm.position_id=o.position_id
                    WHERE m.reconcile_status IN ('pending','reconciliation_required')
-                      OR o.status IN ('pending_submit','submitted','submission_unknown','partially_filled')
+                      OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
                    ORDER BY o.created_at_utc"""
             ).fetchall()
         result = []
@@ -775,6 +775,34 @@ class Database:
             )
         return {"created": True, "order_id": order_id, "position_id": position_id,
                 "status": "pending_submit"}
+
+    def mark_live_order_submission_started(self, order_id: str, started_at_utc: str) -> None:
+        """Persist the transition immediately before POST; a crash afterward is ambiguous."""
+        if not order_id or not started_at_utc:
+            raise ValueError("LIVE order ID and submission timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE order intent does not exist")
+            if str(row["status"]) != "pending_submit":
+                raise RuntimeError("LIVE order is not in the pending_submit state")
+            conn.execute(
+                "UPDATE orders SET status='submitting',updated_at_utc=? WHERE id=?",
+                (started_at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET reconcile_status='reconciliation_required',
+                   submitted_at_utc=?,updated_at_utc=? WHERE order_id=?""",
+                (started_at_utc, started_at_utc, order_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_order_submission_started",
+                 json.dumps({"order_id": order_id}, separators=(",", ":")), started_at_utc),
+            )
 
     def mark_live_order_submission(
         self, order_id: str, *, status: str, exchange_order_id: str | None,
