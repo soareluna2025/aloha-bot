@@ -45,6 +45,19 @@
       <p class="buy-price-status" id="buyPriceStatus" role="status" aria-live="polite">Setare salvată: 85¢</p>
     </section>
 
+    <section class="card buy-price-card" aria-labelledby="stakeTitle">
+      <div class="section-top compact">
+        <h2 id="stakeTitle">Sumă per cumpărare</h2>
+        <strong class="buy-price-current" id="stakeCurrentValue">100 USDC</strong>
+      </div>
+      <label class="buy-price-label" for="stakeSlider">SUMĂ BUY · 1–5.000 USDC · NELIMITAT</label>
+      <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
+      <div class="buy-price-manual-row"><label for="stakeInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div></div>
+      <p class="buy-price-help" id="stakeHelp">Sumă fixă la fiecare eveniment. La capătul sliderului, Nelimitat folosește întregul bankroll disponibil, inclusiv profitul reinvestit, la fiecare eveniment eligibil.</p>
+      <button class="buy-price-save" id="saveStakeButton" type="button" disabled>Salvează suma per cumpărare</button>
+      <p class="buy-price-status" id="stakeStatus" role="status" aria-live="polite">Se încarcă setarea salvată.</p>
+    </section>
+
     <section class="card content-card collapsible-card" aria-labelledby="botStatusTitle">
       <button class="next-match-toggle" id="botStatusToggle" type="button" aria-expanded="false" aria-controls="botStatusContent">
         <span class="next-match-heading">
