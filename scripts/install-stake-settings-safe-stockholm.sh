@@ -226,6 +226,7 @@ run_git merge-base --is-ancestor "${OLD_SHA}" "${TARGET_SHA}" || {
 }
 
 DEPLOY_STARTED=1
+systemctl stop "${SERVICE}"
 run_git merge --ff-only "${TARGET_SHA}"
 chmod 0644 "${APP_DIR}/frontend/index.html" "${APP_DIR}/frontend/assets/css/app.css" "${APP_DIR}/frontend/assets/js/app.js"
 
