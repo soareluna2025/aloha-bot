@@ -699,6 +699,104 @@ class Database:
                 "sold_shares": exact_amount(sold), "remaining_shares": exact_amount(remaining),
                 "position_status": pos_status}
 
+    def prepare_live_external_sell_intent(
+        self, *, position_id: str, asset_id: str, fill: dict[str, Any],
+        now_utc: str,
+    ) -> dict[str, Any]:
+        """Persist a wallet-observed SELL fill made outside the LIVE engine exactly once."""
+        from decimal import Decimal, InvalidOperation
+
+        trade_id = str(fill.get("trade_id") or "")
+        if not position_id or not asset_id or not trade_id or not now_utc:
+            raise ValueError("external LIVE sell fill identity is incomplete")
+        if str(fill.get("side") or "").upper() != "SELL":
+            raise ValueError("external LIVE fill must be a SELL")
+        try:
+            shares = Decimal(str(fill.get("shares")))
+            price = Decimal(str(fill.get("price")))
+            fee = Decimal(str(fill.get("fee")))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("external LIVE sell fill amounts are invalid")
+        if (not shares.is_finite() or shares <= 0 or not price.is_finite()
+                or price <= 0 or price >= 1 or not fee.is_finite() or fee < 0):
+            raise ValueError("external LIVE sell fill amounts are outside allowed bounds")
+        idempotency_key = f"live-external-sell:v1:{position_id}:{trade_id}"
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing_fill = conn.execute(
+                "SELECT 1 FROM order_fills WHERE exchange_fill_id=? LIMIT 1", (trade_id,)
+            ).fetchone()
+            if existing_fill:
+                return {"created": False, "reason": "fill_already_recorded"}
+            existing_order = conn.execute(
+                "SELECT id,status FROM orders WHERE idempotency_key=?", (idempotency_key,)
+            ).fetchone()
+            if existing_order:
+                return {"created": False, "order_id": str(existing_order["id"]),
+                        "status": str(existing_order["status"])}
+            position = conn.execute(
+                """SELECT p.status,pm.asset_id FROM positions p
+                   JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if not position or str(position["status"]) not in {"open", "partially_filled"}:
+                raise RuntimeError("external SELL does not match an open LIVE position")
+            if str(position["asset_id"]) != asset_id:
+                raise ValueError("external SELL asset does not match the LIVE position")
+            order_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    requested_shares,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
+                (order_id, idempotency_key, position_id, None,
+                 "External Polymarket SELL", str(shares), now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?, 'pending', ?)""",
+                (order_id, json.dumps({
+                    "side": "SELL", "shares": str(shares), "asset_id": asset_id,
+                    "source": "wallet_observed_external_sale", "trade_id": trade_id,
+                }, separators=(",", ":"), sort_keys=True), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_external_sell_fill_observed",
+                 json.dumps({"position_id": position_id, "trade_id": trade_id,
+                             "shares": str(shares), "price": str(price)},
+                            separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
+    def mark_live_position_wallet_absent(self, position_id: str, at_utc: str) -> None:
+        """Close a local position only after a complete wallet-position read confirms zero shares."""
+        if not position_id or not at_utc:
+            raise ValueError("LIVE position and wallet-check timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?", (position_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE position does not exist")
+            if str(row["status"]) == "closed":
+                return
+            conn.execute(
+                """UPDATE positions SET status='closed',filled_shares='0',
+                   closed_at_utc=?,updated_at_utc=? WHERE id=?""",
+                (at_utc, at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_absent_from_wallet_after_stop",
+                 json.dumps({"position_id": position_id,
+                             "previous_shares": str(row["filled_shares"] or "0")},
+                            separators=(",", ":")), at_utc),
+            )
+
     def live_orders_requiring_reconciliation(self) -> list[dict[str, Any]]:
         """Return persisted LIVE orders that must be checked against the wallet before any retry."""
         with self.connection() as conn:
