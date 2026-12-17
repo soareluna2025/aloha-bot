@@ -1295,13 +1295,16 @@ class Database:
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
-            if cursor.rowcount:
+            removed = cursor.rowcount > 0
+            if removed:
                 conn.execute("DELETE FROM match_eligibility WHERE source_match_id=?", (source_match_id,))
                 conn.execute(
                     "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
                     ("aloha_match_removed", source_match_id, removed_at),
                 )
-            return cursor.rowcount > 0
+        if removed:
+            self.maybe_enqueue_live_queue_low_notification(removed_at)
+        return removed
 
     def get_telegram_update_offset(self) -> int:
         with self.connection() as conn:
