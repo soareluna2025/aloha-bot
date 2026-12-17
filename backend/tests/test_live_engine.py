@@ -192,6 +192,13 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "unresolved")
         self.assertEqual(result["reason"], "submitted_order_amount_missing")
         self.assertEqual(len(self.database.live_orders_requiring_reconciliation()), 1)
+        with self.database.connection() as conn:
+            position = conn.execute(
+                "SELECT filled_shares,status FROM positions WHERE id=?",
+                (intent["position_id"],),
+            ).fetchone()
+        self.assertEqual(position["filled_shares"], "2")
+        self.assertEqual(position["status"], "partially_filled")
 
     async def test_complete_wallet_absence_after_grace_confirms_no_fill(self):
         intent = create_buy_intent(self.database)
