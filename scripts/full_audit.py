@@ -345,7 +345,12 @@ def static_audit() -> None:
         and "LIVE_STATE_BEFORE_MERGE" in installer
         and "LIVE s-a schimbat înainte de înlocuirea fișierelor" in installer
         and 'stopped) ;;' in installer
-        and "EXPECTED_DB_SCHEMA_VERSION" in installer
+        and "EXPECTED_DB_SCHEMA_VERSION=\"11\"" in installer
+        and "max_buy_price_cents_x100" in installer
+        and "min_sell_price_cents_x100" in installer
+        and "SAVED_MAX_BUY_X100" in installer
+        and "SAVED_MIN_SELL_X100" in installer
+        and "old_buy_x100" in installer and "old_sell_x100" in installer
         and "STAKE_SETTINGS_BEFORE" in installer
         and "STAKE_SETTINGS_AFTER" in installer
         and '"${STAKE_SETTINGS_AFTER}" == "${STAKE_SETTINGS_BEFORE}"' in installer
