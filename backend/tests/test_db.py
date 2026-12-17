@@ -754,6 +754,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 db.prepare_live_sell_intent(
                     idempotency_key="live-sell:too-much", position_id=buy["position_id"],
                     request=dict(request, shares="10.01"), now_utc=stamp,
+                    allow_stopping=True,
                 )
             db.mark_live_order_submission_started(
                 sell["order_id"], stamp, allow_stopping=True,
