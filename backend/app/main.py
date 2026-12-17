@@ -49,6 +49,8 @@ POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
 LIVE_ENGINE = LiveTradingEngine(DB, POLYMARKET, TELEGRAM)
+LIVE_START_IN_PROGRESS = False
+LIVE_START_CANCEL_REQUESTED = False
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
@@ -950,6 +952,22 @@ def update_bot_price_settings(payload: dict) -> dict:
 
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
+    global LIVE_START_IN_PROGRESS, LIVE_START_CANCEL_REQUESTED
+    if LIVE_START_IN_PROGRESS:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "live_start_in_progress", "message": "START este deja în curs de verificare."},
+        )
+    LIVE_START_IN_PROGRESS = True
+    LIVE_START_CANCEL_REQUESTED = False
+    try:
+        return await _start_bot_impl()
+    finally:
+        LIVE_START_IN_PROGRESS = False
+        LIVE_START_CANCEL_REQUESTED = False
+
+
+async def _start_bot_impl() -> dict:
     account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     live_work_pending = bool(
         DB.live_open_positions() or DB.live_orders_requiring_reconciliation()
@@ -966,6 +984,11 @@ async def start_bot() -> dict:
                 "blockers": blockers,
             },
         )
+    if LIVE_START_CANCEL_REQUESTED:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
+        )
     try:
         preflight = await LIVE_ENGINE.preflight()
     except LiveTradingPreflightError as exc:
@@ -980,6 +1003,12 @@ async def start_bot() -> dict:
             detail={"code": "live_preflight_failed",
                     "message": "Verificarea LIVE read-only nu a putut fi finalizată."},
         ) from exc
+
+    if LIVE_START_CANCEL_REQUESTED:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
+        )
 
     now = iso_utc(utc_now())
     with DB.connection() as conn:
@@ -1014,6 +1043,12 @@ async def start_bot() -> dict:
 
 @app.post("/api/v1/bot/stop", dependencies=[Depends(require_api_token)])
 async def stop_bot() -> dict:
+    global LIVE_START_CANCEL_REQUESTED
+    if LIVE_START_IN_PROGRESS and LIVE_ENGINE._bot_state() == "stopped":
+        LIVE_START_CANCEL_REQUESTED = True
+        message = "START a fost anulat înainte ca motorul LIVE să pornească."
+        await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        return {"state": "stopped", "message": message}
     now = iso_utc(utc_now())
     result = await LIVE_ENGINE.request_stop(now)
     if result.get("ok") is not True:
