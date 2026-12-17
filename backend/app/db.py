@@ -549,6 +549,10 @@ class Database:
             if order is None or not order["position_id"]:
                 raise ValueError("LIVE order or its position does not exist")
             order_side = str(order["side"])
+            position_name_row = conn.execute(
+                "SELECT match_name FROM positions WHERE id=?", (order["position_id"],)
+            ).fetchone()
+            position_name = str(position_name_row["match_name"]) if position_name_row else "Meci"
             if any(item[1] != order_side for item in normalized):
                 raise ValueError("fill side does not match persisted order side")
             for fill_id, side, shares, price, fee, filled_at in normalized:
@@ -562,6 +566,24 @@ class Database:
                 if cursor.rowcount:
                     inserted += 1
                     gross = shares * price
+                    if side == "BUY":
+                        event_id = f"live-buy:v1:{order_id}:{fill_id}"
+                        message = (
+                            f"ALOHA-BOT — BUY confirmat: {position_name}; "
+                            f"{shares} shares la {price} USDC. Cost cu fee: {gross + fee} USDC."
+                        )
+                    else:
+                        event_id = f"live-sell:v1:{order_id}:{fill_id}"
+                        message = (
+                            f"ALOHA-BOT — SELL confirmat: {position_name}; "
+                            f"{shares} shares la {price} USDC. Încasare netă: {gross - fee} USDC."
+                        )
+                    conn.execute(
+                        """INSERT OR IGNORE INTO telegram_outbox
+                           (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                           VALUES (?,?,'pending',0,?,?)""",
+                        (event_id, message, filled_at, filled_at),
+                    )
                     if side == "BUY":
                         conn.execute(
                             """INSERT OR IGNORE INTO capital_ledger
