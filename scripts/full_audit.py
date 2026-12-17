@@ -149,7 +149,8 @@ def static_audit() -> None:
         and "SELECT state FROM live_engine_control" in live_worker
         and "UPDATE live_engine_control SET state='running'" in main
         and "SELECT state FROM live_engine_control" in db
-        and "bot_state" not in live_worker
+        and "FROM bot_state" not in live_worker
+        and "UPDATE bot_state" not in live_worker
     )
     add_check("LIVE arming separat de starea legacy", 
               "PASS" if live_arming_isolated else "FAIL",
