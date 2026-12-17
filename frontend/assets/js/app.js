@@ -6,11 +6,14 @@
 
   function apiHeaders(headers = {}) { return { ...headers }; }
   function showLogin(message = "") {
+    state.authenticated = false;
+    if (state.socket) { const current = state.socket; state.socket = null; current.close(); }
     if ($("loginOverlay")) $("loginOverlay").hidden = false;
     if ($("loginError")) $("loginError").textContent = message;
     setConnection(false, "AUTENTIFICARE NECESARĂ");
   }
   function hideLogin() {
+    state.authenticated = true;
     $("loginOverlay").hidden = true;
     $("loginError").textContent = "";
   }
@@ -37,7 +40,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -801,7 +804,7 @@
   }
 
   function connectSocket() {
-    if (!("WebSocket" in window)) return;
+    if (!state.authenticated || !("WebSocket" in window)) return;
     let retryDelay = 1000;
     let retryTimer = null;
     const open = () => {
@@ -823,6 +826,7 @@
         });
         socket.addEventListener("close", () => {
           if (state.socket === socket) state.socket = null;
+          if (!state.authenticated) return;
           retryTimer = window.setTimeout(open, retryDelay);
           retryDelay = Math.min(retryDelay * 2, 30000);
         });
