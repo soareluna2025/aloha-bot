@@ -803,7 +803,6 @@ class PolymarketService:
                 async with websockets.connect(MARKET_WS, ping_interval=None, close_timeout=5, max_size=2**20) as ws:
                     await ws.send(json.dumps({"assets_ids": asset_ids, "type": "market", "custom_feature_enabled": True}))
                     self._ws_connected = True
-                    await self._resync_assets(asset_ids)
                     pong_received = asyncio.Event()
                     send_lock = asyncio.Lock()
 
@@ -855,10 +854,31 @@ class PolymarketService:
                     heartbeat_task = asyncio.create_task(
                         send_heartbeats(), name="polymarket-market-ws-heartbeat"
                     )
-                    tasks = {receiver_task, heartbeat_task}
+                    resync_task = asyncio.create_task(
+                        self._resync_assets(asset_ids), name="polymarket-market-ws-resync"
+                    )
+                    tasks = {receiver_task, heartbeat_task, resync_task}
                     try:
-                        done, pending = await asyncio.wait(
+                        # Keep the receiver and heartbeat supervised while the
+                        # initial REST book synchronization is still in progress.
+                        done, _ = await asyncio.wait(
                             tasks, return_when=asyncio.FIRST_COMPLETED
+                        )
+                        if receiver_task in done or heartbeat_task in done:
+                            for task in done:
+                                task.result()
+                            if self._stop.is_set():
+                                disconnect_reason = "service_stopping"
+                            elif sorted(self.store.asset_ids()) != asset_ids:
+                                disconnect_reason = "subscription_changed"
+                            else:
+                                raise ConnectionError(
+                                    "Polymarket WebSocket task stopped during initial resync."
+                                )
+                        resync_task.result()
+                        done, _ = await asyncio.wait(
+                            {receiver_task, heartbeat_task},
+                            return_when=asyncio.FIRST_COMPLETED,
                         )
                         for task in done:
                             task.result()
