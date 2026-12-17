@@ -142,6 +142,29 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         self.assertEqual(row["status"], "closed")
 
+    async def test_missing_submitted_size_keeps_orphaned_fill_unresolved(self):
+        intent = create_buy_intent(self.database)
+        self.database.mark_live_order_submission(
+            intent["order_id"], status="submitted",
+            exchange_order_id="exchange-7001", response={"accepted": True},
+            submitted_at_utc=STAMP,
+        )
+        queued = self.database.live_orders_requiring_reconciliation()
+        sdk = FakeSDK(
+            trades=[{
+                "id": "trade-7001", "side": "BUY", "size": "2", "price": "0.5",
+                "fee_rate_bps": "0", "trader_side": "TAKER",
+                "matched_at": STAMP, "taker_order_id": "exchange-7001",
+            }],
+            exchange_order=None,
+        )
+        result = await reconcile_persisted_order(
+            self.database, sdk, queued[0], reconciled_at_utc=STAMP,
+        )
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["reason"], "submitted_order_amount_missing")
+        self.assertEqual(len(self.database.live_orders_requiring_reconciliation()), 1)
+
     async def test_complete_wallet_absence_after_trade_query_confirms_no_fill(self):
         intent = create_buy_intent(self.database)
         self.database.mark_live_order_submission(
