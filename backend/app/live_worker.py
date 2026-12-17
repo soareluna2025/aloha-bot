@@ -12,6 +12,7 @@ from .live_trading import (
     build_fak_sell_arguments,
     collateral_usdc_from_base_units,
     parse_account_trade,
+    is_trade_for_order,
     plan_live_entry,
 )
 from .match_eligibility import within_selection_window
@@ -487,9 +488,26 @@ class LiveTradingEngine:
                 trades = await sdk.list_account_trades_all(
                     asset_id=asset_id, market=condition_id,
                 )
+                pending_sell_orders = [
+                    item for item in position_pending
+                    if str(item.get("side") or "").upper() == "SELL"
+                ]
+                pending_sell_without_id = any(
+                    not str(item.get("exchange_order_id") or "").strip()
+                    for item in pending_sell_orders
+                )
+                pending_sell_ids = {
+                    str(item.get("exchange_order_id") or "").strip()
+                    for item in pending_sell_orders
+                    if str(item.get("exchange_order_id") or "").strip()
+                }
                 for trade in trades:
                     raw = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else trade
                     if not isinstance(raw, dict) or str(raw.get("side") or "").upper() != "SELL":
+                        continue
+                    if pending_sell_without_id or any(
+                        is_trade_for_order(trade, order_id) for order_id in pending_sell_ids
+                    ):
                         continue
                     fill = parse_account_trade(trade)
                     external = self.database.prepare_live_external_sell_intent(
