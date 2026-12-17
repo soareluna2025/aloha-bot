@@ -306,7 +306,9 @@ class PolymarketService:
         except RuntimeError:
             self._loop = None
         self._update_callback_pending = False
-        self._match_locks = {}
+        # Keep per-match locks for the lifetime of the service. Replacing this
+        # registry during re-initialization can split concurrent refreshes
+        # across two locks for the same match.
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._ws_task = None
@@ -576,7 +578,17 @@ class PolymarketService:
         # asyncio loops. A threading lock serializes the persisted refresh
         # sequence safely across those loops.
         lock = self._match_locks.setdefault(match_id, threading.Lock())
-        await asyncio.to_thread(lock.acquire)
+        acquire_task = asyncio.create_task(asyncio.to_thread(lock.acquire))
+        try:
+            await asyncio.shield(acquire_task)
+        except asyncio.CancelledError:
+            # to_thread cannot cancel a blocking acquire. If this coroutine is
+            # cancelled while queued, release the lock once the worker obtains
+            # it so a later refresh cannot deadlock permanently.
+            acquired = await acquire_task
+            if acquired:
+                lock.release()
+            raise
         try:
             return await self._refresh_match_locked(match)
         finally:
