@@ -721,6 +721,48 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("PING", sent)
         self.assertTrue(self.service._ws_last_pong_at)
 
+    async def test_websocket_heartbeat_runs_during_initial_book_resync(self):
+        from unittest.mock import patch
+
+        self.store.save("fixture-ws-resync", {
+            "source_match_id": "fixture-ws-resync",
+            "status": "matched",
+            "yes_asset_id": "asset-ws-resync",
+        })
+        ping_received = asyncio.Event()
+        resync_started = asyncio.Event()
+
+        async def slow_resync(asset_ids):
+            resync_started.set()
+            await ping_received.wait()
+
+        self.service._resync_assets = slow_resync
+
+        class FakeWebSocket:
+            async def __aenter__(inner):
+                return inner
+
+            async def __aexit__(inner, exc_type, exc, tb):
+                return False
+
+            async def send(inner, message):
+                if message == "PING":
+                    ping_received.set()
+
+            async def recv(inner):
+                await resync_started.wait()
+                await ping_received.wait()
+                self.service._stop.set()
+                return "PONG"
+
+        with patch("backend.app.polymarket.websockets.connect", return_value=FakeWebSocket()), patch(
+            "backend.app.polymarket.WS_HEARTBEAT_INTERVAL_SECONDS", 0.01
+        ), patch("backend.app.polymarket.WS_HEARTBEAT_TIMEOUT_SECONDS", 0.02):
+            await self.service._websocket_loop()
+
+        self.assertTrue(ping_received.is_set())
+        self.assertTrue(resync_started.is_set())
+
     async def test_websocket_reconnects_when_heartbeat_pong_is_missing(self):
         from unittest.mock import patch
 
