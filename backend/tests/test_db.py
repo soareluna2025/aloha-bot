@@ -238,6 +238,30 @@ class DatabaseFoundationTests(unittest.TestCase):
                     "price": "0.99", "fee": "0",
                 }], stamp)
 
+    def test_reconciliation_queue_includes_unknown_submission_and_decodes_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-reconcile.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:reconcile", source_match_id="3001",
+                match_name="Home vs Away", market="Over 0.5 YES",
+                market_id="market-3", condition_id="condition-3", asset_id="asset-3",
+                match_payload={"source_match_id": "3001"},
+                request={"asset_id": "asset-3", "side": "BUY"}, now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                intent["order_id"], status="submission_unknown", exchange_order_id=None,
+                response=None, submitted_at_utc=stamp, error="timeout", outcome_unknown=True,
+            )
+            pending = db.live_orders_requiring_reconciliation()
+            self.assertEqual(len(pending), 1)
+            self.assertEqual(pending[0]["id"], intent["order_id"])
+            self.assertEqual(pending[0]["request_json"]["asset_id"], "asset-3")
+            self.assertEqual(pending[0]["reconcile_status"], "reconciliation_required")
+
     def test_live_execution_metadata_tables_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-metadata.sqlite3")
