@@ -80,8 +80,8 @@ class PolymarketReadinessTests(unittest.TestCase):
                 def connect():
                     conn = sqlite3.connect(":memory:")
                     conn.row_factory = sqlite3.Row
-                    conn.execute("CREATE TABLE bot_state (id INTEGER, state TEXT, message TEXT)")
-                    conn.execute("INSERT INTO bot_state VALUES (1, 'running', 'LIVE')")
+                    conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("INSERT INTO live_engine_control VALUES (1, 'running', 'LIVE')")
                     conn.execute("CREATE TABLE positions (status TEXT)")
                     conn.execute("INSERT INTO positions VALUES ('pending_entry')")
                     try:
@@ -94,7 +94,7 @@ class PolymarketReadinessTests(unittest.TestCase):
         self.assertTrue(status["position_open"])
         self.assertTrue(status["can_stop"])
 
-    def test_start_stays_disabled_until_real_engine_is_implemented(self):
+    def test_start_requires_integrated_engine_and_explicit_live_state(self):
         class FakeDatabase:
             def connection(self):
                 from contextlib import contextmanager
@@ -104,8 +104,8 @@ class PolymarketReadinessTests(unittest.TestCase):
                 def connect():
                     conn = sqlite3.connect(":memory:")
                     conn.row_factory = sqlite3.Row
-                    conn.execute("CREATE TABLE bot_state (id INTEGER, state TEXT, message TEXT)")
-                    conn.execute("INSERT INTO bot_state VALUES (1, 'stopped', 'Oprit')")
+                    conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("INSERT INTO live_engine_control VALUES (1, 'stopped', 'Oprit')")
                     conn.execute("CREATE TABLE positions (status TEXT)")
                     try:
                         yield conn
@@ -113,10 +113,14 @@ class PolymarketReadinessTests(unittest.TestCase):
                         conn.close()
                 return connect()
 
-        status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=False)
+        database = FakeDatabase()
+        status = bot_dashboard_status(database, ready_account(), engine_available=False)
         self.assertFalse(status["can_start"])
         self.assertIn("trading_engine_not_implemented", status["start_blockers"])
         self.assertTrue(status["account_ready"])
+        enabled = bot_dashboard_status(database, ready_account(), engine_available=True)
+        self.assertTrue(enabled["can_start"])
+        self.assertEqual(enabled["state"], "stopped")
 
 
 if __name__ == "__main__":
