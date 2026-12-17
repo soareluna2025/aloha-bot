@@ -1139,6 +1139,11 @@ class Database:
             if existing:
                 return {"created": False, "order_id": str(existing["id"]),
                         "position_id": str(existing["position_id"]), "status": str(existing["status"])}
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            if not live_state or str(live_state["state"]) not in {"running", "stopping"}:
+                raise RuntimeError("LIVE SELL requires an explicitly running or stopping engine")
             position = conn.execute(
                 """SELECT p.status,p.filled_shares,pm.asset_id
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1197,12 +1202,21 @@ class Database:
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT status FROM orders WHERE id=?", (order_id,)
+                "SELECT status,side FROM orders WHERE id=?", (order_id,)
             ).fetchone()
             if row is None:
                 raise ValueError("LIVE order intent does not exist")
             if str(row["status"]) != "pending_submit":
                 raise RuntimeError("LIVE order is not in the pending_submit state")
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            live_state = str(live_state["state"]) if live_state else "stopped"
+            side = str(row["side"]).upper()
+            if side == "BUY" and live_state != "running":
+                raise RuntimeError("LIVE BUY blocked because explicit START is no longer active")
+            if side == "SELL" and live_state not in {"running", "stopping"}:
+                raise RuntimeError("LIVE SELL blocked because the engine is stopped")
             conn.execute(
                 "UPDATE orders SET status='submitting',updated_at_utc=? WHERE id=?",
                 (started_at_utc, order_id),
