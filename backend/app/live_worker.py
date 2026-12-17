@@ -191,8 +191,12 @@ class LiveTradingEngine:
         known = {
             str(item.get("exchange_order_id") or "")
             for item in self.database.live_orders_requiring_reconciliation()
+            if str(item.get("exchange_order_id") or "").strip()
         }
-        unknown_open = [item for item in open_orders if _order_id(item) not in known]
+        unknown_open = [
+            item for item in open_orders
+            if not _order_id(item).strip() or _order_id(item) not in known
+        ]
         if unknown_open:
             raise LiveTradingPreflightError(
                 "polymarket_untracked_open_orders",
