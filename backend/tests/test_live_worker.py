@@ -310,6 +310,75 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["side"], "SELL")
         self.assertEqual(row["status"], "submitted")
 
+    async def test_normal_sell_uses_saved_minimum_price_to_two_decimal_cents(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9875,
+        )
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.9875"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(len(self.sdk.create_calls), 1)
+        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.9875")
+
+    async def test_normal_sell_waits_when_bid_is_below_saved_minimum(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9875,
+        )
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.9874"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_partial_sell_keeps_engine_on_current_match_until_all_shares_are_sold(self):
+        position_intent = await self._create_open_position()
+        position = self.db.live_open_positions()[0]
+        sell_intent = self.db.prepare_live_sell_intent(
+            idempotency_key="test-partial-sell-before-next-match",
+            position_id=position["id"],
+            request={"asset_id": "asset-1001", "side": "SELL", "shares": "5", "min_price": "0.99", "order_type": "FAK"},
+            now_utc=self.stamp,
+        )
+        self.db.record_live_order_fills(
+            sell_intent["order_id"],
+            [{"trade_id": "partial-sell-fill", "side": "SELL", "shares": "3",
+              "price": "0.99", "fee": "0", "filled_at_utc": self.stamp}],
+            self.stamp, terminal_status="filled",
+        )
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2",
+        }]
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.99"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+        self.assertEqual(self.db.live_open_positions()[0]["filled_shares"], "2")
+        self.assertEqual([item["side"] for item in self.sdk.create_calls], ["SELL"])
+        self.assertEqual(self.sdk.create_calls[0]["shares"], "2")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
+
     async def test_stop_sells_at_99_without_strategy_signal_and_never_redeems(self):
         await self._create_open_position()
         self.market.best_bid = "0.10"
