@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -884,6 +885,40 @@ class DatabaseFoundationTests(unittest.TestCase):
             with db.connection() as conn:
                 event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
             self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "max_buy_price_cents_x100": 9100, "max_buy_price_cents_exact": "91.00", "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100})
+
+    def test_schema_v10_migration_preserves_legacy_settings_and_adds_sell_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "schema-v10.sqlite3"
+            conn = sqlite3.connect(path)
+            conn.execute(
+                """CREATE TABLE bot_settings (
+                    id INTEGER PRIMARY KEY CHECK (id=1),
+                    max_buy_price_cents INTEGER NOT NULL DEFAULT 85
+                        CHECK (max_buy_price_cents BETWEEN 60 AND 95),
+                    stake_mode TEXT NOT NULL DEFAULT 'fixed'
+                        CHECK (stake_mode IN ('fixed','unlimited')),
+                    stake_amount_usdc INTEGER NOT NULL DEFAULT 100
+                        CHECK (stake_amount_usdc BETWEEN 1 AND 5000),
+                    updated_at_utc TEXT NOT NULL
+                )"""
+            )
+            conn.execute(
+                "INSERT INTO bot_settings VALUES (1,88,'fixed',1,'2026-12-17T12:00:00Z')"
+            )
+            conn.execute("PRAGMA user_version=10")
+            conn.commit()
+            conn.close()
+
+            db = Database(path)
+            db.initialize()
+            settings = db.get_bot_settings()
+            self.assertEqual(settings["max_buy_price_cents_x100"], 8800)
+            self.assertEqual(settings["max_buy_price_cents_exact"], "88.00")
+            self.assertEqual(settings["min_sell_price_cents_x100"], 9900)
+            self.assertEqual(settings["min_sell_price_cents_exact"], "99.00")
+            self.assertEqual(settings["stake_mode"], "fixed")
+            self.assertEqual(settings["stake_amount_usdc"], 1)
+            self.assertEqual(db.health()["schema_version"], 11)
 
     def test_precise_buy_and_sell_thresholds_persist_across_initialization(self):
         with tempfile.TemporaryDirectory() as tmp:
