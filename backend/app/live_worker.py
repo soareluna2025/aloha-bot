@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Callable
+
+from .live_engine import reconcile_persisted_order, submit_persisted_order
+from .live_trading import (
+    build_fak_buy_arguments,
+    build_fak_sell_arguments,
+    collateral_usdc_from_base_units,
+    plan_live_entry,
+)
+from .match_eligibility import within_selection_window
+from .polymarket_deposit_wallet import (
+    PolymarketDepositWalletSDK,
+    fetch_geoblock_state,
+)
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _field(value: Any, name: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(name, default)
+    return getattr(value, name, default)
+
+
+def _balance_data(value: Any) -> dict[str, Any]:
+    if hasattr(value, "model_dump"):
+        data = value.model_dump(mode="json", by_alias=True)
+        return data if isinstance(data, dict) else {}
+    return value if isinstance(value, dict) else {}
+
+
+def _order_id(value: Any) -> str:
+    return str(_field(value, "id", "") or "")
+
+
+def _match_name(match: dict[str, Any]) -> str:
+    home = match.get("home_team") or match.get("home") or {}
+    away = match.get("away_team") or match.get("away") or {}
+    if not isinstance(home, dict):
+        home = {"name": home}
+    if not isinstance(away, dict):
+        away = {"name": away}
+    return f"{home.get('name') or 'Home'} vs {away.get('name') or 'Away'}"
+
+
+class LiveTradingPreflightError(RuntimeError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class LiveTradingEngine:
+    """Single-position LIVE worker. All external writes pass through durable intents."""
+
+    def __init__(
+        self,
+        database: Any,
+        market_service: Any,
+        telegram: Any,
+        *,
+        sdk_factory: Callable[[], Any] | None = None,
+        geoblock_checker: Callable[[], Any] | None = None,
+        sleep: Callable[[float], Any] = asyncio.sleep,
+    ) -> None:
+        self.database = database
+        self.market_service = market_service
+        self.telegram = telegram
+        self.sdk_factory = sdk_factory or PolymarketDepositWalletSDK.connect_from_server_credentials
+        self.geoblock_checker = geoblock_checker or fetch_geoblock_state
+        self.sleep = sleep
+        self._sdk: Any | None = None
+        self._stop = asyncio.Event()
+        self._last_geoblock_check: datetime | None = None
+        self._trading_allowed = False
+        self._startup_recovery_done = False
+
+    def _bot_state(self) -> str:
+        with self.database.connection() as conn:
+            row = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+        return str(row["state"]) if row else "stopped"
+
+    def _set_bot_state(self, state: str, message: str, now_utc: str) -> None:
+        with self.database.connection() as conn:
+            conn.execute(
+                "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
+                (state, message, now_utc),
+            )
+
+    async def _connect_sdk(self) -> Any:
+        if self._sdk is None:
+            self._sdk = await self.sdk_factory()
+        return self._sdk
+
+    async def _close_sdk(self) -> None:
+        sdk, self._sdk = self._sdk, None
+        if sdk is not None:
+            try:
+                await sdk.close()
+            except Exception:
+                LOGGER.exception("Could not close LIVE Deposit Wallet SDK")
+
+    async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
+        geoblock = await self.geoblock_checker()
+        if not isinstance(geoblock, dict) or geoblock.get("blocked") is not False:
+            raise LiveTradingPreflightError(
+                "polymarket_geoblock_unverified",
+                "Polymarket server-IP geoblock check is blocked or unverified.",
+            )
+        if await sdk.get_closed_only_mode():
+            raise LiveTradingPreflightError(
+                "polymarket_closed_only_mode",
+                "Polymarket account is in closed-only mode.",
+            )
+        approvals = await sdk.get_trading_approvals_state()
+        fully_approved = (
+            approvals.get("is_fully_approved") is True
+            if isinstance(approvals, dict)
+            else getattr(approvals, "is_fully_approved", False) is True
+        )
+        if not fully_approved:
+            raise LiveTradingPreflightError(
+                "polymarket_trading_approvals_missing",
+                "Required Polymarket trading approvals are not confirmed. No approval was submitted.",
+            )
+        balance = _balance_data(await sdk.get_collateral_balance_allowance())
+        available = collateral_usdc_from_base_units(balance.get("balance"))
+        if available <= 0:
+            raise LiveTradingPreflightError(
+                "polymarket_collateral_empty",
+                "Deposit Wallet has no available USDC collateral.",
+            )
+        open_orders = await sdk.list_wallet_open_orders_all()
+        known = {
+            str(item.get("exchange_order_id") or "")
+            for item in self.database.live_orders_requiring_reconciliation()
+        }
+        unknown_open = [item for item in open_orders if _order_id(item) not in known]
+        if unknown_open:
+            raise LiveTradingPreflightError(
+                "polymarket_untracked_open_orders",
+                "Deposit Wallet has open orders not owned by the LIVE engine; reconcile them first.",
+            )
+        return {
+            "server_ip": geoblock.get("ip"),
+            "country": geoblock.get("country"),
+            "available_usdc": str(available),
+            "open_orders": len(open_orders),
+            "approvals_confirmed": True,
+            "closed_only_mode": False,
+        }
+
+    async def preflight(self) -> dict[str, Any]:
+        """Read-only readiness check. It never signs, posts, approves, or redeems."""
+        sdk = await self.sdk_factory()
+        try:
+            return await self._verify_read_only_preflight(sdk)
+        finally:
+            await sdk.close()
+
+    async def _refresh_execution_gate(self, sdk: Any, now: datetime) -> bool:
+        if (
+            self._last_geoblock_check is not None
+            and (now - self._last_geoblock_check).total_seconds() < 60
+        ):
+            return self._trading_allowed
+        self._last_geoblock_check = now
+        try:
+            geoblock = await self.geoblock_checker()
+            closed_only = await sdk.get_closed_only_mode()
+            approvals = await sdk.get_trading_approvals_state()
+            fully_approved = (
+                approvals.get("is_fully_approved") is True
+                if isinstance(approvals, dict)
+                else getattr(approvals, "is_fully_approved", False) is True
+            )
+            self._trading_allowed = (
+                isinstance(geoblock, dict)
+                and geoblock.get("blocked") is False
+                and closed_only is False
+                and fully_approved
+            )
+            if not self._trading_allowed:
+                LOGGER.error(
+                    "LIVE CLOB execution gate closed: geoblock=%s closed_only=%s approvals=%s",
+                    geoblock.get("blocked") if isinstance(geoblock, dict) else "unknown",
+                    closed_only, fully_approved,
+                )
+        except Exception as exc:
+            self._trading_allowed = False
+            LOGGER.exception("LIVE CLOB execution preflight failed: %s", type(exc).__name__)
+        return self._trading_allowed
+
+    async def run(self) -> None:
+        """Background loop. It is inert while the persisted bot state is stopped."""
+        while not self._stop.is_set():
+            state = self._bot_state()
+            if state not in {"running", "stopping"}:
+                await self._close_sdk()
+                await self.sleep(1)
+                continue
+            try:
+                sdk = await self._connect_sdk()
+                if not self._startup_recovery_done:
+                    self.database.recover_live_redeem_submissions(_iso(_utc_now()))
+                    self._startup_recovery_done = True
+                await self.run_once(sdk=sdk)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOGGER.exception("LIVE trading worker cycle failed: %s", type(exc).__name__)
+                self._enqueue_error("worker", type(exc).__name__)
+            await self.sleep(1)
+        await self._close_sdk()
+
+    async def close(self) -> None:
+        self._stop.set()
+        await self._close_sdk()
+
+    async def run_once(self, *, sdk: Any | None = None) -> None:
+        sdk = sdk or await self._connect_sdk()
+        now = _utc_now()
+        now_text = _iso(now)
+        await self._refresh_execution_gate(sdk, now)
+
+        # Reconcile every durable intent before considering another BUY.
+        for order in self.database.live_orders_requiring_reconciliation():
+            try:
+                await reconcile_persisted_order(
+                    self.database, sdk, order, reconciled_at_utc=now_text,
+                )
+            except Exception as exc:
+                LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
+                self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
+
+        pending = self.database.live_orders_requiring_reconciliation()
+        pending_position_ids = {str(item.get("position_id") or "") for item in pending}
+
+        positions = self.database.live_open_positions()
+        for position in positions:
+            try:
+                await self._manage_position(
+                    sdk, position, pending_position_ids=pending_position_ids,
+                    now_utc=now_text,
+                )
+            except Exception as exc:
+                LOGGER.exception("LIVE position management failed for %s", position.get("id"))
+                self._enqueue_error(str(position.get("id") or "position"), type(exc).__name__)
+
+        state = self._bot_state()
+        positions = self.database.live_open_positions()
+        pending = self.database.live_orders_requiring_reconciliation()
+        if state == "stopping":
+            if not positions and not pending:
+                self._set_bot_state("stopped", "STOP finalizat: toate pozițiile sunt închise.", now_text)
+                self.telegram.enqueue(
+                    f"live-stop:v1:completed:{now_text[:16]}",
+                    "ALOHA-BOT — STOP finalizat. Nu mai există poziții LIVE deschise.",
+                )
+            return
+        if state != "running" or positions or pending or not self._trading_allowed:
+            return
+        await self._maybe_buy(sdk, now, now_text)
+
+    async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
+        wallet_orders = await sdk.list_wallet_open_orders_all()
+        if wallet_orders:
+            return
+        balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
+        available = collateral_usdc_from_base_units(balance_data.get("balance"))
+        settings = self.database.get_bot_settings()
+        for match in self.database.eligible_selected_matches():
+            if not within_selection_window(match, now):
+                continue
+            source_id = str(match.get("source_match_id") or "")
+            market = self.market_service.get_match_state(source_id)
+            if not market or market.get("status") != "matched":
+                continue
+            try:
+                fee_info = await self.market_service.fetch_fee_info(market)
+                plan = plan_live_entry(match, market, settings, available, fee_info, now)
+            except Exception as exc:
+                LOGGER.warning("LIVE entry planning rejected %s: %s", source_id, type(exc).__name__)
+                continue
+            if not plan.decision.eligible:
+                continue
+            arguments = build_fak_buy_arguments(plan)
+            market_id = str(market.get("market_id") or "")
+            condition_id = str(market.get("condition_id") or "")
+            asset_id = str(market.get("yes_asset_id") or "")
+            if not market_id or not condition_id or not asset_id:
+                continue
+            intent = self.database.prepare_live_buy_intent(
+                idempotency_key=f"live-buy:v1:{source_id}:{market_id}",
+                source_match_id=source_id,
+                match_name=_match_name(match),
+                market="Over 0.5 Goals YES",
+                market_id=market_id,
+                condition_id=condition_id,
+                asset_id=asset_id,
+                match_payload=match,
+                request=arguments,
+                now_utc=now_text,
+            )
+            if not intent.get("created"):
+                continue
+            await submit_persisted_order(
+                self.database, sdk, order_id=intent["order_id"],
+                order_arguments=arguments, side="BUY", now_utc=now_text,
+            )
+            return
+
+    async def _manage_position(
+        self, sdk: Any, position: dict[str, Any], *,
+        pending_position_ids: set[str], now_utc: str,
+    ) -> None:
+        position_id = str(position["id"])
+        source_id = str(position["source_match_id"])
+        market = self.market_service.get_match_state(source_id) or {
+            "market_id": position.get("market_id"),
+            "condition_id": position.get("condition_id"),
+        }
+        resolution = await self.market_service.fetch_resolution(market)
+        if resolution.get("resolved") is True:
+            redeem_state = str(position.get("redeem_status") or "not_started")
+            if resolution.get("outcome") == "no":
+                if redeem_state == "not_started":
+                    self.database.mark_live_position_lost(position_id, now_utc)
+                return
+            if resolution.get("outcome") == "yes" and redeem_state == "not_started":
+                identity = self.database.mark_live_redeem_started(position_id, now_utc)
+                try:
+                    outcome = await sdk.redeem_positions(condition_id=identity["condition_id"])
+                    tx_hash = _field(outcome, "transaction_hash")
+                    if not tx_hash:
+                        raise RuntimeError("relayer redemption completed without a transaction hash")
+                    self.database.mark_live_redeem_completed(
+                        position_id, str(tx_hash), now_utc,
+                    )
+                except Exception as exc:
+                    self.database.mark_live_redeem_unknown(
+                        position_id, now_utc, type(exc).__name__,
+                    )
+                    self._enqueue_error(position_id, "redeem_" + type(exc).__name__)
+                return
+            # An ambiguous relayer result is deliberately never retried automatically.
+            return
+
+        eligibility = next(
+            (item for item in self.database.live_open_matches()
+             if str(item.get("source_match_id")) == source_id),
+            {},
+        )
+        if (
+            self._trading_allowed
+            and str(eligibility.get("eligibility_reason") or "") == "goal_confirmed_after_grace_period"
+            and position_id not in pending_position_ids
+            and market.get("status") == "matched"
+            and market.get("quote_valid") is True
+        ):
+            book = market.get("book") if isinstance(market.get("book"), dict) else {}
+            try:
+                best_bid = Decimal(str(book.get("best_bid")))
+                shares = Decimal(str(position.get("filled_shares") or "0"))
+            except Exception:
+                return
+            if best_bid >= Decimal("0.99") and shares > 0:
+                arguments = build_fak_sell_arguments(str(position["asset_id"]), shares)
+                intent = self.database.prepare_live_sell_intent(
+                    idempotency_key=f"live-sell:{position_id}:{shares}:{now_utc}",
+                    position_id=position_id, request=arguments, now_utc=now_utc,
+                )
+                if intent.get("created"):
+                    await submit_persisted_order(
+                        self.database, sdk, order_id=intent["order_id"],
+                        order_arguments=arguments, side="SELL", now_utc=now_utc,
+                    )
+
+    def _enqueue_error(self, identity: str, reason: str) -> None:
+        stamp = _iso(_utc_now())
+        event_id = f"live-error:v1:{identity}:{reason}"
+        message = f"ALOHA-BOT — eroare LIVE ({reason}). Verifică jurnalul și reconcilierea ordinelor."
+        self.telegram.enqueue(event_id, message)
