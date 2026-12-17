@@ -308,3 +308,10 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .login-card button{min-height:44px;border:1px solid var(--ac3);border-radius:9px;background:var(--ac2);color:var(--ac);font-weight:900;cursor:pointer}
 .login-card button:disabled{opacity:.55}.login-card .login-error{min-height:18px;color:var(--red)}
 .header-logout{margin-left:10px;padding:6px 9px;border:1px solid var(--bor);border-radius:7px;background:transparent;color:var(--mu2);font-size:9px;font-weight:800;cursor:pointer}
+
+
+/* Precise SELL threshold card shares the BUY card's control geometry. */
+.sell-price-card{border-color:rgba(255,190,92,.28)}
+.sell-price-card .buy-price-current,.sell-price-card .buy-price-input-wrap span{color:#f4bd69}
+.sell-price-card .buy-price-slider{accent-color:#f4bd69}
+.sell-price-card .buy-price-input-wrap input:focus-visible,.sell-price-card .buy-price-slider:focus-visible,.sell-price-card .buy-price-save:focus-visible{outline-color:#f4bd69}
