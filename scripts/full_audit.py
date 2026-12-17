@@ -338,6 +338,11 @@ def static_audit() -> None:
         and 'chmod 0600 "${BACKUP_DIR}/aloha-bot.sqlite3"' in installer
         and "LIVE_CONTROL_STATE_AFTER" in installer
         and "EXPECTED_DB_SCHEMA_VERSION" in installer
+        and "STAKE_SETTINGS_BEFORE" in installer
+        and "STAKE_SETTINGS_AFTER" in installer
+        and '"${STAKE_SETTINGS_AFTER}" == "${STAKE_SETTINGS_BEFORE}"' in installer
+        and "stake-settings.before.txt" in installer
+        and "stake-settings.after.txt" in installer
         and "systemctl daemon-reload" not in installer
         and "ufw " not in installer.lower()
         and "setup_trading_approvals" not in installer
@@ -355,7 +360,7 @@ def static_audit() -> None:
     add_check(
         "Safe installer syntax, rollback and backup gates",
         "PASS" if installer_safe else "FAIL",
-        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={exact_pin}; rollback armed before merge={rollback_before_merge}; SQLite integrity/quick/hash checks={backup_checks}; no firewall/systemd mutation={no_system_mutation}",
+        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={exact_pin}; rollback armed before merge={rollback_before_merge}; SQLite integrity/quick/hash checks={backup_checks}; stake settings snapshot+post-migration equality={'STAKE_SETTINGS_BEFORE' in installer and 'STAKE_SETTINGS_AFTER' in installer and 'stake-settings.before.txt' in installer and 'stake-settings.after.txt' in installer}; no firewall/systemd mutation={no_system_mutation}",
     )
     if not installer_safe:
         finding(
