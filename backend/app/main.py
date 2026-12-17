@@ -618,7 +618,7 @@ def dashboard_snapshot() -> dict:
 
 
 @app.post("/api/v1/auth/login")
-async def dashboard_login(payload: dict, response: JSONResponse = None) -> JSONResponse:
+async def dashboard_login(payload: dict) -> JSONResponse:
     password = payload.get("password") if isinstance(payload, dict) else None
     if not isinstance(password, str) or len(password) > 1024 or not dashboard_password_is_valid(password):
         raise HTTPException(status_code=401, detail="Parolă incorectă.")
