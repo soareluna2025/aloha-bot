@@ -159,10 +159,15 @@ def plan_live_entry(
     now: Any = None,
 ) -> LiveEntryPlan:
     """Build a bounded FAK BUY plan; no SDK calls or side effects occur here."""
-    max_price_cents = settings.get("max_buy_price_cents")
-    if isinstance(max_price_cents, bool) or not isinstance(max_price_cents, int) or not 60 <= max_price_cents <= 95:
-        raise ValueError("max_buy_price_cents must be an integer from 60 to 95")
-    max_price = Decimal(max_price_cents) / Decimal("100")
+    max_price_x100 = settings.get("max_buy_price_cents_x100")
+    if max_price_x100 is None:
+        legacy = settings.get("max_buy_price_cents")
+        if isinstance(legacy, bool) or not isinstance(legacy, int):
+            raise ValueError("max_buy_price_cents must be a valid price")
+        max_price_x100 = legacy * 100
+    if isinstance(max_price_x100, bool) or not isinstance(max_price_x100, int) or not 6000 <= max_price_x100 <= 9500:
+        raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
+    max_price = Decimal(max_price_x100) / Decimal("10000")
     decision = evaluate_entry_candidate(
         match,
         market,
@@ -220,14 +225,18 @@ def build_fak_buy_arguments(plan: LiveEntryPlan) -> dict[str, Any]:
     }
 
 
-def build_fak_sell_arguments(asset_id: str, shares: Decimal) -> dict[str, Any]:
+def build_fak_sell_arguments(
+    asset_id: str, shares: Decimal, min_price: Decimal = LIVE_TAKE_PROFIT_PRICE,
+) -> dict[str, Any]:
     if not asset_id or not shares.is_finite() or shares <= 0:
         raise ValueError("asset ID and positive share amount are required")
+    if not isinstance(min_price, Decimal) or not min_price.is_finite() or not Decimal("0") < min_price < Decimal("1"):
+        raise ValueError("minimum SELL price must be a finite value between zero and one")
     return {
         "asset_id": asset_id,
         "side": "SELL",
         "shares": str(shares),
-        "min_price": str(LIVE_TAKE_PROFIT_PRICE),
+        "min_price": str(min_price),
         "order_type": "FAK",
     }
 
