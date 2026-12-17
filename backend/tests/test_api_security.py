@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import unittest
@@ -29,6 +30,25 @@ class DashboardApiSecurityTests(unittest.TestCase):
     def tearDown(self):
         self.environment.stop()
         self.client_context.__exit__(None, None, None)
+
+    def test_dashboard_password_login_sets_http_compatible_persistent_cookie(self):
+        password = "test-dashboard-password"
+        salt = b"dashboard-http-cookie-test"
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+        encoded_hash = "pbkdf2_sha256$200000$" + salt.hex() + "$" + digest.hex()
+        with patch.dict(os.environ, {
+            "ALOHABOT_DASHBOARD_PASSWORD_HASH": encoded_hash,
+            "ALOHABOT_API_TOKEN": API_TOKEN,
+        }):
+            response = self.client.post("/api/v1/auth/login", json={"password": password})
+        self.assertEqual(response.status_code, 200, response.text)
+        cookie = response.headers.get("set-cookie", "")
+        self.assertIn("aloha_dashboard_session=", cookie)
+        self.assertNotIn("__Host-", cookie)
+        self.assertNotIn("secure", cookie.casefold())
+        self.assertIn("httponly", cookie.casefold())
+        self.assertIn("samesite=strict", cookie.casefold())
+        self.assertIn("max-age=2592000", cookie.casefold())
 
     def test_missing_server_token_fails_closed_with_503(self):
         with patch.dict(os.environ, {"ALOHABOT_API_TOKEN": ""}):

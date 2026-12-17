@@ -629,7 +629,7 @@ async def dashboard_login(payload: dict) -> JSONResponse:
     result = JSONResponse({"authenticated": True, "expires_at_utc": iso_utc(expires)})
     result.set_cookie(
         key=SESSION_COOKIE_NAME, value=token, max_age=30 * 24 * 60 * 60,
-        expires=30 * 24 * 60 * 60, path="/", secure=True, httponly=True,
+        expires=30 * 24 * 60 * 60, path="/", secure=False, httponly=True,
         samesite="strict",
     )
     result.headers["Cache-Control"] = "no-store"
@@ -646,7 +646,7 @@ def dashboard_session(request: Request) -> dict:
 def dashboard_logout(request: Request) -> JSONResponse:
     revoke_dashboard_session(request.cookies.get(SESSION_COOKIE_NAME), iso_utc(utc_now()))
     result = JSONResponse({"authenticated": False})
-    result.delete_cookie(key=SESSION_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+    result.delete_cookie(key=SESSION_COOKIE_NAME, path="/", secure=False, httponly=True, samesite="strict")
     result.headers["Cache-Control"] = "no-store"
     return result
 
