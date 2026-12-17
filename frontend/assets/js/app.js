@@ -604,7 +604,8 @@
       text("maxBuyPriceValue", centsText(centsX100) + "¢");
       text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
     }
-    $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && !state.buyPriceSavePending);
+    const buyDraftValid = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500) !== null;
+    $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && buyDraftValid && !state.buyPriceSavePending);
   }
 
   function updateBuyPriceDraft(rawValue, source) {
@@ -659,7 +660,8 @@
       text("minSellPriceValue", centsText(centsX100) + "¢");
       text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
     }
-    $("saveSellPriceButton").disabled = !(state.connected && state.sellPriceDirty && !state.sellPriceSavePending);
+    const sellDraftValid = parseCentsInput($("minSellPriceInput").value, 8000, 9999) !== null;
+    $("saveSellPriceButton").disabled = !(state.connected && state.sellPriceDirty && sellDraftValid && !state.sellPriceSavePending);
   }
 
   function updateSellPriceDraft(rawValue, source) {
