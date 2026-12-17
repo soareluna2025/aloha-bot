@@ -40,7 +40,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "stop.sqlite3")
             db.initialize()
             with db.connection() as conn:
-                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             snapshot = db.dashboard()
             self.assertEqual(snapshot["bot"]["state"], "running")
             self.assertFalse(snapshot["bot"]["can_stop"])
@@ -206,7 +206,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "match_payload": {"source_match_id": "1001"},
                 "request": {"side": "BUY"}, "now_utc": stamp,
             }
-            with self.assertRaisesRegex(RuntimeError, "not running"):
+            with self.assertRaisesRegex(RuntimeError, "not explicitly armed"):
                 db.prepare_live_buy_intent(**args)
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
