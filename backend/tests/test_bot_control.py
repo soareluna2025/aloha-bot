@@ -90,6 +90,30 @@ class PolymarketReadinessTests(unittest.TestCase):
                         conn.close()
                 return connect()
 
+        status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=True)
+        self.assertTrue(status["position_open"])
+        self.assertTrue(status["can_stop"])
+
+    def test_stopped_live_position_can_resume_without_free_collateral(self):
+        class FakeDatabase:
+            def connection(self):
+                from contextlib import contextmanager
+                import sqlite3
+
+                @contextmanager
+                def connect():
+                    conn = sqlite3.connect(":memory:")
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("INSERT INTO live_engine_control VALUES (1, 'stopped', 'Stopped')")
+                    conn.execute("CREATE TABLE positions (status TEXT)")
+                    conn.execute("INSERT INTO positions VALUES ('pending_entry')")
+                    try:
+                        yield conn
+                    finally:
+                        conn.close()
+                return connect()
+
         account = ready_account()
         account["account_data"]["balance"]["total"] = "0"
         account["account_data"]["balance"]["available"] = "0"
@@ -97,7 +121,6 @@ class PolymarketReadinessTests(unittest.TestCase):
         status = bot_dashboard_status(FakeDatabase(), account, engine_available=True)
         self.assertTrue(status["account_ready"])
         self.assertTrue(status["position_open"])
-        self.assertTrue(status["can_stop"])
         self.assertTrue(status["can_start"])
 
     def test_start_requires_integrated_engine_and_explicit_live_state(self):
