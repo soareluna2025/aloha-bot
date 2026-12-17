@@ -320,6 +320,7 @@ def static_audit() -> None:
 
     installer_path = ROOT / "scripts" / "install-stake-settings-safe-stockholm.sh"
     installer = installer_path.read_text(encoding="utf-8") if installer_path.is_file() else ""
+    retired_installer = read("scripts/install-laganenze-private-auth-stockholm.sh")
     syntax = subprocess.run(
         ["bash", "-n", str(installer_path)],
         capture_output=True, text=True,
@@ -341,6 +342,9 @@ def static_audit() -> None:
         and "ufw " not in installer.lower()
         and "setup_trading_approvals" not in installer
         and "/api/v1/bot/start" not in installer
+        and "DEZACTIVAT" in retired_installer and "exit 1" in retired_installer
+        and "ufw " not in retired_installer.lower()
+        and "systemctl restart" not in retired_installer
     )
     rollback_before_merge = deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at
     backup_checks = (
