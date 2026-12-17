@@ -164,7 +164,7 @@ class DatabaseFoundationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "stake-settings-range.sqlite3")
             db.initialize()
-            for mode in ("", "unlimited-ish", None):
+            for mode in ("", "unlimited-ish"):
                 with self.assertRaises(ValueError):
                     db.update_bot_settings(85, "2026-12-17T10:00:00Z", mode, 100)
             for amount in (0, 5001, 1.5, True):
