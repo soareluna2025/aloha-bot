@@ -497,7 +497,6 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
-        await sockets.stop()
         live_worker.cancel()
         aloha_monitor.cancel()
         paper_monitor.cancel()
@@ -541,6 +540,7 @@ async def lifespan(_: FastAPI):
             await worker
         except asyncio.CancelledError:
             pass
+        await sockets.stop()
         await TELEGRAM.close()
         await POLYMARKET.close()
 
