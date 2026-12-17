@@ -326,9 +326,10 @@ def static_audit() -> None:
     ) if installer_path.is_file() and shutil.which("bash") else None
     merge_at = installer.find("run_git merge --ff-only")
     deploy_flag_at = installer.find("DEPLOY_STARTED=1")
+    exact_pin = (chr(36) + "{TARGET_SHA}") in installer and (chr(36) + "{EXPECTED_TARGET_SHA}") in installer
     installer_safe = bool(
         syntax is not None and syntax.returncode == 0
-        and ('
+        and (chr(36) + "{TARGET_SHA}" + '" != "' + chr(36) + "{EXPECTED_TARGET_SHA}") in installer
         and merge_at >= 0 and deploy_flag_at >= 0 and deploy_flag_at < merge_at
         and '"integrity_check"' in installer
         and '"quick_check"' in installer
@@ -341,7 +342,6 @@ def static_audit() -> None:
         and "setup_trading_approvals" not in installer
         and "/api/v1/bot/start" not in installer
     )
-    exact_pin = ("$" + "{TARGET_SHA}") in installer and ("$" + "{EXPECTED_TARGET_SHA}") in installer
     rollback_before_merge = deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at
     backup_checks = (
         "integrity_check" in installer and "quick_check" in installer
