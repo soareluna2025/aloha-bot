@@ -995,10 +995,12 @@ async def stop_bot() -> dict:
                LIMIT 1"""
         ).fetchone()
         next_state = "stopping" if open_position or pending_order else "stopped"
-        message = (
-            "STOP solicitat: poziția existentă este gestionată până la închidere."
-            if open_position else "Botul este oprit."
-        )
+        if open_position:
+            message = "STOP solicitat: poziția existentă este gestionată până la închidere."
+        elif pending_order:
+            message = "STOP solicitat: ordinul în curs este reconciliat înainte de oprire."
+        else:
+            message = "Botul este oprit."
         conn.execute(
             "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
             (next_state, message, now),
