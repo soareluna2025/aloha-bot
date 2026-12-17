@@ -148,7 +148,8 @@ def evaluate_entry_candidate(
     if min(ask_prices) != best_ask:
         return EntryDecision(source_id, False, "best_ask_depth_mismatch", kickoff.isoformat(), fixture_id)
     if best_ask > max_entry_price:
-        return EntryDecision(source_id, False, "entry_price_above_configured_limit", kickoff.isoformat(), fixture_id)
+        reason = "entry_price_above_85_cents" if max_entry_price == MAX_ENTRY_PRICE else "entry_price_above_configured_limit"
+        return EntryDecision(source_id, False, reason, kickoff.isoformat(), fixture_id)
     return EntryDecision(source_id, True, "eligible", kickoff.isoformat(), fixture_id, best_ask)
 
 
