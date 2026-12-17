@@ -11,6 +11,22 @@ LIVE_ORDER_NOT_FOUND_GRACE_SECONDS = 120
 from .live_trading import collect_fills_for_order, parse_order_response
 
 
+def _reconciliation_grace_elapsed(order: dict[str, Any], reconciled_at_utc: str) -> bool:
+    submitted_at = order.get("submitted_at_utc")
+    try:
+        submitted = datetime.fromisoformat(str(submitted_at).replace("Z", "+00:00"))
+        reconciled = datetime.fromisoformat(reconciled_at_utc.replace("Z", "+00:00"))
+        if submitted.tzinfo is None:
+            submitted = submitted.replace(tzinfo=timezone.utc)
+        if reconciled.tzinfo is None:
+            reconciled = reconciled.replace(tzinfo=timezone.utc)
+        return (
+            reconciled.astimezone(timezone.utc) - submitted.astimezone(timezone.utc)
+        ).total_seconds() >= LIVE_ORDER_NOT_FOUND_GRACE_SECONDS
+    except (TypeError, ValueError):
+        return False
+
+
 def _response_payload(response: Any) -> dict[str, Any]:
     if hasattr(response, "model_dump"):
         value = response.model_dump(mode="json")
@@ -169,37 +185,45 @@ async def reconcile_persisted_order(
                 "filled_shares": str(total_filled)}
 
     if exchange_order is None:
+        response_data = order.get("response_json") or {}
+        expected_shares = Decimal(str(response_data.get("shares") or "0"))
+        expected_trade_ids = {
+            str(item) for item in (response_data.get("trade_ids") or ())
+        }
+        observed_trade_ids = {str(item.trade_id) for item in fills}
+        grace_elapsed = _reconciliation_grace_elapsed(order, reconciled_at_utc)
         if fill_rows:
-            response_data = order.get("response_json") or {}
-            expected_shares = Decimal(str(response_data.get("shares") or "0"))
             if expected_shares <= 0:
                 return {"status": "unresolved", "reason": "submitted_order_amount_missing"}
             if total_filled > expected_shares:
                 return {"status": "unresolved", "reason": "fills_exceed_submitted_order_amount"}
-            terminal = "filled" if total_filled >= expected_shares else "cancelled"
+            missing_trade_ids = expected_trade_ids - observed_trade_ids
+            if total_filled < expected_shares or missing_trade_ids:
+                if not grace_elapsed:
+                    return {"status": "pending", "reason": "account_trades_not_yet_complete",
+                            "expected_shares": str(expected_shares),
+                            "observed_fills": str(total_filled),
+                            "missing_trade_ids": sorted(missing_trade_ids)}
+                return {"status": "unresolved", "reason": "accepted_response_fill_not_fully_reconciled",
+                        "expected_shares": str(expected_shares),
+                        "observed_fills": str(total_filled),
+                        "missing_trade_ids": sorted(missing_trade_ids)}
             database.record_live_order_fills(
-                order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
+                order["id"], fill_rows, reconciled_at_utc, terminal_status="filled",
             )
-            return {"status": "reconciled", "reason": terminal,
+            return {"status": "reconciled", "reason": "filled",
                     "filled_shares": str(total_filled)}
         if str(order.get("status") or "") == "pending_submit":
             database.mark_live_order_reconciled_without_fill(
                 order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
             )
             return {"status": "no_fill", "reason": "crashed_before_post_boundary"}
-        submitted_at = order.get("submitted_at_utc")
-        try:
-            submitted = datetime.fromisoformat(str(submitted_at).replace("Z", "+00:00"))
-            reconciled = datetime.fromisoformat(reconciled_at_utc.replace("Z", "+00:00"))
-            if submitted.tzinfo is None:
-                submitted = submitted.replace(tzinfo=timezone.utc)
-            if reconciled.tzinfo is None:
-                reconciled = reconciled.replace(tzinfo=timezone.utc)
-            grace_elapsed = (
-                reconciled.astimezone(timezone.utc) - submitted.astimezone(timezone.utc)
-            ).total_seconds() >= LIVE_ORDER_NOT_FOUND_GRACE_SECONDS
-        except (TypeError, ValueError):
-            grace_elapsed = False
+        if expected_shares > 0 or expected_trade_ids:
+            if not grace_elapsed:
+                return {"status": "pending", "reason": "accepted_fill_not_yet_visible_in_account_trades"}
+            return {"status": "unresolved", "reason": "accepted_response_fill_missing_from_account_trades",
+                    "expected_shares": str(expected_shares),
+                    "expected_trade_ids": sorted(expected_trade_ids)}
         if not grace_elapsed:
             return {"status": "pending", "reason": "exchange_order_not_found_within_grace_period"}
         database.mark_live_order_reconciled_without_fill(
