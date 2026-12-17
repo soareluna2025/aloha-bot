@@ -418,7 +418,18 @@ class LiveTradingEngine:
                     self.database.mark_live_position_lost(position_id, now_utc)
                 return
             if resolution.get("outcome") == "yes" and redeem_state == "not_started":
+                try:
+                    geoblock = await self.geoblock_checker()
+                    self._geoblock_allowed = (
+                        isinstance(geoblock, dict)
+                        and geoblock.get("blocked") is False
+                        and bool(str(geoblock.get("ip") or "").strip())
+                    )
+                    self._last_geoblock_check = _utc_now()
+                except Exception:
+                    self._geoblock_allowed = False
                 if not self._geoblock_allowed:
+                    self._enqueue_error(position_id, "server_ip_geoblock_unverified")
                     return
                 if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
