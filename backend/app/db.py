@@ -444,6 +444,10 @@ class Database:
                                  JOIN order_fills f ON f.order_id=o.id
                                  WHERE o.position_id=p.id AND o.side='BUY'
                              )
+                             OR EXISTS (
+                                 SELECT 1 FROM live_position_metadata m
+                                 WHERE m.position_id=p.id
+                             )
                          )"""
                 ).fetchall()
             }
