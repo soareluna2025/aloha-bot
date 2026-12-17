@@ -218,6 +218,54 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(pos["filled_shares"], "10")
             self.assertEqual(pos["status"], "open")
 
+    def test_live_sell_intent_is_bounded_by_open_position_and_fills_close_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-sell.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            buy = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:sell-test", source_match_id="4001",
+                match_name="Home vs Away", market="Over 0.5 YES",
+                market_id="market-4", condition_id="condition-4", asset_id="asset-4",
+                match_payload={"source_match_id": "4001"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                buy["order_id"], status="submitted", exchange_order_id="buy-exchange",
+                response={"ok": True}, submitted_at_utc=stamp,
+            )
+            db.record_live_order_fills(buy["order_id"], [{
+                "trade_id": "buy-fill", "side": "BUY", "shares": "10",
+                "price": "0.80", "fee": "0.016",
+            }], stamp, terminal_status="filled")
+            request = {"asset_id": "asset-4", "side": "SELL", "shares": "10", "min_price": "0.99"}
+            sell = db.prepare_live_sell_intent(
+                idempotency_key="live-sell:sell-test", position_id=buy["position_id"],
+                request=request, now_utc=stamp,
+            )
+            self.assertTrue(sell["created"])
+            with self.assertRaisesRegex(ValueError, "exceed available"):
+                db.prepare_live_sell_intent(
+                    idempotency_key="live-sell:too-much", position_id=buy["position_id"],
+                    request=dict(request, shares="10.01"), now_utc=stamp,
+                )
+            db.mark_live_order_submission(
+                sell["order_id"], status="submitted", exchange_order_id="sell-exchange",
+                response={"ok": True}, submitted_at_utc=stamp,
+            )
+            result = db.record_live_order_fills(sell["order_id"], [{
+                "trade_id": "sell-fill", "side": "SELL", "shares": "10",
+                "price": "0.99", "fee": "0.00099",
+            }], stamp, terminal_status="filled")
+            self.assertEqual(result["position_status"], "closed")
+            self.assertEqual(result["remaining_shares"], "0")
+            with db.connection() as conn:
+                pos = conn.execute("SELECT status,filled_shares FROM positions").fetchone()
+            self.assertEqual(pos["status"], "closed")
+            self.assertEqual(pos["filled_shares"], "0")
+
     def test_live_fill_side_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-fill-side.sqlite3")
