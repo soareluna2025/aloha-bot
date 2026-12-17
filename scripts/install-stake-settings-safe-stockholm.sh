@@ -231,6 +231,26 @@ run_git merge-base --is-ancestor "${OLD_SHA}" "${TARGET_SHA}" || {
 
 DEPLOY_STARTED=1
 systemctl stop "${SERVICE}"
+LIVE_STATE_BEFORE_MERGE="$(python3 - "${DB_FILE}" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+try:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_engine_control'"
+    ).fetchone()
+    if not exists:
+        print("stopped")
+    else:
+        row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+        print(row[0] if row else "missing_row")
+finally:
+    conn.close()
+PY
+)"
+if [[ "${LIVE_STATE_BEFORE_MERGE}" != "stopped" ]]; then
+  echo "LIVE s-a schimbat înainte de înlocuirea fișierelor: ${LIVE_STATE_BEFORE_MERGE}; rollback." >&2
+  exit 1
+fi
 run_git merge --ff-only "${TARGET_SHA}"
 chmod 0644 "${APP_DIR}/frontend/index.html" "${APP_DIR}/frontend/assets/css/app.css" "${APP_DIR}/frontend/assets/js/app.js"
 
