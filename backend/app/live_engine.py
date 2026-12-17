@@ -126,6 +126,12 @@ async def reconcile_persisted_order(
     condition_id = str(order.get("condition_id") or "")
     side = str(order.get("side") or "").upper()
     if not exchange_order_id:
+        if str(order.get("status") or "") == "pending_submit" and not order.get("submitted_at_utc"):
+            # The durable pre-POST boundary was never crossed; no network submission occurred.
+            database.mark_live_order_reconciled_without_fill(
+                order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
+            )
+            return {"status": "no_fill", "reason": "crashed_before_post_boundary"}
         # A POST timeout without an exchange ID cannot be safely matched to an
         # unrelated wallet trade. Keep the intent locked for manual reconciliation.
         return {"status": "unresolved", "reason": "exchange_order_id_missing"}
