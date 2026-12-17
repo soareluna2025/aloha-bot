@@ -669,6 +669,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 request=request, now_utc=stamp,
             )
             self.assertTrue(sell["created"])
+            db.mark_live_order_submission_started(sell["order_id"], stamp)
             with self.assertRaisesRegex(ValueError, "exceed available"):
                 db.prepare_live_sell_intent(
                     idempotency_key="live-sell:too-much", position_id=buy["position_id"],
