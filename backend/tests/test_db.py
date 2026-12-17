@@ -235,7 +235,11 @@ class DatabaseFoundationTests(unittest.TestCase):
                            VALUES (?,?,?,?,?)""",
                         (source_id, index, json.dumps(payload), stamp, stamp),
                     )
-                    mark_live_eligible(db, source_id, stamp)
+                    conn.execute(
+                        """INSERT INTO match_eligibility
+                           (source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)""",
+                        (source_id, stamp),
+                    )
             intent = db.prepare_live_buy_intent(
                 idempotency_key="live-buy:queue-fill-alert",
                 source_match_id="8101", match_name="Home vs Away",
