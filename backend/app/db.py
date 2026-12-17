@@ -706,6 +706,141 @@ class Database:
 
         self.maybe_enqueue_live_queue_low_notification(reconciled_at_utc)
 
+    def live_open_positions(self) -> list[dict[str, Any]]:
+        """Return persisted LIVE positions with their market and redemption state."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT p.id,p.source_match_id,p.match_name,p.market,p.status,
+                          p.filled_shares,p.average_entry_price,p.invested,p.created_at_utc,
+                          pm.market_id,pm.condition_id,pm.asset_id,pm.match_payload_json,
+                          pm.redeem_status,pm.redeem_tx_hash
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+                   ORDER BY p.created_at_utc"""
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["match_payload"] = json.loads(item.pop("match_payload_json") or "{}")
+            except (TypeError, ValueError):
+                item["match_payload"] = {}
+            result.append(item)
+        return result
+
+    def mark_live_redeem_started(self, position_id: str, started_at_utc: str) -> dict[str, str]:
+        """Persist a one-shot redemption boundary before calling the relayer."""
+        if not position_id or not started_at_utc:
+            raise ValueError("LIVE redemption position and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT p.status,pm.condition_id,pm.redeem_status
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["status"]) not in {"open", "partially_filled"}:
+                raise RuntimeError("LIVE position is not eligible for redemption")
+            if str(row["redeem_status"]) not in {"not_started", "reconciliation_required"}:
+                raise RuntimeError("LIVE redemption is already submitted or terminal")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='submitting',
+                   updated_at_utc=? WHERE position_id=?""",
+                (started_at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_submission_started",
+                 json.dumps({"position_id": position_id}, separators=(",", ":")), started_at_utc),
+            )
+            return {"condition_id": str(row["condition_id"])}
+
+    def mark_live_redeem_unknown(self, position_id: str, at_utc: str, error: str) -> None:
+        if not position_id or not at_utc:
+            raise ValueError("LIVE redemption position and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["redeem_status"]) != "submitting":
+                raise RuntimeError("LIVE redemption is not in the submitting state")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='reconciliation_required',
+                   updated_at_utc=? WHERE position_id=?""",
+                (at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_outcome_unknown",
+                 json.dumps({"position_id": position_id, "error": error[:160]},
+                            separators=(",", ":")), at_utc),
+            )
+
+    def mark_live_redeem_completed(
+        self, position_id: str, tx_hash: str, completed_at_utc: str,
+    ) -> None:
+        if not position_id or not tx_hash or not completed_at_utc:
+            raise ValueError("LIVE redemption transaction hash and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["redeem_status"]) != "submitting":
+                raise RuntimeError("LIVE redemption is not in the submitting state")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='redeemed',
+                   redeem_tx_hash=?,updated_at_utc=? WHERE position_id=?""",
+                (tx_hash, completed_at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_completed",
+                 json.dumps({"position_id": position_id, "tx_hash": tx_hash},
+                            separators=(",", ":")), completed_at_utc),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?, 'pending',0,?,?)""",
+                (f"live-redeem:v1:{position_id}",
+                 "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
+                 completed_at_utc, completed_at_utc),
+            )
+
+    def mark_live_position_lost(self, position_id: str, at_utc: str) -> None:
+        if not position_id or not at_utc:
+            raise ValueError("LIVE position and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE position does not exist")
+            if str(row["redeem_status"]) not in {"not_started", "lost"}:
+                raise RuntimeError("LIVE position redemption is already in progress or terminal")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='lost',
+                   updated_at_utc=? WHERE position_id=?""",
+                (at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_lost",
+                 json.dumps({"position_id": position_id}, separators=(",", ":")), at_utc),
+            )
+
     def live_open_matches(self) -> list[dict[str, Any]]:
         """Return persisted source snapshots for live positions, even after queue removal."""
         with self.connection() as conn:
