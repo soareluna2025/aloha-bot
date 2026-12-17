@@ -40,7 +40,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -580,37 +580,50 @@
     }, trades.status === "synced" ? "Nu există tranzacții în istoricul returnat." : "Istoricul tranzacțiilor nu este sincronizat.");
   }
 
+  function centsText(valueX100) {
+    return Math.floor(valueX100 / 100) + "." + String(valueX100 % 100).padStart(2, "0");
+  }
+
+  function parseCentsInput(rawValue, minimumX100, maximumX100) {
+    const raw = String(rawValue ?? "").trim().replace(",", ".");
+    if (!/^\d{1,2}(?:\.\d{1,2})?$/.test(raw)) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return null;
+    const scaled = Math.round(value * 100);
+    return Math.abs(value * 100 - scaled) < 1e-7 && scaled >= minimumX100 && scaled <= maximumX100 ? scaled : null;
+  }
+
   function renderBuyPriceSettings(settings) {
     if (!settings || typeof settings !== "object") return;
-    const cents = Number(settings.max_buy_price_cents);
-    if (!Number.isInteger(cents) || cents < 60 || cents > 95) return;
-    state.maxBuyPriceCents = cents;
+    const centsX100 = Number(settings.max_buy_price_cents_x100 ?? Number(settings.max_buy_price_cents) * 100);
+    if (!Number.isInteger(centsX100) || centsX100 < 6000 || centsX100 > 9500) return;
+    state.maxBuyPriceCents = centsX100 / 100;
     if (!state.buyPriceDirty) {
-      $("maxBuyPriceSlider").value = String(cents);
-      $("maxBuyPriceInput").value = String(cents);
-      text("maxBuyPriceValue", cents + "¢");
-      text("buyPriceStatus", "Setare salvată: " + cents + "¢");
+      $("maxBuyPriceSlider").value = String(centsX100);
+      $("maxBuyPriceInput").value = centsText(centsX100);
+      text("maxBuyPriceValue", centsText(centsX100) + "¢");
+      text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
     }
     $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && !state.buyPriceSavePending);
   }
 
   function updateBuyPriceDraft(rawValue, source) {
-    const value = Number(rawValue);
-    const valid = Number.isInteger(value) && value >= 60 && value <= 95;
+    const centsX100 = source === "slider" ? Number(rawValue) : parseCentsInput(rawValue, 6000, 9500);
+    const valid = Number.isInteger(centsX100) && centsX100 >= 6000 && centsX100 <= 9500;
     state.buyPriceDirty = true;
-    if (source !== "slider" && valid) $("maxBuyPriceSlider").value = String(value);
-    if (source !== "input" && valid) $("maxBuyPriceInput").value = String(value);
-    text("maxBuyPriceValue", valid ? value + "¢" : "—");
-    text("buyPriceStatus", valid ? "Modificare nesalvată: " + value + "¢" : "Introdu un număr întreg între 60 și 95.");
+    if (valid && source !== "slider") $("maxBuyPriceSlider").value = String(centsX100);
+    if (valid && source !== "input") $("maxBuyPriceInput").value = centsText(centsX100);
+    text("maxBuyPriceValue", valid ? centsText(centsX100) + "¢" : "—");
+    text("buyPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 60,00 și 95,00, cu maximum două zecimale.");
     $("saveBuyPriceButton").disabled = !(state.connected && valid && !state.buyPriceSavePending);
   }
 
   async function saveBuyPriceSettings() {
     if (!state.connected || state.buyPriceSavePending) return;
-    const value = Number($("maxBuyPriceInput").value);
-    if (!Number.isInteger(value) || value < 60 || value > 95) {
+    const centsX100 = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500);
+    if (centsX100 === null) {
       updateBuyPriceDraft($("maxBuyPriceInput").value, "input");
-      toast("Introdu un preț întreg între 60¢ și 95¢.");
+      toast("Introdu un preț între 60,00¢ și 95,00¢.");
       return;
     }
     state.buyPriceSavePending = true;
@@ -618,22 +631,78 @@
     try {
       const response = await fetch(API_BASE + "/api/v1/bot/settings", {
         method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
-        cache: "no-store", body: JSON.stringify({ max_buy_price_cents: value })
+        cache: "no-store", body: JSON.stringify({ max_buy_price_cents_exact: centsText(centsX100) })
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
-      state.maxBuyPriceCents = Number(payload.max_buy_price_cents);
+      state.maxBuyPriceCents = centsX100 / 100;
       state.buyPriceDirty = false;
-      text("buyPriceStatus", "Setare salvată: " + state.maxBuyPriceCents + "¢");
+      text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
       toast("Prețul maxim BUY a fost salvat.");
       await refresh();
     } catch (error) {
       toast(error.message || "Setarea nu a putut fi salvată.");
     } finally {
       state.buyPriceSavePending = false;
-      renderBuyPriceSettings({ max_buy_price_cents: state.maxBuyPriceCents });
+      renderBuyPriceSettings({ max_buy_price_cents_x100: Math.round(state.maxBuyPriceCents * 100) });
     }
   }
+
+  function renderSellPriceSettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const centsX100 = Number(settings.min_sell_price_cents_x100 ?? 9900);
+    if (!Number.isInteger(centsX100) || centsX100 < 8000 || centsX100 > 9999) return;
+    state.minSellPriceCentsX100 = centsX100;
+    if (!state.sellPriceDirty) {
+      $("minSellPriceSlider").value = String(centsX100);
+      $("minSellPriceInput").value = centsText(centsX100);
+      text("minSellPriceValue", centsText(centsX100) + "¢");
+      text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+    }
+    $("saveSellPriceButton").disabled = !(state.connected && state.sellPriceDirty && !state.sellPriceSavePending);
+  }
+
+  function updateSellPriceDraft(rawValue, source) {
+    const centsX100 = source === "slider" ? Number(rawValue) : parseCentsInput(rawValue, 8000, 9999);
+    const valid = Number.isInteger(centsX100) && centsX100 >= 8000 && centsX100 <= 9999;
+    state.sellPriceDirty = true;
+    if (valid && source !== "slider") $("minSellPriceSlider").value = String(centsX100);
+    if (valid && source !== "input") $("minSellPriceInput").value = centsText(centsX100);
+    text("minSellPriceValue", valid ? centsText(centsX100) + "¢" : "—");
+    text("sellPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 80,00 și 99,99, cu maximum două zecimale.");
+    $("saveSellPriceButton").disabled = !(state.connected && valid && !state.sellPriceSavePending);
+  }
+
+  async function saveSellPriceSettings() {
+    if (!state.connected || state.sellPriceSavePending) return;
+    const centsX100 = parseCentsInput($("minSellPriceInput").value, 8000, 9999);
+    if (centsX100 === null) {
+      updateSellPriceDraft($("minSellPriceInput").value, "input");
+      toast("Introdu un preț între 80,00¢ și 99,99¢.");
+      return;
+    }
+    state.sellPriceSavePending = true;
+    $("saveSellPriceButton").disabled = true;
+    try {
+      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store", body: JSON.stringify({ min_sell_price_cents_exact: centsText(centsX100) })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
+      state.minSellPriceCentsX100 = centsX100;
+      state.sellPriceDirty = false;
+      text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+      toast("Prețul minim SELL a fost salvat.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Setarea nu a putut fi salvată.");
+    } finally {
+      state.sellPriceSavePending = false;
+      renderSellPriceSettings({ min_sell_price_cents_x100: state.minSellPriceCentsX100 });
+    }
+  }
+
 
   function renderStakeSettings(settings) {
     if (!settings || typeof settings !== "object") return;
@@ -822,6 +891,7 @@
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
     renderBuyPriceSettings(snapshot.bot_settings);
+    renderSellPriceSettings(snapshot.bot_settings);
     renderStakeSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
@@ -881,6 +951,9 @@
   $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
   $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
   $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
+  $("minSellPriceSlider").addEventListener("input", event => updateSellPriceDraft(event.target.value, "slider"));
+  $("minSellPriceInput").addEventListener("input", event => updateSellPriceDraft(event.target.value, "input"));
+  $("saveSellPriceButton").addEventListener("click", saveSellPriceSettings);
   $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
   $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
   $("saveStakeButton").addEventListener("click", saveStakeSettings);
