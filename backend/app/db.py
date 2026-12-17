@@ -1684,9 +1684,9 @@ class Database:
             # Legacy integer key remains available for older clients; exact keys are canonical.
             "max_buy_price_cents": buy_x100 // 100,
             "max_buy_price_cents_x100": buy_x100,
-            "max_buy_price_cents_exact": f"{buy_x100 / 100:.2f}",
+            "max_buy_price_cents_exact": f"{buy_x100 // 100}.{buy_x100 % 100:02d}",
             "min_sell_price_cents_x100": sell_x100,
-            "min_sell_price_cents_exact": f"{sell_x100 / 100:.2f}",
+            "min_sell_price_cents_exact": f"{sell_x100 // 100}.{sell_x100 % 100:02d}",
             "stake_mode": str(row["stake_mode"]),
             "stake_amount_usdc": int(row["stake_amount_usdc"]),
             "updated_at_utc": row["updated_at_utc"],
@@ -1727,9 +1727,9 @@ class Database:
             detail = {
                 "max_buy_price_cents": legacy_buy,
                 "max_buy_price_cents_x100": max_buy_x100,
-                "max_buy_price_cents_exact": f"{max_buy_x100 / 100:.2f}",
+                "max_buy_price_cents_exact": f"{max_buy_x100 // 100}.{max_buy_x100 % 100:02d}",
                 "min_sell_price_cents_x100": min_sell_x100,
-                "min_sell_price_cents_exact": f"{min_sell_x100 / 100:.2f}",
+                "min_sell_price_cents_exact": f"{min_sell_x100 // 100}.{min_sell_x100 % 100:02d}",
                 "stake_mode": mode,
                 "stake_amount_usdc": amount,
             }
