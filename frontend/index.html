@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=stake-settings-v1">
-  <script src="/assets/js/app.js?v=stake-settings-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=polymarket-account-v2">
+  <script src="/assets/js/app.js?v=polymarket-account-v2" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -75,51 +75,36 @@
       </div>
     </section>
     <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
-      <div class="section-top compact">
-        <h2 id="polymarketAccountTitle">Cont Polymarket</h2>
+      <div class="section-top compact account-title-row">
+        <h2 id="polymarketAccountTitle">Cont Polymarket <span id="polymarketAccountUsername">Laganenze</span></h2>
         <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
       </div>
-      <div class="account-identity">
-        <div class="account-username">
-          <span class="metric-label">CONT EXISTENT</span>
-          <strong id="polymarketAccountUsername">Laganenze</strong>
-        </div>
-        <div class="account-address">
-          <span class="metric-label">ADRESĂ ASOCIATĂ PROFILULUI · API</span>
-          <code id="polymarketProfileWallet">0xe3de7d713fac453f61ff4cd6a82292d17ff33aca</code>
-        </div>
-        <p class="account-warning">Aceasta este adresa asociată profilului pentru utilizare API, nu o adresă de depunere. Nu trimite fonduri la această adresă.</p>
-      <div class="account-connect-row">
+      <div class="account-connect-row" id="polymarketConnectRow" hidden>
         <button class="account-connect-button" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button>
-        <p class="account-connect-hint" id="polymarketAuthHint">Semnătura se face în MetaMask. Cheia privată nu părăsește portofelul.</p>
-      </div>
       </div>
       <div class="account-stats">
         <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
-        <div><span class="metric-label">DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
-        <div><span class="metric-label">ALLOWANCE</span><strong id="polymarketBalanceAllowance">—</strong></div>
-        <div><span class="metric-label">VALOARE POZIȚII</span><strong id="polymarketPortfolioValue">—</strong></div>
+        <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
       </div>
-      <div class="account-detail-grid">
-        <div><span>Signer address</span><strong id="polymarketSignerAddress">NEIDENTIFICAT</strong></div>
-        <div><span>Tip portofel</span><strong id="polymarketWalletType">NEVERIFICAT</strong></div>
-        <div><span>Autentificare CLOB</span><strong id="polymarketClobStatus">NECONFIGURATĂ</strong></div>
-        <div><span>Relayer API</span><strong id="polymarketRelayerStatus">NECONFIGURAT</strong></div>
-        <div><span>Session Key</span><strong id="polymarketSessionStatus">NECONFIGURATĂ</strong></div>
-      </div>
-      <div class="account-data-grid">
-        <div><span>Poziții</span><strong id="polymarketPositionsCount">—</strong></div>
-        <div><span>Ordine deschise</span><strong id="polymarketOrdersCount">—</strong></div>
-        <div><span>Tranzacții</span><strong id="polymarketTradesCount">—</strong></div>
-        <div><span>Activitate</span><strong id="polymarketActivityCount">—</strong></div>
+      <div class="account-open-position">
+        <div class="account-open-position-heading">
+          <h3>Poziție deschisă</h3>
+          <span class="account-position-status" id="polymarketPositionStatus">—</span>
+        </div>
+        <div id="polymarketOpenPosition" class="account-position-content">
+          <span class="account-empty">Se așteaptă sincronizarea poziției.</span>
+        </div>
       </div>
       <div class="account-history-block">
-        <div class="account-history-heading">ISTORIC PNL · DATE POLYMARKET</div>
-        <div class="account-history-list" id="polymarketPnlHistory"><span>Se așteaptă sincronizarea.</span></div>
-        <div class="account-history-heading">TRANZACȚII RECENTE</div>
-        <div class="account-history-list" id="polymarketRecentTrades"><span>Se așteaptă sincronizarea.</span></div>
+        <details class="account-disclosure" id="polymarketTradesDisclosure">
+          <summary>Tranzacții recente</summary>
+          <div class="account-history-list" id="polymarketRecentTrades"><span>Se așteaptă sincronizarea.</span></div>
+        </details>
+        <details class="account-disclosure" id="polymarketPnlDisclosure">
+          <summary>Istoric PNL</summary>
+          <div class="account-history-list" id="polymarketPnlHistory"><span>Se așteaptă sincronizarea.</span></div>
+        </details>
       </div>
-      <p class="account-note" id="polymarketAccountNote">Mediul este pregătit structural. Contul nu este conectat; nu există sincronizare de sold, poziții sau ordine și execuția reală este dezactivată.</p>
     </section>
 
     <section class="card content-card" aria-labelledby="positionTitle">
