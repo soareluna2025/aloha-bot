@@ -620,6 +620,8 @@ class Database:
                 (str(invested), str(sold), str(sell_gross), str(sell_fees),
                  recorded_at_utc, position_id),
             )
+        self.maybe_enqueue_live_queue_low_notification(recorded_at_utc)
+
         def exact_amount(value: Decimal) -> str:
             return format(value.normalize(), "f") if value else "0"
 
@@ -701,6 +703,8 @@ class Database:
                            WHERE id=? AND status='pending_entry'""",
                         (reconciled_at_utc, reconciled_at_utc, position_id),
                     )
+
+        self.maybe_enqueue_live_queue_low_notification(reconciled_at_utc)
 
     def live_open_matches(self) -> list[dict[str, Any]]:
         """Return persisted source snapshots for live positions, even after queue removal."""
