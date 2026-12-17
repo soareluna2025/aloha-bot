@@ -198,7 +198,7 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
                 (intent["position_id"],),
             ).fetchone()
         self.assertEqual(position["filled_shares"], "2")
-        self.assertEqual(position["status"], "partially_filled")
+        self.assertEqual(position["status"], "open")
 
     async def test_complete_wallet_absence_after_grace_confirms_no_fill(self):
         intent = create_buy_intent(self.database)
