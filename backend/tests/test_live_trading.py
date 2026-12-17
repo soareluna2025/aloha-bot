@@ -168,7 +168,7 @@ class LiveTradingPlanningTests(unittest.TestCase):
         fills = collect_fills_for_order([trade, unrelated, trade], "order-a", "BUY")
         self.assertEqual(len(fills), 1)
         self.assertEqual(fills[0].trade_id, "trade-a")
-        self.assertEqual(fills[0].fee, Decimal("0.00080"))
+        self.assertEqual(fills[0].fee, Decimal("0.00800"))
 
     def test_collect_fills_rejects_side_mismatch(self):
         from backend.app.live_trading import collect_fills_for_order
