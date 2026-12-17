@@ -868,8 +868,13 @@ class Database:
             )
 
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
-        # Explicit allowlist: standard PAPER transactions plus isolated Synthetic PAPER buys/closes.
-        allowed_prefixes = ("paper-buy:v2:", "paper-sell:v2:", "synthetic-paper-buy:", "synthetic-paper-sell:")
+        # Explicit allowlist: PAPER events and narrowly scoped LIVE transaction/control events.
+        allowed_prefixes = (
+            "paper-buy:v2:", "paper-sell:v2:",
+            "synthetic-paper-buy:", "synthetic-paper-sell:",
+            "live-buy:v1:", "live-sell:v1:", "live-redeem:v1:",
+            "live-error:v1:", "live-stop:v1:",
+        )
         if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
         with self.connection() as conn:
@@ -899,7 +904,12 @@ class Database:
                      AND event_id NOT LIKE 'paper-buy:v2:%'
                      AND event_id NOT LIKE 'paper-sell:v2:%'
                      AND event_id NOT LIKE 'synthetic-paper-buy:%'
-                     AND event_id NOT LIKE 'synthetic-paper-sell:%'"""
+                     AND event_id NOT LIKE 'synthetic-paper-sell:%'
+                     AND event_id NOT LIKE 'live-buy:v1:%'
+                     AND event_id NOT LIKE 'live-sell:v1:%'
+                     AND event_id NOT LIKE 'live-redeem:v1:%'
+                     AND event_id NOT LIKE 'live-error:v1:%'
+                     AND event_id NOT LIKE 'live-stop:v1:%'"""
             )
             rows = conn.execute(
                 """SELECT id,event_id,message,attempts FROM telegram_outbox
@@ -907,7 +917,12 @@ class Database:
                      AND (event_id LIKE 'paper-buy:v2:%'
                           OR event_id LIKE 'paper-sell:v2:%'
                           OR event_id LIKE 'synthetic-paper-buy:%'
-                          OR event_id LIKE 'synthetic-paper-sell:%')
+                          OR event_id LIKE 'synthetic-paper-sell:%'
+                          OR event_id LIKE 'live-buy:v1:%'
+                          OR event_id LIKE 'live-sell:v1:%'
+                          OR event_id LIKE 'live-redeem:v1:%'
+                          OR event_id LIKE 'live-error:v1:%'
+                          OR event_id LIKE 'live-stop:v1:%')
                    ORDER BY id LIMIT ?""",
                 (now_utc, max(1, min(int(limit), 50))),
             ).fetchall()
