@@ -28,6 +28,7 @@ from .match_eligibility import within_selection_window
 from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
 from .polymarket_private_auth import run_private_account_sync
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
+from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import api_token_configured, api_token_is_valid, require_api_token
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
@@ -45,6 +46,7 @@ DB = Database()
 POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
+LIVE_ENGINE = LiveTradingEngine(DB, POLYMARKET, TELEGRAM)
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
@@ -485,9 +487,11 @@ async def lifespan(_: FastAPI):
         if SYNTHETIC_PAPER_ENABLED else None
     )
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
+    live_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-trading-worker")
     try:
         yield
     finally:
+        live_worker.cancel()
         aloha_monitor.cancel()
         paper_monitor.cancel()
         account_sync_worker.cancel()
@@ -495,6 +499,11 @@ async def lifespan(_: FastAPI):
         if synthetic_paper_monitor is not None:
             synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
+        try:
+            await live_worker
+        except asyncio.CancelledError:
+            pass
+        await LIVE_ENGINE.close()
         try:
             await aloha_monitor
         except asyncio.CancelledError:
@@ -589,7 +598,7 @@ def dashboard_snapshot() -> dict:
             aloha_check["status"] = "unknown"
     account_status = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     data["polymarket_account"] = account_status
-    data["bot"] = bot_dashboard_status(DB, account_status, engine_available=False)
+    data["bot"] = bot_dashboard_status(DB, account_status, engine_available=True)
     data["paper"] = PAPER.status()
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
@@ -926,14 +935,39 @@ async def start_bot() -> dict:
                 "blockers": blockers,
             },
         )
-    # Fail closed until the real trading engine and its execution/reconciliation loop exist.
-    raise HTTPException(
-        status_code=503,
-        detail={
-            "code": "trading_engine_not_implemented",
-            "message": "Contul este pregătit, dar motorul real de tranzacționare nu este încă implementat.",
-        },
-    )
+    try:
+        preflight = await LIVE_ENGINE.preflight()
+    except LiveTradingPreflightError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        LOGGER.exception("LIVE trading preflight failed")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "live_preflight_failed",
+                    "message": "Verificarea LIVE read-only nu a putut fi finalizată."},
+        ) from exc
+
+    now = iso_utc(utc_now())
+    with DB.connection() as conn:
+        current = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+        if current and str(current["state"]) != "stopped":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "bot_not_stopped", "message": "Botul nu este în starea stopped."},
+            )
+        conn.execute(
+            "UPDATE bot_state SET state='running',message=?,updated_at_utc=? WHERE id=1",
+            ("LIVE pornit după verificările read-only ale contului și portofelului.", now),
+        )
+        conn.execute(
+            "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+            ("live_bot_started", json.dumps(preflight, separators=(",", ":")), now),
+        )
+    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    return {"state": "running", "message": "LIVE bot pornit.", "preflight": preflight}
 
 
 @app.post("/api/v1/bot/stop", dependencies=[Depends(require_api_token)])
@@ -950,7 +984,13 @@ async def stop_bot() -> dict:
         open_position = conn.execute(
             "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
         ).fetchone()
-        next_state = "stopping" if open_position else "stopped"
+        pending_order = conn.execute(
+            """SELECT 1 FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+               WHERE m.reconcile_status IN ('pending','reconciliation_required')
+                  OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
+               LIMIT 1"""
+        ).fetchone()
+        next_state = "stopping" if open_position or pending_order else "stopped"
         message = (
             "STOP solicitat: poziția existentă este gestionată până la închidere."
             if open_position else "Botul este oprit."
@@ -959,6 +999,7 @@ async def stop_bot() -> dict:
             "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
             (next_state, message, now),
         )
+    TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"state": next_state, "message": message}
 
