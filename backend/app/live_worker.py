@@ -614,6 +614,13 @@ class LiveTradingEngine:
             return
 
         await self._refresh_execution_gate(sdk, now)
+        state_after_gate = self._bot_state()
+        if state_after_gate == "stopping":
+            stop_now = _utc_now()
+            await self._run_stop_cycle(sdk, stop_now, _iso(stop_now))
+            return
+        if state_after_gate != "running":
+            return
         if (
             self._last_queue_alert_check is None
             or (now - self._last_queue_alert_check).total_seconds() >= 5
@@ -633,9 +640,19 @@ class LiveTradingEngine:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
                 self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
 
+        state_after_reconcile = self._bot_state()
+        if state_after_reconcile == "stopping":
+            stop_now = _utc_now()
+            await self._run_stop_cycle(sdk, stop_now, _iso(stop_now))
+            return
+        if state_after_reconcile != "running":
+            return
+
         pending = self.database.live_orders_requiring_reconciliation()
         pending_position_ids = {str(item.get("position_id") or "") for item in pending}
         for position in self.database.live_open_positions():
+            if self._bot_state() != "running":
+                break
             try:
                 await self._manage_position(
                     sdk, position, pending_position_ids=pending_position_ids,
@@ -645,7 +662,12 @@ class LiveTradingEngine:
                 LOGGER.exception("LIVE position management failed for %s", position.get("id"))
                 self._enqueue_error(str(position.get("id") or "position"), type(exc).__name__)
 
-        if self._bot_state() != "running":
+        state_after_management = self._bot_state()
+        if state_after_management == "stopping":
+            stop_now = _utc_now()
+            await self._run_stop_cycle(sdk, stop_now, _iso(stop_now))
+            return
+        if state_after_management != "running":
             return
         positions = self.database.live_open_positions()
         pending = self.database.live_orders_requiring_reconciliation()
@@ -654,6 +676,8 @@ class LiveTradingEngine:
         await self._maybe_buy(sdk, now, now_text)
 
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
+        if self._bot_state() != "running":
+            return
         if (
             self._last_entry_scan_at is not None
             and (now - self._last_entry_scan_at).total_seconds() < 3
@@ -664,11 +688,15 @@ class LiveTradingEngine:
         if not matches:
             return
         wallet_orders = await sdk.list_wallet_open_orders_all()
+        if self._bot_state() != "running":
+            return
         if wallet_orders:
             self._enqueue_error("wallet", "untracked_open_orders")
             return
         try:
             wallet_positions = await sdk.list_positions_all()
+            if self._bot_state() != "running":
+                return
             if self._has_untracked_wallet_positions(wallet_positions):
                 self._enqueue_error("wallet", "untracked_positions_or_share_mismatch")
                 return
@@ -676,9 +704,13 @@ class LiveTradingEngine:
             LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
             return
         balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
+        if self._bot_state() != "running":
+            return
         available = collateral_usdc_from_base_units(balance_data.get("balance"))
         settings = self.database.get_bot_settings()
         for match in matches:
+            if self._bot_state() != "running":
+                return
             if not within_selection_window(match, now):
                 continue
             source_id = str(match.get("source_match_id") or "")
@@ -687,6 +719,8 @@ class LiveTradingEngine:
                 continue
             try:
                 fee_info = await self.market_service.fetch_fee_info(market)
+                if self._bot_state() != "running":
+                    return
                 plan = plan_live_entry(match, market, settings, available, fee_info, now)
             except Exception as exc:
                 LOGGER.warning("LIVE entry planning rejected %s: %s", source_id, type(exc).__name__)
@@ -695,6 +729,8 @@ class LiveTradingEngine:
             if not plan.decision.eligible:
                 continue
             if not await self._refresh_execution_gate(sdk, now, force=True):
+                return
+            if self._bot_state() != "running":
                 return
             arguments = build_fak_buy_arguments(plan)
             market_id = str(market.get("market_id") or "")
