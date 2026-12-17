@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,21 @@ STAMP = "2026-12-17T10:00:00Z"
 def create_buy_intent(db: Database, source_id: str = "7001") -> dict:
     with db.connection() as conn:
         conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+        match = {
+            "source_match_id": source_id,
+            "source": {"fixture_id": int(source_id)},
+            "status": "live", "status_short": "1H",
+            "score": {"home": 0, "away": 0},
+            "cards": {"home_red": 0, "away_red": 0},
+            "minute": 20, "added_time": 0,
+            "kickoff_utc": STAMP, "updated_at_utc": STAMP,
+        }
+        conn.execute(
+            """INSERT INTO selected_matches
+               (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+               VALUES (?,1,?,?,?)""",
+            (source_id, json.dumps(match), STAMP, STAMP),
+        )
         conn.execute(
             """INSERT INTO match_eligibility
                (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
