@@ -273,6 +273,13 @@ class PolymarketService:
             self._loop = loop
         if self._update_callback_pending:
             return
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if current_loop is loop:
+            loop.create_task(self._update_callback())
+            return
         self._update_callback_pending = True
 
         def dispatch() -> None:
