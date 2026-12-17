@@ -193,6 +193,9 @@ async def reconcile_persisted_order(
         observed_trade_ids = {str(item.trade_id) for item in fills}
         grace_elapsed = _reconciliation_grace_elapsed(order, reconciled_at_utc)
         if fill_rows:
+            # Persist every authenticated fill even when the response/trade index disagrees.
+            # The order remains locked until the complete fill set is proven.
+            database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
             if expected_shares <= 0:
                 return {"status": "unresolved", "reason": "submitted_order_amount_missing"}
             if total_filled > expected_shares:
