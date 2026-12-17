@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 APP_DIR="/home/alohabot/aloha-bot"
 APP_USER="alohabot"
@@ -26,7 +27,7 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-for command in git runuser python3 systemctl curl sha256sum; do
+for command in git runuser python3 systemctl curl sha256sum stat diff find sort install chmod date seq; do
   command -v "${command}" >/dev/null 2>&1 || {
     echo "Comandă necesară indisponibilă: ${command}" >&2
     exit 1
@@ -122,7 +123,7 @@ try:
         if result != "ok":
             raise SystemExit("SQLite backup " + pragma + " failed: " + str(result))
     with open(sys.argv[3], "w", encoding="utf-8") as output:
-        output.write(str(check.execute("PRAGMA user_version").fetchone()[0]) + "\\n")
+        output.write(str(check.execute("PRAGMA user_version").fetchone()[0]) + "\n")
 finally:
     check.close()
 PY
@@ -132,6 +133,13 @@ BACKUP_SIZE="$(stat -c '%s' "${BACKUP_DIR}/aloha-bot.sqlite3")"
 [[ "${BACKUP_SIZE}" -gt 0 ]] || { echo "Backup SQLite este gol." >&2; exit 1; }
 sha256sum "${BACKUP_DIR}/aloha-bot.sqlite3" > "${BACKUP_DIR}/database-backup.sha256"
 chmod 0600 "${BACKUP_DIR}/database-backup.sha256"
+(cd "${BACKUP_DIR}" && sha256sum -c database-backup.sha256)
+[[ "$(stat -c '%a' "${BACKUP_DIR}")" == "700" ]] || {
+  echo "Directorul backup nu are permisiunea 0700." >&2; exit 1;
+}
+[[ "$(stat -c '%a' "${BACKUP_DIR}/aloha-bot.sqlite3")" == "600" ]] || {
+  echo "Backup SQLite nu are permisiunea 0600." >&2; exit 1;
+}
 
 DEPLOY_STARTED=0
 rollback() {
@@ -239,4 +247,4 @@ echo "Configurație, drop-in-uri systemd și credentiale: nemodificate"
 echo "Backup root-only: ${BACKUP_DIR}"
 echo "Backup SQLite: ${BACKUP_SIZE} bytes; SHA256 verificabil în database-backup.sha256"
 echo "Schema SQLite: ${DB_SCHEMA_AFTER}; stare LIVE păstrată: ${LIVE_CONTROL_STATE_AFTER}"
-echo "Motorul LIVE nu este armat de instalator; START necesită acțiunea explicită a utilizatorului."
+echo "Instalatorul nu armează și nu modifică starea LIVE; o stare nouă este creată stopped."
