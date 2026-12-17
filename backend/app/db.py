@@ -1252,6 +1252,20 @@ class Database:
                            WHERE id=? AND status='pending_entry'""",
                         (submitted_at_utc, submitted_at_utc, position_id),
                     )
+            if status in {"rejected", "submission_unknown"}:
+                event_id = f"live-error:v1:{order_id}:{status}"
+                message = (
+                    "ALOHA-BOT — ordinul LIVE a fost respins."
+                    if status == "rejected" else
+                    "ALOHA-BOT — rezultatul trimiterii ordinului LIVE este incert; "
+                    "ordinul rămâne blocat până la reconciliere."
+                )
+                conn.execute(
+                    """INSERT OR IGNORE INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES (?,?,'pending',0,?,?)""",
+                    (event_id, message, submitted_at_utc, submitted_at_utc),
+                )
 
     def paper_open_matches(self) -> list[dict[str, Any]]:
         """Return original match snapshots needed to manage open paper positions."""
