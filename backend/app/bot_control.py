@@ -52,7 +52,7 @@ def polymarket_account_readiness(
         blockers.append("polymarket_balance_not_synced")
     if not balance.get("asset") or balance.get("total") is None or balance.get("available") is None:
         blockers.append("polymarket_balance_incomplete")
-    if balance.get("allowance") is None:
+    if balance.get("allowance") is None and not allow_zero_collateral:
         blockers.append("polymarket_allowance_unverified")
     try:
         total = Decimal(str(balance.get("total")))
