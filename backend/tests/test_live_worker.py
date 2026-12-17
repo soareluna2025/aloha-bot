@@ -157,6 +157,14 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.post_calls, [])
         self.assertTrue(self.sdk.closed)
 
+    async def test_preflight_blocks_wallet_share_amount_mismatch(self):
+        await self._create_open_position()
+        self.sdk.positions[0]["current_size"] = "4"
+        with self.assertRaisesRegex(LiveTradingPreflightError, "positions not owned"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
     async def test_preflight_blocks_untracked_wallet_positions(self):
         self.sdk.positions = [{
             "condition_id": "manual-condition", "asset_id": "manual-asset",
