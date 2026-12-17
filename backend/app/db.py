@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS live_position_metadata (
     condition_id TEXT NOT NULL,
     asset_id TEXT NOT NULL,
     match_payload_json TEXT NOT NULL DEFAULT '{}',
+    original_invested TEXT NOT NULL DEFAULT '0',
     sold_shares TEXT NOT NULL DEFAULT '0',
     sell_proceeds TEXT NOT NULL DEFAULT '0',
     sell_fees TEXT NOT NULL DEFAULT '0',
