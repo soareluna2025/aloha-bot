@@ -16,6 +16,7 @@ class FakeSDK:
         self.closed_only = closed_only
         self.create_calls = []
         self.post_calls = []
+        self.positions = []
         self.closed = False
 
     async def get_closed_only_mode(self):
@@ -29,6 +30,9 @@ class FakeSDK:
 
     async def list_wallet_open_orders_all(self):
         return []
+
+    async def list_positions_all(self):
+        return self.positions
 
     async def create_market_order(self, **kwargs):
         self.create_calls.append(kwargs)
@@ -137,6 +141,16 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
         self.assertTrue(self.sdk.closed)
+
+    async def test_preflight_blocks_untracked_wallet_positions(self):
+        self.sdk.positions = [{
+            "condition_id": "manual-condition", "asset_id": "manual-asset",
+            "current_size": "2",
+        }]
+        with self.assertRaisesRegex(LiveTradingPreflightError, "positions not owned"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
 
     async def test_worker_consumes_saved_stake_and_posts_one_bounded_fak_buy(self):
         self.db.update_bot_settings(
