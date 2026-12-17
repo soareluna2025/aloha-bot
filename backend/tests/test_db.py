@@ -510,6 +510,37 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(position["closed_at_utc"], stamp)
             self.assertEqual(meta["reconcile_status"], "no_fill")
 
+    def test_stop_blocks_a_buy_before_the_persisted_post_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "stop-before-post.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+                conn.execute(
+                    """INSERT INTO match_eligibility
+                       (source_match_id,state,updated_at_utc)
+                       VALUES ('5100','eligible',?)""",
+                    (stamp,),
+                )
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:stop-before-post",
+                source_match_id="5100", match_name="Home vs Away",
+                market="Over 0.5 Goals YES", market_id="market-5100",
+                condition_id="condition-5100", asset_id="asset-5100",
+                match_payload={"source_match_id": "5100"},
+                request={"side": "BUY"}, now_utc=stamp,
+            )
+            with db.connection() as conn:
+                conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+            with self.assertRaisesRegex(RuntimeError, "START is no longer active"):
+                db.mark_live_order_submission_started(intent["order_id"], stamp)
+            with db.connection() as conn:
+                row = conn.execute(
+                    "SELECT status FROM orders WHERE id=?", (intent["order_id"],)
+                ).fetchone()
+            self.assertEqual(row["status"], "pending_submit")
+
     def test_live_submission_boundary_is_persisted_before_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-submitting.sqlite3")
