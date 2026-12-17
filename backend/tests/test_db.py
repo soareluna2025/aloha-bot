@@ -111,7 +111,13 @@ class DatabaseFoundationTests(unittest.TestCase):
                 )
                 conn.execute("DELETE FROM selected_matches WHERE source_match_id='1001'")
             self.assertEqual(db.active_position_match_ids(), {"1001"})
-            self.assertEqual(db.live_open_matches(), [payload])
+            self.assertEqual(db.live_open_matches(), [{
+                **payload,
+                "eligibility_state": "eligible",
+                "eligibility_reason": None,
+                "goal_detected_at_utc": None,
+                "purchase_suspended": False,
+            }])
 
     def test_live_open_matches_uses_latest_aloha_snapshot_and_var_state(self):
         with tempfile.TemporaryDirectory() as tmp:
