@@ -348,10 +348,11 @@ class DatabaseFoundationTests(unittest.TestCase):
                            VALUES (?,?,?,?,?)""",
                         (source_id, index, json.dumps(payload), stamp, stamp),
                     )
+                    eligibility_state = "goal_pending" if index == 12 else "eligible"
                     conn.execute(
                         """INSERT INTO match_eligibility
-                           (source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)""",
-                        (source_id, stamp),
+                           (source_match_id,state,updated_at_utc) VALUES (?,?,?)""",
+                        (source_id, eligibility_state, stamp),
                     )
                 # A fixture without explicit eligibility must not inflate the remaining queue.
                 source_id = "8020"
