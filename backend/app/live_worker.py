@@ -405,6 +405,10 @@ class LiveTradingEngine:
             # An ambiguous relayer result is deliberately never retried automatically.
             return
 
+        if str(position.get("redeem_status") or "") in {"submitting", "reconciliation_required"}:
+            # Never sell or submit another relayer action while redemption outcome is ambiguous.
+            return
+
         eligibility = next(
             (item for item in self.database.live_open_matches()
              if str(item.get("source_match_id")) == source_id),
