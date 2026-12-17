@@ -588,11 +588,8 @@ class LiveTradingEngine:
                 # A tracked SELL is already in flight; verify wallet state but never duplicate it.
                 continue
             sell_shares = min(local_shares, wallet_shares)
-            if not self._trading_allowed:
-                await self._refresh_execution_gate(sdk, now, force=True)
-            else:
-                await self._refresh_execution_gate(sdk, now)
-            if not self._trading_allowed:
+            # STOP exits must revalidate the server-IP and account gates immediately before every SELL.
+            if not await self._refresh_execution_gate(sdk, now, force=True):
                 continue
             arguments = build_fak_sell_arguments(asset_id, sell_shares)
             intent = self.database.prepare_live_sell_intent(
