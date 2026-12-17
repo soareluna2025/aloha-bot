@@ -457,15 +457,15 @@
           ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(status));
       };
       const active = items.find(item => positionSize(item) > 0 && !isTerminalPosition(item)) || null;
-      const displayed = active || items[0] || null;
+      const displayed = active;
       if (!displayed) {
         if (positionStatus) {
-          positionStatus.textContent = positions.status === "synced" ? "FĂRĂ POZIȚIE" : "NESINCRONIZAT";
+          positionStatus.textContent = positions.status === "synced" ? "FĂRĂ POZIȚIE DESCHISĂ" : "NESINCRONIZAT";
           positionStatus.className = "account-position-status";
         }
         const empty = document.createElement("span");
         empty.className = "account-empty";
-        empty.textContent = positions.status === "synced" ? "Nu există poziții în portofel." : "Pozițiile nu sunt sincronizate.";
+        empty.textContent = positions.status === "synced" ? "Nu există poziții deschise." : "Pozițiile nu sunt sincronizate.";
         positionRoot.append(empty);
       } else {
         const rawStatus = positionState(displayed);
