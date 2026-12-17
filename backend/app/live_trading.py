@@ -253,7 +253,7 @@ def collect_fills_for_order(
         if previous is not None and previous != fill:
             raise ValueError("conflicting duplicate account trade records")
         selected[fill.trade_id] = fill
-    return sorted(selected.values(), key=lambda fill: (fill.filled_at_utc, fill.trade_id))
+    return sorted(selected.values(), key=lambda fill: (fill.filled_at, fill.trade_id))
 
 
 def is_trade_for_order(trade: Any, order_id: str) -> bool:
