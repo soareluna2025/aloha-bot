@@ -48,10 +48,19 @@ Request: \`POST /api/v1/integration/aloha/matches\`
 - \`source_match_id\` must equal \`source.fixture_id\`.
 - The bot accepts only the manually selected AlohaScan queue; it does not discover or add fixtures independently.
 - Only source-provided \`lambda_total\` is retained as static pre-match information. \`lambda_v2_total\`, \`lambda_home\` and \`lambda_away\` are ignored and are not persisted or exposed.
-- A successful persisted batch updates \`service_checks.aloha_api\` to \`connected\` in the same SQLite transaction.
-- If no successful authenticated ingestion arrives for 90 seconds, the heartbeat monitor changes the status to \`disconnected\`.
+- Every accepted authenticated batch updates `service_checks.aloha_api` to `connected`, including a heartbeat-only batch with an empty `matches` array; it does not remove existing selected fixtures.
+- AlohaScan sends a heartbeat-only batch every 30 seconds when fixture data has not changed.
+- If no successful authenticated ingestion arrives for 90 seconds, the heartbeat monitor changes the status to `disconnected`.
 
 Successful response includes \`status=accepted\`, \`received_at_utc\`, \`matches_received\`, and inserted/updated/duplicate/stale counts.
+
+## Dashboard update pipeline
+
+- Market, ingestion and monitor events are coalesced into at most one WebSocket dashboard broadcast per second.
+- SQLite-backed snapshot generation and CLOB market-state persistence run in worker threads rather than blocking the asyncio event loop.
+- Each snapshot loads the Polymarket state rows once and reuses them when building market cards; it does not issue one additional SQLite lookup per match.
+- SQLite uses WAL mode so dashboard readers can proceed alongside ingestion and market-state writes.
+- WebSocket clients receive one initial snapshot, event-driven updates and lightweight 25-second heartbeats; the heartbeat does not rebuild a database snapshot.
 
 ## Dashboard snapshot
 
