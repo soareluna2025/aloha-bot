@@ -255,6 +255,27 @@ class DashboardApiSecurityTests(unittest.TestCase):
 
 
 class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dashboard_broadcast_coalesces_bursts_and_rate_limits_snapshots(self):
+        from backend.app import main as main_module
+
+        sockets = main_module.DashboardSockets()
+        sockets.BROADCAST_INTERVAL_SECONDS = 0.05
+        with (
+            patch.object(main_module, "dashboard_snapshot", return_value={"ok": True}) as snapshot,
+            patch.object(sockets, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            await sockets.start()
+            for _ in range(20):
+                await sockets.request_dashboard_update()
+            await asyncio.sleep(0.01)
+            for _ in range(20):
+                await sockets.request_dashboard_update()
+            await asyncio.sleep(0.12)
+            await sockets.stop()
+
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertEqual(broadcast.await_count, 2)
+
     async def test_stop_cancels_start_while_read_only_preflight_is_in_progress(self):
         from backend.app import main as main_module
 
