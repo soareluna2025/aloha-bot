@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS bot_state (
 );
 INSERT OR IGNORE INTO bot_state (id, state, message, updated_at_utc)
 VALUES (1, 'stopped', 'Motorul de tranzacționare nu este activat.', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+CREATE TABLE IF NOT EXISTS live_engine_control (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    state TEXT NOT NULL DEFAULT 'stopped' CHECK (state IN ('stopped','running','stopping','error')),
+    message TEXT NOT NULL DEFAULT 'LIVE engine is stopped.',
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO live_engine_control (id,state,message,updated_at_utc)
+VALUES (1,'stopped','LIVE engine is stopped.',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 CREATE TABLE IF NOT EXISTS bot_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     max_buy_price_cents INTEGER NOT NULL DEFAULT 85
@@ -423,9 +431,9 @@ class Database:
         now = now.astimezone(timezone.utc)
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            bot = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+            bot = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
             if bot is None or str(bot["state"]) != "running":
-                return {"remaining": None, "notified": False, "reason": "bot_not_running"}
+                return {"remaining": None, "notified": False, "reason": "live_engine_not_running"}
             rows = conn.execute(
                 """SELECT s.source_match_id,s.payload_json,
                           e.state AS eligibility_state
@@ -1058,9 +1066,9 @@ class Database:
             if previous_match:
                 return {"created": False, "position_id": str(previous_match["position_id"]),
                         "reason": "match_already_traded"}
-            bot = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+            bot = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
             if not bot or str(bot["state"]) != "running":
-                raise RuntimeError("LIVE bot is not running")
+                raise RuntimeError("LIVE engine is not explicitly armed")
             active = conn.execute(
                 """SELECT id FROM positions
                    WHERE status IN ('pending_entry','open','partially_filled','closing')
