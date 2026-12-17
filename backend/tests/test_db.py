@@ -420,6 +420,26 @@ class DatabaseFoundationTests(unittest.TestCase):
                 ).fetchone()[0]
             self.assertEqual(count, 2)
 
+    def test_legacy_bot_running_state_never_arms_live_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "legacy-state-is-not-live.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            alert = db.maybe_enqueue_live_queue_low_notification(stamp)
+            self.assertFalse(alert["notified"])
+            self.assertEqual(alert["reason"], "live_engine_not_running")
+            with self.assertRaisesRegex(RuntimeError, "not explicitly armed"):
+                db.prepare_live_buy_intent(
+                    idempotency_key="live-buy:legacy-state",
+                    source_match_id="5099", match_name="Home vs Away",
+                    market="Over 0.5 Goals YES", market_id="market-legacy",
+                    condition_id="condition-legacy", asset_id="asset-legacy",
+                    match_payload={"source_match_id": "5099"},
+                    request={"side": "BUY"}, now_utc=stamp,
+                )
+
     def test_live_buy_intent_requires_explicit_eligible_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-eligibility.sqlite3")
