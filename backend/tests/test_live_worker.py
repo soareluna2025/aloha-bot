@@ -18,6 +18,8 @@ class FakeSDK:
         self.create_calls = []
         self.post_calls = []
         self.positions = []
+        self.account_trades = []
+        self.posted_event = asyncio.Event()
         self.open_orders = []
         self.cancel_calls = []
         self.balance = "100000000"
@@ -55,10 +57,11 @@ class FakeSDK:
 
     async def post_order(self, signed):
         self.post_calls.append(signed)
+        self.posted_event.set()
         return self.order_response
 
     async def list_account_trades_all(self, *, asset_id=None, market=None, after=None):
-        return []
+        return list(self.account_trades)
 
     async def get_order(self, order_id):
         return None
@@ -307,23 +310,86 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["side"], "SELL")
         self.assertEqual(row["status"], "submitted")
 
-    async def test_stop_keeps_managing_existing_position_but_never_opens_a_new_buy(self):
+    async def test_stop_sells_at_99_without_strategy_signal_and_never_redeems(self):
         await self._create_open_position()
+        self.market.best_bid = "0.10"
+        self.market.resolution = {"resolved": True, "outcome": "yes"}
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
             conn.execute(
-                """UPDATE match_eligibility SET state='disqualified',
-                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
-                   WHERE source_match_id='1001'""",
+                """UPDATE match_eligibility SET state='eligible',reason=NULL,
+                   updated_at_utc=? WHERE source_match_id='1001'""",
                 (self.stamp,),
             )
-        self.market.best_bid = "0.99"
         await self.engine.run_once(sdk=self.sdk)
         self.assertEqual(len(self.sdk.create_calls), 1)
         self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
+        self.assertEqual(self.sdk.create_calls[0]["shares"], "5")
+        self.assertEqual(self.sdk.redeem_calls, [])
         self.assertEqual(self.sdk.post_calls, [{"signed": True}])
         self.assertEqual(self.engine._bot_state(), "stopping")
         self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_stop_detects_position_sold_manually_and_does_not_submit_duplicate_sell(self):
+        await self._create_open_position()
+        self.sdk.positions = []
+        self.sdk.account_trades = [{
+            "id": "manual-sell-fill-1", "side": "SELL", "size": "5",
+            "price": "0.97", "fee_rate_bps": "0", "trader_side": "TAKER",
+            "matched_at": self.stamp, "taker_order_id": "manual-sell-order",
+        }]
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertEqual(self.engine._bot_state(), "stopped")
+
+    async def test_stop_reconciles_manual_partial_sale_before_selling_only_remaining_shares(self):
+        await self._create_open_position()
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2",
+        }]
+        self.sdk.account_trades = [{
+            "id": "manual-sell-fill-2", "side": "SELL", "size": "3",
+            "price": "0.97", "fee_rate_bps": "0", "trader_side": "TAKER",
+            "matched_at": self.stamp, "taker_order_id": "manual-sell-order-2",
+        }]
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(len(self.sdk.create_calls), 1)
+        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
+        self.assertEqual(self.sdk.create_calls[0]["shares"], "2")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
+        with self.db.connection() as conn:
+            external = conn.execute(
+                "SELECT status,filled_shares FROM orders WHERE idempotency_key LIKE 'live-external-sell:%'"
+            ).fetchone()
+        self.assertEqual(external["status"], "filled")
+        self.assertEqual(external["filled_shares"], "3")
+
+    async def test_worker_wakes_immediately_after_start_notification(self):
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        worker = asyncio.create_task(self.engine.run())
+        try:
+            await asyncio.sleep(0)
+            with self.db.connection() as conn:
+                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+            self.engine.notify_start()
+            await asyncio.wait_for(self.sdk.posted_event.wait(), timeout=0.75)
+            self.assertEqual(len(self.sdk.create_calls), 1)
+            self.assertEqual(self.sdk.create_calls[0]["side"], "BUY")
+        finally:
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
 
     async def test_stop_request_serializes_with_the_final_buy_submission_lock(self):
         await self.engine._entry_lock.acquire()
@@ -358,7 +424,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             response={"accepted": True, "shares": "1", "trade_ids": []},
             submitted_at_utc=self.stamp,
         )
-        self.sdk.open_orders = [{"id": "exchange-pending-stop"}, {"id": "manual-order"}]
+        self.sdk.open_orders = [{"id": "exchange-pending-stop", "side": "BUY"}, {"id": "manual-order", "side": "BUY"}]
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
         await self.engine.run_once(sdk=self.sdk)
