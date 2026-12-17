@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 import sqlite3
 import uuid
+from decimal import Decimal
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
