@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timezone
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -397,6 +398,119 @@ class Database:
             except (TypeError, ValueError):
                 continue
         return matches
+
+    def prepare_live_buy_intent(
+        self, *, idempotency_key: str, source_match_id: str, match_name: str,
+        market: str, market_id: str, condition_id: str, asset_id: str,
+        match_payload: dict[str, Any], request: dict[str, Any], now_utc: str,
+    ) -> dict[str, Any]:
+        """Atomically persist one LIVE BUY intent before any network submission."""
+        required = (idempotency_key, source_match_id, match_name, market,
+                    market_id, condition_id, asset_id, now_utc)
+        if any(not isinstance(value, str) or not value.strip() for value in required):
+            raise ValueError("LIVE buy intent is missing a required identifier")
+        if not isinstance(match_payload, dict) or not isinstance(request, dict):
+            raise ValueError("LIVE buy intent payloads must be objects")
+        position_id, order_id = str(uuid.uuid4()), str(uuid.uuid4())
+        payload_json = json.dumps(match_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        request_json = json.dumps(request, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT id,position_id,status FROM orders WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing:
+                return {"created": False, "order_id": str(existing["id"]),
+                        "position_id": str(existing["position_id"]), "status": str(existing["status"])}
+            bot = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+            if not bot or str(bot["state"]) != "running":
+                raise RuntimeError("LIVE bot is not running")
+            active = conn.execute(
+                """SELECT id FROM positions
+                   WHERE status IN ('pending_entry','open','partially_filled','closing')
+                   LIMIT 1"""
+            ).fetchone()
+            if active:
+                raise RuntimeError("another LIVE position is already active")
+            eligibility = conn.execute(
+                "SELECT state FROM match_eligibility WHERE source_match_id=?",
+                (source_match_id,),
+            ).fetchone()
+            if eligibility is not None and str(eligibility["state"]) != "eligible":
+                raise RuntimeError("match is not eligible for a new LIVE entry")
+            conn.execute(
+                """INSERT INTO positions
+                   (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?, 'pending_entry',?,?)""",
+                (position_id, source_match_id, match_name, market, now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_position_metadata
+                   (position_id,source_match_id,market_id,condition_id,asset_id,
+                    match_payload_json,updated_at_utc)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (position_id, source_match_id, market_id, condition_id, asset_id,
+                 payload_json, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'BUY','pending_submit',?,?)""",
+                (order_id, idempotency_key, position_id, source_match_id, market, now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?,'pending',?)""",
+                (order_id, request_json, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_buy_intent_created", json.dumps(
+                    {"order_id": order_id, "position_id": position_id,
+                     "source_match_id": source_match_id, "idempotency_key": idempotency_key},
+                    separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
+    def mark_live_order_submission(
+        self, order_id: str, *, status: str, exchange_order_id: str | None,
+        response: dict[str, Any] | None, submitted_at_utc: str,
+        error: str | None = None, outcome_unknown: bool = False,
+    ) -> None:
+        """Persist post_order outcome; unknown outcomes require reconciliation, never retry."""
+        if status not in {"submitted", "rejected", "submission_unknown"}:
+            raise ValueError("invalid LIVE order submission status")
+        response_json = json.dumps(response, separators=(",", ":"), sort_keys=True) if response is not None else None
+        reconcile = "reconciliation_required" if outcome_unknown else (
+            "no_fill" if status == "rejected" else "pending"
+        )
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT position_id FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE order intent does not exist")
+            conn.execute(
+                """UPDATE orders SET status=?,exchange_order_id=COALESCE(?,exchange_order_id),
+                   updated_at_utc=? WHERE id=?""",
+                (status, exchange_order_id, submitted_at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET response_json=?,reconcile_status=?,
+                   last_error=?,submitted_at_utc=?,updated_at_utc=? WHERE order_id=?""",
+                (response_json, reconcile, error[:500] if error else None,
+                 submitted_at_utc, submitted_at_utc, order_id),
+            )
+            if outcome_unknown:
+                conn.execute(
+                    "UPDATE positions SET status='pending_entry',updated_at_utc=? WHERE id=?",
+                    (submitted_at_utc, row["position_id"]),
+                )
 
     def paper_open_matches(self) -> list[dict[str, Any]]:
         """Return original match snapshots needed to manage open paper positions."""
