@@ -672,8 +672,16 @@ class PolymarketService:
         self._emit_update()
         return state
 
-    def get_match_state(self, source_match_id: str, budget_usdc: str | None = None) -> dict[str, Any] | None:
-        state = self.store.get(source_match_id)
+    def get_match_state(
+        self,
+        source_match_id: str,
+        budget_usdc: str | None = None,
+        *,
+        cached_state: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        # Dashboard snapshots pass the already-loaded store row to avoid one SQLite
+        # connection/query per tracked match. Other callers retain the normal lookup.
+        state = cached_state if cached_state is not None else self.store.get(source_match_id)
         if not state:
             return None
         result = dict(state)
