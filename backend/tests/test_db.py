@@ -883,7 +883,23 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(db.dashboard()["bot_settings"]["max_buy_price_cents"], 91)
             with db.connection() as conn:
                 event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
-            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "stake_mode": "fixed", "stake_amount_usdc": 100})
+            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "max_buy_price_cents_x100": 9100, "max_buy_price_cents_exact": "91.00", "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100})
+
+    def test_precise_buy_and_sell_thresholds_persist_across_initialization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "precise-settings.sqlite3")
+            db.initialize()
+            saved = db.update_bot_settings(
+                85, "2026-12-17T12:00:00Z",
+                max_buy_price_cents_x100=8512,
+                min_sell_price_cents_x100=9912,
+            )
+            self.assertEqual(saved["max_buy_price_cents_exact"], "85.12")
+            self.assertEqual(saved["min_sell_price_cents_exact"], "99.12")
+            db.initialize()
+            persisted = db.get_bot_settings()
+            self.assertEqual(persisted["max_buy_price_cents_x100"], 8512)
+            self.assertEqual(persisted["min_sell_price_cents_x100"], 9912)
 
     def test_max_buy_price_setting_rejects_out_of_range_values(self):
         with tempfile.TemporaryDirectory() as tmp:
