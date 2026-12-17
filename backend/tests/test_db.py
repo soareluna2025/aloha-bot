@@ -267,6 +267,58 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertIn("au rămas 10 meciuri", rows[0]["message"])
 
+    def test_live_redemption_is_one_shot_until_ambiguous_result_is_reconciled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-redemption.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            mark_live_eligible(db, "9101", stamp)
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:redemption-test",
+                source_match_id="9101", match_name="Home vs Away",
+                market="Over 0.5 Goals YES", market_id="market-redeem",
+                condition_id="condition-redeem", asset_id="asset-redeem",
+                match_payload={"source_match_id": "9101"},
+                request={"side": "BUY", "order_type": "FAK"}, now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                intent["order_id"], status="submitted",
+                exchange_order_id="exchange-redeem", response={"accepted": True},
+                submitted_at_utc=stamp,
+            )
+            db.record_live_order_fills(
+                intent["order_id"],
+                [{"trade_id": "fill-redeem", "side": "BUY", "shares": "5",
+                  "price": "0.5", "fee": "0", "filled_at_utc": stamp}],
+                stamp,
+            )
+            position = db.live_open_positions()[0]
+            self.assertEqual(position["redeem_status"], "not_started")
+            self.assertEqual(position["condition_id"], "condition-redeem")
+            db.mark_live_redeem_started(position["id"], stamp)
+            with self.assertRaisesRegex(RuntimeError, "already submitted"):
+                db.mark_live_redeem_started(position["id"], stamp)
+            db.mark_live_redeem_unknown(position["id"], stamp, "timeout")
+            with self.assertRaisesRegex(RuntimeError, "unresolved"):
+                db.mark_live_redeem_started(position["id"], stamp)
+            db.mark_live_redeem_reconciled(position["id"], "not_started", stamp)
+            db.mark_live_redeem_started(position["id"], stamp)
+            db.mark_live_redeem_completed(position["id"], "0xredeemtx", stamp)
+            with db.connection() as conn:
+                row = conn.execute(
+                    "SELECT redeem_status,redeem_tx_hash FROM live_position_metadata WHERE position_id=?",
+                    (position["id"],),
+                ).fetchone()
+                alerts = conn.execute(
+                    "SELECT COUNT(*) FROM telegram_outbox WHERE event_id=?",
+                    (f"live-redeem:v1:{position['id']}",),
+                ).fetchone()[0]
+            self.assertEqual(row["redeem_status"], "redeemed")
+            self.assertEqual(row["redeem_tx_hash"], "0xredeemtx")
+            self.assertEqual(alerts, 1)
+
     def test_live_queue_telegram_alert_fires_at_ten_remaining_once_per_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-queue-alert.sqlite3")
