@@ -2,14 +2,16 @@
 
 ## Server-side API authentication
 
-The dashboard API requires `ALOHABOT_API_TOKEN` on the server. An empty or
-missing value fails closed with HTTP 503; a missing or invalid Bearer token
-returns HTTP 401. The frontend asks the operator for the token at runtime and
-keeps it only in the current browser session. It is never embedded in source,
-returned in dashboard data, or placed in a URL. The `/ws/dashboard` WebSocket
-requires an `authenticate` first message and sends no snapshot before the token
-is verified. AlohaScan ingestion remains separately protected by
-`ALOHABOT_ALOHA_INGEST_TOKEN` and is not covered by the dashboard token.
+The dashboard API requires `ALOHABOT_API_TOKEN` on the server when no valid
+password-login session cookie is present. A valid `aloha_dashboard_session`
+cookie authenticates REST and WebSocket requests. If neither a valid cookie nor
+a valid Bearer token is supplied, the API returns HTTP 401; if the server token
+is missing, it fails closed with HTTP 503. SQLite session-store failures also
+return HTTP 503 and are not treated as invalid credentials. The WebSocket
+accepts the valid session cookie or an `authenticate` first message containing
+a valid Bearer token. It sends an initial snapshot, coalesced dashboard updates
+(at most one per second), and lightweight 25-second heartbeats. AlohaScan
+ingestion remains separately protected by `ALOHABOT_ALOHA_INGEST_TOKEN`.
  contract (v1)
 
 This document describes the current backend routes and their actual behavior. A planned or disabled feature is not represented as an implemented capability.
@@ -18,7 +20,7 @@ This document describes the current backend routes and their actual behavior. A 
 
 | Method | Route | Status | Behavior |
 |---|---|---|---|
-| GET | \`/health\` | Implemented | Returns application health and SQLite connection/schema status. |
+| GET | \`/health\` | Implemented | Returns application health, SQLite connection/schema status, and active journal mode (WAL). |
 | GET | \`/api/v1/dashboard\` | Implemented | Returns the dashboard snapshot and selected Aloha match queue. |
 | POST | \`/api/v1/integration/aloha/matches\` | Implemented | Requires the existing Bearer integration token; validates timestamps and fixture identity; persists the batch before acknowledging. |
 | DELETE | \`/api/v1/integration/aloha/matches/{source_match_id}\` | Implemented | Requires the Bearer token and removes only the named selected fixture. |
@@ -34,7 +36,7 @@ This document describes the current backend routes and their actual behavior. A 
 | POST | \`/api/v1/polymarket/matches/{source_match_id}/refresh\` | Implemented, read-only | Refreshes discovery and the authorized YES order book; does not place orders. |
 | POST | \`/api/v1/bot/start\` | Disabled | Returns HTTP 409 until a validated execution worker exists. |
 | POST | \`/api/v1/bot/stop\` | Disabled | Returns HTTP 409 while no execution worker is running. |
-| WS | \`/ws/dashboard\` | Implemented | Sends an initial dashboard snapshot and subsequent snapshots/updates. |
+| WS | \`/ws/dashboard\` | Implemented | Sends an initial snapshot, coalesced updates (maximum one per second), and 25-second heartbeat messages. |
 
 ## AlohaScan ingestion
 
@@ -47,7 +49,7 @@ Request: \`POST /api/v1/integration/aloha/matches\`
 - The bot accepts only the manually selected AlohaScan queue; it does not discover or add fixtures independently.
 - Only source-provided \`lambda_total\` is retained as static pre-match information. \`lambda_v2_total\`, \`lambda_home\` and \`lambda_away\` are ignored and are not persisted or exposed.
 - A successful persisted batch updates \`service_checks.aloha_api\` to \`connected\` in the same SQLite transaction.
-- If no successful authenticated ingestion arrives for 30 seconds, the heartbeat monitor changes the status to \`disconnected\`.
+- If no successful authenticated ingestion arrives for 90 seconds, the heartbeat monitor changes the status to \`disconnected\`.
 
 Successful response includes \`status=accepted\`, \`received_at_utc\`, \`matches_received\`, and inserted/updated/duplicate/stale counts.
 
@@ -113,7 +115,7 @@ The backend is technically restricted to **Over 0.5 Goals YES**. No other market
 
 Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 
-- \`aloha_api\`: successful authenticated ingestion writes \`connected\`; 30 seconds without ingestion changes it to \`disconnected\`.
+- \`aloha_api\`: successful authenticated ingestion writes \`connected\`; 90 seconds without ingestion changes it to \`disconnected\`.
 - \`polymarket\`: updated only after successful Gamma/CLOB network requests. A separate stale timeout remains a tracked follow-up.
 - \`sqlite\`: written during initialization and after successful health checks; dashboard reads the persisted service check.
 - \`telegram\`: remains \`unknown\` while credentials are absent; when configured, the worker verifies the bot and destination chat and records \`connected\`/\`degraded\` from actual API results. Delivery is asynchronous through the persistent SQLite outbox.
