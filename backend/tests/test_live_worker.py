@@ -89,7 +89,7 @@ class FakeMarketService:
             "quote_connection": "websocket",
             "quote_confirmed_at_utc": self.now_text,
             "book": {
-                "depth_valid": True, "best_ask": "0.80", "best_bid": self.best_bid,
+                "depth_valid": True, "tick_size": self.tick_size, "best_ask": "0.80", "best_bid": self.best_bid,
                 "asks": [{"price": "0.80", "size": "1000"}],
                 "bids": [{"price": "0.10", "size": "1000"}],
             },
@@ -327,6 +327,41 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sdk.create_calls), 1)
         self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
         self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.9875")
+
+    async def test_normal_sell_does_not_lower_99_99_floor_when_market_tick_cannot_represent_it(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9999,
+        )
+        self.market.tick_size = "0.001"
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.999"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_normal_sell_rounds_minimum_up_to_valid_market_tick(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9912,
+        )
+        self.market.tick_size = "0.001"
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.992"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.992")
 
     async def test_normal_sell_waits_when_bid_is_below_saved_minimum(self):
         await self._create_open_position()
