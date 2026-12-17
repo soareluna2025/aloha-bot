@@ -107,6 +107,36 @@ class DashboardApiSecurityTests(unittest.TestCase):
                 response = getattr(self.client, method)(path, **kwargs)
                 self.assertNotEqual(response.status_code, 401, response.text)
 
+    def test_precise_buy_and_sell_prices_are_validated_and_persisted(self):
+        response = self.client.put(
+            "/api/v1/bot/settings",
+            json={
+                "max_buy_price_cents_exact": "85.12",
+                "min_sell_price_cents_exact": "99.12",
+            },
+            headers=AUTH_HEADERS,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["max_buy_price_cents_exact"], "85.12")
+        self.assertEqual(response.json()["min_sell_price_cents_exact"], "99.12")
+        saved = self.client.get("/api/v1/bot/settings", headers=AUTH_HEADERS)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["max_buy_price_cents_x100"], 8512)
+        self.assertEqual(saved.json()["min_sell_price_cents_x100"], 9912)
+
+    def test_precise_price_endpoint_rejects_out_of_range_or_more_than_two_decimals(self):
+        for payload in (
+            {"max_buy_price_cents_exact": "95.01"},
+            {"max_buy_price_cents_exact": "85.123"},
+            {"min_sell_price_cents_exact": "79.99"},
+            {"min_sell_price_cents_exact": "99.999"},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.put(
+                    "/api/v1/bot/settings", json=payload, headers=AUTH_HEADERS,
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+
     def test_sdk_identity_route_returns_only_verified_read_only_identity(self):
         fake_sdk = SimpleNamespace(
             signer_address="0xC9a322421D9107986A6Da226214D4e541ED9741C",
