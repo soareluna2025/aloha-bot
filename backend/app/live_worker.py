@@ -205,9 +205,12 @@ class LiveTradingEngine:
         finally:
             await sdk.close()
 
-    async def _refresh_execution_gate(self, sdk: Any, now: datetime) -> bool:
+    async def _refresh_execution_gate(
+        self, sdk: Any, now: datetime, *, force: bool = False,
+    ) -> bool:
         if (
-            self._last_geoblock_check is not None
+            not force
+            and self._last_geoblock_check is not None
             and (now - self._last_geoblock_check).total_seconds() < 60
         ):
             return self._trading_allowed
@@ -310,6 +313,8 @@ class LiveTradingEngine:
         await self._maybe_buy(sdk, now, now_text)
 
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
+        if not await self._refresh_execution_gate(sdk, now, force=True):
+            return
         wallet_orders = await sdk.list_wallet_open_orders_all()
         if wallet_orders:
             return
@@ -428,6 +433,8 @@ class LiveTradingEngine:
             except Exception:
                 return
             if best_bid >= Decimal("0.99") and shares > 0:
+                if not await self._refresh_execution_gate(sdk, _utc_now(), force=True):
+                    return
                 arguments = build_fak_sell_arguments(str(position["asset_id"]), shares)
                 intent = self.database.prepare_live_sell_intent(
                     idempotency_key=f"live-sell:{position_id}:{shares}:{now_utc}",
