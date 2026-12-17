@@ -426,11 +426,13 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.post_calls, [])
         with self.db.connection() as conn:
             row = conn.execute(
-                "SELECT status,error FROM orders WHERE side='BUY' ORDER BY created_at_utc DESC LIMIT 1"
+                """SELECT o.status,m.last_error FROM orders o
+                   LEFT JOIN live_order_metadata m ON m.order_id=o.id
+                   WHERE o.side='BUY' ORDER BY o.created_at_utc DESC LIMIT 1"""
             ).fetchone()
         self.assertIsNotNone(row)
         self.assertEqual(row["status"], "rejected")
-        self.assertIn("submission_blocked_before_post", row["error"])
+        self.assertIn("submission_blocked_before_post", row["last_error"])
         self.assertEqual(self.engine._bot_state(), "stopping")
 
     async def test_stop_state_is_persisted_immediately_and_waits_for_active_cycle(self):
