@@ -170,6 +170,8 @@ def static_audit() -> None:
         "max_buy_price_cents_exact" in main,
         "min_sell_price_cents_exact" in main,
         "max_buy_price_cents_x100" in live_trading,
+        "resolve_sell_minimum_price" in live_trading,
+        "tick_size" in live_worker,
         "min_sell_price_cents_x100" in live_worker,
         "min_price=min_sell_price" in live_worker,
         'id="maxBuyPriceSlider"' in frontend_html,
