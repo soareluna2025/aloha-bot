@@ -562,7 +562,7 @@ class PolymarketService:
         match_id = str(match.get("source_match_id") or "")
         if not match_id:
             return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
-        previous = self.store.get(match_id) or {}
+        previous = await asyncio.to_thread(self.store.get, match_id) or {}
         state = dict(previous)
         # Purge legacy fields from older deployments; only Over 0.5 YES is retained.
         for forbidden_key in ("no_asset_id", "no_token_id", "metadata", "outcomes"):
@@ -601,7 +601,7 @@ class PolymarketService:
         if should_discover:
             try:
                 discovered = await self.discover(match)
-                self._set_connectivity("connected", "Gamma discovery request confirmed.")
+                await asyncio.to_thread(self._set_connectivity, "connected", "Gamma discovery request confirmed.")
                 if (
                     discovered.get("status") not in ("matched", "unsupported_protocol")
                     or discovered.get("market_id") != state.get("market_id")
@@ -624,8 +624,8 @@ class PolymarketService:
                 state.update({"status": "error", "reason": "Polymarket discovery request failed."})
                 state["last_discovery_at_utc"] = utc_now()
                 state["last_error_at_utc"] = utc_now()
-                self._set_connectivity("degraded", self._last_error)
-                self.store.save(match_id, state)
+                await asyncio.to_thread(self._set_connectivity, "degraded", self._last_error)
+                await asyncio.to_thread(self.store.save, match_id, state)
                 return state
         if state.get("status") == "matched":
             asset_id = str(state.get("yes_asset_id") or "")
@@ -643,9 +643,9 @@ class PolymarketService:
                         state["quote_connection"] = "disconnected"
                         state["initial_book_loaded"] = False
                     state.pop("market_data_error", None)
-                    self._set_connectivity("connected", "Public Gamma/CLOB request confirmed.")
+                    await asyncio.to_thread(self._set_connectivity, "connected", "Public Gamma/CLOB request confirmed.")
                 else:
-                    latest = self.store.get(match_id)
+                    latest = await asyncio.to_thread(self.store.get, match_id)
                     if latest and latest.get("status") == "matched":
                         state.update(latest)
             except Exception as exc:
@@ -662,7 +662,8 @@ class PolymarketService:
                         and state.get("quote_valid") is True
                         and existing_best_ask is not None
                     ):
-                        self._set_connectivity(
+                        await asyncio.to_thread(
+                            self._set_connectivity,
                             "connected",
                             "WebSocket remains active; REST order-book reconciliation failed.",
                         )
@@ -673,13 +674,13 @@ class PolymarketService:
                         state["over_05_yes_best_ask_cents_exact"] = None
                         state["quote_valid"] = False
                         state["quote_connection"] = "error"
-                        self._set_connectivity("degraded", state["market_data_error"])
+                        await asyncio.to_thread(self._set_connectivity, "degraded", state["market_data_error"])
                 else:
                     latest = self.store.get(match_id)
                     if latest and latest.get("status") == "matched":
                         state.update(latest)
         state["updated_at_utc"] = utc_now()
-        self.store.save(match_id, state)
+        await asyncio.to_thread(self.store.save, match_id, state)
         if previous.get("status") != state.get("status") and self.database is not None:
             status = str(state.get("status") or "unknown")
             teams = f"{current_aloha_match.get('home') or '—'} vs {current_aloha_match.get('away') or '—'}"
@@ -691,7 +692,7 @@ class PolymarketService:
             if state.get("reason") and status != "matched":
                 message += f" Motiv: {state['reason']}"
             try:
-                self.database.enqueue_telegram_notification(event_id, message, state["updated_at_utc"])
+                await asyncio.to_thread(self.database.enqueue_telegram_notification, event_id, message, state["updated_at_utc"])
             except Exception:
                 LOGGER.exception("Could not enqueue Polymarket state notification")
         self._emit_update()
