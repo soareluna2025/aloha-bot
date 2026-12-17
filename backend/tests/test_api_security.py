@@ -130,6 +130,28 @@ class DashboardApiSecurityTests(unittest.TestCase):
         fake_sdk.get_collateral_balance_allowance.assert_awaited_once()
         fake_sdk.close.assert_awaited_once()
 
+    def test_dashboard_exposes_stop_while_live_start_preflight_is_running(self):
+        from backend.app import main as main_module
+
+        base = {"connectivity": {"aloha_api": {}}}
+        bot = {"state": "stopped", "can_start": True, "can_stop": False}
+        account = {"safety": {"real_order_execution_enabled": False}}
+        with (
+            patch.object(main_module.DB, "dashboard", return_value=base),
+            patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
+            patch.object(main_module, "polymarket_account_status", return_value=account),
+            patch.object(main_module, "bot_dashboard_status", return_value=bot),
+            patch.object(main_module.PAPER, "status", return_value={}),
+            patch.object(main_module, "SYNTHETIC_PAPER_ENABLED", False),
+            patch.object(main_module, "LIVE_START_IN_PROGRESS", True),
+        ):
+            snapshot = main_module.dashboard_snapshot()
+
+        self.assertEqual(snapshot["bot"]["state"], "starting")
+        self.assertFalse(snapshot["bot"]["can_start"])
+        self.assertTrue(snapshot["bot"]["can_stop"])
+        self.assertTrue(snapshot["bot"]["start_in_progress"])
+
     def test_websocket_requires_first_message_authentication(self):
         with self.assertRaises(WebSocketDisconnect):
             with self.client.websocket_connect("/ws/dashboard") as websocket:
