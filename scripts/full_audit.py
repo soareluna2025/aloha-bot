@@ -96,6 +96,7 @@ def static_audit() -> None:
                 ", ".join(missing), "Restabilește fișierele lipsă înainte de orice deploy.")
 
     main = read("backend/app/main.py")
+    live_worker = read("backend/app/live_worker.py")
     poly = read("backend/app/polymarket.py")
     discovery = read("backend/app/polymarket_discovery.py")
     db = read("backend/app/db.py")
@@ -117,13 +118,30 @@ def static_audit() -> None:
                 "Implementează rutele sau actualizează contractul dacă au fost retrase.")
 
     scope_ok = "ALLOWED_MARKET_SCOPE = \"over_0_5_goals_yes\"" in poly
-    execution_off = '"order_execution_enabled": False' in main
-    add_check("Restricție piață și execuție", "PASS" if scope_ok and execution_off else "FAIL",
-              f"Over 0.5 YES only={scope_ok}; order execution disabled={execution_off}")
-    if not scope_ok or not execution_off:
-        finding("CRITICAL", "siguranță", "Restricția Over 0.5 YES / execuția nu este confirmată",
-                f"scope={scope_ok}; execution_disabled={execution_off}",
-                "Păstrează blocarea backend pentru orice piață în afară de Over 0.5 Goals YES și execuția dezactivată.")
+    market_data_read_only = '"order_execution_enabled": False' in main
+    add_check("Restricție piață și market-data read-only",
+              "PASS" if scope_ok and market_data_read_only else "FAIL",
+              f"Over 0.5 YES only={scope_ok}; market-data service read-only={market_data_read_only}")
+    if not scope_ok or not market_data_read_only:
+        finding("CRITICAL", "siguranță", "Restricția Over 0.5 YES / market-data read-only nu este confirmată",
+                f"scope={scope_ok}; market_data_read_only={market_data_read_only}",
+                "Păstrează numai piața Over 0.5 Goals YES și serviciul de market-data fără execuție.")
+
+    live_worker_ok = (
+        "class LiveTradingEngine" in live_worker
+        and "async def run(" in live_worker
+        and "async def preflight(" in live_worker
+        and "LIVE_ENGINE = LiveTradingEngine" in main
+        and "await LIVE_ENGINE.preflight()" in main
+        and "engine_available=True" in main
+    )
+    add_check("LIVE worker și START cu preflight read-only",
+              "PASS" if live_worker_ok else "FAIL",
+              f"Worker integrat și preflight obligatoriu={live_worker_ok}")
+    if not live_worker_ok:
+        finding("HIGH", "LIVE execution", "Motorul LIVE nu este integrat complet",
+                "Lipsește worker-ul sau ruta START nu îl protejează prin preflight read-only.",
+                "Integrează worker-ul persistent și verificările read-only înainte de START.")
 
     try:
         tree = ast.parse(poly)
