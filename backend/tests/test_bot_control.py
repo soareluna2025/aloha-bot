@@ -157,6 +157,29 @@ class PolymarketReadinessTests(unittest.TestCase):
         self.assertFalse(status["can_start"])
         self.assertFalse(status["position_open"])
 
+    def test_missing_live_control_row_disables_start(self):
+        class FakeDatabase:
+            def connection(self):
+                from contextlib import contextmanager
+                import sqlite3
+
+                @contextmanager
+                def connect():
+                    conn = sqlite3.connect(":memory:")
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("CREATE TABLE positions (id TEXT, status TEXT)")
+                    conn.execute("CREATE TABLE live_position_metadata (position_id TEXT)")
+                    try:
+                        yield conn
+                    finally:
+                        conn.close()
+                return connect()
+
+        status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=True)
+        self.assertFalse(status["can_start"])
+        self.assertIn("live_engine_control_missing", status["start_blockers"])
+
     def test_start_requires_integrated_engine_and_explicit_live_state(self):
         class FakeDatabase:
             def connection(self):
