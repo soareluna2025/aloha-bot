@@ -676,7 +676,7 @@ class PolymarketService:
                         state["quote_connection"] = "error"
                         await asyncio.to_thread(self._set_connectivity, "degraded", state["market_data_error"])
                 else:
-                    latest = self.store.get(match_id)
+                    latest = await asyncio.to_thread(self.store.get, match_id)
                     if latest and latest.get("status") == "matched":
                         state.update(latest)
         state["updated_at_utc"] = utc_now()
@@ -928,7 +928,7 @@ class PolymarketService:
                             task.result()
                         if self._stop.is_set():
                             disconnect_reason = "service_stopping"
-                        elif sorted(self.store.asset_ids()) != asset_ids:
+                        elif sorted(await asyncio.to_thread(self.store.asset_ids)) != asset_ids:
                             disconnect_reason = "subscription_changed"
                         else:
                             raise ConnectionError(
