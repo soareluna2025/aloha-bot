@@ -686,6 +686,75 @@ class Database:
         return {"created": True, "order_id": order_id, "position_id": position_id,
                 "status": "pending_submit"}
 
+    def prepare_live_sell_intent(
+        self, *, idempotency_key: str, position_id: str, request: dict[str, Any],
+        now_utc: str,
+    ) -> dict[str, Any]:
+        """Persist a SELL intent against an existing open position before posting it."""
+        if not idempotency_key or not position_id or not now_utc or not isinstance(request, dict):
+            raise ValueError("LIVE sell intent is missing required fields")
+        if str(request.get("side") or "").upper() != "SELL":
+            raise ValueError("LIVE sell request must have side SELL")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT id,position_id,status FROM orders WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing:
+                return {"created": False, "order_id": str(existing["id"]),
+                        "position_id": str(existing["position_id"]), "status": str(existing["status"])}
+            position = conn.execute(
+                """SELECT p.status,p.filled_shares,pm.asset_id
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if not position or position["status"] not in {"open", "partially_filled"}:
+                raise RuntimeError("LIVE position is not open for a sell")
+            try:
+                available = Decimal(str(position["filled_shares"] or "0"))
+                requested = Decimal(str(request.get("shares")))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("LIVE sell shares are invalid")
+            if not available.is_finite() or not requested.is_finite() or requested <= 0 or requested > available:
+                raise ValueError("LIVE sell shares exceed available position")
+            if str(request.get("asset_id") or "") != str(position["asset_id"]):
+                raise ValueError("LIVE sell asset does not match the persisted position")
+            pending = conn.execute(
+                """SELECT COUNT(*) FROM orders WHERE position_id=? AND side='SELL'
+                   AND status IN ('pending_submit','submitted','submission_unknown','partially_filled')""",
+                (position_id,),
+            ).fetchone()[0]
+            if pending:
+                raise RuntimeError("a LIVE sell order is already pending for this position")
+            order_id = str(uuid.uuid4())
+            source_match_id = conn.execute(
+                "SELECT source_match_id FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()["source_match_id"]
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    requested_shares,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
+                (order_id, idempotency_key, position_id, source_match_id,
+                 "Over 0.5 Goals YES", str(requested), now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?,'pending',?)""",
+                (order_id, json.dumps(request, separators=(",", ":"), sort_keys=True), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_sell_intent_created", json.dumps(
+                    {"order_id": order_id, "position_id": position_id,
+                     "idempotency_key": idempotency_key}, separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
     def mark_live_order_submission(
         self, order_id: str, *, status: str, exchange_order_id: str | None,
         response: dict[str, Any] | None, submitted_at_utc: str,
