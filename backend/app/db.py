@@ -389,7 +389,9 @@ class Database:
                 """SELECT s.payload_json,e.reason,e.goal_detected_at_utc
                    FROM selected_matches s JOIN match_eligibility e
                      ON e.source_match_id=s.source_match_id
-                   WHERE e.state='eligible'
+                   LEFT JOIN live_position_metadata pm
+                     ON pm.source_match_id=s.source_match_id
+                   WHERE e.state='eligible' AND pm.source_match_id IS NULL
                    ORDER BY s.selection_order ASC,s.received_at_utc ASC"""
             ).fetchall()
         result = []
@@ -1045,6 +1047,13 @@ class Database:
             if existing:
                 return {"created": False, "order_id": str(existing["id"]),
                         "position_id": str(existing["position_id"]), "status": str(existing["status"])}
+            previous_match = conn.execute(
+                "SELECT position_id FROM live_position_metadata WHERE source_match_id=?",
+                (source_match_id,),
+            ).fetchone()
+            if previous_match:
+                return {"created": False, "position_id": str(previous_match["position_id"]),
+                        "reason": "match_already_traded"}
             bot = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
             if not bot or str(bot["state"]) != "running":
                 raise RuntimeError("LIVE bot is not running")
