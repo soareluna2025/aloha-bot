@@ -236,6 +236,26 @@ def parse_account_trade(trade: Any) -> LiveFill:
     return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
 
 
+def collect_fills_for_order(
+    trades: list[Any], order_id: str, expected_side: Literal["BUY", "SELL"],
+) -> list[LiveFill]:
+    """Select only authenticated account fills provably linked to one exchange order."""
+    if not order_id or expected_side not in {"BUY", "SELL"}:
+        raise ValueError("exchange order ID and expected side are required")
+    selected: dict[str, LiveFill] = {}
+    for trade in trades:
+        if not is_trade_for_order(trade, order_id):
+            continue
+        fill = parse_account_trade(trade)
+        if fill.side != expected_side:
+            raise ValueError("exchange fill side does not match persisted order")
+        previous = selected.get(fill.trade_id)
+        if previous is not None and previous != fill:
+            raise ValueError("conflicting duplicate account trade records")
+        selected[fill.trade_id] = fill
+    return sorted(selected.values(), key=lambda fill: (fill.filled_at_utc, fill.trade_id))
+
+
 def is_trade_for_order(trade: Any, order_id: str) -> bool:
     data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
     if str(data.get("taker_order_id") or "") == order_id:
