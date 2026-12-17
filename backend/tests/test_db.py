@@ -6,6 +6,16 @@ from pathlib import Path
 from backend.app.db import Database
 
 
+def mark_live_eligible(db: Database, source_match_id: str, stamp: str) -> None:
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO match_eligibility
+               (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
+               VALUES (?,'eligible',NULL,NULL,?)""",
+            (source_match_id, stamp),
+        )
+
+
 class DatabaseFoundationTests(unittest.TestCase):
     def test_initialization_creates_empty_truthful_dashboard(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -108,6 +118,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "live-intent.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "1001", stamp)
             with db.connection() as conn:
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             args = {
@@ -139,6 +150,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "live-guard.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "1001", stamp)
             args = {
                 "idempotency_key": "live-buy:1001:entry-1",
                 "source_match_id": "1001", "match_name": "Home vs Away",
@@ -156,11 +168,77 @@ class DatabaseFoundationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "another LIVE position"):
                 db.prepare_live_buy_intent(**second)
 
+    def test_live_buy_intent_requires_explicit_eligible_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-eligibility.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            args = {
+                "idempotency_key": "live-buy:missing-eligibility",
+                "source_match_id": "5001", "match_name": "Home vs Away",
+                "market": "Over 0.5 Goals YES", "market_id": "market-5",
+                "condition_id": "condition-5", "asset_id": "asset-5",
+                "match_payload": {"source_match_id": "5001"},
+                "request": {"side": "BUY"}, "now_utc": stamp,
+            }
+            with self.assertRaisesRegex(RuntimeError, "not eligible"):
+                db.prepare_live_buy_intent(**args)
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO match_eligibility
+                       (source_match_id,state,updated_at_utc)
+                       VALUES (?,'goal_pending',?)""",
+                    ("5001", stamp),
+                )
+            with self.assertRaisesRegex(RuntimeError, "not eligible"):
+                db.prepare_live_buy_intent(**args)
+            mark_live_eligible(db, "5002", stamp)
+            eligible_args = dict(args, idempotency_key="live-buy:eligible",
+                                 source_match_id="5002",
+                                 match_payload={"source_match_id": "5002"})
+            self.assertTrue(db.prepare_live_buy_intent(**eligible_args)["created"])
+
+    def test_definite_rejected_live_buy_closes_empty_pending_position(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-rejected.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            mark_live_eligible(db, "5003", stamp)
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:rejected", source_match_id="5003",
+                match_name="Home vs Away", market="Over 0.5 Goals YES",
+                market_id="market-5", condition_id="condition-5", asset_id="asset-5",
+                match_payload={"source_match_id": "5003"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                intent["order_id"], status="rejected", exchange_order_id=None,
+                response={"ok": False, "code": "unmatched"},
+                submitted_at_utc=stamp, error="unmatched",
+            )
+            with db.connection() as conn:
+                position = conn.execute(
+                    "SELECT status,closed_at_utc FROM positions WHERE id=?",
+                    (intent["position_id"],),
+                ).fetchone()
+                meta = conn.execute(
+                    "SELECT reconcile_status FROM live_order_metadata WHERE order_id=?",
+                    (intent["order_id"],),
+                ).fetchone()
+            self.assertEqual(position["status"], "closed")
+            self.assertEqual(position["closed_at_utc"], stamp)
+            self.assertEqual(meta["reconcile_status"], "no_fill")
+
     def test_unknown_live_submission_is_marked_for_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-unknown.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "1001", stamp)
             with db.connection() as conn:
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
@@ -190,6 +268,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "live-fills.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "2001", stamp)
             with db.connection() as conn:
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
@@ -228,6 +307,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "live-sell.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "4001", stamp)
             with db.connection() as conn:
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             buy = db.prepare_live_buy_intent(
@@ -276,6 +356,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "live-fill-side.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "2002", stamp)
             with db.connection() as conn:
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
@@ -296,6 +377,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "live-reconcile.sqlite3")
             db.initialize()
             stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "3001", stamp)
             with db.connection() as conn:
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
