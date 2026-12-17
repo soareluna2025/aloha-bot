@@ -14,7 +14,7 @@ STAMP = "2026-12-17T10:00:00Z"
 
 def create_buy_intent(db: Database, source_id: str = "7001") -> dict:
     with db.connection() as conn:
-        conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+        conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
         conn.execute(
             """INSERT INTO match_eligibility
                (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
