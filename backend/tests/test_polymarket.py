@@ -681,5 +681,137 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.service._mark_not_selected("fixture-open"))
         self.assertEqual(self.store.get("fixture-open")["status"], "matched")
 
+    async def test_websocket_heartbeat_runs_during_continuous_market_events(self):
+        from unittest.mock import patch
+
+        self.store.save("fixture-ws", {
+            "source_match_id": "fixture-ws",
+            "status": "matched",
+            "yes_asset_id": "asset-ws",
+        })
+        self.service._resync_assets = AsyncMock()
+        sent = []
+
+        class FakeWebSocket:
+            ping_sent = False
+
+            async def __aenter__(inner):
+                return inner
+
+            async def __aexit__(inner, exc_type, exc, tb):
+                return False
+
+            async def send(inner, message):
+                sent.append(message)
+                if message == "PING":
+                    inner.ping_sent = True
+
+            async def recv(inner):
+                await asyncio.sleep(0)
+                if inner.ping_sent:
+                    self.service._stop.set()
+                    return "PONG"
+                return json.dumps({"event_type": "continuous_market_event"})
+
+        with patch("backend.app.polymarket.websockets.connect", return_value=FakeWebSocket()), patch(
+            "backend.app.polymarket.WS_HEARTBEAT_INTERVAL_SECONDS", 0.01
+        ), patch("backend.app.polymarket.WS_HEARTBEAT_TIMEOUT_SECONDS", 0.02):
+            await self.service._websocket_loop()
+
+        self.assertIn("PING", sent)
+        self.assertTrue(self.service._ws_last_pong_at)
+
+    async def test_websocket_reconnects_when_heartbeat_pong_is_missing(self):
+        from unittest.mock import patch
+
+        self.store.save("fixture-ws-timeout", {
+            "source_match_id": "fixture-ws-timeout",
+            "status": "matched",
+            "yes_asset_id": "asset-ws-timeout",
+        })
+        self.service._resync_assets = AsyncMock()
+        connections = []
+
+        class FakeWebSocket:
+            def __init__(inner, stop_on_enter=False):
+                inner.stop_on_enter = stop_on_enter
+
+            async def __aenter__(inner):
+                if inner.stop_on_enter:
+                    self.service._stop.set()
+                return inner
+
+            async def __aexit__(inner, exc_type, exc, tb):
+                return False
+
+            async def send(inner, message):
+                pass
+
+            async def recv(inner):
+                await asyncio.sleep(0)
+                return json.dumps({"event_type": "continuous_market_event"})
+
+        def fake_connect(*args, **kwargs):
+            connections.append(True)
+            return FakeWebSocket(stop_on_enter=len(connections) > 1)
+
+        with self.assertLogs("backend.app.polymarket", level="WARNING") as captured, patch(
+            "backend.app.polymarket.websockets.connect", side_effect=fake_connect
+        ), patch("backend.app.polymarket.WS_HEARTBEAT_INTERVAL_SECONDS", 0.005), patch(
+            "backend.app.polymarket.WS_HEARTBEAT_TIMEOUT_SECONDS", 0.005
+        ), patch("backend.app.polymarket.WS_RECONNECT_DELAY_SECONDS", 0.001):
+            await self.service._websocket_loop()
+
+        self.assertGreaterEqual(len(connections), 2)
+        self.assertTrue(any("PONG not received" in item for item in captured.output))
+        self.assertTrue(any("disconnected at " in item for item in captured.output))
+
+    async def test_websocket_shutdown_cancels_receiver_and_heartbeat_tasks(self):
+        from unittest.mock import patch
+
+        self.store.save("fixture-ws-stop", {
+            "source_match_id": "fixture-ws-stop",
+            "status": "matched",
+            "yes_asset_id": "asset-ws-stop",
+        })
+        self.service._resync_assets = AsyncMock()
+        connected = asyncio.Event()
+
+        class FakeWebSocket:
+            async def __aenter__(inner):
+                connected.set()
+                return inner
+
+            async def __aexit__(inner, exc_type, exc, tb):
+                return False
+
+            async def send(inner, message):
+                pass
+
+            async def recv(inner):
+                await asyncio.Future()
+
+        with patch("backend.app.polymarket.websockets.connect", return_value=FakeWebSocket()), patch(
+            "backend.app.polymarket.WS_HEARTBEAT_INTERVAL_SECONDS", 60
+        ):
+            task = asyncio.create_task(self.service._websocket_loop())
+            await asyncio.wait_for(connected.wait(), timeout=1)
+            task.cancel()
+            with self.assertLogs("backend.app.polymarket", level="INFO") as captured:
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            await asyncio.sleep(0)
+
+        remaining = [
+            item for item in asyncio.all_tasks()
+            if item is not asyncio.current_task()
+            and item.get_name() in {
+                "polymarket-market-ws-receiver",
+                "polymarket-market-ws-heartbeat",
+            }
+        ]
+        self.assertEqual(remaining, [])
+        self.assertTrue(any("disconnected at " in item for item in captured.output))
+
 if __name__ == "__main__":
     unittest.main()
