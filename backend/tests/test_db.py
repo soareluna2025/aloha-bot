@@ -113,6 +113,47 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(db.active_position_match_ids(), {"1001"})
             self.assertEqual(db.live_open_matches(), [payload])
 
+    def test_live_open_matches_uses_latest_aloha_snapshot_and_var_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-latest-snapshot.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            original = {"source_match_id": "1002", "minute": 20, "score": {"home": 0, "away": 0}}
+            latest = {"source_match_id": "1002", "minute": 35, "score": {"home": 1, "away": 0}}
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO positions
+                       (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    ("position-2", "1002", "Home vs Away", "Over 0.5", "open", stamp, stamp),
+                )
+                conn.execute(
+                    """INSERT INTO live_position_metadata
+                       (position_id,source_match_id,market_id,condition_id,asset_id,
+                        match_payload_json,updated_at_utc)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    ("position-2", "1002", "market-2", "condition-2", "asset-2",
+                     json.dumps(original), stamp),
+                )
+                conn.execute(
+                    """INSERT INTO match_feed_snapshots
+                       (source,source_match_id,payload_json,source_updated_at_utc,received_at_utc)
+                       VALUES ('aloha',?,?,?,?)""",
+                    ("1002", json.dumps(latest), stamp, stamp),
+                )
+                conn.execute(
+                    """INSERT INTO match_eligibility
+                       (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
+                       VALUES (?,'goal_pending','goal_confirmation_pending',?,?)""",
+                    ("1002", stamp, stamp),
+                )
+            matches = db.live_open_matches()
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0]["minute"], 35)
+            self.assertEqual(matches[0]["score"]["home"], 1)
+            self.assertEqual(matches[0]["eligibility_state"], "goal_pending")
+            self.assertTrue(matches[0]["purchase_suspended"])
+
     def test_live_buy_intent_is_atomic_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-intent.sqlite3")
