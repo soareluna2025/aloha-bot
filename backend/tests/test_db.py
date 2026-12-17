@@ -289,6 +289,16 @@ class DatabaseFoundationTests(unittest.TestCase):
                            (source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)""",
                         (source_id, stamp),
                     )
+                # A fixture without explicit eligibility must not inflate the remaining queue.
+                source_id = "8020"
+                payload = {"source_match_id": source_id, "status_short": "LIVE",
+                           "updated_at_utc": stamp}
+                conn.execute(
+                    """INSERT INTO selected_matches
+                       (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+                       VALUES (?,?,?,?,?)""",
+                    (source_id, 20, json.dumps(payload), stamp, stamp),
+                )
                 for index in range(1, 3):
                     source_id = str(8000 + index)
                     conn.execute(
