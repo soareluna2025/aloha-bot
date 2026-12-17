@@ -215,6 +215,54 @@ class DatabaseFoundationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "another LIVE position"):
                 db.prepare_live_buy_intent(**second)
 
+    def test_live_buy_fill_triggers_queue_warning_without_new_aloha_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-queue-fill-alert.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+                for index in range(1, 12):
+                    source_id = str(8100 + index)
+                    payload = {
+                        "source_match_id": source_id, "status": "live",
+                        "status_short": "LIVE", "minute": 10,
+                        "score": {"home": 0, "away": 0},
+                    }
+                    conn.execute(
+                        """INSERT INTO selected_matches
+                           (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+                           VALUES (?,?,?,?,?)""",
+                        (source_id, index, json.dumps(payload), stamp, stamp),
+                    )
+                    mark_live_eligible(db, source_id, stamp)
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:queue-fill-alert",
+                source_match_id="8101", match_name="Home vs Away",
+                market="Over 0.5 Goals YES", market_id="market-queue",
+                condition_id="condition-queue", asset_id="asset-queue",
+                match_payload={"source_match_id": "8101"},
+                request={"side": "BUY", "order_type": "FAK"}, now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                intent["order_id"], status="submitted",
+                exchange_order_id="exchange-queue",
+                response={"accepted": True, "shares": "10"},
+                submitted_at_utc=stamp,
+            )
+            db.record_live_order_fills(
+                intent["order_id"],
+                [{"trade_id": "fill-queue", "side": "BUY", "shares": "10",
+                  "price": "0.5", "fee": "0", "filled_at_utc": stamp}],
+                stamp,
+            )
+            with db.connection() as conn:
+                rows = conn.execute(
+                    "SELECT event_id,message FROM telegram_outbox WHERE event_id LIKE 'live-queue-low:v1:%'"
+                ).fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertIn("au rămas 10 meciuri", rows[0]["message"])
+
     def test_live_queue_telegram_alert_fires_at_ten_remaining_once_per_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-queue-alert.sqlite3")
