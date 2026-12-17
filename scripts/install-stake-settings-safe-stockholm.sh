@@ -85,10 +85,8 @@ PY
   echo "Nu pot confirma setările de preț/miză salvate; instalarea este oprită." >&2; exit 1;
 }
 IFS='|' read -r SAVED_MAX_BUY_PRICE SAVED_STAKE_MODE SAVED_STAKE_AMOUNT SAVED_MAX_BUY_X100 SAVED_MIN_SELL_X100 <<< "${STAKE_SETTINGS_BEFORE}"
-if [[ "${SAVED_STAKE_MODE}" != "fixed" || "${SAVED_STAKE_AMOUNT}" != "1" ]]; then
-  echo "Setarea obligatorie este fixed / 1 USDC per eveniment; valoarea curentă este ${SAVED_STAKE_MODE} / ${SAVED_STAKE_AMOUNT}. Instalarea este oprită." >&2
-  exit 1
-fi
+# Preserve every valid operator-selected stake mode and amount.
+# The validation above rejects invalid values; do not force fixed/1 USDC here.
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="/var/backups/aloha-bot-safe-install-${STAMP}"
 install -d -o root -g root -m 0700 "${BACKUP_DIR}"
