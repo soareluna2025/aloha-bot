@@ -143,6 +143,22 @@ def static_audit() -> None:
                 "Lipsește worker-ul sau ruta START nu îl protejează prin preflight read-only.",
                 "Integrează worker-ul persistent și verificările read-only înainte de START.")
 
+    live_arming_isolated = (
+        "CREATE TABLE IF NOT EXISTS live_engine_control" in db
+        and "DEFAULT 'stopped'" in db
+        and "SELECT state FROM live_engine_control" in live_worker
+        and "UPDATE live_engine_control SET state='running'" in main
+        and "SELECT state FROM live_engine_control" in db
+        and "bot_state" not in live_worker
+    )
+    add_check("LIVE arming separat de starea legacy", 
+              "PASS" if live_arming_isolated else "FAIL",
+              f"Implicit stopped și fără dependență de bot_state legacy={live_arming_isolated}")
+    if not live_arming_isolated:
+        finding("CRITICAL", "LIVE safety", "LIVE poate fi armat de o stare legacy",
+                "Starea PAPER/legacy nu este izolată de controlul persistent LIVE.",
+                "Folosește un control LIVE separat, cu starea inițială stopped, armat doar de START explicit.")
+
     try:
         tree = ast.parse(poly)
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PolymarketService")
