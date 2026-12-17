@@ -1003,6 +1003,7 @@ async def start_bot() -> dict:
             "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
             ("live_bot_started", json.dumps(preflight, separators=(",", ":")), now),
         )
+    LIVE_ENGINE.notify_start()
     try:
         DB.maybe_enqueue_live_queue_low_notification(now)
     except Exception:
