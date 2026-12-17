@@ -508,9 +508,12 @@ class Database:
                 (str(invested), str(sold), str(sell_gross), str(sell_fees),
                  recorded_at_utc, position_id),
             )
+        def exact_amount(value: Decimal) -> str:
+            return format(value.normalize(), "f") if value else "0"
+
         return {"inserted_fills": inserted, "order_side": order_side,
-                "position_id": position_id, "buy_shares": str(bought),
-                "sold_shares": str(sold), "remaining_shares": str(remaining),
+                "position_id": position_id, "buy_shares": exact_amount(bought),
+                "sold_shares": exact_amount(sold), "remaining_shares": exact_amount(remaining),
                 "position_status": pos_status}
 
     def live_orders_requiring_reconciliation(self) -> list[dict[str, Any]]:
