@@ -6,7 +6,7 @@ It deliberately does not start a worker or submit orders on import.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from typing import Any, Literal
 
 from .paper import (
@@ -218,12 +218,21 @@ def parse_account_trade(trade: Any) -> LiveFill:
     shares = _decimal(data.get("size"))
     price = _decimal(data.get("price"))
     fee_bps = _decimal(data.get("fee_rate_bps"))
+    trader_side = str(data.get("trader_side") or "").upper()
     matched_at = data.get("matched_at") or data.get("match_time")
     if not trade_id or side not in {"BUY", "SELL"} or shares is None or shares <= 0:
         raise ValueError("account trade record is incomplete")
-    if price is None or price <= 0 or price > 1 or fee_bps is None or fee_bps < 0:
+    if price is None or price <= 0 or price >= 1 or fee_bps is None or fee_bps < 0:
         raise ValueError("account trade price or fee is invalid")
-    fee = (shares * price * fee_bps / Decimal("10000")).quantize(Decimal("0.000001"))
+    if trader_side not in {"MAKER", "TAKER"}:
+        raise ValueError("account trade liquidity role is missing or invalid")
+    # Polymarket CLOB fees are share-count based: C * rate * p * (1-p).
+    # fee_rate_bps is the per-fill rate in basis points. Makers pay no fee.
+    fee = Decimal("0")
+    if trader_side == "TAKER":
+        fee = (
+            shares * (fee_bps / Decimal("10000")) * price * (Decimal("1") - price)
+        ).quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
     return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
 
 
