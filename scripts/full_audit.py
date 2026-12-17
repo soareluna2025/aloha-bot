@@ -328,6 +328,9 @@ def static_audit() -> None:
     merge_at = installer.find("run_git merge --ff-only")
     deploy_flag_at = installer.find("DEPLOY_STARTED=1")
     exact_pin = (chr(36) + "{TARGET_SHA}") in installer and (chr(36) + "{EXPECTED_TARGET_SHA}") in installer
+    rollback_before_merge = deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at
+    deploy_section = installer[deploy_flag_at:merge_at] if rollback_before_merge else ""
+    service_stopped_before_merge = 'systemctl stop "${SERVICE}"' in deploy_section
     installer_safe = bool(
         syntax is not None and syntax.returncode == 0
         and (chr(36) + "{TARGET_SHA}" + '" != "' + chr(36) + "{EXPECTED_TARGET_SHA}") in installer
@@ -355,9 +358,6 @@ def static_audit() -> None:
         and "ufw " not in retired_installer.lower()
         and "systemctl restart" not in retired_installer
     )
-    rollback_before_merge = deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at
-    deploy_section = installer[deploy_flag_at:merge_at] if rollback_before_merge else ""
-    service_stopped_before_merge = 'systemctl stop "${SERVICE}"' in deploy_section
     backup_checks = (
         "integrity_check" in installer and "quick_check" in installer
         and "sha256sum -c database-backup.sha256" in installer
