@@ -106,10 +106,12 @@ def bot_dashboard_status(database: Any, account: dict[str, Any], engine_availabl
         blockers.append("trading_engine_not_implemented")
 
     state = str(bot["state"]) if bot else "stopped"
+    if bot is None:
+        blockers.append("live_engine_control_missing")
     return {
         "state": state,
         "message": str(bot["message"]) if bot else "Motorul de tranzacționare nu este activ.",
-        "can_start": state == "stopped" and account_ready and engine_available,
+        "can_start": bot is not None and state == "stopped" and account_ready and engine_available,
         "can_stop": state in {"running", "stopping"},
         "account_ready": account_ready,
         "trading_engine_available": engine_available,
