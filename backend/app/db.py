@@ -520,6 +520,80 @@ class Database:
                 "sold_shares": str(sold), "remaining_shares": str(remaining),
                 "position_status": pos_status}
 
+    def live_orders_requiring_reconciliation(self) -> list[dict[str, Any]]:
+        """Return persisted LIVE orders that must be checked against the wallet before any retry."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT o.id,o.idempotency_key,o.position_id,o.match_id,o.market,o.side,
+                          o.status,o.exchange_order_id,o.created_at_utc,
+                          m.request_json,m.response_json,m.trade_ids_json,
+                          m.reconcile_status,m.last_error,m.submitted_at_utc,
+                          p.status AS position_status,pm.market_id,pm.condition_id,pm.asset_id
+                   FROM orders o
+                   JOIN live_order_metadata m ON m.order_id=o.id
+                   LEFT JOIN positions p ON p.id=o.position_id
+                   LEFT JOIN live_position_metadata pm ON pm.position_id=o.position_id
+                   WHERE m.reconcile_status IN ('pending','reconciliation_required')
+                      OR o.status IN ('pending_submit','submitted','submission_unknown','partially_filled')
+                   ORDER BY o.created_at_utc"""
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            for key in ("request_json", "response_json", "trade_ids_json"):
+                raw = item.get(key)
+                if key == "request_json":
+                    try: item[key] = json.loads(raw or "{}")
+                    except (TypeError, ValueError): item[key] = {}
+                elif key == "response_json":
+                    try: item[key] = json.loads(raw) if raw else None
+                    except (TypeError, ValueError): item[key] = None
+                else:
+                    try: item[key] = json.loads(raw or "[]")
+                    except (TypeError, ValueError): item[key] = []
+            result.append(item)
+        return result
+
+    def mark_live_order_reconciled_without_fill(
+        self, order_id: str, *, final_status: str, reconciled_at_utc: str,
+    ) -> None:
+        """Close a confirmed no-fill/cancelled intent; callers must prove absence from wallet state."""
+        if final_status not in {"no_fill", "cancelled"}:
+            raise ValueError("final reconciliation status must be no_fill or cancelled")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT position_id FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE order does not exist")
+            conn.execute(
+                """UPDATE orders SET status=?,updated_at_utc=? WHERE id=?""",
+                (final_status, reconciled_at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET reconcile_status='no_fill',
+                   last_error=NULL,updated_at_utc=? WHERE order_id=?""",
+                (reconciled_at_utc, order_id),
+            )
+            position_id = row["position_id"]
+            if position_id:
+                remaining_orders = conn.execute(
+                    """SELECT COUNT(*) FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE o.position_id=? AND m.reconcile_status IN ('pending','reconciliation_required')
+                          AND o.id<>?""", (position_id, order_id)
+                ).fetchone()[0]
+                fills = conn.execute(
+                    "SELECT COUNT(*) FROM order_fills WHERE order_id IN (SELECT id FROM orders WHERE position_id=?)",
+                    (position_id,),
+                ).fetchone()[0]
+                if not remaining_orders and not fills:
+                    conn.execute(
+                        """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                           WHERE id=? AND status='pending_entry'""",
+                        (reconciled_at_utc, reconciled_at_utc, position_id),
+                    )
+
     def live_open_matches(self) -> list[dict[str, Any]]:
         """Return persisted source snapshots for live positions, even after queue removal."""
         with self.connection() as conn:
