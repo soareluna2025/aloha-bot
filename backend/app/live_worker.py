@@ -137,7 +137,11 @@ class LiveTradingEngine:
 
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
         geoblock = await self.geoblock_checker()
-        if not isinstance(geoblock, dict) or geoblock.get("blocked") is not False:
+        if (
+            not isinstance(geoblock, dict)
+            or geoblock.get("blocked") is not False
+            or not str(geoblock.get("ip") or "").strip()
+        ):
             raise LiveTradingPreflightError(
                 "polymarket_geoblock_unverified",
                 "Polymarket server-IP geoblock check is blocked or unverified.",
@@ -228,6 +232,7 @@ class LiveTradingEngine:
             self._trading_allowed = (
                 isinstance(geoblock, dict)
                 and geoblock.get("blocked") is False
+                and bool(str(geoblock.get("ip") or "").strip())
                 and closed_only is False
                 and fully_approved
             )
