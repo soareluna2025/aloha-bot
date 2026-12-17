@@ -76,15 +76,26 @@ class LiveTradingPlanningTests(unittest.TestCase):
         self.assertFalse(rejected.decision.eligible)
         self.assertEqual(rejected.decision.reason, "minute_limit_reached")
 
-    def test_saved_max_buy_price_is_used_and_depth_must_cover_budget(self):
+    def test_fak_entry_accepts_partial_depth_but_keeps_full_stake_cap(self):
         settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 90}
         fee = {"supported": True, "rate": "0", "exponent": "1"}
         plan = plan_live_entry(match(), market("0.87"), settings, Decimal("20"), fee, NOW)
         self.assertTrue(plan.decision.eligible)
         self.assertEqual(plan.max_price, Decimal("0.90"))
         shallow = plan_live_entry(match(), market("0.87", "1"), settings, Decimal("20"), fee, NOW)
-        self.assertFalse(shallow.decision.eligible)
-        self.assertEqual(shallow.decision.reason, "fok_depth_or_price_limit_insufficient")
+        self.assertTrue(shallow.decision.eligible)
+        self.assertEqual(shallow.bankroll_budget, Decimal("10"))
+        self.assertEqual(shallow.gross_order_amount, Decimal("0.87"))
+        args = build_fak_buy_arguments(shallow)
+        self.assertEqual(args["amount"], "0.87")
+        self.assertEqual(args["max_spend"], "10")
+
+    def test_fak_entry_rejects_when_no_ask_is_within_saved_price_limit(self):
+        settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
+        fee = {"supported": True, "rate": "0", "exponent": "1"}
+        rejected = plan_live_entry(match(), market("0.87", "100"), settings, Decimal("20"), fee, NOW)
+        self.assertFalse(rejected.decision.eligible)
+        self.assertEqual(rejected.decision.reason, "entry_price_above_configured_limit")
 
     def test_missing_authoritative_fee_schedule_fails_closed(self):
         settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
