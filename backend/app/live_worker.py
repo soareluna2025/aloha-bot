@@ -341,6 +341,10 @@ class LiveTradingEngine:
         now = _utc_now()
         now_text = _iso(now)
         await self._refresh_execution_gate(sdk, now)
+        try:
+            self.database.maybe_enqueue_live_queue_low_notification(now_text)
+        except Exception:
+            LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
 
         # Reconcile every durable intent before considering another BUY.
         for order in self.database.live_orders_requiring_reconciliation():
