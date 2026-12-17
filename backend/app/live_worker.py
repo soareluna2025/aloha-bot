@@ -116,10 +116,22 @@ class LiveTradingEngine:
                 LOGGER.exception("Could not close LIVE Deposit Wallet SDK")
 
     def _has_untracked_wallet_positions(self, wallet_positions: list[Any]) -> bool:
-        known_positions = {
-            (str(item.get("condition_id") or ""), str(item.get("asset_id") or ""))
-            for item in self.database.live_open_positions()
-        }
+        expected: dict[tuple[str, str], Decimal] = {}
+        for item in self.database.live_open_positions():
+            try:
+                shares = Decimal(str(item.get("filled_shares") or "0"))
+            except Exception as exc:
+                raise ValueError("Persisted LIVE position size is invalid.") from exc
+            if not shares.is_finite() or shares < 0:
+                raise ValueError("Persisted LIVE position size is invalid.")
+            if shares > 0:
+                identity = (
+                    str(item.get("condition_id") or ""),
+                    str(item.get("asset_id") or ""),
+                )
+                expected[identity] = expected.get(identity, Decimal("0")) + shares
+
+        observed: dict[tuple[str, str], Decimal] = {}
         for item in wallet_positions:
             try:
                 size = Decimal(str(_field(item, "current_size", "0") or "0"))
@@ -132,9 +144,12 @@ class LiveTradingEngine:
                     str(_field(item, "condition_id", "") or ""),
                     str(_field(item, "asset_id", "") or ""),
                 )
-                if identity not in known_positions:
-                    return True
-        return False
+                observed[identity] = observed.get(identity, Decimal("0")) + size
+
+        tolerance = Decimal("0.000001")
+        if set(observed) != set(expected):
+            return True
+        return any(abs(observed[key] - expected[key]) > tolerance for key in expected)
 
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
         geoblock = await self.geoblock_checker()
@@ -405,6 +420,9 @@ class LiveTradingEngine:
             if resolution.get("outcome") == "yes" and redeem_state == "not_started":
                 if not self._geoblock_allowed:
                     return
+                if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
+                    self._enqueue_error(position_id, "wallet_position_size_mismatch")
+                    return
                 identity = self.database.mark_live_redeem_started(position_id, now_utc)
                 try:
                     outcome = await sdk.redeem_positions(condition_id=identity["condition_id"])
@@ -446,6 +464,9 @@ class LiveTradingEngine:
             except Exception:
                 return
             if best_bid >= Decimal("0.99") and shares > 0:
+                if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
+                    self._enqueue_error(position_id, "wallet_position_size_mismatch")
+                    return
                 if not await self._refresh_execution_gate(sdk, _utc_now(), force=True):
                     return
                 arguments = build_fak_sell_arguments(str(position["asset_id"]), shares)
