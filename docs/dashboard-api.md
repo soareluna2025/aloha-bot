@@ -153,3 +153,35 @@ The dashboard contains a dedicated PAPER panel. The operator must explicitly ent
 - If the required Aloha match state or authorized Over 0.5 YES market cannot be verified, no entry may be opened.
 - SQLite persistence errors suspend trading.
 - No private API keys, wallet signing secrets, or authenticated Polymarket account credentials are sent to the browser.
+
+
+## LIVE trading price settings
+
+The authenticated `GET /api/v1/bot/settings` route returns the persisted settings.
+The authenticated `PUT /api/v1/bot/settings` route updates only the fields supplied
+and preserves all other settings.
+
+- `max_buy_price_cents_exact`: maximum BUY price in cents, from `60.00` to
+  `95.00`, with two decimal places. One hundredth of a cent is represented
+  exactly in SQLite as `max_buy_price_cents_x100`.
+- `min_sell_price_cents_exact`: minimum SELL price in cents, from `80.00` to
+  `99.99`, with two decimal places. SQLite stores this as
+  `min_sell_price_cents_x100`.
+- Legacy `max_buy_price_cents` remains in responses for compatibility; new
+  clients should use the exact field and `max_buy_price_cents_x100`.
+
+Example update:
+
+```json
+{
+  "max_buy_price_cents_exact": "85.12",
+  "min_sell_price_cents_exact": "99.20"
+}
+```
+
+The LIVE worker uses the saved BUY ceiling when planning entries and the saved
+SELL floor when submitting normal FAK exits. A partial SELL leaves the position
+open; the worker reconciles fills and retries only the remaining shares. The
+next BUY is blocked while any position or order remains open or requires
+reconciliation. The STOP exit path remains separate and retains its dedicated
+99-cent minimum SELL rule.
