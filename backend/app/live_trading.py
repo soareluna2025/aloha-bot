@@ -167,6 +167,8 @@ def plan_live_entry(
         max_price_x100 = legacy * 100
     if isinstance(max_price_x100, bool) or not isinstance(max_price_x100, int) or not 6000 <= max_price_x100 <= 9500:
         raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
+    if not isinstance(market, dict):
+        raise ValueError("matched market data is required")
     configured_max_price = Decimal(max_price_x100) / Decimal("10000")
     book = market.get("book") if isinstance(market.get("book"), dict) else {}
     tick_size = _decimal(book.get("tick_size"))
@@ -187,8 +189,6 @@ def plan_live_entry(
     if not decision.eligible:
         return LiveEntryPlan(decision, str(settings.get("stake_mode")), Decimal("0"),
                              Decimal("0"), Decimal("0"), Decimal("0"), max_price, "")
-    if not isinstance(market, dict):
-        raise ValueError("matched market data is required")
     asset_id = str(market.get("yes_asset_id") or "")
     if not asset_id:
         raise ValueError("authorized YES asset ID is missing")
