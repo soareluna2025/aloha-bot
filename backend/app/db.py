@@ -451,52 +451,45 @@ class Database:
                                VALUES ('fee',?,'USDC',?,?,?)""",
                             (str(-fee), order_id, "live-fill-fee:" + fill_id, filled_at),
                         )
-            totals = conn.execute(
-                """SELECT side,COALESCE(SUM(CAST(shares AS REAL)),0) AS shares,
-                          COALESCE(SUM(CAST(shares AS REAL)*CAST(price AS REAL)),0) AS gross,
-                          COALESCE(SUM(CAST(fee AS REAL)),0) AS fees,
-                          COUNT(*) AS fills
-                   FROM order_fills WHERE order_id=? GROUP BY side""", (order_id,)
+            order_fill_rows = conn.execute(
+                """SELECT exchange_fill_id,side,shares,price,fee
+                   FROM order_fills WHERE order_id=? ORDER BY filled_at_utc,exchange_fill_id""",
+                (order_id,),
             ).fetchall()
-            aggregate = {str(row["side"]): row for row in totals}
-            row = aggregate.get(order_side)
-            if row:
-                total_shares = Decimal(str(row["shares"]))
-                gross = Decimal(str(row["gross"]))
-                fees = Decimal(str(row["fees"]))
-                avg = gross / total_shares if total_shares else Decimal("0")
+            order_shares = sum((Decimal(row["shares"]) for row in order_fill_rows), Decimal("0"))
+            order_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in order_fill_rows), Decimal("0"))
+            order_fees = sum((Decimal(row["fee"]) for row in order_fill_rows), Decimal("0"))
+            if order_fill_rows:
+                avg = order_gross / order_shares if order_shares else Decimal("0")
                 status = terminal_status or ("partially_filled" if order["status"] in
                     {"pending_submit", "submitted", "submission_unknown"} else str(order["status"]))
                 conn.execute(
                     """UPDATE orders SET status=?,filled_shares=?,average_price=?,fees=?,
                        updated_at_utc=? WHERE id=?""",
-                    (status, str(total_shares), str(avg), str(fees), recorded_at_utc, order_id),
+                    (status, str(order_shares), str(avg), str(order_fees), recorded_at_utc, order_id),
                 )
                 conn.execute(
                     """UPDATE live_order_metadata SET reconcile_status='complete',
                        trade_ids_json=?,last_error=NULL,updated_at_utc=? WHERE order_id=?""",
-                    (json.dumps([x[0] for x in normalized], separators=(",", ":")),
+                    (json.dumps([row["exchange_fill_id"] for row in order_fill_rows], separators=(",", ":")),
                      recorded_at_utc, order_id),
                 )
             position_id = str(order["position_id"])
-            buy = conn.execute(
-                """SELECT COALESCE(SUM(CAST(f.shares AS REAL)),0) AS shares,
-                          COALESCE(SUM(CAST(f.shares AS REAL)*CAST(f.price AS REAL)),0) AS gross,
-                          COALESCE(SUM(CAST(f.fee AS REAL)),0) AS fees
+            position_fill_rows = conn.execute(
+                """SELECT f.side,f.shares,f.price,f.fee
                    FROM order_fills f JOIN orders o ON o.id=f.order_id
-                   WHERE o.position_id=? AND f.side='BUY'""", (position_id,)
-            ).fetchone()
-            sell = conn.execute(
-                """SELECT COALESCE(SUM(CAST(f.shares AS REAL)),0) AS shares,
-                          COALESCE(SUM(CAST(f.shares AS REAL)*CAST(f.price AS REAL)),0) AS gross,
-                          COALESCE(SUM(CAST(f.fee AS REAL)),0) AS fees
-                   FROM order_fills f JOIN orders o ON o.id=f.order_id
-                   WHERE o.position_id=? AND f.side='SELL'""", (position_id,)
-            ).fetchone()
-            bought, sold = Decimal(str(buy["shares"])), Decimal(str(sell["shares"]))
+                   WHERE o.position_id=? ORDER BY f.filled_at_utc,f.exchange_fill_id""",
+                (position_id,),
+            ).fetchall()
+            buy_rows = [row for row in position_fill_rows if row["side"] == "BUY"]
+            sell_rows = [row for row in position_fill_rows if row["side"] == "SELL"]
+            bought = sum((Decimal(row["shares"]) for row in buy_rows), Decimal("0"))
+            sold = sum((Decimal(row["shares"]) for row in sell_rows), Decimal("0"))
+            buy_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in buy_rows), Decimal("0"))
+            sell_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in sell_rows), Decimal("0"))
+            buy_fees = sum((Decimal(row["fee"]) for row in buy_rows), Decimal("0"))
+            sell_fees = sum((Decimal(row["fee"]) for row in sell_rows), Decimal("0"))
             remaining = max(Decimal("0"), bought - sold)
-            buy_gross, buy_fees = Decimal(str(buy["gross"])), Decimal(str(buy["fees"]))
-            sell_gross, sell_fees = Decimal(str(sell["gross"])), Decimal(str(sell["fees"]))
             avg_entry = buy_gross / bought if bought else Decimal("0")
             invested = buy_gross + buy_fees
             pos_status = "closed" if bought > 0 and remaining <= Decimal("0.0000001") else (
