@@ -491,6 +491,19 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service._books["yes-asset"]["best_ask"], "0.52")
         callback.assert_awaited_once()
 
+    async def test_dashboard_update_callback_is_scheduled_from_worker_thread(self):
+        callback = AsyncMock()
+        self.service.set_update_callback(callback)
+        self.service._loop = asyncio.get_running_loop()
+
+        await asyncio.to_thread(self.service._emit_update)
+        for _ in range(10):
+            if callback.await_count:
+                break
+            await asyncio.sleep(0)
+
+        callback.assert_awaited_once()
+
     def test_finished_fixture_is_not_overwritten_as_not_selected(self):
         finished = {
             "source_match_id": "fixture-finished",
