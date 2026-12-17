@@ -233,6 +233,25 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["side"], "SELL")
         self.assertEqual(row["status"], "submitted")
 
+    async def test_ambiguous_redemption_blocks_any_followup_sell(self):
+        intent = await self._create_open_position()
+        position = self.db.live_open_positions()[0]
+        self.db.mark_live_redeem_started(position["id"], self.stamp)
+        self.db.mark_live_redeem_unknown(position["id"], self.stamp, "timeout")
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.99"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.db.live_open_positions()[0]["redeem_status"],
+                         "reconciliation_required")
+
     async def test_confirmed_yes_resolution_redeems_once_and_closes_position(self):
         await self._create_open_position()
         self.market.resolution = {"resolved": True, "outcome": "yes"}
