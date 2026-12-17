@@ -3,6 +3,14 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
+  const nativeFetch = window.fetch.bind(window);
+  const API_FETCH_TIMEOUT_MS = 9000;
+
+  function fetchWithTimeout(url, options = {}, timeoutMs = API_FETCH_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    return nativeFetch(url, { ...options, signal: controller.signal }).finally(() => window.clearTimeout(timeout));
+  }
 
   function apiHeaders(headers = {}) { return { ...headers }; }
   function showLogin(message = "") {
@@ -21,7 +29,7 @@
     const button = $("loginButton");
     button.disabled = true;
     try {
-      const response = await fetch(API_BASE + "/api/v1/auth/login", {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/auth/login", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ password }), cache: "no-store"
@@ -34,13 +42,13 @@
     finally { button.disabled = false; $("loginPassword").value = ""; }
   }
   async function logoutDashboard() {
-    try { await fetch(API_BASE + "/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" }); }
+    try { await fetchWithTimeout(API_BASE + "/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" }); }
     finally {
       if (state.socket) state.socket.close();
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -368,7 +376,7 @@
       const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
       if (!Array.isArray(accounts) || !accounts[0]) throw new Error("MetaMask nu a furnizat un cont.");
       const signer = String(accounts[0]);
-      const challengeResponse = await fetch(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
+      const challengeResponse = await fetchWithTimeout(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
         method: "POST", headers: apiHeaders({ Accept: "application/json" }), cache: "no-store"
       });
       const challenge = await challengeResponse.json().catch(() => ({}));
@@ -382,7 +390,7 @@
         method: "eth_signTypedData_v4",
         params: [signer, JSON.stringify(typedData)]
       });
-      const authorizationResponse = await fetch(API_BASE + "/api/v1/polymarket/account/authorize", {
+      const authorizationResponse = await fetchWithTimeout(API_BASE + "/api/v1/polymarket/account/authorize", {
         method: "POST",
         headers: apiHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
         cache: "no-store",
@@ -630,7 +638,7 @@
     state.buyPriceSavePending = true;
     $("saveBuyPriceButton").disabled = true;
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
         method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
         cache: "no-store", body: JSON.stringify({ max_buy_price_cents_exact: centsText(centsX100) })
       });
@@ -686,7 +694,7 @@
     state.sellPriceSavePending = true;
     $("saveSellPriceButton").disabled = true;
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
         method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
         cache: "no-store", body: JSON.stringify({ min_sell_price_cents_exact: centsText(centsX100) })
       });
@@ -773,7 +781,7 @@
     state.stakeSavePending = true;
     $("saveStakeButton").disabled = true;
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
         method: "PUT",
         headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
         cache: "no-store",
@@ -850,7 +858,7 @@
     state.controlPending = true;
     if (state.snapshot) renderBot(state.snapshot.bot);
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/" + action, {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/" + action, {
         method: "POST",
         headers: apiHeaders({ Accept: "application/json" }),
         cache: "no-store"
@@ -899,18 +907,35 @@
   }
 
   async function refresh() {
-    try {
-      const response = await fetch(API_BASE + "/api/v1/dashboard", { headers: apiHeaders({ Accept: "application/json" }), cache: "no-store" });
-      if (response.status === 401) {
-        showLogin("Sesiunea a expirat. Introdu parola pentru a continua.");
-        return;
+    if (state.refreshPromise) return state.refreshPromise;
+    const pending = (async () => {
+      try {
+        const response = await fetchWithTimeout(API_BASE + "/api/v1/dashboard", {
+          headers: apiHeaders({ Accept: "application/json" }), cache: "no-store"
+        });
+        if (response.status === 401) {
+          showLogin("Sesiunea a expirat. Introdu parola pentru a continua.");
+          return;
+        }
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const data = await response.json();
+        setConnection(true, "API CONECTAT");
+        try {
+          render(data);
+        } catch (renderError) {
+          console.error("Dashboard render failed; API response was received successfully.", renderError);
+          setConnection(true, "API CONECTAT");
+        }
+      } catch (error) {
+        const timedOut = error && error.name === "AbortError";
+        setConnection(false, timedOut ? "API TIMEOUT" : (error && error.message && error.message.includes("Token API") ? "TOKEN INVALID" : "API INDISPONIBIL"));
       }
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const data = await response.json();
-      setConnection(true, "API CONECTAT");
-      render(data);
-    } catch (error) {
-      setConnection(false, error && error.message && error.message.includes("Token API") ? "TOKEN INVALID" : "API INDISPONIBIL");
+    })();
+    state.refreshPromise = pending;
+    try {
+      await pending;
+    } finally {
+      if (state.refreshPromise === pending) state.refreshPromise = null;
     }
   }
 
@@ -931,8 +956,20 @@
         socket.addEventListener("message", (event) => {
           try {
             const payload = JSON.parse(event.data);
-            if (payload.type === "dashboard" && payload.data) render(payload.data);
-            else if (payload.data) render(payload.data);
+            if (payload && payload.type === "heartbeat") {
+              setConnection(true, "API CONECTAT");
+              return;
+            }
+            const snapshot = payload && payload.type === "dashboard" ? payload.data : (payload && payload.data);
+            if (snapshot && typeof snapshot === "object") {
+              setConnection(true, "API CONECTAT");
+              try {
+                render(snapshot);
+              } catch (renderError) {
+                console.error("Dashboard WebSocket render failed; connection remains active.", renderError);
+                setConnection(true, "API CONECTAT");
+              }
+            }
           } catch (_) { /* Ignore malformed push; REST refresh remains available. */ }
         });
         socket.addEventListener("close", () => {
@@ -985,7 +1022,7 @@
   $("logoutButton").addEventListener("click", logoutDashboard);
   async function bootstrapDashboard() {
     try {
-      const response = await fetch(API_BASE + "/api/v1/auth/session", { credentials: "same-origin", cache: "no-store" });
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/auth/session", { credentials: "same-origin", cache: "no-store" });
       const session = response.ok ? await response.json() : { authenticated: false };
       if (session.authenticated) {
         hideLogin();
