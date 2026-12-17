@@ -14,7 +14,6 @@ from .paper import (
     PaperFill,
     evaluate_entry_candidate,
     polymarket_fee_calculator,
-    PaperFill,
 )
 
 LIVE_MAX_ENTRY_MINUTE = 60
