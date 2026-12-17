@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS bot_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     max_buy_price_cents INTEGER NOT NULL DEFAULT 85
         CHECK (max_buy_price_cents BETWEEN 60 AND 95),
+    max_buy_price_cents_x100 INTEGER NOT NULL DEFAULT 8500
+        CHECK (max_buy_price_cents_x100 BETWEEN 6000 AND 9500),
+    min_sell_price_cents_x100 INTEGER NOT NULL DEFAULT 9900
+        CHECK (min_sell_price_cents_x100 BETWEEN 8000 AND 9999),
     stake_mode TEXT NOT NULL DEFAULT 'fixed'
         CHECK (stake_mode IN ('fixed','unlimited')),
     stake_amount_usdc INTEGER NOT NULL DEFAULT 100
@@ -248,11 +252,16 @@ class Database:
             if "match_payload_json" not in paper_columns:
                 conn.execute("ALTER TABLE paper_positions ADD COLUMN match_payload_json TEXT NOT NULL DEFAULT '{}'")
             settings_columns = {row["name"] for row in conn.execute("PRAGMA table_info(bot_settings)").fetchall()}
+            if "max_buy_price_cents_x100" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN max_buy_price_cents_x100 INTEGER NOT NULL DEFAULT 8500 CHECK (max_buy_price_cents_x100 BETWEEN 6000 AND 9500)")
+                conn.execute("UPDATE bot_settings SET max_buy_price_cents_x100=max_buy_price_cents*100 WHERE id=1")
+            if "min_sell_price_cents_x100" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN min_sell_price_cents_x100 INTEGER NOT NULL DEFAULT 9900 CHECK (min_sell_price_cents_x100 BETWEEN 8000 AND 9999)")
             if "stake_mode" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
             if "stake_amount_usdc" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
-            conn.execute("PRAGMA user_version = 10")
+            conn.execute("PRAGMA user_version = 11")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -1658,13 +1667,26 @@ class Database:
     def get_bot_settings(self) -> dict[str, Any]:
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT max_buy_price_cents, stake_mode, stake_amount_usdc, updated_at_utc FROM bot_settings WHERE id=1"
+                """SELECT max_buy_price_cents,max_buy_price_cents_x100,
+                          min_sell_price_cents_x100,stake_mode,stake_amount_usdc,updated_at_utc
+                   FROM bot_settings WHERE id=1"""
             ).fetchone()
         if row is None:
-            return {"max_buy_price_cents": 85, "stake_mode": "fixed",
-                    "stake_amount_usdc": 100, "updated_at_utc": None}
+            return {
+                "max_buy_price_cents": 85, "max_buy_price_cents_x100": 8500,
+                "max_buy_price_cents_exact": "85.00",
+                "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00",
+                "stake_mode": "fixed", "stake_amount_usdc": 100, "updated_at_utc": None,
+            }
+        buy_x100 = int(row["max_buy_price_cents_x100"])
+        sell_x100 = int(row["min_sell_price_cents_x100"])
         return {
-            "max_buy_price_cents": int(row["max_buy_price_cents"]),
+            # Legacy integer key remains available for older clients; exact keys are canonical.
+            "max_buy_price_cents": buy_x100 // 100,
+            "max_buy_price_cents_x100": buy_x100,
+            "max_buy_price_cents_exact": f"{buy_x100 / 100:.2f}",
+            "min_sell_price_cents_x100": sell_x100,
+            "min_sell_price_cents_exact": f"{sell_x100 / 100:.2f}",
             "stake_mode": str(row["stake_mode"]),
             "stake_amount_usdc": int(row["stake_amount_usdc"]),
             "updated_at_utc": row["updated_at_utc"],
@@ -1673,26 +1695,41 @@ class Database:
     def update_bot_settings(
         self, max_buy_price_cents: int, updated_at_utc: str,
         stake_mode: str | None = None, stake_amount_usdc: int | None = None,
+        max_buy_price_cents_x100: int | None = None,
+        min_sell_price_cents_x100: int | None = None,
     ) -> dict[str, Any]:
-        if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
-            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
-        if not 60 <= max_buy_price_cents <= 95:
-            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+        if max_buy_price_cents_x100 is None:
+            if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
+                raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+            max_buy_x100 = max_buy_price_cents * 100
+        else:
+            max_buy_x100 = max_buy_price_cents_x100
+        if isinstance(max_buy_x100, bool) or not isinstance(max_buy_x100, int) or not 6000 <= max_buy_x100 <= 9500:
+            raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500.")
         current = self.get_bot_settings()
+        min_sell_x100 = current["min_sell_price_cents_x100"] if min_sell_price_cents_x100 is None else min_sell_price_cents_x100
+        if isinstance(min_sell_x100, bool) or not isinstance(min_sell_x100, int) or not 8000 <= min_sell_x100 <= 9999:
+            raise ValueError("min_sell_price_cents_x100 must be between 8000 and 9999.")
         mode = current["stake_mode"] if stake_mode is None else stake_mode
         amount = current["stake_amount_usdc"] if stake_amount_usdc is None else stake_amount_usdc
         if mode not in ("fixed", "unlimited"):
             raise ValueError("stake_mode must be fixed or unlimited.")
         if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 5000:
             raise ValueError("stake_amount_usdc must be an integer between 1 and 5000.")
+        legacy_buy = max_buy_x100 // 100
         with self.connection() as conn:
             conn.execute(
-                """UPDATE bot_settings SET max_buy_price_cents=?, stake_mode=?,
-                   stake_amount_usdc=?, updated_at_utc=? WHERE id=1""",
-                (max_buy_price_cents, mode, amount, updated_at_utc),
+                """UPDATE bot_settings SET max_buy_price_cents=?,max_buy_price_cents_x100=?,
+                   min_sell_price_cents_x100=?,stake_mode=?,stake_amount_usdc=?,updated_at_utc=?
+                   WHERE id=1""",
+                (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, updated_at_utc),
             )
             detail = {
-                "max_buy_price_cents": max_buy_price_cents,
+                "max_buy_price_cents": legacy_buy,
+                "max_buy_price_cents_x100": max_buy_x100,
+                "max_buy_price_cents_exact": f"{max_buy_x100 / 100:.2f}",
+                "min_sell_price_cents_x100": min_sell_x100,
+                "min_sell_price_cents_exact": f"{min_sell_x100 / 100:.2f}",
                 "stake_mode": mode,
                 "stake_amount_usdc": amount,
             }
