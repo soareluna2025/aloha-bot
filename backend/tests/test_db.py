@@ -264,8 +264,12 @@ class DatabaseFoundationTests(unittest.TestCase):
                 rows = conn.execute(
                     "SELECT event_id,message FROM telegram_outbox WHERE event_id LIKE 'live-queue-low:v1:%'"
                 ).fetchall()
+                buy_alerts = conn.execute(
+                    "SELECT COUNT(*) FROM telegram_outbox WHERE event_id LIKE 'live-buy:v1:%'"
+                ).fetchone()[0]
             self.assertEqual(len(rows), 1)
             self.assertIn("au rămas 10 meciuri", rows[0]["message"])
+            self.assertEqual(buy_alerts, 1)
 
     def test_live_redemption_is_one_shot_until_ambiguous_result_is_reconciled(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -477,6 +481,11 @@ class DatabaseFoundationTests(unittest.TestCase):
                     (intent["order_id"],),
                 ).fetchone()
             self.assertEqual(position["status"], "closed")
+            with db.connection() as conn:
+                alert = conn.execute(
+                    "SELECT COUNT(*) FROM telegram_outbox WHERE event_id LIKE 'live-error:v1:%:rejected'"
+                ).fetchone()[0]
+            self.assertEqual(alert, 1)
             self.assertEqual(position["closed_at_utc"], stamp)
             self.assertEqual(meta["reconcile_status"], "no_fill")
 
