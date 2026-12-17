@@ -3,25 +3,39 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const API_TOKEN_STORAGE_KEY = "alohaBotApiToken";
 
-  function getApiToken() {
-    let token = sessionStorage.getItem(API_TOKEN_STORAGE_KEY) || "";
-    if (!token) {
-      token = window.prompt("Introdu tokenul API Aloha-Bot configurat pe server:") || "";
-      token = token.trim();
-      if (token) sessionStorage.setItem(API_TOKEN_STORAGE_KEY, token);
+  function apiHeaders(headers = {}) { return { ...headers }; }
+  function showLogin(message = "") {
+    if ($("loginOverlay")) $("loginOverlay").hidden = false;
+    if ($("loginError")) $("loginError").textContent = message;
+    setConnection(false, "AUTENTIFICARE NECESARĂ");
+  }
+  function hideLogin() {
+    $("loginOverlay").hidden = true;
+    $("loginError").textContent = "";
+  }
+  async function loginWithPassword(password) {
+    const button = $("loginButton");
+    button.disabled = true;
+    try {
+      const response = await fetch(API_BASE + "/api/v1/auth/login", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ password }), cache: "no-store"
+      });
+      if (!response.ok) throw new Error(response.status === 401 ? "Parolă incorectă." : "Autentificarea nu este disponibilă.");
+      hideLogin();
+      await refresh();
+      connectSocket();
+    } catch (error) { showLogin(error.message || "Autentificare eșuată."); }
+    finally { button.disabled = false; $("loginPassword").value = ""; }
+  }
+  async function logoutDashboard() {
+    try { await fetch(API_BASE + "/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" }); }
+    finally {
+      if (state.socket) state.socket.close();
+      showLogin("Sesiunea a fost închisă.");
     }
-    return token;
-  }
-
-  function apiHeaders(headers = {}) {
-    const token = getApiToken();
-    return { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) };
-  }
-
-  function clearApiToken() {
-    sessionStorage.removeItem(API_TOKEN_STORAGE_KEY);
   }
   const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
 
@@ -771,16 +785,11 @@
   }
 
   async function refresh() {
-    const token = getApiToken();
-    if (!token) {
-      setConnection(false, "AUTENTIFICARE NECESARĂ");
-      return;
-    }
     try {
       const response = await fetch(API_BASE + "/api/v1/dashboard", { headers: apiHeaders({ Accept: "application/json" }), cache: "no-store" });
       if (response.status === 401) {
-        clearApiToken();
-        throw new Error("Token API invalid. Reîncarcă pagina și introdu tokenul corect.");
+        showLogin("Sesiunea a expirat. Introdu parola pentru a continua.");
+        return;
       }
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
@@ -802,13 +811,6 @@
         socket = new WebSocket(protocol + "//" + location.host + "/ws/dashboard");
         state.socket = socket;
         socket.addEventListener("open", () => {
-          const token = getApiToken();
-          if (!token) {
-            socket.close();
-            setConnection(false, "AUTENTIFICARE NECESARĂ");
-            return;
-          }
-          socket.send(JSON.stringify({ type: "authenticate", token }));
           retryDelay = 1000;
           refresh();
         });
@@ -858,7 +860,22 @@
     state.connectivityExpanded = !state.connectivityExpanded;
     if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
-  refresh();
-  connectSocket();
-  window.setInterval(refresh, 15000);
+  $("loginForm").addEventListener("submit", event => {
+    event.preventDefault();
+    loginWithPassword($("loginPassword").value || "");
+  });
+  $("logoutButton").addEventListener("click", logoutDashboard);
+  async function bootstrapDashboard() {
+    try {
+      const response = await fetch(API_BASE + "/api/v1/auth/session", { credentials: "same-origin", cache: "no-store" });
+      const session = response.ok ? await response.json() : { authenticated: false };
+      if (session.authenticated) {
+        hideLogin();
+        await refresh();
+        connectSocket();
+      } else showLogin();
+    } catch (_) { showLogin("Nu se poate verifica sesiunea. Reîncearcă."); }
+  }
+  bootstrapDashboard();
+  window.setInterval(() => { if ($("loginOverlay").hidden) refresh(); }, 15000);
 })();
