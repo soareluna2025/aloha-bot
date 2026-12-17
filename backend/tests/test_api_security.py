@@ -267,7 +267,11 @@ class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
             await sockets.start()
             for _ in range(20):
                 await sockets.request_dashboard_update()
-            await asyncio.sleep(0.01)
+            for _ in range(100):
+                if broadcast.await_count:
+                    break
+                await asyncio.sleep(0.001)
+            self.assertEqual(broadcast.await_count, 1)
             for _ in range(20):
                 await sockets.request_dashboard_update()
             await asyncio.sleep(0.12)
