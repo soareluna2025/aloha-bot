@@ -449,26 +449,43 @@
     if (positionRoot) {
       positionRoot.replaceChildren();
       const items = Array.isArray(positions.items) ? positions.items : [];
-      const active = items.find(item => Number(item && item.size) > 0) || items[0] || null;
-      if (!active) {
+      const positionSize = item => Number(item && (item.current_size ?? item.size ?? 0));
+      const positionState = item => String(item && item.status || "").trim().toUpperCase();
+      const isTerminalPosition = item => {
+        const status = positionState(item);
+        return item && (item.redeemable === true || item.archived === true ||
+          ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(status));
+      };
+      const active = items.find(item => positionSize(item) > 0 && !isTerminalPosition(item)) || null;
+      const displayed = active || items[0] || null;
+      if (!displayed) {
         if (positionStatus) {
           positionStatus.textContent = positions.status === "synced" ? "FĂRĂ POZIȚIE" : "NESINCRONIZAT";
           positionStatus.className = "account-position-status";
         }
         const empty = document.createElement("span");
         empty.className = "account-empty";
-        empty.textContent = positions.status === "synced" ? "Nu există nicio poziție deschisă." : "Poziția deschisă nu este sincronizată.";
+        empty.textContent = positions.status === "synced" ? "Nu există poziții în portofel." : "Pozițiile nu sunt sincronizate.";
         positionRoot.append(empty);
       } else {
+        const rawStatus = positionState(displayed);
+        const redeemable = isTerminalPosition(displayed);
+        const statusLabel = active ? "OPEN" :
+          (displayed.redeemable === true || rawStatus === "REDEEMABLE" ? "RĂSCUMPĂRABILĂ" :
+          (["RESOLVED", "SETTLED", "CLOSED", "REDEEMED"].includes(rawStatus) ? "REZOLVATĂ" :
+          (displayed.archived === true ? "ARHIVATĂ" : (rawStatus || "INACTIVĂ").replaceAll("_", " ").toUpperCase())));
         if (positionStatus) {
-          positionStatus.textContent = "OPEN";
-          positionStatus.className = "account-position-status online";
+          positionStatus.textContent = statusLabel;
+          positionStatus.className = "account-position-status" + (active ? " online" : "");
         }
-        const title = active.eventTitle || active.event_title || active.title || active.market_title || active.slug || "Eveniment Polymarket";
-        const outcome = active.outcome || active.side || "";
-        const invested = Number(active.initialValue ?? active.initial_value ?? active.cost ?? NaN);
-        const current = Number(active.currentValue ?? active.current_value ?? active.value ?? NaN);
-        const delta = Number.isFinite(invested) && Number.isFinite(current) ? current - invested : NaN;
+        const title = displayed.eventTitle || displayed.event_title || displayed.title || displayed.market_title || displayed.slug || "Eveniment Polymarket";
+        const outcome = displayed.outcome || displayed.side || "";
+        const invested = Number(displayed.total_cost_usdc ?? displayed.initialValue ?? displayed.initial_value ?? displayed.entry_cost_usdc ?? displayed.cost ?? NaN);
+        const current = Number(displayed.current_value ?? displayed.currentValue ?? displayed.value ?? NaN);
+        const pnl = Number(displayed.total_pnl ?? displayed.totalPnl ?? NaN);
+        const delta = Number.isFinite(pnl) ? pnl :
+          (Number.isFinite(invested) && Number.isFinite(current) ? current - invested : NaN);
+        const shares = positionSize(displayed);
         const titleNode = document.createElement("strong");
         titleNode.className = "account-position-title";
         titleNode.textContent = title;
@@ -492,15 +509,16 @@
         };
         addMetric("SUMĂ INVESTITĂ", Number.isFinite(invested) ? money(invested, "USDC") : "—");
         addMetric("VALOARE ACTUALĂ", Number.isFinite(current) ? money(current, "USDC") : "—");
+        addMetric("ACȚIUNI", Number.isFinite(shares) ? shares.toLocaleString("ro-RO", { maximumFractionDigits: 4 }) : "—");
         positionRoot.append(metrics);
         const deltaNode = document.createElement("div");
         deltaNode.className = "account-position-delta";
         if (Number.isFinite(delta)) {
           const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
           deltaNode.classList.add(delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
-          deltaNode.textContent = sign + money(Math.abs(delta), "USDC") + " față de investiție";
+          deltaNode.textContent = sign + money(Math.abs(delta), "USDC") + " PnL total";
         } else {
-          deltaNode.textContent = "Diferența față de investiție nu este disponibilă.";
+          deltaNode.textContent = "PnL-ul poziției nu este disponibil.";
           deltaNode.classList.add("neutral");
         }
         positionRoot.append(deltaNode);
