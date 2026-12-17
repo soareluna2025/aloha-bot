@@ -183,10 +183,24 @@ class LiveTradingEngine:
             )
         balance = _balance_data(await sdk.get_collateral_balance_allowance())
         available = collateral_usdc_from_base_units(balance.get("balance"))
-        if available <= 0:
+        live_work_pending = bool(
+            self.database.live_open_positions()
+            or self.database.live_orders_requiring_reconciliation()
+        )
+        settings = self.database.get_bot_settings()
+        if not live_work_pending and available <= 0:
             raise LiveTradingPreflightError(
                 "polymarket_collateral_empty",
-                "Deposit Wallet has no available USDC collateral.",
+                "Deposit Wallet has no available USDC collateral for a new LIVE entry.",
+            )
+        if (
+            not live_work_pending
+            and settings.get("stake_mode") == "fixed"
+            and available < Decimal(str(settings.get("stake_amount_usdc") or "0"))
+        ):
+            raise LiveTradingPreflightError(
+                "polymarket_fixed_stake_unfunded",
+                "Available collateral is below the saved fixed stake; the stake will not be reduced.",
             )
         open_orders = await sdk.list_wallet_open_orders_all()
         known = {
@@ -219,6 +233,14 @@ class LiveTradingEngine:
             "server_ip": geoblock.get("ip"),
             "country": geoblock.get("country"),
             "available_usdc": str(available),
+            "live_work_pending": live_work_pending,
+            "entry_budget_ready": (
+                available > 0
+                and (
+                    settings.get("stake_mode") == "unlimited"
+                    or available >= Decimal(str(settings.get("stake_amount_usdc") or "0"))
+                )
+            ),
             "open_orders": len(open_orders),
             "approvals_confirmed": True,
             "closed_only_mode": False,
