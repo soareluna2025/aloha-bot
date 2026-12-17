@@ -755,16 +755,17 @@ class PolymarketService:
         self._ws_task = asyncio.create_task(self._websocket_loop(), name="polymarket-market-ws")
         while not self._stop.is_set():
             try:
+                selected_rows = await asyncio.to_thread(self.database.selected_matches)
                 selected = [
-                    item for item in self.database.selected_matches()
+                    item for item in selected_rows
                     if item.get("eligibility_state", "eligible") != "disqualified"
                     and within_selection_window(item)
                 ]
                 open_matches = []
                 if hasattr(self.database, "paper_open_matches"):
-                    open_matches.extend(self.database.paper_open_matches())
+                    open_matches.extend(await asyncio.to_thread(self.database.paper_open_matches))
                 if hasattr(self.database, "live_open_matches"):
-                    open_matches.extend(self.database.live_open_matches())
+                    open_matches.extend(await asyncio.to_thread(self.database.live_open_matches))
                 open_by_id = {str(item.get("source_match_id")): item for item in open_matches if item.get("source_match_id")}
                 selected_by_id = {str(item.get("source_match_id")): item for item in selected if item.get("source_match_id")}
                 for source_id, open_match in open_by_id.items():
@@ -784,8 +785,8 @@ class PolymarketService:
                             active_selected.append(open_by_id[source_id])
                             continue
                         if source_id:
-                            self.database.remove_selected_match(source_id, utc_now())
-                            state = self.store.get(source_id) or {"source_match_id": source_id}
+                            await asyncio.to_thread(self.database.remove_selected_match, source_id, utc_now())
+                            state = await asyncio.to_thread(self.store.get, source_id) or {"source_match_id": source_id}
                             state.update({
                                 "status": "finished", "quote_valid": False,
                                 "over_05_yes_best_ask_cents": None,
@@ -793,7 +794,7 @@ class PolymarketService:
                                 "book": None, "reason": "Fixture finished; removed from monitoring.",
                                 "updated_at_utc": utc_now(),
                             })
-                            self.store.save(source_id, state)
+                            await asyncio.to_thread(self.store.save, source_id, state)
                     else:
                         active_selected.append(match)
                 selected = active_selected
@@ -811,14 +812,15 @@ class PolymarketService:
                 for failure in failures:
                     LOGGER.error("Polymarket match refresh failed: %s", failure)
                 selected_ids = {str(m.get("source_match_id")) for m in selected}
-                for source_id in set(self.store.all()) - selected_ids:
-                    self._mark_not_selected(source_id)
-                self._mark_connectivity_stale()
+                stored_states = await asyncio.to_thread(self.store.all)
+                for source_id in set(stored_states) - selected_ids:
+                    await asyncio.to_thread(self._mark_not_selected, source_id)
+                await asyncio.to_thread(self._mark_connectivity_stale)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 LOGGER.exception("Polymarket polling cycle failed")
-                self._set_connectivity("degraded", "Background market-data polling failed.")
+                await asyncio.to_thread(self._set_connectivity, "degraded", "Background market-data polling failed.")
             try:
                 await asyncio.wait_for(self._wake.wait(), timeout=POLL_SECONDS)
                 self._wake.clear()
