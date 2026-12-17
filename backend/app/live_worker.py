@@ -94,13 +94,13 @@ class LiveTradingEngine:
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
-            row = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+            row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
         return str(row["state"]) if row else "stopped"
 
     def _set_bot_state(self, state: str, message: str, now_utc: str) -> None:
         with self.database.connection() as conn:
             conn.execute(
-                "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
+                "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
                 (state, message, now_utc),
             )
 
