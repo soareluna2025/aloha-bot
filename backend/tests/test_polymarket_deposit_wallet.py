@@ -11,6 +11,7 @@ from backend.app.polymarket_deposit_wallet import (
     PROFILE_WALLET_ADDRESS,
     SIGNER_ADDRESS,
     PolymarketDepositWalletSDK,
+    fetch_geoblock_state,
 )
 
 
@@ -50,6 +51,9 @@ class FakeHttpClient:
 
     async def get(self, url, params=None, headers=None):
         self.calls.append({"url": url, "params": params, "headers": headers})
+        if url == "https://polymarket.com/api/geoblock":
+            return FakeResponse({"blocked": False, "ip": "198.51.100.10",
+                                 "country": "SE", "region": "Stockholm"})
         if url.endswith("/deployed"):
             if self.deployment_error:
                 return FakeResponse({}, status_code=503)
@@ -89,6 +93,32 @@ class PolymarketDepositWalletSDKTests(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self):
         self.signer_patch.stop()
+
+    async def test_geoblock_uses_server_detected_ip_and_country(self):
+        client = FakeHttpClient()
+        result = await fetch_geoblock_state(http_client_factory=lambda **kwargs: client)
+        self.assertEqual(result, {
+            "blocked": False, "ip": "198.51.100.10",
+            "country": "SE", "region": "Stockholm",
+        })
+        self.assertEqual(client.calls[0]["url"], "https://polymarket.com/api/geoblock")
+
+    async def test_geoblock_blocked_status_is_returned_without_overriding(self):
+        class BlockedClient(FakeHttpClient):
+            async def get(self, url, params=None, headers=None):
+                self.calls.append({"url": url, "params": params, "headers": headers})
+                return FakeResponse({"blocked": True, "ip": "198.51.100.11",
+                                     "country": "DE", "region": ""})
+        result = await fetch_geoblock_state(http_client_factory=lambda **kwargs: BlockedClient())
+        self.assertTrue(result["blocked"])
+        self.assertEqual(result["country"], "DE")
+
+    async def test_geoblock_malformed_response_fails_closed(self):
+        class InvalidClient(FakeHttpClient):
+            async def get(self, url, params=None, headers=None):
+                return FakeResponse({"blocked": "false", "ip": "", "country": "S"})
+        with self.assertRaisesRegex(RuntimeError, "boolean blocked"):
+            await fetch_geoblock_state(http_client_factory=lambda **kwargs: InvalidClient())
 
     async def test_deployed_false_blocks_create(self):
         deployment = FakeHttpClient(deployed=False)
