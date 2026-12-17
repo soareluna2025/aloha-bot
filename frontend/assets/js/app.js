@@ -769,7 +769,10 @@
       state.startPending = true;
     } else {
       if (state.stopPending) return;
-      const startWasAcknowledged = state.startPending && state.snapshot && state.snapshot.bot && state.snapshot.bot.start_in_progress === true;
+      const currentBot = state.snapshot && state.snapshot.bot;
+      const startWasAcknowledged = state.startPending && currentBot && (
+        currentBot.start_in_progress === true || currentBot.can_stop === true
+      );
       if (state.startPending && !startWasAcknowledged) return;
       state.stopPending = true;
     }
