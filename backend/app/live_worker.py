@@ -576,11 +576,13 @@ class LiveTradingEngine:
             intent = self.database.prepare_live_sell_intent(
                 idempotency_key=f"live-stop-sell:v1:{position_id}:{sell_shares}:{now_text}",
                 position_id=position_id, request=arguments, now_utc=now_text,
+                allow_stopping=True,
             )
             if intent.get("created"):
                 await submit_persisted_order(
                     self.database, sdk, order_id=intent["order_id"],
                     order_arguments=arguments, side="SELL", now_utc=now_text,
+                    allow_stopping=True,
                 )
 
         remaining_positions = self.database.live_open_positions()
