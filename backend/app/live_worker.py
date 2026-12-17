@@ -85,6 +85,7 @@ class LiveTradingEngine:
         self._sdk: Any | None = None
         self._stop = asyncio.Event()
         self._last_geoblock_check: datetime | None = None
+        self._resolution_checked_at: dict[str, datetime] = {}
         self._trading_allowed = False
         self._startup_recovery_done = False
 
@@ -333,7 +334,12 @@ class LiveTradingEngine:
             "market_id": position.get("market_id"),
             "condition_id": position.get("condition_id"),
         }
-        resolution = await self.market_service.fetch_resolution(market)
+        checked_at = self._resolution_checked_at.get(position_id)
+        if checked_at is None or (_utc_now() - checked_at).total_seconds() >= 15:
+            resolution = await self.market_service.fetch_resolution(market)
+            self._resolution_checked_at[position_id] = _utc_now()
+        else:
+            resolution = {"resolved": False, "reason": "resolution_check_throttled"}
         if resolution.get("resolved") is True:
             redeem_state = str(position.get("redeem_status") or "not_started")
             if resolution.get("outcome") == "no":
