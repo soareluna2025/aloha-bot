@@ -163,9 +163,11 @@ async def reconcile_persisted_order(
         if fill_rows:
             response_data = order.get("response_json") or {}
             expected_shares = Decimal(str(response_data.get("shares") or "0"))
-            if expected_shares > 0 and total_filled > expected_shares:
+            if expected_shares <= 0:
+                return {"status": "unresolved", "reason": "submitted_order_amount_missing"}
+            if total_filled > expected_shares:
                 return {"status": "unresolved", "reason": "fills_exceed_submitted_order_amount"}
-            terminal = "filled" if expected_shares > 0 and total_filled >= expected_shares else "cancelled"
+            terminal = "filled" if total_filled >= expected_shares else "cancelled"
             database.record_live_order_fills(
                 order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
             )
