@@ -751,19 +751,41 @@ class Database:
             if position_id:
                 remaining_orders = conn.execute(
                     """SELECT COUNT(*) FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
-                       WHERE o.position_id=? AND m.reconcile_status IN ('pending','reconciliation_required')
-                          AND o.id<>?""", (position_id, order_id)
+                       WHERE o.position_id=?
+                         AND (m.reconcile_status IN ('pending','reconciliation_required')
+                              OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled'))
+                         AND o.id<>?""", (position_id, order_id)
                 ).fetchone()[0]
-                fills = conn.execute(
-                    "SELECT COUNT(*) FROM order_fills WHERE order_id IN (SELECT id FROM orders WHERE position_id=?)",
-                    (position_id,),
-                ).fetchone()[0]
-                if not remaining_orders and not fills:
-                    conn.execute(
-                        """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
-                           WHERE id=? AND status='pending_entry'""",
-                        (reconciled_at_utc, reconciled_at_utc, position_id),
-                    )
+                if not remaining_orders:
+                    totals = conn.execute(
+                        """SELECT
+                             COALESCE(SUM(CASE WHEN f.side='BUY' THEN CAST(f.shares AS REAL) ELSE 0 END),0) AS bought,
+                             COALESCE(SUM(CASE WHEN f.side='SELL' THEN CAST(f.shares AS REAL) ELSE 0 END),0) AS sold
+                           FROM order_fills f JOIN orders o ON o.id=f.order_id
+                           WHERE o.position_id=?""",
+                        (position_id,),
+                    ).fetchone()
+                    bought = float(totals["bought"] or 0)
+                    sold = float(totals["sold"] or 0)
+                    remaining = max(0.0, bought - sold)
+                    if bought > 0 and remaining <= 0.0000001:
+                        conn.execute(
+                            """UPDATE positions SET status='closed',filled_shares='0',
+                               closed_at_utc=?,updated_at_utc=? WHERE id=?""",
+                            (reconciled_at_utc, reconciled_at_utc, position_id),
+                        )
+                    elif bought > 0:
+                        conn.execute(
+                            """UPDATE positions SET status='open',filled_shares=?,
+                               closed_at_utc=NULL,updated_at_utc=? WHERE id=?""",
+                            (format(remaining, '.12g'), reconciled_at_utc, position_id),
+                        )
+                    else:
+                        conn.execute(
+                            """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                               WHERE id=? AND status='pending_entry'""",
+                            (reconciled_at_utc, reconciled_at_utc, position_id),
+                        )
 
         self.maybe_enqueue_live_queue_low_notification(reconciled_at_utc)
 
@@ -1318,7 +1340,7 @@ class Database:
                 (response_json, reconcile, error[:500] if error else None,
                  submitted_at_utc, submitted_at_utc, order_id),
             )
-            if outcome_unknown:
+            if outcome_unknown and str(row["side"]) == "BUY" and row["position_id"]:
                 conn.execute(
                     "UPDATE positions SET status='pending_entry',updated_at_utc=? WHERE id=?",
                     (submitted_at_utc, row["position_id"]),
