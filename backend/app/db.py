@@ -1215,6 +1215,15 @@ class Database:
             side = str(row["side"]).upper()
             if side == "BUY" and live_state != "running":
                 raise RuntimeError("LIVE BUY blocked because explicit START is no longer active")
+            if side == "BUY":
+                eligibility = conn.execute(
+                    """SELECT e.state FROM match_eligibility e
+                       JOIN orders o ON o.match_id=e.source_match_id
+                       WHERE o.id=?""",
+                    (order_id,),
+                ).fetchone()
+                if eligibility is None or str(eligibility["state"]) != "eligible":
+                    raise RuntimeError("LIVE BUY blocked because match eligibility changed before POST")
             if side == "SELL" and live_state not in {"running", "stopping"}:
                 raise RuntimeError("LIVE SELL blocked because the engine is stopped")
             conn.execute(
