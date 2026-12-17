@@ -371,10 +371,12 @@ class LiveTradingEngine:
             return
         wallet_orders = await sdk.list_wallet_open_orders_all()
         if wallet_orders:
+            self._enqueue_error("wallet", "untracked_open_orders")
             return
         try:
             wallet_positions = await sdk.list_positions_all()
             if self._has_untracked_wallet_positions(wallet_positions):
+                self._enqueue_error("wallet", "untracked_positions_or_share_mismatch")
                 return
         except Exception:
             LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
