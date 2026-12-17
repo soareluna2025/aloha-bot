@@ -747,7 +747,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             request = {"asset_id": "asset-4", "side": "SELL", "shares": "10", "min_price": "0.99"}
             sell = db.prepare_live_sell_intent(
                 idempotency_key="live-sell:sell-test", position_id=buy["position_id"],
-                request=request, now_utc=stamp,
+                request=request, now_utc=stamp, allow_stopping=True,
             )
             self.assertTrue(sell["created"])
             with self.assertRaisesRegex(ValueError, "exceed available"):
@@ -755,7 +755,9 @@ class DatabaseFoundationTests(unittest.TestCase):
                     idempotency_key="live-sell:too-much", position_id=buy["position_id"],
                     request=dict(request, shares="10.01"), now_utc=stamp,
                 )
-            db.mark_live_order_submission_started(sell["order_id"], stamp)
+            db.mark_live_order_submission_started(
+                sell["order_id"], stamp, allow_stopping=True,
+            )
             db.mark_live_order_submission(
                 sell["order_id"], status="submitted", exchange_order_id="sell-exchange",
                 response={"ok": True}, submitted_at_utc=stamp,
