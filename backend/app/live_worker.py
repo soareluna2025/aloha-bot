@@ -416,6 +416,15 @@ class LiveTradingEngine:
     ) -> None:
         position_id = str(position["id"])
         source_id = str(position["source_match_id"])
+        if position_id in pending_position_ids:
+            return
+        try:
+            position_shares = Decimal(str(position.get("filled_shares") or "0"))
+        except Exception:
+            self._enqueue_error(position_id, "persisted_position_shares_invalid")
+            return
+        if not position_shares.is_finite() or position_shares <= 0:
+            return
         market = self.market_service.get_match_state(source_id) or {
             "market_id": position.get("market_id"),
             "condition_id": position.get("condition_id"),
