@@ -564,6 +564,8 @@ class DashboardSockets:
 
     async def start(self) -> None:
         if self._update_task is None or self._update_task.done():
+            # Lifespans can restart under tests; bind a fresh Event to the active loop.
+            self._update_requested = asyncio.Event()
             self._update_task = asyncio.create_task(self._run_updates(), name="dashboard-broadcast-coalescer")
 
     async def stop(self) -> None:
