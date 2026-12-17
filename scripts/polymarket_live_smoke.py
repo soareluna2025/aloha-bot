@@ -102,6 +102,8 @@ async def run() -> None:
     with tempfile.TemporaryDirectory(prefix="aloha-bot-live-e2e-") as directory:
         os.environ["ALOHABOT_DB_PATH"] = str(Path(directory) / "aloha-bot.sqlite3")
         os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "live-smoke-test-token"
+        os.environ["ALOHABOT_API_TOKEN"] = "live-smoke-dashboard-token"
+        dashboard_headers = {"Authorization": "Bearer live-smoke-dashboard-token"}
 
         # Import after setting the temporary DB path so the application globals
         # bind only to this isolated test database.
@@ -159,7 +161,10 @@ async def run() -> None:
                 refreshed = {}
                 for sample in samples:
                     source_id = str(sample["fixture_id"])
-                    response = await client.post(f"/api/v1/polymarket/matches/{source_id}/refresh")
+                    response = await client.post(
+                        f"/api/v1/polymarket/matches/{source_id}/refresh",
+                        headers=dashboard_headers,
+                    )
                     if response.status_code != 200:
                         raise RuntimeError(f"Polymarket refresh failed for {source_id}: {response.status_code} {response.text}")
                     state = response.json()
@@ -187,7 +192,9 @@ async def run() -> None:
                         raise RuntimeError(f"Unexpected Data API history shape for {source_id}.")
                     histories[source_id] = len(history["data"])
 
-                dashboard_response = await client.get("/api/v1/dashboard")
+                dashboard_response = await client.get(
+                    "/api/v1/dashboard", headers=dashboard_headers,
+                )
                 if dashboard_response.status_code != 200:
                     raise RuntimeError(f"Dashboard failed: HTTP {dashboard_response.status_code}")
                 dashboard = dashboard_response.json()
