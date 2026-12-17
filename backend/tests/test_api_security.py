@@ -142,6 +142,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
             patch.object(main_module, "polymarket_account_status", return_value=account),
             patch.object(main_module, "bot_dashboard_status", return_value=bot),
             patch.object(main_module.PAPER, "status", return_value={}),
+            patch.object(main_module.POLYMARKET.store, "all", return_value={}),
             patch.object(main_module, "SYNTHETIC_PAPER_ENABLED", False),
             patch.object(main_module, "LIVE_START_IN_PROGRESS", True),
         ):
