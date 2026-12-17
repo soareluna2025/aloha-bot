@@ -1224,6 +1224,53 @@ class Database:
                 ).fetchone()
                 if eligibility is None or str(eligibility["state"]) != "eligible":
                     raise RuntimeError("LIVE BUY blocked because match eligibility changed before POST")
+                snapshot = conn.execute(
+                    """SELECT s.payload_json FROM selected_matches s
+                       JOIN orders o ON o.match_id=s.source_match_id WHERE o.id=?""",
+                    (order_id,),
+                ).fetchone()
+                if snapshot is None:
+                    raise RuntimeError("LIVE BUY blocked because the latest Aloha match snapshot is missing")
+                try:
+                    match = json.loads(snapshot["payload_json"])
+                    source = match.get("source") if isinstance(match, dict) else None
+                    score = match.get("score") if isinstance(match, dict) else None
+                    cards = match.get("cards") if isinstance(match, dict) else None
+                    source_id = str(match.get("source_match_id") or "")
+                    fixture_id = str((source or {}).get("fixture_id") or "")
+                    status = str(match.get("status") or "").strip().casefold().replace("-", "_")
+                    status_short = str(match.get("status_short") or "").strip().upper()
+                    home_score, away_score = int(score["home"]), int(score["away"])
+                    home_red, away_red = int(cards["home_red"]), int(cards["away_red"])
+                    minute = int(match.get("minute"))
+                    added_time = int(match.get("added_time") or 0)
+                    updated = datetime.fromisoformat(
+                        str(match.get("updated_at_utc") or "").replace("Z", "+00:00")
+                    )
+                    started = datetime.fromisoformat(started_at_utc.replace("Z", "+00:00"))
+                    if updated.tzinfo is None or started.tzinfo is None:
+                        raise ValueError("match timestamps must include a timezone")
+                    age_seconds = (
+                        started.astimezone(timezone.utc) - updated.astimezone(timezone.utc)
+                    ).total_seconds()
+                    from .paper import MAX_MATCH_AGE_SECONDS
+                    valid_snapshot = (
+                        source_id == str(match.get("source_match_id") or "")
+                        and bool(source_id) and fixture_id == source_id
+                        and (status in {"live", "in_play", "inplay"}
+                             or status_short in {"1H", "2H", "ET", "LIVE"})
+                        and home_score == 0 and away_score == 0
+                        and home_red == 0 and away_red == 0
+                        and 0 <= minute + added_time < 60
+                        and -5 <= age_seconds <= MAX_MATCH_AGE_SECONDS
+                    )
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    valid_snapshot = False
+                if not valid_snapshot:
+                    raise RuntimeError(
+                        "LIVE BUY blocked because the latest match is no longer 0-0, "
+                        "red-card-free, before minute 60, live, and fresh"
+                    )
             if side == "SELL" and live_state not in {"running", "stopping"}:
                 raise RuntimeError("LIVE SELL blocked because the engine is stopped")
             conn.execute(
