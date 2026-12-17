@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
 import asyncio
 import json
 import tempfile
@@ -115,6 +117,75 @@ class PolymarketReadOnlyTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+
+    def _refresh_fixture(self, source_id):
+        return {
+            "source_match_id": source_id,
+            "source": {"fixture_id": 12345},
+            "home_team": {"name": "Home"},
+            "away_team": {"name": "Away"},
+            "kickoff_utc": (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat(),
+            "status_short": "1H",
+        }
+
+    async def test_many_waiters_on_small_executor_do_not_deadlock(self):
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
+        self.service.discover = AsyncMock(return_value={"status": "ambiguous", "reason": "t"})
+        match = self._refresh_fixture("many")
+        results = await asyncio.wait_for(
+            asyncio.gather(*(self.service.refresh_match(match) for _ in range(12))), timeout=5
+        )
+        self.assertEqual(len(results), 12)
+        self.service.discover.assert_awaited_once()
+
+    async def test_different_matches_refresh_in_parallel(self):
+        both_started, started = asyncio.Event(), []
+
+        async def discover(match):
+            started.append(match["source_match_id"])
+            if len(started) == 2:
+                both_started.set()
+            await both_started.wait()
+            return {"status": "ambiguous", "reason": "t"}
+
+        self.service.discover = discover
+        await asyncio.wait_for(asyncio.gather(
+            self.service.refresh_match(self._refresh_fixture("a")),
+            self.service.refresh_match(self._refresh_fixture("b")),
+        ), timeout=5)
+
+    async def test_cancelled_owner_hands_over_and_cancelled_waiter_is_harmless(self):
+        started, release, calls = asyncio.Event(), asyncio.Event(), []
+
+        async def discover(match):
+            calls.append(1)
+            started.set()
+            await release.wait()
+            return {"status": "ambiguous", "reason": "t"}
+
+        self.service.discover = discover
+        match = self._refresh_fixture("cancel")
+        owner = asyncio.create_task(self.service.refresh_match(match))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        dropped = asyncio.create_task(self.service.refresh_match(match))
+        kept = asyncio.create_task(self.service.refresh_match(match))
+        await asyncio.sleep(0.05)
+        dropped.cancel()
+        owner.cancel()
+        release.set()
+        result = await asyncio.wait_for(kept, timeout=5)
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.service._inflight, {})
+
+    async def test_stale_poll_snapshot_does_not_erase_newly_selected_match(self):
+        match = self._refresh_fixture("late")
+        self.service.discover = AsyncMock(return_value={"status": "ambiguous", "reason": "t"})
+        await self.service.refresh_match(match)
+        # The poll cycle decided "not selected" from an older, empty snapshot.
+        self.service.database = type("Db", (), {"selected_matches": lambda _: [match]})()
+        self.assertFalse(self.service._mark_not_selected_if_still_absent("late"))
+        self.assertEqual(self.service.store.get("late")["status"], "ambiguous")
 
     async def test_polling_keeps_finished_fixture_selected_while_paper_position_is_open(self):
         from unittest.mock import patch

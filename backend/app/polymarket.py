@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import Future
 import json
 import logging
 import re
@@ -191,6 +192,10 @@ def estimate_buy(book: dict[str, Any] | None, budget_usdc: Decimal) -> dict[str,
     }
 
 
+# Result given to waiters when the caller that owned a refresh was cancelled.
+_ABANDONED = object()
+
+
 class PolymarketStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -257,7 +262,11 @@ class PolymarketService:
         self._ws_last_pong_at: str | None = None
         self._wake = asyncio.Event()
         self._book_versions: dict[str, int] = {}
-        self._match_locks: dict[str, threading.Lock] = {}
+        # match_id -> (fixture fingerprint, result of the refresh now running).
+        # Deliberately kept across initialize(). concurrent.futures.Future works
+        # across event loops and waiting on it never occupies an executor thread.
+        self._inflight: dict[str, tuple[str, Future]] = {}
+        self._inflight_guard = threading.Lock()
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -306,9 +315,6 @@ class PolymarketService:
         except RuntimeError:
             self._loop = None
         self._update_callback_pending = False
-        # Keep per-match locks for the lifetime of the service. Replacing this
-        # registry during re-initialization can split concurrent refreshes
-        # across two locks for the same match.
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._ws_task = None
@@ -571,28 +577,58 @@ class PolymarketService:
             self._books[asset_id] = book
 
     async def refresh_match(self, match: dict[str, Any]) -> dict[str, Any]:
+        """Run at most one refresh per match; concurrent callers share its result."""
         match_id = str(match.get("source_match_id") or "")
         if not match_id:
             return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
-        # Aloha ingestion and dashboard requests may be served from different
-        # asyncio loops. A threading lock serializes the persisted refresh
-        # sequence safely across those loops.
-        lock = self._match_locks.setdefault(match_id, threading.Lock())
-        acquire_task = asyncio.create_task(asyncio.to_thread(lock.acquire))
+        fingerprint = repr((
+            (match.get("home_team") or match.get("home") or {}).get("name"),
+            (match.get("away_team") or match.get("away") or {}).get("name"),
+            match.get("kickoff_utc"),
+            (match.get("source") or {}).get("fixture_id"),
+        ))
+        while True:
+            with self._inflight_guard:
+                running = self._inflight.get(match_id)
+                if running is None:
+                    future: Future = Future()
+                    self._inflight[match_id] = (fingerprint, future)
+                    break
+            running_fingerprint, running_future = running
+            # shield: cancelling one waiter must not cancel the shared result.
+            result = await asyncio.shield(asyncio.wrap_future(running_future))
+            if result is not _ABANDONED and running_fingerprint == fingerprint:
+                return dict(result)
+            # Owner was cancelled, or it refreshed older fixture data: run again.
         try:
-            await asyncio.shield(acquire_task)
+            result = await self._refresh_match_locked(match)
         except asyncio.CancelledError:
-            # to_thread cannot cancel a blocking acquire. If this coroutine is
-            # cancelled while queued, release the lock once the worker obtains
-            # it so a later refresh cannot deadlock permanently.
-            acquired = await acquire_task
-            if acquired:
-                lock.release()
+            self._finish_refresh(match_id)
+            future.set_result(_ABANDONED)
             raise
-        try:
-            return await self._refresh_match_locked(match)
-        finally:
-            lock.release()
+        except BaseException as exc:
+            self._finish_refresh(match_id)
+            future.set_exception(exc)
+            raise
+        self._finish_refresh(match_id)
+        future.set_result(result)
+        return result
+
+    def _finish_refresh(self, match_id: str) -> None:
+        with self._inflight_guard:
+            self._inflight.pop(match_id, None)
+
+    def _mark_not_selected_if_still_absent(self, source_id: str) -> bool:
+        """Never let a poll cycle with an old selection snapshot erase a newer match."""
+        with self._inflight_guard:
+            if source_id in self._inflight:
+                return False
+            for item in self.database.selected_matches():
+                if (str(item.get("source_match_id")) == source_id
+                        and item.get("eligibility_state", "eligible") != "disqualified"
+                        and within_selection_window(item)):
+                    return False
+            return self._mark_not_selected(source_id)
 
     async def _refresh_match_locked(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
@@ -851,7 +887,7 @@ class PolymarketService:
                 selected_ids = {str(m.get("source_match_id")) for m in selected}
                 stored_states = await asyncio.to_thread(self.store.all)
                 for source_id in set(stored_states) - selected_ids:
-                    await asyncio.to_thread(self._mark_not_selected, source_id)
+                    await asyncio.to_thread(self._mark_not_selected_if_still_absent, source_id)
                 await asyncio.to_thread(self._mark_connectivity_stale)
             except asyncio.CancelledError:
                 raise
