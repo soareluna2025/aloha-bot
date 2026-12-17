@@ -17,6 +17,7 @@ class FakeSDK:
         self.create_calls = []
         self.post_calls = []
         self.positions = []
+        self.balance = "100000000"
         self.redeem_calls = []
         self.order_response = {
             "ok": True, "order_id": "exchange-live-worker",
@@ -32,7 +33,7 @@ class FakeSDK:
         return {"is_fully_approved": self.approved}
 
     async def get_collateral_balance_allowance(self):
-        return {"balance": "100000000"}
+        return {"balance": self.balance}
 
     async def list_wallet_open_orders_all(self):
         return []
@@ -178,6 +179,24 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
         self.assertTrue(any("trading_approvals_missing" in message for _, message in self.telegram.messages))
+
+    async def test_preflight_allows_existing_position_with_no_free_collateral(self):
+        await self._create_open_position()
+        self.sdk.balance = "0"
+        result = await self.engine.preflight()
+        self.assertTrue(result["live_work_pending"])
+        self.assertFalse(result["entry_budget_ready"])
+
+    async def test_preflight_rejects_unfunded_fixed_stake_before_new_entries(self):
+        self.db.update_bot_settings(
+            max_buy_price_cents=85, updated_at_utc=self.stamp,
+            stake_mode="fixed", stake_amount_usdc=10,
+        )
+        self.sdk.balance = "5000000"
+        with self.assertRaisesRegex(LiveTradingPreflightError, "below the saved fixed stake"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
 
     async def test_preflight_blocks_untracked_wallet_positions(self):
         self.sdk.positions = [{
