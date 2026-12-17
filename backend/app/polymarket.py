@@ -830,7 +830,7 @@ class PolymarketService:
 
     async def _websocket_loop(self) -> None:
         while not self._stop.is_set():
-            asset_ids = sorted(self.store.asset_ids())
+            asset_ids = sorted(await asyncio.to_thread(self.store.asset_ids))
             if not asset_ids:
                 await asyncio.sleep(2)
                 continue
@@ -844,13 +844,13 @@ class PolymarketService:
 
                     async def receive_messages() -> None:
                         while not self._stop.is_set():
-                            if sorted(self.store.asset_ids()) != asset_ids:
+                            if sorted(await asyncio.to_thread(self.store.asset_ids)) != asset_ids:
                                 return
                             message = await ws.recv()
                             if message == "PONG":
                                 pong_received.set()
                                 self._ws_last_pong_at = utc_now()
-                                self._set_connectivity("connected", "Polymarket WebSocket heartbeat confirmed.")
+                                await asyncio.to_thread(self._set_connectivity, "connected", "Polymarket WebSocket heartbeat confirmed.")
                                 continue
                             if message == "PING":
                                 async with send_lock:
@@ -860,9 +860,12 @@ class PolymarketService:
                                 events = json.loads(message)
                             except (TypeError, ValueError):
                                 continue
-                            for event in (events if isinstance(events, list) else [events]):
-                                if isinstance(event, dict):
-                                    self._apply_market_event(event)
+                            valid_events = [
+                                event for event in (events if isinstance(events, list) else [events])
+                                if isinstance(event, dict)
+                            ]
+                            if valid_events:
+                                await asyncio.to_thread(self._apply_market_events, valid_events)
 
                     async def send_heartbeats() -> None:
                         loop = asyncio.get_running_loop()
@@ -910,7 +913,7 @@ class PolymarketService:
                                 task.result()
                             if self._stop.is_set():
                                 disconnect_reason = "service_stopping"
-                            elif sorted(self.store.asset_ids()) != asset_ids:
+                            elif sorted(await asyncio.to_thread(self.store.asset_ids)) != asset_ids:
                                 disconnect_reason = "subscription_changed"
                             else:
                                 raise ConnectionError(
@@ -938,7 +941,7 @@ class PolymarketService:
                         await asyncio.gather(*tasks, return_exceptions=True)
             except asyncio.CancelledError:
                 disconnect_reason = "service_stopping"
-                self._invalidate_quotes(disconnect_reason)
+                await asyncio.to_thread(self._invalidate_quotes, disconnect_reason)
                 LOGGER.info(
                     "Polymarket market WebSocket disconnected at %s: %s",
                     utc_now(), disconnect_reason,
@@ -962,9 +965,10 @@ class PolymarketService:
                     await asyncio.sleep(0.1)
 
     async def _resync_assets(self, asset_ids: list[str]) -> None:
+        all_states = await asyncio.to_thread(self.store.all)
         states = {
             str(item.get("yes_asset_id")): item
-            for item in self.store.all().values()
+            for item in all_states.values()
             if item.get("status") == "matched" and str(item.get("yes_asset_id") or "") in asset_ids
         }
         semaphore = asyncio.Semaphore(8)
@@ -977,8 +981,8 @@ class PolymarketService:
                     if version_before_request != self._book_versions.get(asset_id, 0):
                         return
                     self._set_book_snapshot(state, book, "rest")
-                    self.store.save(str(state["source_match_id"]), state)
-                    self._set_connectivity("connected", "CLOB YES order book resync confirmed.")
+                    await asyncio.to_thread(self.store.save, str(state["source_match_id"]), state)
+                    await asyncio.to_thread(self._set_connectivity, "connected", "CLOB YES order book resync confirmed.")
                     self._emit_update()
                 except Exception as exc:
                     LOGGER.warning("CLOB resync failed for asset %s: %s", asset_id, exc)
@@ -988,7 +992,7 @@ class PolymarketService:
                         state["over_05_yes_best_ask_cents_exact"] = None
                         state["book"] = None
                         state["quote_connection"] = "error"
-                        self.store.save(str(state["source_match_id"]), state)
+                        await asyncio.to_thread(self.store.save, str(state["source_match_id"]), state)
 
         await asyncio.gather(
             *(sync(asset_id, state) for asset_id, state in states.items()),
@@ -1014,6 +1018,10 @@ class PolymarketService:
             self.store.save(source_id, state)
         self._books.clear()
         self._emit_update()
+
+    def _apply_market_events(self, events: list[dict[str, Any]]) -> None:
+        for event in events:
+            self._apply_market_event(event)
 
     def _apply_market_event(self, event: dict[str, Any]) -> None:
         event_type = str(event.get("event_type") or event.get("type") or "")
