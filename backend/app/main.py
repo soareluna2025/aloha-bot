@@ -541,7 +541,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="Aloha-Bot API",
     version="0.2.0",
-    description="Aloha selected-match ingestion and dashboard. Trading execution remains disabled.",
+    description="Aloha selected-match dashboard with LIVE execution behind explicit START and read-only wallet, approval, and server-IP geoblock preflight. No automatic approvals.",
     lifespan=lifespan,
 )
 app.include_router(polymarket_account_router)
