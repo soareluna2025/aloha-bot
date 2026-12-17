@@ -53,8 +53,16 @@ class BotPriceSettingsApiTests(unittest.TestCase):
                     main.update_bot_price_settings(payload)
                 self.assertEqual(raised.exception.status_code, 422)
 
+    def test_put_accepts_two_decimal_buy_and_sell_prices(self):
+        result = main.update_bot_price_settings({
+            "max_buy_price_cents_exact": "85.12",
+            "min_sell_price_cents_exact": "99.12",
+        })
+        self.assertEqual(result["max_buy_price_cents_exact"], "85.12")
+        self.assertEqual(result["min_sell_price_cents_exact"], "99.12")
+
     def test_put_rejects_values_outside_range_and_non_integer_values(self):
-        for value in (59, 96, 85.5, True, "invalid", None):
+        for value in (59, 96, 85.123, True, "invalid", None):
             with self.subTest(value=value):
                 with self.assertRaises(HTTPException) as raised:
                     main.update_bot_price_settings({"max_buy_price_cents": value})
