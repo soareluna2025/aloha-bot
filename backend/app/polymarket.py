@@ -829,10 +829,15 @@ class PolymarketService:
                                     self._apply_market_event(event)
 
                     async def send_heartbeats() -> None:
+                        loop = asyncio.get_running_loop()
+                        next_ping_at = loop.time() + WS_HEARTBEAT_INTERVAL_SECONDS
                         while not self._stop.is_set():
-                            await asyncio.sleep(WS_HEARTBEAT_INTERVAL_SECONDS)
+                            await asyncio.sleep(max(0.0, next_ping_at - loop.time()))
                             if self._stop.is_set():
                                 return
+                            # Keep PING cadence anchored to connection time, not PONG
+                            # arrival time, so network latency cannot stretch intervals.
+                            next_ping_at += WS_HEARTBEAT_INTERVAL_SECONDS
                             # Clear before sending so a delayed PONG from an earlier
                             # heartbeat cannot satisfy the current heartbeat.
                             pong_received.clear()
