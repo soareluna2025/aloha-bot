@@ -885,13 +885,22 @@ class LiveTradingEngine:
                 shares = Decimal(str(position.get("filled_shares") or "0"))
             except Exception:
                 return
-            if best_bid >= Decimal("0.99") and shares > 0:
+            settings = self.database.get_bot_settings()
+            min_sell_x100 = settings.get("min_sell_price_cents_x100", 9900)
+            if (isinstance(min_sell_x100, bool) or not isinstance(min_sell_x100, int)
+                    or not 8000 <= min_sell_x100 <= 9999):
+                self._enqueue_error(position_id, "minimum_sell_price_setting_invalid")
+                return
+            min_sell_price = Decimal(min_sell_x100) / Decimal("10000")
+            if best_bid >= min_sell_price and shares > 0:
                 if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
                     return
                 if not await self._refresh_execution_gate(sdk, _utc_now(), force=True):
                     return
-                arguments = build_fak_sell_arguments(str(position["asset_id"]), shares)
+                arguments = build_fak_sell_arguments(
+                    str(position["asset_id"]), shares, min_price=min_sell_price,
+                )
                 intent = self.database.prepare_live_sell_intent(
                     idempotency_key=f"live-sell:{position_id}:{shares}:{now_utc}",
                     position_id=position_id, request=arguments, now_utc=now_utc,
