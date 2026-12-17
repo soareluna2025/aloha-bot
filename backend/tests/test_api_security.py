@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from fastapi.websockets import WebSocketDisconnect
+from fastapi import HTTPException
 
 TEST_HOME = tempfile.TemporaryDirectory()
 os.environ.setdefault("ALOHABOT_DB_PATH", os.path.join(TEST_HOME.name, "api-security.sqlite3"))
@@ -146,6 +148,51 @@ class DashboardApiSecurityTests(unittest.TestCase):
             with self.assertRaises(WebSocketDisconnect):
                 with self.client.websocket_connect("/ws/dashboard") as websocket:
                     websocket.receive_json()
+
+
+class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_cancels_start_while_read_only_preflight_is_in_progress(self):
+        from backend.app import main as main_module
+
+        main_module.DB.initialize()
+        with main_module.DB.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+
+        preflight_started = asyncio.Event()
+        release_preflight = asyncio.Event()
+
+        async def delayed_preflight():
+            preflight_started.set()
+            await release_preflight.wait()
+            return {"server_ip": "192.0.2.10", "available_usdc": "1"}
+
+        with (
+            patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
+            patch.object(main_module, "polymarket_account_status", return_value={}),
+            patch.object(main_module, "polymarket_account_readiness", return_value=(True, [])),
+            patch.object(main_module.LIVE_ENGINE, "preflight", new=delayed_preflight),
+            patch.object(main_module.LIVE_ENGINE, "notify_start") as notify_start,
+            patch.object(main_module.sockets, "broadcast", new_callable=AsyncMock),
+            patch.object(main_module.DB, "maybe_enqueue_live_queue_low_notification"),
+        ):
+            start_task = asyncio.create_task(main_module.start_bot())
+            await asyncio.wait_for(preflight_started.wait(), timeout=1.0)
+
+            stop_result = await main_module.stop_bot()
+            self.assertEqual(stop_result["state"], "stopped")
+            self.assertIn("anulat", stop_result["message"].casefold())
+
+            release_preflight.set()
+            with self.assertRaises(HTTPException) as raised:
+                await asyncio.wait_for(start_task, timeout=1.0)
+
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertEqual(raised.exception.detail["code"], "start_cancelled_by_stop")
+            notify_start.assert_not_called()
+
+        with main_module.DB.connection() as conn:
+            row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+        self.assertEqual(row["state"], "stopped")
 
 
 if __name__ == "__main__":
