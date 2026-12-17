@@ -244,7 +244,7 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
             if "stake_amount_usdc" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
-            conn.execute("PRAGMA user_version = 8")
+            conn.execute("PRAGMA user_version = 9")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
