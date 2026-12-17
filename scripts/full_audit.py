@@ -101,6 +101,10 @@ def static_audit() -> None:
     discovery = read("backend/app/polymarket_discovery.py")
     db = read("backend/app/db.py")
     telegram = read("backend/app/telegram.py")
+    live_trading = read("backend/app/live_trading.py")
+    frontend_js = read("frontend/assets/js/app.js")
+    frontend_html = read("frontend/index.html")
+    frontend_css = read("frontend/assets/css/app.css")
     service = read("deploy/aloha-bot.service")
     readme = read("README.md")
     api_doc = read("docs/dashboard-api.md")
@@ -159,6 +163,42 @@ def static_audit() -> None:
         finding("CRITICAL", "LIVE safety", "LIVE poate fi armat de o stare legacy",
                 "Starea PAPER/legacy nu este izolată de controlul persistent LIVE.",
                 "Folosește un control LIVE separat, cu starea inițială stopped, armat doar de START explicit.")
+
+    precise_price_contract = all((
+        "max_buy_price_cents_x100" in db,
+        "min_sell_price_cents_x100" in db,
+        "max_buy_price_cents_exact" in main,
+        "min_sell_price_cents_exact" in main,
+        "max_buy_price_cents_x100" in live_trading,
+        "min_sell_price_cents_x100" in live_worker,
+        "min_price=min_sell_price" in live_worker,
+        'id="maxBuyPriceSlider"' in frontend_html,
+        'id="minSellPriceSlider"' in frontend_html,
+        "function renderSellPriceSettings" in frontend_js,
+        ".sell-price-card" in frontend_css,
+    ))
+    add_check("Praguri BUY/SELL cu precizie de 0,01 cent",
+              "PASS" if precise_price_contract else "FAIL",
+              f"SQLite/API/engine/frontend aligned={precise_price_contract}")
+    if not precise_price_contract:
+        finding("HIGH", "settings/BUY-SELL",
+                "Contractul pragurilor precise BUY/SELL nu este aliniat",
+                "Lipsește una dintre coloanele SQLite, validările API, folosirea pragului în motor sau controlul din interfață.",
+                "Aliniază schema, API-ul, motorul LIVE, HTML, JavaScript și CSS; adaugă teste de persistență și execuție.")
+
+    full_position_gate = (
+        "if positions or pending or not self._trading_allowed:" in live_worker
+        and "await self._maybe_buy(sdk, now, now_text)" in live_worker
+        and "remaining = max(Decimal(\"0\"), bought - sold)" in db
+    )
+    add_check("Blocare BUY până la închiderea integrală a poziției",
+              "PASS" if full_position_gate else "FAIL",
+              f"BUY gate waits for open positions/pending orders and DB calculates remaining shares={full_position_gate}")
+    if not full_position_gate:
+        finding("CRITICAL", "LIVE safety",
+                "Motorul poate trece la următorul BUY înainte de vânzarea integrală",
+                "Nu este confirmată bariera care blochează BUY cât timp poziția sau ordinele sale sunt încă deschise.",
+                "Păstrează BUY blocat până când sold shares acoperă integral shares cumpărate și reconcilierea ordinelor este completă.")
 
     try:
         tree = ast.parse(poly)
