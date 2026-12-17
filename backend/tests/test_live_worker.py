@@ -79,6 +79,7 @@ class FakeMarketService:
     def __init__(self, now_text):
         self.now_text = now_text
         self.best_bid = "0.10"
+        self.tick_size = "0.0001"
         self.resolution = {"resolved": False, "reason": "market_not_closed"}
 
     def get_match_state(self, source_id):
