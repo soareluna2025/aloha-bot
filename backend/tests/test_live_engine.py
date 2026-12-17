@@ -243,5 +243,80 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order["status"], "no_fill")
 
 
+    def _create_filled_buy_position(self, shares="10"):
+        intent = create_buy_intent(self.database)
+        self.database.record_live_order_fills(
+            intent["order_id"],
+            [{"trade_id": "buy-fill-1", "side": "BUY", "shares": shares,
+              "price": "0.80", "fee": "0", "filled_at_utc": STAMP}],
+            STAMP, terminal_status="filled",
+        )
+        return intent
+
+    def _create_sell_intent(self, position_id, shares, key):
+        return self.database.prepare_live_sell_intent(
+            idempotency_key=key, position_id=position_id,
+            request={"side": "SELL", "shares": shares, "asset_id": "asset-7"},
+            now_utc=STAMP,
+        )
+
+    def test_sell_partial_fill_replay_is_idempotent_and_remaining_shares_can_be_sold(self):
+        buy = self._create_filled_buy_position("10")
+        sell = self._create_sell_intent(buy["position_id"], "4", "sell-partial-1")
+        self.database.mark_live_order_submission(
+            sell["order_id"], status="submitted", exchange_order_id="exchange-sell-1",
+            response={"accepted": True}, submitted_at_utc=STAMP,
+        )
+        fill = [{"trade_id": "sell-fill-1", "side": "SELL", "shares": "4",
+                 "price": "0.99", "fee": "0", "filled_at_utc": STAMP}]
+        self.database.record_live_order_fills(
+            sell["order_id"], fill, STAMP, terminal_status="cancelled",
+        )
+        self.database.record_live_order_fills(
+            sell["order_id"], fill, STAMP, terminal_status="cancelled",
+        )
+        with self.database.connection() as conn:
+            position = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?",
+                (buy["position_id"],),
+            ).fetchone()
+        self.assertEqual(position["status"], "open")
+        self.assertEqual(float(position["filled_shares"]), 6.0)
+        next_sell = self._create_sell_intent(
+            buy["position_id"], "6", "sell-remaining-1",
+        )
+        self.assertTrue(next_sell["created"])
+
+    def test_sell_unknown_no_fill_restores_open_position_without_auto_retry(self):
+        buy = self._create_filled_buy_position("10")
+        sell = self._create_sell_intent(buy["position_id"], "4", "sell-unknown-1")
+        self.database.mark_live_order_submission(
+            sell["order_id"], status="submission_unknown", exchange_order_id=None,
+            response=None, submitted_at_utc=STAMP, error="timeout", outcome_unknown=True,
+        )
+        with self.database.connection() as conn:
+            position = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?",
+                (buy["position_id"],),
+            ).fetchone()
+        self.assertEqual(position["status"], "open")
+        self.assertEqual(float(position["filled_shares"]), 10.0)
+        with self.assertRaisesRegex(RuntimeError, "already pending"):
+            self._create_sell_intent(buy["position_id"], "10", "sell-must-stay-locked")
+        self.database.mark_live_order_reconciled_without_fill(
+            sell["order_id"], final_status="no_fill", reconciled_at_utc=STAMP,
+        )
+        with self.database.connection() as conn:
+            position = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?",
+                (buy["position_id"],),
+            ).fetchone()
+        self.assertEqual(position["status"], "open")
+        self.assertEqual(float(position["filled_shares"]), 10.0)
+        retry = self._create_sell_intent(
+            buy["position_id"], "10", "sell-after-confirmed-no-fill",
+        )
+        self.assertTrue(retry["created"])
+
 if __name__ == "__main__":
     unittest.main()
