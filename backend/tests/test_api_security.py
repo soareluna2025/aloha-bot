@@ -77,7 +77,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
         self.client.cookies.set("aloha_dashboard_session", "s" * 48)
         with (
             patch.dict(os.environ, {"ALOHABOT_API_TOKEN": API_TOKEN}),
-            patch("backend.app.api_auth.sqlite3.connect", side_effect=sqlite3.OperationalError("database is locked")),
+            patch("backend.app.api_auth._connect_session_db", side_effect=sqlite3.OperationalError("database is locked")),
         ):
             response = self.client.get("/api/v1/dashboard")
         self.assertEqual(response.status_code, 503, response.text)
