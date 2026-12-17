@@ -149,6 +149,10 @@ rollback() {
     echo "Instalarea a eșuat; restaurez codul anterior. Baza de date activă este păstrată pentru a nu pierde operațiuni noi." >&2
     systemctl stop "${SERVICE}" || true
     run_git reset --hard "${OLD_SHA}" || true
+    if [[ -f "${DB_FILE}" ]]; then
+      chown "${DB_OWNER}" "${DB_FILE}" || true
+      chmod "${DB_MODE}" "${DB_FILE}" || true
+    fi
     systemctl start "${SERVICE}" || true
     echo "Codul a fost restaurat; baza de date a fost păstrată pentru a nu pierde operațiuni noi." >&2
     echo "Backup SQLite pentru restaurare manuală dacă este necesar: ${BACKUP_DIR}/aloha-bot.sqlite3" >&2
