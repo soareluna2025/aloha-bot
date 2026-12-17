@@ -332,6 +332,7 @@ def static_audit() -> None:
         syntax is not None and syntax.returncode == 0
         and (chr(36) + "{TARGET_SHA}" + '" != "' + chr(36) + "{EXPECTED_TARGET_SHA}") in installer
         and merge_at >= 0 and deploy_flag_at >= 0 and deploy_flag_at < merge_at
+        and service_stopped_before_merge
         and '"integrity_check"' in installer
         and '"quick_check"' in installer
         and "sha256sum -c database-backup.sha256" in installer
@@ -355,6 +356,8 @@ def static_audit() -> None:
         and "systemctl restart" not in retired_installer
     )
     rollback_before_merge = deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at
+    deploy_section = installer[deploy_flag_at:merge_at] if rollback_before_merge else ""
+    service_stopped_before_merge = 'systemctl stop "${SERVICE}"' in deploy_section
     backup_checks = (
         "integrity_check" in installer and "quick_check" in installer
         and "sha256sum -c database-backup.sha256" in installer
@@ -363,7 +366,7 @@ def static_audit() -> None:
     add_check(
         "Safe installer syntax, rollback and backup gates",
         "PASS" if installer_safe else "FAIL",
-        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={exact_pin}; rollback armed before merge={rollback_before_merge}; SQLite integrity/quick/hash checks={backup_checks}; stake settings snapshot+post-migration equality={'STAKE_SETTINGS_BEFORE' in installer and 'STAKE_SETTINGS_AFTER' in installer and 'stake-settings.before.txt' in installer and 'stake-settings.after.txt' in installer}; no firewall/systemd mutation={no_system_mutation}",
+        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={exact_pin}; rollback armed before merge={rollback_before_merge}; service stopped before file replacement={service_stopped_before_merge}; SQLite integrity/quick/hash checks={backup_checks}; stake settings snapshot+post-migration equality={'STAKE_SETTINGS_BEFORE' in installer and 'STAKE_SETTINGS_AFTER' in installer and 'stake-settings.before.txt' in installer and 'stake-settings.after.txt' in installer}; no firewall/systemd mutation={no_system_mutation}",
     )
     if not installer_safe:
         finding(
