@@ -7,7 +7,7 @@ APP_USER="alohabot"
 PRODUCTION_BRANCH="fix/stockholm-telegram-20261215"
 TARGET_BRANCH="feat/real-trading-deposit-wallet"
 MINIMUM_COMMIT="140a8b20c20934960c3ae4c3d61b4ad54e8fd345"
-EXPECTED_DB_SCHEMA_VERSION="10"
+EXPECTED_DB_SCHEMA_VERSION="11"
 SERVICE="aloha-bot-api.service"
 DB_FILE="/var/lib/aloha-bot/aloha-bot.sqlite3"
 ENV_FILE="/etc/aloha-bot/aloha-bot.env"
@@ -72,17 +72,19 @@ try:
     if row is None:
         raise SystemExit("Saved bot_settings row is missing; refusing deployment.")
     price, mode, amount = int(row[0]), str(row[1]), int(row[2])
-    if not 60 <= price <= 95 or mode not in {"fixed", "unlimited"} or not 1 <= amount <= 5000:
-        raise SystemExit("Saved stake settings are invalid; refusing deployment.")
-    print(f"{price}|{mode}|{amount}")
+    buy_x100 = int(conn.execute("SELECT max_buy_price_cents_x100 FROM bot_settings WHERE id=1").fetchone()[0]) if "max_buy_price_cents_x100" in columns else price * 100
+    sell_x100 = int(conn.execute("SELECT min_sell_price_cents_x100 FROM bot_settings WHERE id=1").fetchone()[0]) if "min_sell_price_cents_x100" in columns else 9900
+    if not 60 <= price <= 95 or not 6000 <= buy_x100 <= 9500 or not 8000 <= sell_x100 <= 9999 or mode not in {"fixed", "unlimited"} or not 1 <= amount <= 5000:
+        raise SystemExit("Saved price/stake settings are invalid; refusing deployment.")
+    print(f"{price}|{mode}|{amount}|{buy_x100}|{sell_x100}")
 finally:
     conn.close()
 PY
 )"
-[[ "${STAKE_SETTINGS_BEFORE}" =~ ^[0-9]+\|(fixed|unlimited)\|[0-9]+$ ]] || {
-  echo "Nu pot confirma setările de miză salvate; instalarea este oprită." >&2; exit 1;
+[[ "${STAKE_SETTINGS_BEFORE}" =~ ^[0-9]+\|(fixed|unlimited)\|[0-9]+\|[0-9]+\|[0-9]+$ ]] || {
+  echo "Nu pot confirma setările de preț/miză salvate; instalarea este oprită." >&2; exit 1;
 }
-IFS='|' read -r SAVED_MAX_BUY_PRICE SAVED_STAKE_MODE SAVED_STAKE_AMOUNT <<< "${STAKE_SETTINGS_BEFORE}"
+IFS='|' read -r SAVED_MAX_BUY_PRICE SAVED_STAKE_MODE SAVED_STAKE_AMOUNT SAVED_MAX_BUY_X100 SAVED_MIN_SELL_X100 <<< "${STAKE_SETTINGS_BEFORE}"
 if [[ "${SAVED_STAKE_MODE}" != "fixed" || "${SAVED_STAKE_AMOUNT}" != "1" ]]; then
   echo "Setarea obligatorie este fixed / 1 USDC per eveniment; valoarea curentă este ${SAVED_STAKE_MODE} / ${SAVED_STAKE_AMOUNT}. Instalarea este oprită." >&2
   exit 1
@@ -189,8 +191,8 @@ rollback() {
       chown "${DB_OWNER}" "${DB_FILE}" || true
       chmod "${DB_MODE}" "${DB_FILE}" || true
       if [[ -f "${BACKUP_DIR}/stake-settings.before.txt" ]]; then
-        IFS='|' read -r old_price old_mode old_amount < "${BACKUP_DIR}/stake-settings.before.txt"
-        python3 - "${DB_FILE}" "${old_price}" "${old_mode}" "${old_amount}" <<'PY' || true
+        IFS='|' read -r old_price old_mode old_amount old_buy_x100 old_sell_x100 < "${BACKUP_DIR}/stake-settings.before.txt"
+        python3 - "${DB_FILE}" "${old_price}" "${old_mode}" "${old_amount}" "${old_buy_x100}" "${old_sell_x100}" <<'PY' || true
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1], timeout=10)
 try:
@@ -200,6 +202,10 @@ try:
             "UPDATE bot_settings SET max_buy_price_cents=?,stake_mode=?,stake_amount_usdc=? WHERE id=1",
             (int(sys.argv[2]), sys.argv[3], int(sys.argv[4])),
         )
+        if "max_buy_price_cents_x100" in columns:
+            conn.execute("UPDATE bot_settings SET max_buy_price_cents_x100=? WHERE id=1", (int(sys.argv[5]),))
+        if "min_sell_price_cents_x100" in columns:
+            conn.execute("UPDATE bot_settings SET min_sell_price_cents_x100=? WHERE id=1", (int(sys.argv[6]),))
         conn.commit()
 finally:
     conn.close()
@@ -304,11 +310,11 @@ import sqlite3, sys
 conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
 try:
     row = conn.execute(
-        "SELECT max_buy_price_cents,stake_mode,stake_amount_usdc FROM bot_settings WHERE id=1"
+        "SELECT max_buy_price_cents,stake_mode,stake_amount_usdc,max_buy_price_cents_x100,min_sell_price_cents_x100 FROM bot_settings WHERE id=1"
     ).fetchone()
     if row is None:
         raise SystemExit("Saved bot_settings row is missing after migration.")
-    print(f"{int(row[0])}|{str(row[1])}|{int(row[2])}")
+    print(f"{int(row[0])}|{str(row[1])}|{int(row[2])}|{int(row[3])}|{int(row[4])}")
 finally:
     conn.close()
 PY
