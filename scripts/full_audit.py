@@ -318,6 +318,41 @@ def static_audit() -> None:
         finding("CRITICAL", "securitate", "Posibile secrete hardcodate",
                 ", ".join(secret_hits), "Revocă/rotește secretele afectate și mută-le în environment secrets.")
 
+    installer_path = ROOT / "scripts" / "install-stake-settings-safe-stockholm.sh"
+    installer = installer_path.read_text(encoding="utf-8") if installer_path.is_file() else ""
+    syntax = subprocess.run(
+        ["bash", "-n", str(installer_path)],
+        capture_output=True, text=True,
+    ) if installer_path.is_file() and shutil.which("bash") else None
+    merge_at = installer.find("run_git merge --ff-only")
+    deploy_flag_at = installer.find("DEPLOY_STARTED=1")
+    installer_safe = bool(
+        syntax is not None and syntax.returncode == 0
+        and 'TARGET_SHA" != "EXPECTED_TARGET_SHA' in installer
+        and merge_at >= 0 and deploy_flag_at >= 0 and deploy_flag_at < merge_at
+        and "PRAGMA integrity_check" in installer
+        and "PRAGMA quick_check" in installer
+        and "sha256sum -c database-backup.sha256" in installer
+        and 'chmod 0600 "${BACKUP_DIR}/aloha-bot.sqlite3"' in installer
+        and "LIVE_CONTROL_STATE_AFTER" in installer
+        and "EXPECTED_DB_SCHEMA_VERSION" in installer
+        and "systemctl daemon-reload" not in installer
+        and "ufw " not in installer.lower()
+        and "setup_trading_approvals" not in installer
+        and "/api/v1/bot/start" not in installer
+    )
+    add_check(
+        "Safe installer syntax, rollback and backup gates",
+        "PASS" if installer_safe else "FAIL",
+        f"bash -n={syntax.returncode if syntax else 'not-run'}; exact SHA pin={ 'EXPECTED_TARGET_SHA' in installer }; rollback armed before merge={deploy_flag_at >= 0 and merge_at >= 0 and deploy_flag_at < merge_at }; SQLite integrity/hash checks={ 'sha256sum -c database-backup.sha256' in installer }; no firewall/systemd mutation={ 'ufw ' not in installer.lower() and 'systemctl daemon-reload' not in installer }",
+    )
+    if not installer_safe:
+        finding(
+            "HIGH", "deployment/installer", "Instalatorul sigur nu trece verificările statice",
+            f"bash -n output={syntax.stderr if syntax else 'bash or installer missing'}",
+            "Corectează sintaxa, pin-ul exact, backup-ul și rollback-ul înainte de orice instalare.",
+        )
+
 
 def database_audit(db_path: Path) -> None:
     if not db_path.is_file():
