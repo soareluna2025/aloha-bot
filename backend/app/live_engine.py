@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
 from polymarket.errors import RequestRejectedError
+
+LIVE_ORDER_NOT_FOUND_GRACE_SECONDS = 120
 
 from .live_trading import collect_fills_for_order, parse_order_response
 
@@ -173,10 +176,30 @@ async def reconcile_persisted_order(
             )
             return {"status": "reconciled", "reason": terminal,
                     "filled_shares": str(total_filled)}
+        if str(order.get("status") or "") == "pending_submit":
+            database.mark_live_order_reconciled_without_fill(
+                order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
+            )
+            return {"status": "no_fill", "reason": "crashed_before_post_boundary"}
+        submitted_at = order.get("submitted_at_utc")
+        try:
+            submitted = datetime.fromisoformat(str(submitted_at).replace("Z", "+00:00"))
+            reconciled = datetime.fromisoformat(reconciled_at_utc.replace("Z", "+00:00"))
+            if submitted.tzinfo is None:
+                submitted = submitted.replace(tzinfo=timezone.utc)
+            if reconciled.tzinfo is None:
+                reconciled = reconciled.replace(tzinfo=timezone.utc)
+            grace_elapsed = (
+                reconciled.astimezone(timezone.utc) - submitted.astimezone(timezone.utc)
+            ).total_seconds() >= LIVE_ORDER_NOT_FOUND_GRACE_SECONDS
+        except (TypeError, ValueError):
+            grace_elapsed = False
+        if not grace_elapsed:
+            return {"status": "pending", "reason": "exchange_order_not_found_within_grace_period"}
         database.mark_live_order_reconciled_without_fill(
             order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
         )
-        return {"status": "no_fill"}
+        return {"status": "no_fill", "reason": "order_absent_after_reconciliation_grace"}
 
     matched = Decimal(str(getattr(exchange_order, "size_matched", "0")))
     original = Decimal(str(getattr(exchange_order, "original_size", "0")))
@@ -190,10 +213,13 @@ async def reconcile_persisted_order(
     if total_filled > matched:
         return {"status": "unresolved", "reason": "account_trades_exceed_order_matched_amount"}
     if matched == 0:
+        terminal_status = str(getattr(exchange_order, "status", "") or "").upper()
+        if terminal_status not in {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "FAILED"}:
+            return {"status": "pending", "reason": "zero_fill_order_not_confirmed_terminal"}
         database.mark_live_order_reconciled_without_fill(
             order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
         )
-        return {"status": "no_fill"}
+        return {"status": "no_fill", "reason": terminal_status.lower()}
     terminal = "filled" if original > 0 and matched >= original else "cancelled"
     database.record_live_order_fills(
         order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
