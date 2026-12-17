@@ -453,7 +453,9 @@ class LiveTradingEngine:
                 self._enqueue_error(str(order.get("id") or "stop-reconcile"), type(exc).__name__)
 
         pending = self.database.live_orders_requiring_reconciliation()
-        pending_position_ids = {str(item.get("position_id") or "") for item in pending}
+        pending_by_position: dict[str, list[dict[str, Any]]] = {}
+        for item in pending:
+            pending_by_position.setdefault(str(item.get("position_id") or ""), []).append(item)
         try:
             wallet_positions = await sdk.list_positions_all()
         except Exception as exc:
@@ -463,8 +465,13 @@ class LiveTradingEngine:
 
         for position in self.database.live_open_positions():
             position_id = str(position["id"])
-            if position_id in pending_position_ids:
+            position_pending = pending_by_position.get(position_id, [])
+            if any(str(item.get("side") or "").upper() == "BUY" for item in position_pending):
+                # An unresolved BUY may still create shares; wait for its reconciliation.
                 continue
+            pending_sell = any(
+                str(item.get("side") or "").upper() == "SELL" for item in position_pending
+            )
             if str(position.get("redeem_status") or "") in {
                 "submitting", "reconciliation_required",
             }:
@@ -536,6 +543,9 @@ class LiveTradingEngine:
                 # Wallet has fewer shares than the ledger and no matching external fill
                 # explained the difference. Wait rather than risk a duplicate/oversized SELL.
                 self._enqueue_error(position_id, "stop_wallet_shares_not_reconciled")
+                continue
+            if pending_sell:
+                # A tracked SELL is already in flight; verify wallet state but never duplicate it.
                 continue
             sell_shares = min(local_shares, wallet_shares)
             if not self._trading_allowed:
