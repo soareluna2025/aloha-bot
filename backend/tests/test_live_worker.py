@@ -17,6 +17,12 @@ class FakeSDK:
         self.create_calls = []
         self.post_calls = []
         self.positions = []
+        self.redeem_calls = []
+        self.order_response = {
+            "ok": True, "order_id": "exchange-live-worker",
+            "status": "matched", "making_amount": "10",
+            "taking_amount": "12.5", "trade_ids": [],
+        }
         self.closed = False
 
     async def get_closed_only_mode(self):
@@ -40,11 +46,17 @@ class FakeSDK:
 
     async def post_order(self, signed):
         self.post_calls.append(signed)
-        return {
-            "ok": True, "order_id": "exchange-live-worker",
-            "status": "matched", "making_amount": "10",
-            "taking_amount": "12.5", "trade_ids": [],
-        }
+        return self.order_response
+
+    async def list_account_trades_all(self, *, asset_id=None, market=None, after=None):
+        return []
+
+    async def get_order(self, order_id):
+        return None
+
+    async def redeem_positions(self, *, condition_id):
+        self.redeem_calls.append(condition_id)
+        return {"transaction_hash": "0xredeemed"}
 
     async def close(self):
         self.closed = True
@@ -53,6 +65,8 @@ class FakeSDK:
 class FakeMarketService:
     def __init__(self, now_text):
         self.now_text = now_text
+        self.best_bid = "0.10"
+        self.resolution = {"resolved": False, "reason": "market_not_closed"}
 
     def get_match_state(self, source_id):
         return {
@@ -62,7 +76,7 @@ class FakeMarketService:
             "quote_connection": "websocket",
             "quote_confirmed_at_utc": self.now_text,
             "book": {
-                "depth_valid": True, "best_ask": "0.80", "best_bid": "0.10",
+                "depth_valid": True, "best_ask": "0.80", "best_bid": self.best_bid,
                 "asks": [{"price": "0.80", "size": "1000"}],
                 "bids": [{"price": "0.10", "size": "1000"}],
             },
@@ -72,7 +86,7 @@ class FakeMarketService:
         return {"supported": True, "rate": "0", "exponent": "1"}
 
     async def fetch_resolution(self, market):
-        return {"resolved": False, "reason": "market_not_closed"}
+        return self.resolution
 
 
 class FakeTelegram:
@@ -172,6 +186,70 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         self.assertEqual(row["status"], "submitted")
         self.assertEqual(row["exchange_order_id"], "exchange-live-worker")
+
+    async def _create_open_position(self, source_id="1001"):
+        intent = self.db.prepare_live_buy_intent(
+            idempotency_key=f"live-buy:position:{source_id}",
+            source_match_id=source_id, match_name="Home FC vs Away FC",
+            market="Over 0.5 Goals YES", market_id="market-1001",
+            condition_id="condition-1001", asset_id="asset-1001",
+            match_payload={"source_match_id": source_id},
+            request={"side": "BUY", "order_type": "FAK"}, now_utc=self.stamp,
+        )
+        self.db.mark_live_order_submission(
+            intent["order_id"], status="submitted",
+            exchange_order_id="exchange-entry", response={"accepted": True},
+            submitted_at_utc=self.stamp,
+        )
+        self.db.record_live_order_fills(
+            intent["order_id"],
+            [{"trade_id": "entry-fill", "side": "BUY", "shares": "5",
+              "price": "0.80", "fee": "0", "filled_at_utc": self.stamp}],
+            self.stamp, terminal_status="filled",
+        )
+        return intent
+
+    async def test_goal_confirmed_and_bid_at_99_cents_creates_bounded_fak_sell(self):
+        intent = await self._create_open_position()
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.99"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(len(self.sdk.create_calls), 1)
+        arguments = self.sdk.create_calls[0]
+        self.assertEqual(arguments["side"], "SELL")
+        self.assertEqual(arguments["order_type"], "FAK")
+        self.assertEqual(arguments["min_price"], "0.99")
+        self.assertEqual(arguments["shares"], "5")
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT side,status FROM orders WHERE idempotency_key LIKE 'live-sell:%'"
+            ).fetchone()
+        self.assertEqual(row["side"], "SELL")
+        self.assertEqual(row["status"], "submitted")
+
+    async def test_confirmed_yes_resolution_redeems_once_and_closes_position(self):
+        await self._create_open_position()
+        self.market.resolution = {"resolved": True, "outcome": "yes"}
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.redeem_calls, ["condition-1001"])
+        with self.db.connection() as conn:
+            row = conn.execute(
+                """SELECT p.status,m.redeem_status,m.redeem_tx_hash
+                   FROM positions p JOIN live_position_metadata m ON m.position_id=p.id"""
+            ).fetchone()
+            payout = conn.execute(
+                "SELECT amount FROM capital_ledger WHERE external_ref='live-redeem:' || (SELECT id FROM positions)"
+            ).fetchone()
+        self.assertEqual(row["status"], "closed")
+        self.assertEqual(row["redeem_status"], "redeemed")
+        self.assertEqual(row["redeem_tx_hash"], "0xredeemed")
+        self.assertEqual(payout["amount"], "5")
 
     async def test_geoblock_preflight_fails_closed_without_signing(self):
         async def blocked():
