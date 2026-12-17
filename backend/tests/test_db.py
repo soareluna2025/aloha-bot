@@ -8,6 +8,21 @@ from backend.app.db import Database
 
 def mark_live_eligible(db: Database, source_match_id: str, stamp: str) -> None:
     with db.connection() as conn:
+        match = {
+            "source_match_id": source_match_id,
+            "source": {"fixture_id": int(source_match_id)},
+            "status": "live", "status_short": "1H",
+            "score": {"home": 0, "away": 0},
+            "cards": {"home_red": 0, "away_red": 0},
+            "minute": 20, "added_time": 0,
+            "kickoff_utc": stamp, "updated_at_utc": stamp,
+        }
+        conn.execute(
+            """INSERT OR IGNORE INTO selected_matches
+               (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+               VALUES (?,(SELECT COALESCE(MAX(selection_order),0)+1 FROM selected_matches),?,?,?)""",
+            (source_match_id, json.dumps(match), stamp, stamp),
+        )
         conn.execute(
             """INSERT INTO match_eligibility
                (source_match_id,state,reason,goal_detected_at_utc,updated_at_utc)
