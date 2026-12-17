@@ -1,4 +1,5 @@
 name: Aloha-Bot backend tests
+# Keep the backend unit suite and safety audit in every branch validation run.
 
 on:
   push:
