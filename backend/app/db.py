@@ -757,18 +757,21 @@ class Database:
                          AND o.id<>?""", (position_id, order_id)
                 ).fetchone()[0]
                 if not remaining_orders:
-                    totals = conn.execute(
-                        """SELECT
-                             COALESCE(SUM(CASE WHEN f.side='BUY' THEN CAST(f.shares AS REAL) ELSE 0 END),0) AS bought,
-                             COALESCE(SUM(CASE WHEN f.side='SELL' THEN CAST(f.shares AS REAL) ELSE 0 END),0) AS sold
-                           FROM order_fills f JOIN orders o ON o.id=f.order_id
-                           WHERE o.position_id=?""",
+                    fill_rows = conn.execute(
+                        """SELECT f.side,f.shares FROM order_fills f
+                           JOIN orders o ON o.id=f.order_id WHERE o.position_id=?""",
                         (position_id,),
-                    ).fetchone()
-                    bought = float(totals["bought"] or 0)
-                    sold = float(totals["sold"] or 0)
-                    remaining = max(0.0, bought - sold)
-                    if bought > 0 and remaining <= 0.0000001:
+                    ).fetchall()
+                    bought = sum(
+                        (Decimal(str(item["shares"])) for item in fill_rows if item["side"] == "BUY"),
+                        Decimal("0"),
+                    )
+                    sold = sum(
+                        (Decimal(str(item["shares"])) for item in fill_rows if item["side"] == "SELL"),
+                        Decimal("0"),
+                    )
+                    remaining = max(Decimal("0"), bought - sold)
+                    if bought > 0 and remaining <= Decimal("0.0000001"):
                         conn.execute(
                             """UPDATE positions SET status='closed',filled_shares='0',
                                closed_at_utc=?,updated_at_utc=? WHERE id=?""",
@@ -778,7 +781,7 @@ class Database:
                         conn.execute(
                             """UPDATE positions SET status='open',filled_shares=?,
                                closed_at_utc=NULL,updated_at_utc=? WHERE id=?""",
-                            (format(remaining, '.12g'), reconciled_at_utc, position_id),
+                            (format(remaining, 'f'), reconciled_at_utc, position_id),
                         )
                     else:
                         conn.execute(
