@@ -465,10 +465,21 @@ class LiveTradingEngine:
             return
         if not position_shares.is_finite() or position_shares <= 0:
             return
-        market = self.market_service.get_match_state(source_id) or {
-            "market_id": position.get("market_id"),
-            "condition_id": position.get("condition_id"),
-        }
+        current_market = self.market_service.get_match_state(source_id)
+        market = dict(current_market or {})
+        persisted_market_id = str(position.get("market_id") or "")
+        persisted_condition_id = str(position.get("condition_id") or "")
+        association_matches = (
+            current_market is not None
+            and str(current_market.get("market_id") or "") == persisted_market_id
+            and str(current_market.get("condition_id") or "") == persisted_condition_id
+        )
+        market["market_id"] = persisted_market_id
+        market["condition_id"] = persisted_condition_id
+        if not association_matches:
+            # Resolve only the persisted market; never trade a newly associated market.
+            market["status"] = "association_changed"
+            market["quote_valid"] = False
         checked_at = self._resolution_checked_at.get(position_id)
         if checked_at is None or (_utc_now() - checked_at).total_seconds() >= 15:
             resolution = await self.market_service.fetch_resolution(market)
