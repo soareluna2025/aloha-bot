@@ -215,6 +215,84 @@ class DatabaseFoundationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "another LIVE position"):
                 db.prepare_live_buy_intent(**second)
 
+    def test_live_queue_telegram_alert_fires_at_ten_remaining_once_per_cycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-queue-alert.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+                for index in range(1, 13):
+                    source_id = str(8000 + index)
+                    payload = {"source_match_id": source_id, "status_short": "LIVE",
+                               "updated_at_utc": stamp}
+                    conn.execute(
+                        """INSERT INTO selected_matches
+                           (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+                           VALUES (?,?,?,?,?)""",
+                        (source_id, index, json.dumps(payload), stamp, stamp),
+                    )
+                    conn.execute(
+                        """INSERT INTO match_eligibility
+                           (source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)""",
+                        (source_id, stamp),
+                    )
+                for index in range(1, 3):
+                    source_id = str(8000 + index)
+                    conn.execute(
+                        """INSERT INTO positions
+                           (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (f"processed-{index}", source_id, "Home vs Away",
+                         "Over 0.5", "closed", stamp, stamp),
+                    )
+            first = db.maybe_enqueue_live_queue_low_notification(stamp)
+            self.assertEqual(first["remaining"], 10)
+            self.assertTrue(first["notified"])
+            second = db.maybe_enqueue_live_queue_low_notification(stamp)
+            self.assertEqual(second["remaining"], 10)
+            self.assertFalse(second["notified"])
+            with db.connection() as conn:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM telegram_outbox WHERE event_id LIKE 'live-queue-low:v1:%'"
+                ).fetchone()[0]
+            self.assertEqual(count, 1)
+
+            with db.connection() as conn:
+                source_id = "8013"
+                payload = {"source_match_id": source_id, "status_short": "LIVE",
+                           "updated_at_utc": stamp}
+                conn.execute(
+                    """INSERT INTO selected_matches
+                       (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+                       VALUES (?,?,?,?,?)""",
+                    (source_id, 13, json.dumps(payload), stamp, stamp),
+                )
+                conn.execute(
+                    """INSERT INTO match_eligibility
+                       (source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)""",
+                    (source_id, stamp),
+                )
+            above = db.maybe_enqueue_live_queue_low_notification(stamp)
+            self.assertEqual(above["remaining"], 11)
+            self.assertFalse(above["notified"])
+            with db.connection() as conn:
+                conn.execute(
+                    """INSERT INTO positions
+                       (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    ("processed-3", "8003", "Home vs Away", "Over 0.5",
+                     "closed", stamp, stamp),
+                )
+            next_cycle = db.maybe_enqueue_live_queue_low_notification(stamp)
+            self.assertEqual(next_cycle["remaining"], 10)
+            self.assertTrue(next_cycle["notified"])
+            with db.connection() as conn:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM telegram_outbox WHERE event_id LIKE 'live-queue-low:v1:%'"
+                ).fetchone()[0]
+            self.assertEqual(count, 2)
+
     def test_live_buy_intent_requires_explicit_eligible_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-eligibility.sqlite3")
