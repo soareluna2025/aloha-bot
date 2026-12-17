@@ -381,6 +381,30 @@ class Database:
             result.append(payload)
         return result
 
+    def eligible_selected_matches(self) -> list[dict[str, Any]]:
+        """Return only fixtures with an explicit eligible record; missing state is never tradable."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT s.payload_json,e.reason,e.goal_detected_at_utc
+                   FROM selected_matches s JOIN match_eligibility e
+                     ON e.source_match_id=s.source_match_id
+                   WHERE e.state='eligible'
+                   ORDER BY s.selection_order ASC,s.received_at_utc ASC"""
+            ).fetchall()
+        result = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict):
+                payload["eligibility_state"] = "eligible"
+                payload["eligibility_reason"] = row["reason"]
+                payload["goal_detected_at_utc"] = row["goal_detected_at_utc"]
+                payload["purchase_suspended"] = False
+                result.append(payload)
+        return result
+
     def maybe_enqueue_live_queue_low_notification(self, now_utc: str) -> dict[str, Any]:
         """Notify once when ten or fewer unprocessed, eligible fixtures remain.
 
