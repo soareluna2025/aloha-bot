@@ -374,6 +374,7 @@ class LiveTradingEngine:
                 plan = plan_live_entry(match, market, settings, available, fee_info, now)
             except Exception as exc:
                 LOGGER.warning("LIVE entry planning rejected %s: %s", source_id, type(exc).__name__)
+                self._enqueue_error(source_id, "entry_plan_" + type(exc).__name__)
                 continue
             if not plan.decision.eligible:
                 continue
