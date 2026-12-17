@@ -883,16 +883,34 @@ def get_bot_price_settings() -> dict:
 
 @app.put("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
 def update_bot_price_settings(payload: dict) -> dict:
-    raw_value = payload.get("max_buy_price_cents") if isinstance(payload, dict) else None
-    if isinstance(raw_value, bool):
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Settings payload must be an object.")
+    current = DB.get_bot_settings()
+    raw_price = payload.get("max_buy_price_cents", current["max_buy_price_cents"])
+    if isinstance(raw_price, bool):
         raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
     try:
-        value = Decimal(str(raw_value))
+        price = Decimal(str(raw_price))
     except (InvalidOperation, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
-    if not value.is_finite() or value != value.to_integral_value() or value < 60 or value > 95:
+    if not price.is_finite() or price != price.to_integral_value() or price < 60 or price > 95:
         raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
-    return DB.update_bot_settings(int(value), iso_utc(utc_now()))
+
+    mode = payload.get("stake_mode", current["stake_mode"])
+    if mode not in ("fixed", "unlimited"):
+        raise HTTPException(status_code=422, detail="stake_mode must be fixed or unlimited.")
+    raw_amount = payload.get("stake_amount_usdc", current["stake_amount_usdc"])
+    if isinstance(raw_amount, bool):
+        raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    try:
+        amount = Decimal(str(raw_amount))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    if not amount.is_finite() or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
+        raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    return DB.update_bot_settings(
+        int(price), iso_utc(utc_now()), mode, int(amount)
+    )
 
 
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
