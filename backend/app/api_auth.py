@@ -30,11 +30,15 @@ def _session_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _connect_session_db() -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{DEFAULT_DB_PATH}?mode=ro", uri=True, timeout=2)
+
+
 def dashboard_session_is_valid(token: str | None) -> bool:
     if not isinstance(token, str) or len(token) < 32 or len(token) > 256:
         return False
     try:
-        conn = sqlite3.connect(f"file:{DEFAULT_DB_PATH}?mode=ro", uri=True, timeout=2)
+        conn = _connect_session_db()
         try:
             row = conn.execute(
                 "SELECT 1 FROM dashboard_sessions WHERE token_hash=? AND revoked_at_utc IS NULL AND expires_at_utc > strftime('%Y-%m-%dT%H:%M:%fZ','now')",
