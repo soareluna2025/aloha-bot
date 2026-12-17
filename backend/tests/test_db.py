@@ -244,7 +244,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                            (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
                            VALUES (?,?,?,?,?,?,?)""",
                         (f"processed-{index}", source_id, "Home vs Away",
-                         "Over 0.5", "closed", stamp, stamp),
+                         "Over 0.5", "open", stamp, stamp),
                     )
             first = db.maybe_enqueue_live_queue_low_notification(stamp)
             self.assertEqual(first["remaining"], 10)
@@ -282,7 +282,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                        (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
                        VALUES (?,?,?,?,?,?,?)""",
                     ("processed-3", "8003", "Home vs Away", "Over 0.5",
-                     "closed", stamp, stamp),
+                     "open", stamp, stamp),
                 )
             next_cycle = db.maybe_enqueue_live_queue_low_notification(stamp)
             self.assertEqual(next_cycle["remaining"], 10)
