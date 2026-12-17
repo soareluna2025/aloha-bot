@@ -953,14 +953,14 @@ class PolymarketService:
                     "Polymarket market WebSocket disconnected at %s: %s",
                     utc_now(), disconnect_reason,
                 )
-                self._invalidate_quotes(disconnect_reason)
+                await asyncio.to_thread(self._invalidate_quotes, disconnect_reason)
                 await asyncio.sleep(WS_RECONNECT_DELAY_SECONDS)
             else:
                 LOGGER.info(
                     "Polymarket market WebSocket disconnected at %s: %s",
                     utc_now(), disconnect_reason,
                 )
-                self._invalidate_quotes(disconnect_reason)
+                await asyncio.to_thread(self._invalidate_quotes, disconnect_reason)
                 if disconnect_reason == "subscription_changed":
                     await asyncio.sleep(0.1)
 
