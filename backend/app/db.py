@@ -131,6 +131,15 @@ CREATE TABLE IF NOT EXISTS selected_matches (
     received_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_selected_matches_order ON selected_matches(selection_order, received_at_utc);
+CREATE TABLE IF NOT EXISTS live_queue_alert_state (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    armed INTEGER NOT NULL DEFAULT 1 CHECK (armed IN (0,1)),
+    cycle INTEGER NOT NULL DEFAULT 0,
+    last_remaining INTEGER,
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO live_queue_alert_state (id,armed,cycle,updated_at_utc)
+VALUES (1,1,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 CREATE TABLE IF NOT EXISTS match_eligibility (
     source_match_id TEXT PRIMARY KEY,
     state TEXT NOT NULL CHECK (state IN ('eligible','goal_pending','disqualified')),
@@ -350,6 +359,7 @@ class Database:
                    detail=excluded.detail""",
                 (received_at, f"Authenticated AlohaScan batch accepted; matches={len(matches)}."),
             )
+        self.maybe_enqueue_live_queue_low_notification(received_at)
         return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
 
     def selected_matches(self) -> list[dict[str, Any]]:
@@ -370,6 +380,94 @@ class Database:
             payload["purchase_suspended"] = payload["eligibility_state"] == "goal_pending"
             result.append(payload)
         return result
+
+    def maybe_enqueue_live_queue_low_notification(self, now_utc: str) -> dict[str, Any]:
+        """Notify once when ten or fewer unprocessed, eligible fixtures remain.
+
+        The alert rearms only after the remaining queue rises above ten, so
+        repeated Aloha snapshots cannot flood Telegram with duplicate warnings.
+        """
+        try:
+            now = datetime.fromisoformat(now_utc.replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            raise ValueError("now_utc must be an ISO-8601 timestamp")
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        now = now.astimezone(timezone.utc)
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            bot = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
+            if bot is None or str(bot["state"]) != "running":
+                return {"remaining": None, "notified": False, "reason": "bot_not_running"}
+            rows = conn.execute(
+                """SELECT s.source_match_id,s.payload_json,
+                          COALESCE(e.state,'eligible') AS eligibility_state
+                   FROM selected_matches s LEFT JOIN match_eligibility e
+                     ON e.source_match_id=s.source_match_id
+                   ORDER BY s.selection_order,s.received_at_utc"""
+            ).fetchall()
+            processed = {
+                str(row["source_match_id"]) for row in conn.execute(
+                    "SELECT DISTINCT source_match_id FROM positions WHERE source_match_id IS NOT NULL"
+                ).fetchall()
+            }
+            remaining = 0
+            for row in rows:
+                source_id = str(row["source_match_id"])
+                if source_id in processed or str(row["eligibility_state"]) != "eligible":
+                    continue
+                try:
+                    match = json.loads(row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(match, dict) and within_selection_window(match, now):
+                    remaining += 1
+            state = conn.execute(
+                "SELECT armed,cycle FROM live_queue_alert_state WHERE id=1"
+            ).fetchone()
+            armed = bool(state["armed"]) if state else True
+            cycle = int(state["cycle"]) if state else 0
+            if remaining > 10:
+                conn.execute(
+                    """INSERT INTO live_queue_alert_state (id,armed,cycle,last_remaining,updated_at_utc)
+                       VALUES (1,1,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                       armed=1,last_remaining=excluded.last_remaining,updated_at_utc=excluded.updated_at_utc""",
+                    (cycle, remaining, now_utc),
+                )
+                return {"remaining": remaining, "notified": False, "reason": "queue_above_threshold"}
+            if not armed:
+                conn.execute(
+                    "UPDATE live_queue_alert_state SET last_remaining=?,updated_at_utc=? WHERE id=1",
+                    (remaining, now_utc),
+                )
+                return {"remaining": remaining, "notified": False, "reason": "already_notified"}
+            next_cycle = cycle + 1
+            event_id = f"live-queue-low:v1:{next_cycle}"
+            message = (
+                f"ALOHA-BOT — au rămas {remaining} meciuri eligibile neprocesate în lista curentă. "
+                "Pregătește următoarea listă de meciuri."
+            )
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?,'pending',0,?,?)""",
+                (event_id, message, now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_queue_alert_state (id,armed,cycle,last_remaining,updated_at_utc)
+                   VALUES (1,0,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                   armed=0,cycle=excluded.cycle,last_remaining=excluded.last_remaining,
+                   updated_at_utc=excluded.updated_at_utc""",
+                (next_cycle, remaining, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_queue_low_notification",
+                 json.dumps({"remaining": remaining, "cycle": next_cycle,
+                             "event_id": event_id}, separators=(",", ":")), now_utc),
+            )
+            return {"remaining": remaining, "notified": cursor.rowcount == 1,
+                    "event_id": event_id, "reason": "threshold_reached"}
 
     def active_position_match_ids(self) -> set[str]:
         with self.connection() as conn:
@@ -915,7 +1013,7 @@ class Database:
             "paper-buy:v2:", "paper-sell:v2:",
             "synthetic-paper-buy:", "synthetic-paper-sell:",
             "live-buy:v1:", "live-sell:v1:", "live-redeem:v1:",
-            "live-error:v1:", "live-stop:v1:",
+            "live-error:v1:", "live-stop:v1:", "live-queue-low:v1:",
         )
         if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
