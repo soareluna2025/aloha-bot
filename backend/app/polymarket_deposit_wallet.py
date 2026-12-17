@@ -208,5 +208,59 @@ class PolymarketDepositWalletSDK:
     def list_account_trades(self, **filters: Any) -> Any:
         return self._client.list_account_trades(**filters)
 
+    async def _collect(self, paginator: Any) -> list[Any]:
+        """Collect every SDK cursor page; never silently truncate wallet state."""
+        items: list[Any] = []
+        async for item in paginator.iter_items():
+            items.append(item)
+        return items
+
+    async def list_positions_all(self) -> list[Any]:
+        return await self._collect(
+            self._client.list_positions(user=self.wallet_address, full_history=True)
+        )
+
+    async def list_wallet_open_orders_all(self) -> list[Any]:
+        return await self._collect(self._client.list_wallet_open_orders())
+
+    async def list_account_trades_all(self, *, asset_id: str | None = None,
+                                      market: str | None = None,
+                                      after: str | None = None) -> list[Any]:
+        return await self._collect(
+            self._client.list_account_trades(asset_id=asset_id, market=market, after=after)
+        )
+
+    async def list_activity_all(self) -> list[Any]:
+        return await self._collect(self._client.list_activity(user=self.wallet_address, full_history=True))
+
+    async def get_trading_approvals_state(self) -> Any:
+        """Read current approvals only; this method never submits approval transactions."""
+        state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)
+        return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
+
+    async def get_closed_only_mode(self) -> bool:
+        return bool(await self._client.get_closed_only_mode())
+
+    async def create_market_order(self, **kwargs: Any) -> Any:
+        """Sign an order only. Posting is a separate explicit operation."""
+        return await self._client.create_market_order(**kwargs)
+
+    async def post_order(self, signed_order: Any) -> Any:
+        return await self._client.post_order(signed_order)
+
+    async def get_order(self, order_id: str) -> Any:
+        return await self._client.get_order(order_id=order_id)
+
+    async def cancel_wallet_orders(self, order_ids: list[str]) -> Any:
+        return await self._client.cancel_wallet_orders(order_ids=order_ids)
+
+    async def redeem_positions(self, *, condition_id: str) -> Any:
+        """Submit the SDK's official redemption transaction for a resolved market."""
+        handle = await self._client.redeem_positions(
+            condition_id=condition_id,
+            metadata="Aloha-Bot redeem resolved Over 0.5 YES position",
+        )
+        return await handle.wait()
+
     async def close(self) -> None:
         await self._client.close()
