@@ -724,7 +724,11 @@ class PolymarketService:
                     if item.get("eligibility_state", "eligible") != "disqualified"
                     and within_selection_window(item)
                 ]
-                open_matches = self.database.paper_open_matches() if hasattr(self.database, "paper_open_matches") else []
+                open_matches = []
+                if hasattr(self.database, "paper_open_matches"):
+                    open_matches.extend(self.database.paper_open_matches())
+                if hasattr(self.database, "live_open_matches"):
+                    open_matches.extend(self.database.live_open_matches())
                 open_by_id = {str(item.get("source_match_id")): item for item in open_matches if item.get("source_match_id")}
                 selected_by_id = {str(item.get("source_match_id")): item for item in selected if item.get("source_match_id")}
                 for source_id, open_match in open_by_id.items():
