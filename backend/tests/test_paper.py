@@ -319,7 +319,7 @@ class PaperEnginePersistenceTests(unittest.TestCase):
         from backend.app.db import Database
         configured = self.engine.configure_balance(Decimal("125"), "funding-1")
         self.assertTrue(configured["ok"])
-        self.assertEqual(self.database.health()["schema_version"], 7)
+        self.assertEqual(self.database.health()["schema_version"], 8)
         restarted = PaperEngine(Database(self.database.path))
         self.assertTrue(restarted.reconcile()["ok"])
         self.assertEqual(restarted.status()["available_balance"], "125")
