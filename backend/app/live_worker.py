@@ -142,10 +142,11 @@ class LiveTradingEngine:
                 "polymarket_geoblock_unverified",
                 "Polymarket server-IP geoblock check is blocked or unverified.",
             )
-        if await sdk.get_closed_only_mode():
+        closed_only = await sdk.get_closed_only_mode()
+        if closed_only is not False:
             raise LiveTradingPreflightError(
-                "polymarket_closed_only_mode",
-                "Polymarket account is in closed-only mode.",
+                "polymarket_closed_only_mode_unverified",
+                "Polymarket closed-only mode could not be confirmed disabled.",
             )
         approvals = await sdk.get_trading_approvals_state()
         fully_approved = (
