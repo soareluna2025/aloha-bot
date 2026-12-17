@@ -56,6 +56,7 @@ class FakeSDK:
 
     async def redeem_positions(self, *, condition_id):
         self.redeem_calls.append(condition_id)
+        self.positions = []
         return {"transaction_hash": "0xredeemed"}
 
     async def close(self):
