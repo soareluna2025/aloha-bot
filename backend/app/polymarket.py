@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -256,7 +257,7 @@ class PolymarketService:
         self._ws_last_pong_at: str | None = None
         self._wake = asyncio.Event()
         self._book_versions: dict[str, int] = {}
-        self._match_locks: dict[str, asyncio.Lock] = {}
+        self._match_locks: dict[str, threading.Lock] = {}
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -571,9 +572,15 @@ class PolymarketService:
         match_id = str(match.get("source_match_id") or "")
         if not match_id:
             return {"status": "unmatched", "reason": "Missing Aloha source_match_id."}
-        lock = self._match_locks.setdefault(match_id, asyncio.Lock())
-        async with lock:
+        # Aloha ingestion and dashboard requests may be served from different
+        # asyncio loops. A threading lock serializes the persisted refresh
+        # sequence safely across those loops.
+        lock = self._match_locks.setdefault(match_id, threading.Lock())
+        await asyncio.to_thread(lock.acquire)
+        try:
             return await self._refresh_match_locked(match)
+        finally:
+            lock.release()
 
     async def _refresh_match_locked(self, match: dict[str, Any]) -> dict[str, Any]:
         match_id = str(match.get("source_match_id") or "")
