@@ -392,60 +392,103 @@
   function renderPolymarketAccount(account) {
     if (!account || typeof account !== "object") return;
     const profile = account.profile || {};
-    const identity = account.identity || {};
     const connection = account.connection || {};
-    const authentication = account.authentication || {};
     const data = account.account_data || {};
     const balance = data.balance || {};
-    const portfolio = data.portfolio_value || {};
     const positions = data.positions || {};
-    const orders = data.open_orders || {};
-    const activity = data.activity || {};
     const trades = data.trades || {};
     const pnlHistory = data.pnl_history || {};
+
+    const connectionStatus = String(connection.status || "not_connected");
     const labels = {
       not_connected: "NECONECTAT",
       connected: "CONECTAT",
       authenticated: "AUTENTIFICAT",
-      not_configured: "NECONFIGURAT",
-      not_synced: "NESINCRONIZAT",
-      pending: "ÎN AȘTEPTARE",
-      unverified: "NEVERIFICAT",
-      ready: "PREGĂTIT",
-      revoked: "REVOCAT",
-      expired: "EXPIRAT",
-      DEPOSIT_WALLET: "DEPOSIT WALLET",
-      POLY_PROXY: "POLY PROXY",
       partial: "DATE PARȚIALE",
       error: "EROARE"
     };
-    const connectionStatus = String(connection.status || "not_connected");
-    text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
-    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true && connection.status === "connected" ? "online" : "");
+    const stateNode = $("polymarketAccountState");
+    if (stateNode) {
+      text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
+      stateNode.className = "account-state " + (connectionStatus === "connected" ? "online" : "");
+    }
+
+    text("polymarketAccountUsername", profile.username || "Laganenze");
+    const authenticated = connection.authenticated === true;
+    const connectRow = $("polymarketConnectRow");
     const connectButton = $("polymarketConnectButton");
+    if (connectRow) connectRow.hidden = authenticated;
     if (connectButton) {
       connectButton.disabled = state.authInProgress;
-      connectButton.textContent = connection.authenticated === true ? "REAUTENTIFICĂ METAMASK" : "CONECTEAZĂ CU METAMASK";
+      connectButton.textContent = state.authInProgress ? "SE AUTENTIFICĂ…" : "Conectează cu MetaMask";
     }
-    text("polymarketAuthHint", connection.authenticated === true
-      ? "Autentificarea CLOB este salvată criptat pe server. Relayer și Session Key rămân independente."
-      : "Semnătura se face în MetaMask. Cheia privată nu părăsește portofelul.");
-    text("polymarketAccountUsername", profile.username || "—");
-    text("polymarketProfileWallet", profile.profile_wallet_address || "—");
-    text("polymarketSignerAddress", identity.signer_address || "NEIDENTIFICAT");
-    text("polymarketWalletType", labels[identity.wallet_type] || String(identity.wallet_type || "unverified").replaceAll("_", " ").toUpperCase());
-    text("polymarketClobStatus", labels[authentication.clob_credentials] || String(authentication.clob_credentials || "not_configured").replaceAll("_", " ").toUpperCase());
-    text("polymarketRelayerStatus", labels[authentication.relayer_credentials] || String(authentication.relayer_credentials || "not_configured").replaceAll("_", " ").toUpperCase());
-    text("polymarketSessionStatus", labels[authentication.session_key] || String(authentication.session_key || "not_configured").replaceAll("_", " ").toUpperCase());
+
     const asset = balance.asset || "USDC";
     text("polymarketBalanceTotal", balance.status === "synced" ? money(balance.total, asset) : "—");
     text("polymarketBalanceAvailable", balance.status === "synced" ? money(balance.available, asset) : "—");
-    text("polymarketBalanceAllowance", balance.status === "synced" ? money(balance.allowance, asset) : "—");
-    text("polymarketPortfolioValue", portfolio.status === "synced" && portfolio.total != null ? money(portfolio.total, portfolio.asset || "USD") : "—");
-    text("polymarketPositionsCount", positions.status === "synced" && positions.count != null ? positions.count : "—");
-    text("polymarketOrdersCount", orders.status === "synced" && orders.count != null ? orders.count : "—");
-    text("polymarketTradesCount", trades.status === "synced" && trades.count != null ? trades.count : "—");
-    text("polymarketActivityCount", activity.status === "synced" && activity.count != null ? activity.count : "—");
+
+    const positionRoot = $("polymarketOpenPosition");
+    const positionStatus = $("polymarketPositionStatus");
+    if (positionRoot) {
+      positionRoot.replaceChildren();
+      const items = Array.isArray(positions.items) ? positions.items : [];
+      const active = items.find(item => Number(item && item.size) > 0) || items[0] || null;
+      if (!active) {
+        if (positionStatus) {
+          positionStatus.textContent = positions.status === "synced" ? "FĂRĂ POZIȚIE" : "NESINCRONIZAT";
+          positionStatus.className = "account-position-status";
+        }
+        const empty = document.createElement("span");
+        empty.className = "account-empty";
+        empty.textContent = positions.status === "synced" ? "Nu există nicio poziție deschisă." : "Poziția deschisă nu este sincronizată.";
+        positionRoot.append(empty);
+      } else {
+        if (positionStatus) {
+          positionStatus.textContent = "OPEN";
+          positionStatus.className = "account-position-status online";
+        }
+        const title = active.eventTitle || active.event_title || active.title || active.market_title || active.slug || "Eveniment Polymarket";
+        const outcome = active.outcome || active.side || "";
+        const invested = Number(active.initialValue ?? active.initial_value ?? active.cost ?? NaN);
+        const current = Number(active.currentValue ?? active.current_value ?? active.value ?? NaN);
+        const delta = Number.isFinite(invested) && Number.isFinite(current) ? current - invested : NaN;
+        const titleNode = document.createElement("strong");
+        titleNode.className = "account-position-title";
+        titleNode.textContent = title;
+        positionRoot.append(titleNode);
+        if (outcome) {
+          const meta = document.createElement("span");
+          meta.className = "account-position-meta";
+          meta.textContent = outcome;
+          positionRoot.append(meta);
+        }
+        const metrics = document.createElement("div");
+        metrics.className = "account-position-metrics";
+        const addMetric = (label, value) => {
+          const cell = document.createElement("div");
+          const name = document.createElement("span");
+          const amount = document.createElement("strong");
+          name.textContent = label;
+          amount.textContent = value;
+          cell.append(name, amount);
+          metrics.append(cell);
+        };
+        addMetric("SUMĂ INVESTITĂ", Number.isFinite(invested) ? money(invested, "USDC") : "—");
+        addMetric("VALOARE ACTUALĂ", Number.isFinite(current) ? money(current, "USDC") : "—");
+        positionRoot.append(metrics);
+        const deltaNode = document.createElement("div");
+        deltaNode.className = "account-position-delta";
+        if (Number.isFinite(delta)) {
+          const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+          deltaNode.classList.add(delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
+          deltaNode.textContent = sign + money(Math.abs(delta), "USDC") + " față de investiție";
+        } else {
+          deltaNode.textContent = "Diferența față de investiție nu este disponibilă.";
+          deltaNode.classList.add("neutral");
+        }
+        positionRoot.append(deltaNode);
+      }
+    }
 
     const renderRows = (id, rows, mapper, emptyText) => {
       const root = $(id);
@@ -453,6 +496,7 @@
       root.replaceChildren();
       if (!Array.isArray(rows) || rows.length === 0) {
         const empty = document.createElement("span");
+        empty.className = "account-empty";
         empty.textContent = emptyText;
         root.append(empty);
         return;
@@ -470,6 +514,7 @@
         heading.textContent = mapped.title || "—";
         meta.textContent = mapped.meta || "";
         value.textContent = mapped.value || "";
+        if (mapped.kind) value.classList.add(mapped.kind);
         main.append(heading, meta);
         row.append(main, value);
         root.append(row);
@@ -480,21 +525,24 @@
       const rawTime = Number(point.timestamp);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO") : "—";
       const pnl = point.economic_pnl ?? point.realized_pnl ?? point.trade_pnl;
-      const label = point.economic_pnl != null ? "PnL economic" : "PnL realizat";
-      return { title: date, meta: label, value: pnl == null ? "—" : money(pnl, "USD") };
-    }, pnlHistory.status === "synced" ? "Nu există puncte PnL." : "Istoricul PnL nu este sincronizat.");
+      const label = point.economic_pnl != null ? "PNL economic" : "PNL realizat";
+      const number = Number(pnl);
+      return { title: date, meta: label, value: pnl == null ? "—" : money(pnl, "USD"), kind: number > 0 ? "positive" : number < 0 ? "negative" : "neutral" };
+    }, pnlHistory.status === "synced" ? "Nu există puncte PNL." : "Istoricul PNL nu este sincronizat.");
 
     renderRows("polymarketRecentTrades", trades.items, trade => {
-      const title = trade.title || trade.market_title || trade.event_title || trade.slug || "Tranzacție Polymarket";
-      const side = [trade.side, trade.outcome].filter(Boolean).join(" · ");
+      const title = trade.eventTitle || trade.event_title || trade.title || trade.market_title || trade.slug || "Tranzacție Polymarket";
+      const side = String(trade.side || "").toUpperCase();
+      const outcome = trade.outcome || "";
       const rawTime = Number(trade.timestamp || trade.match_time);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleString("ro-RO") : "";
-      const size = trade.size == null ? "" : Number(trade.size).toLocaleString("ro-RO") + " shares";
-      const price = trade.price == null ? "" : (Number(trade.price) * 100).toFixed(1).replace(".", ",") + "¢";
-      return { title, meta: [side, date, size].filter(Boolean).join(" · "), value: price };
+      const shares = Number(trade.size);
+      const price = Number(trade.price);
+      const metaParts = [side, outcome, date, Number.isFinite(shares) ? shares.toLocaleString("ro-RO") + " shares" : ""].filter(Boolean);
+      const amount = Number.isFinite(shares) && Number.isFinite(price) ? shares * price : Number(trade.usdcSize ?? trade.amount ?? NaN);
+      const currency = trade.asset ? "USDC" : "USDC";
+      return { title, meta: metaParts.join(" · "), value: Number.isFinite(amount) ? money(amount, currency) : (Number.isFinite(price) ? (price * 100).toFixed(1) + "¢" : "—") };
     }, trades.status === "synced" ? "Nu există tranzacții în istoricul returnat." : "Istoricul tranzacțiilor nu este sincronizat.");
-
-    text("polymarketAccountNote", account.message || "Date publice Polymarket sincronizate. Soldul cash și ordinele private necesită autentificare separată.");
   }
 
   function renderBuyPriceSettings(settings) {
