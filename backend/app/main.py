@@ -8,13 +8,15 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import timedelta
+import secrets
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
@@ -29,7 +31,7 @@ from .polymarket_account import account_status as polymarket_account_status, rou
 from .polymarket_private_auth import run_private_account_sync
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
-from .api_auth import api_token_configured, api_token_is_valid, require_api_token
+from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 if SYNTHETIC_PAPER_ENABLED:
@@ -615,6 +617,40 @@ def dashboard_snapshot() -> dict:
     return data
 
 
+@app.post("/api/v1/auth/login")
+async def dashboard_login(payload: dict) -> JSONResponse:
+    password = payload.get("password") if isinstance(payload, dict) else None
+    if not isinstance(password, str) or len(password) > 1024 or not dashboard_password_is_valid(password):
+        raise HTTPException(status_code=401, detail="Parolă incorectă.")
+    now = utc_now()
+    token = secrets.token_urlsafe(48)
+    expires = now + timedelta(days=30)
+    create_dashboard_session(token, iso_utc(now), iso_utc(expires))
+    result = JSONResponse({"authenticated": True, "expires_at_utc": iso_utc(expires)})
+    result.set_cookie(
+        key=SESSION_COOKIE_NAME, value=token, max_age=30 * 24 * 60 * 60,
+        expires=30 * 24 * 60 * 60, path="/", secure=True, httponly=True,
+        samesite="strict",
+    )
+    result.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@app.get("/api/v1/auth/session")
+def dashboard_session(request: Request) -> dict:
+    valid = dashboard_session_is_valid(request.cookies.get(SESSION_COOKIE_NAME))
+    return {"authenticated": valid}
+
+
+@app.post("/api/v1/auth/logout")
+def dashboard_logout(request: Request) -> JSONResponse:
+    revoke_dashboard_session(request.cookies.get(SESSION_COOKIE_NAME), iso_utc(utc_now()))
+    result = JSONResponse({"authenticated": False})
+    result.delete_cookie(key=SESSION_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+    result.headers["Cache-Control"] = "no-store"
+    return result
+
+
 @app.get("/health")
 def health() -> dict:
     try:
@@ -1017,18 +1053,17 @@ async def stop_bot() -> dict:
 @app.websocket("/ws/dashboard")
 async def dashboard_websocket(socket: WebSocket) -> None:
     await socket.accept()
-    if not api_token_configured():
-        await socket.close(code=1013, reason="API authentication is not configured.")
-        return
-    try:
-        authentication = await asyncio.wait_for(socket.receive_json(), timeout=10)
-    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
-        await socket.close(code=4401, reason="Authentication required.")
-        return
-    supplied_token = authentication.get("token") if isinstance(authentication, dict) and authentication.get("type") == "authenticate" else None
-    if not api_token_is_valid(supplied_token):
-        await socket.close(code=4401, reason="Unauthorized.")
-        return
+    cookie_token = socket.cookies.get(SESSION_COOKIE_NAME)
+    if not dashboard_session_is_valid(cookie_token):
+        try:
+            authentication = await asyncio.wait_for(socket.receive_json(), timeout=10)
+        except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
+            await socket.close(code=4401, reason="Authentication required.")
+            return
+        supplied_token = authentication.get("token") if isinstance(authentication, dict) and authentication.get("type") == "authenticate" else None
+        if not api_token_is_valid(supplied_token):
+            await socket.close(code=4401, reason="Unauthorized.")
+            return
     sockets.clients.add(socket)
     try:
         await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})

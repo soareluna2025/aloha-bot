@@ -6,15 +6,16 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=polymarket-account-v2">
-  <script src="/assets/js/app.js?v=polymarket-account-v2" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=dashboard-password-v1">
+  <script src="/assets/js/app.js?v=dashboard-password-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
     <div class="brand" aria-label="Aloha-Bot">ALOHA<span>-BOT</span></div>
     <div class="header-state">
       <span class="state-dot" id="headerDot"></span>
-      <span id="headerState">API NEVERIFICAT</span>
+      <span id="headerState">AUTENTIFICARE NECESARĂ</span>
+      <button class="header-logout" id="logoutButton" type="button">Deconectare</button>
     </div>
   </header>
 
@@ -186,6 +187,14 @@
     <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
   </main>
 
+  <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>
+    <form class="login-card" id="loginForm">
+      <div class="brand login-brand">ALOHA<span>-BOT</span></div>
+      <h1 id="loginTitle">Autentificare</h1><p>Introdu parola pentru acces la dashboard.</p>
+      <label for="loginPassword">Parolă</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+      <button id="loginButton" type="submit">Intră în dashboard</button><p class="login-error" id="loginError" role="alert" aria-live="polite"></p>
+    </form>
+  </section>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

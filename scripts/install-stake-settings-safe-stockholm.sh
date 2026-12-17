@@ -7,7 +7,7 @@ APP_USER="alohabot"
 PRODUCTION_BRANCH="fix/stockholm-telegram-20261215"
 TARGET_BRANCH="feat/real-trading-deposit-wallet"
 MINIMUM_COMMIT="140a8b20c20934960c3ae4c3d61b4ad54e8fd345"
-EXPECTED_DB_SCHEMA_VERSION="9"
+EXPECTED_DB_SCHEMA_VERSION="10"
 SERVICE="aloha-bot-api.service"
 DB_FILE="/var/lib/aloha-bot/aloha-bot.sqlite3"
 ENV_FILE="/etc/aloha-bot/aloha-bot.env"
@@ -69,7 +69,7 @@ printf '%s\n' "${DB_MODE}" > "${BACKUP_DIR}/database-mode.txt"
 preserve_manifest() {
   local output="$1"
   {
-    for path in "${ENV_FILE}" "${UNIT_FILE}"; do
+    for path in "${ENV_FILE}" "${UNIT_FILE}" "/etc/aloha-bot/dashboard-auth.env"; do
       if [[ -f "${path}" ]]; then
         sha256sum "${path}"
         stat -c 'MODE_OWNER %a %u:%g %n' "${path}"
@@ -149,6 +149,7 @@ rollback() {
     echo "Instalarea a eșuat; restaurez codul anterior. Baza de date activă este păstrată pentru a nu pierde operațiuni noi." >&2
     systemctl stop "${SERVICE}" || true
     run_git reset --hard "${OLD_SHA}" || true
+    chmod 0644 "${APP_DIR}/frontend/index.html" "${APP_DIR}/frontend/assets/css/app.css" "${APP_DIR}/frontend/assets/js/app.js" || true
     if [[ -f "${DB_FILE}" ]]; then
       chown "${DB_OWNER}" "${DB_FILE}" || true
       chmod "${DB_MODE}" "${DB_FILE}" || true
@@ -178,6 +179,7 @@ run_git merge-base --is-ancestor "${OLD_SHA}" "${TARGET_SHA}" || {
 
 DEPLOY_STARTED=1
 run_git merge --ff-only "${TARGET_SHA}"
+chmod 0644 "${APP_DIR}/frontend/index.html" "${APP_DIR}/frontend/assets/css/app.css" "${APP_DIR}/frontend/assets/js/app.js"
 
 runuser -u "${APP_USER}" -- "${APP_DIR}/.venv/bin/python" -m compileall -q "${APP_DIR}/backend"
 

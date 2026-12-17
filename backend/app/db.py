@@ -156,6 +156,14 @@ CREATE TABLE IF NOT EXISTS match_eligibility (
     goal_detected_at_utc TEXT,
     updated_at_utc TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dashboard_sessions (
+    token_hash TEXT PRIMARY KEY,
+    created_at_utc TEXT NOT NULL,
+    expires_at_utc TEXT NOT NULL,
+    revoked_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_expiry
+    ON dashboard_sessions(expires_at_utc);
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, detail TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
@@ -244,7 +252,7 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
             if "stake_amount_usdc" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
-            conn.execute("PRAGMA user_version = 9")
+            conn.execute("PRAGMA user_version = 10")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
