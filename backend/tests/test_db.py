@@ -280,6 +280,34 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(position["closed_at_utc"], stamp)
             self.assertEqual(meta["reconcile_status"], "no_fill")
 
+    def test_live_submission_boundary_is_persisted_before_post(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-submitting.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            with db.connection() as conn:
+                conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            mark_live_eligible(db, "5004", stamp)
+            intent = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:submission-boundary", source_match_id="5004",
+                match_name="Home vs Away", market="Over 0.5 Goals YES",
+                market_id="market-5", condition_id="condition-5", asset_id="asset-5",
+                match_payload={"source_match_id": "5004"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            db.mark_live_order_submission_started(intent["order_id"], stamp)
+            with db.connection() as conn:
+                row = conn.execute(
+                    """SELECT o.status,m.reconcile_status,m.submitted_at_utc
+                       FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE o.id=?""", (intent["order_id"],)
+                ).fetchone()
+            self.assertEqual(row["status"], "submitting")
+            self.assertEqual(row["reconcile_status"], "reconciliation_required")
+            self.assertEqual(row["submitted_at_utc"], stamp)
+            queued = db.live_orders_requiring_reconciliation()
+            self.assertEqual([item["id"] for item in queued], [intent["order_id"]])
+
     def test_unknown_live_submission_is_marked_for_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-unknown.sqlite3")
