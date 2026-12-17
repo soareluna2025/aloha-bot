@@ -108,7 +108,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.now = datetime.now(timezone.utc)
         self.stamp = self.now.isoformat().replace("+00:00", "Z")
         with self.db.connection() as conn:
-            conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             match = {
                 "source_match_id": "1001",
                 "source": {"fixture_id": 1001},
