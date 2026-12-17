@@ -966,7 +966,10 @@ async def start_bot() -> dict:
             "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
             ("live_bot_started", json.dumps(preflight, separators=(",", ":")), now),
         )
-    DB.maybe_enqueue_live_queue_low_notification(now)
+    try:
+        DB.maybe_enqueue_live_queue_low_notification(now)
+    except Exception:
+        LOGGER.exception("Could not enqueue low-match Telegram warning on LIVE start")
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"state": "running", "message": "LIVE bot pornit.", "preflight": preflight}
 
@@ -1000,7 +1003,10 @@ async def stop_bot() -> dict:
             "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
             (next_state, message, now),
         )
-    TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
+    try:
+        TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
+    except Exception:
+        LOGGER.exception("Could not enqueue Telegram STOP notification")
     await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
     return {"state": next_state, "message": message}
 
