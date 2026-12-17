@@ -142,6 +142,18 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         self.assertEqual(row["status"], "closed")
 
+    async def test_pending_submit_crash_before_post_boundary_is_released_safely(self):
+        intent = create_buy_intent(self.database)
+        queued = self.database.live_orders_requiring_reconciliation()
+        self.assertEqual(queued[0]["status"], "pending_submit")
+        sdk = FakeSDK()
+        result = await reconcile_persisted_order(
+            self.database, sdk, queued[0], reconciled_at_utc=STAMP,
+        )
+        self.assertEqual(result["status"], "no_fill")
+        self.assertEqual(result["reason"], "crashed_before_post_boundary")
+        self.assertEqual(self.database.live_orders_requiring_reconciliation(), [])
+
     async def test_order_404_without_fills_stays_pending_during_grace_period(self):
         intent = create_buy_intent(self.database)
         self.database.mark_live_order_submission(
