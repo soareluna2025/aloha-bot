@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -51,6 +52,35 @@ class DashboardApiSecurityTests(unittest.TestCase):
         self.assertIn("httponly", cookie.casefold())
         self.assertIn("samesite=strict", cookie.casefold())
         self.assertIn("max-age=2592000", cookie.casefold())
+
+    def test_dashboard_cookie_authenticates_dashboard_settings_and_websocket(self):
+        password = "test-dashboard-cookie-flow"
+        salt = b"dashboard-cookie-flow"
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+        encoded_hash = "pbkdf2_sha256$200000$" + salt.hex() + "$" + digest.hex()
+        with patch.dict(os.environ, {
+            "ALOHABOT_DASHBOARD_PASSWORD_HASH": encoded_hash,
+            "ALOHABOT_API_TOKEN": "",
+        }):
+            login = self.client.post("/api/v1/auth/login", json={"password": password})
+            self.assertEqual(login.status_code, 200, login.text)
+            dashboard = self.client.get("/api/v1/dashboard")
+            self.assertEqual(dashboard.status_code, 200, dashboard.text)
+            settings = self.client.get("/api/v1/bot/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            with self.client.websocket_connect("/ws/dashboard") as websocket:
+                snapshot = websocket.receive_json()
+                self.assertEqual(snapshot["type"], "dashboard")
+                self.assertIn("data", snapshot)
+
+    def test_dashboard_session_database_errors_return_503_not_401(self):
+        self.client.cookies.set("aloha_dashboard_session", "s" * 48)
+        with (
+            patch.dict(os.environ, {"ALOHABOT_API_TOKEN": API_TOKEN}),
+            patch("backend.app.api_auth.sqlite3.connect", side_effect=sqlite3.OperationalError("database is locked")),
+        ):
+            response = self.client.get("/api/v1/dashboard")
+        self.assertEqual(response.status_code, 503, response.text)
 
     def test_missing_server_token_fails_closed_with_503(self):
         with patch.dict(os.environ, {"ALOHABOT_API_TOKEN": ""}):
@@ -182,6 +212,27 @@ class DashboardApiSecurityTests(unittest.TestCase):
         self.assertFalse(snapshot["bot"]["can_start"])
         self.assertTrue(snapshot["bot"]["can_stop"])
         self.assertTrue(snapshot["bot"]["start_in_progress"])
+
+    def test_dashboard_snapshot_reuses_preloaded_market_rows(self):
+        from backend.app import main as main_module
+
+        cached = {"status": "ambiguous", "source_match_id": "cached-match"}
+        base = {"connectivity": {"aloha_api": {}}}
+        account = {"safety": {"real_order_execution_enabled": False}}
+        with (
+            patch.object(main_module.DB, "dashboard", return_value=base),
+            patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
+            patch.object(main_module, "polymarket_account_status", return_value=account),
+            patch.object(main_module, "bot_dashboard_status", return_value={}),
+            patch.object(main_module.PAPER, "status", return_value={}),
+            patch.object(main_module.POLYMARKET.store, "all", return_value={"cached-match": cached}),
+            patch.object(main_module.POLYMARKET, "get_match_state", return_value={"source_match_id": "cached-match"}) as get_state,
+            patch.object(main_module, "SYNTHETIC_PAPER_ENABLED", False),
+        ):
+            snapshot = main_module.dashboard_snapshot()
+
+        self.assertEqual(snapshot["polymarket"]["markets"], [{"source_match_id": "cached-match"}])
+        get_state.assert_called_once_with("cached-match", cached_state=cached)
 
     def test_websocket_requires_first_message_authentication(self):
         with self.assertRaises(WebSocketDisconnect):
