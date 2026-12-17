@@ -82,8 +82,10 @@ class PolymarketReadinessTests(unittest.TestCase):
                     conn.row_factory = sqlite3.Row
                     conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
                     conn.execute("INSERT INTO live_engine_control VALUES (1, 'running', 'LIVE')")
-                    conn.execute("CREATE TABLE positions (status TEXT)")
-                    conn.execute("INSERT INTO positions VALUES ('pending_entry')")
+                    conn.execute("CREATE TABLE positions (id TEXT, status TEXT)")
+                    conn.execute("INSERT INTO positions VALUES ('pos-1', 'pending_entry')")
+                    conn.execute("CREATE TABLE live_position_metadata (position_id TEXT)")
+                    conn.execute("INSERT INTO live_position_metadata VALUES ('pos-1')")
                     try:
                         yield conn
                     finally:
@@ -106,7 +108,8 @@ class PolymarketReadinessTests(unittest.TestCase):
                     conn.row_factory = sqlite3.Row
                     conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
                     conn.execute("INSERT INTO live_engine_control VALUES (1, 'stopped', 'Stopped')")
-                    conn.execute("CREATE TABLE positions (status TEXT)")
+                    conn.execute("CREATE TABLE positions (id TEXT, status TEXT)")
+                    conn.execute("CREATE TABLE live_position_metadata (position_id TEXT)")
                     conn.execute("INSERT INTO positions VALUES ('pending_entry')")
                     try:
                         yield conn
@@ -122,6 +125,36 @@ class PolymarketReadinessTests(unittest.TestCase):
         self.assertTrue(status["account_ready"])
         self.assertTrue(status["position_open"])
         self.assertTrue(status["can_start"])
+
+    def test_paper_position_does_not_allow_live_start_without_collateral(self):
+        class FakeDatabase:
+            def connection(self):
+                from contextlib import contextmanager
+                import sqlite3
+
+                @contextmanager
+                def connect():
+                    conn = sqlite3.connect(":memory:")
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("CREATE TABLE live_engine_control (id INTEGER, state TEXT, message TEXT)")
+                    conn.execute("INSERT INTO live_engine_control VALUES (1, 'stopped', 'Stopped')")
+                    conn.execute("CREATE TABLE positions (id TEXT, status TEXT)")
+                    conn.execute("INSERT INTO positions VALUES ('paper-1', 'open')")
+                    conn.execute("CREATE TABLE live_position_metadata (position_id TEXT)")
+                    try:
+                        yield conn
+                    finally:
+                        conn.close()
+                return connect()
+
+        account = ready_account()
+        account["account_data"]["balance"]["total"] = "0"
+        account["account_data"]["balance"]["available"] = "0"
+        account["account_data"]["balance"]["allowance"] = None
+        status = bot_dashboard_status(FakeDatabase(), account, engine_available=True)
+        self.assertFalse(status["account_ready"])
+        self.assertFalse(status["can_start"])
+        self.assertFalse(status["position_open"])
 
     def test_start_requires_integrated_engine_and_explicit_live_state(self):
         class FakeDatabase:
