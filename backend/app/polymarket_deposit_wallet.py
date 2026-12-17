@@ -267,7 +267,10 @@ class PolymarketDepositWalletSDK:
         return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
 
     async def get_closed_only_mode(self) -> bool:
-        return bool(await self._client.get_closed_only_mode())
+        value = await self._client.get_closed_only_mode()
+        if not isinstance(value, bool):
+            raise RuntimeError("Polymarket closed-only mode response is not a confirmed boolean")
+        return value
 
     async def create_market_order(self, **kwargs: Any) -> Any:
         """Sign an order only. Posting is a separate explicit operation."""
