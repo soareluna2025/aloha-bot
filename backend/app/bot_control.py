@@ -94,7 +94,7 @@ def bot_dashboard_status(database: Any, account: dict[str, Any], engine_availabl
         blockers.append("trading_engine_not_implemented")
 
     with database.connection() as conn:
-        bot = conn.execute("SELECT state, message FROM bot_state WHERE id=1").fetchone()
+        bot = conn.execute("SELECT state, message FROM live_engine_control WHERE id=1").fetchone()
         position = conn.execute(
             "SELECT 1 FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
         ).fetchone()
