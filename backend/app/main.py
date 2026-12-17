@@ -293,7 +293,7 @@ async def paper_monitor_once() -> None:
     state = account.get("state")
     if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip() and not TELEGRAM.command_control_ready:
         await asyncio.to_thread(PAPER.stop, f"paper-control-token-missing:{iso_utc(utc_now())}")
-        account = PAPER.status()
+        account = await asyncio.to_thread(PAPER.status)
         state = account.get("state")
     if state not in {"running", "stopping"}:
         return
