@@ -557,7 +557,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 request={"side": "BUY"}, now_utc=stamp,
             )
             with db.connection() as conn:
-                conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             with self.assertRaisesRegex(RuntimeError, "START is no longer active"):
                 db.mark_live_order_submission_started(intent["order_id"], stamp)
             with db.connection() as conn:
@@ -757,17 +757,16 @@ class DatabaseFoundationTests(unittest.TestCase):
             request = {"asset_id": "asset-4", "side": "SELL", "shares": "10", "min_price": "0.99"}
             sell = db.prepare_live_sell_intent(
                 idempotency_key="live-sell:sell-test", position_id=buy["position_id"],
-                request=request, now_utc=stamp, allow_stopping=True,
+                request=request, now_utc=stamp,
             )
             self.assertTrue(sell["created"])
             with self.assertRaisesRegex(ValueError, "exceed available"):
                 db.prepare_live_sell_intent(
                     idempotency_key="live-sell:too-much", position_id=buy["position_id"],
                     request=dict(request, shares="10.01"), now_utc=stamp,
-                    allow_stopping=True,
-                )
+                                    )
             db.mark_live_order_submission_started(
-                sell["order_id"], stamp, allow_stopping=True,
+                sell["order_id"], stamp,
             )
             db.mark_live_order_submission(
                 sell["order_id"], status="submitted", exchange_order_id="sell-exchange",
@@ -783,6 +782,39 @@ class DatabaseFoundationTests(unittest.TestCase):
                 pos = conn.execute("SELECT status,filled_shares FROM positions").fetchone()
             self.assertEqual(pos["status"], "closed")
             self.assertEqual(pos["filled_shares"], "0")
+
+    def test_live_sell_intent_is_rejected_after_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "live-sell-stopped.sqlite3")
+            db.initialize()
+            stamp = "2026-12-17T10:00:00Z"
+            mark_live_eligible(db, "2003", stamp)
+            with db.connection() as conn:
+                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+            buy = db.prepare_live_buy_intent(
+                idempotency_key="live-buy:stopped-sell", source_match_id="2003",
+                match_name="Home vs Away", market="Over 0.5 YES",
+                market_id="market-1", condition_id="condition-1", asset_id="asset-1",
+                match_payload={"source_match_id": "2003"}, request={"side": "BUY"},
+                now_utc=stamp,
+            )
+            db.mark_live_order_submission(
+                buy["order_id"], status="submitted", exchange_order_id="entry",
+                response={"ok": True}, submitted_at_utc=stamp,
+            )
+            db.record_live_order_fills(buy["order_id"], [{
+                "trade_id": "entry-fill", "side": "BUY", "shares": "2",
+                "price": "0.80", "fee": "0",
+            }], stamp, terminal_status="filled")
+            with db.connection() as conn:
+                conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+            with self.assertRaisesRegex(RuntimeError, "explicitly running"):
+                db.prepare_live_sell_intent(
+                    idempotency_key="live-sell:blocked-after-stop",
+                    position_id=buy["position_id"],
+                    request={"asset_id": "asset-1", "side": "SELL", "shares": "2", "min_price": "0.99"},
+                    now_utc=stamp,
+                )
 
     def test_live_fill_side_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
