@@ -114,65 +114,35 @@ class LiveTradingEngine:
             )
 
     async def request_stop(self, now_utc: str) -> dict[str, Any]:
-        """Persist STOP immediately and expose stopped only after the active cycle is quiescent."""
+        """Stop all engine activity; preserve exchange orders and every persisted position."""
         with self.database.connection() as conn:
-            current = conn.execute(
+            row = conn.execute(
                 "SELECT state FROM live_engine_control WHERE id=1"
             ).fetchone()
-            current_state = str(current["state"]) if current else "stopped"
+            current_state = str(row["state"]) if row else "stopped"
+            if current_state == "stopped":
+                return {"ok": True, "state": "stopped", "message": "Botul este deja oprit."}
             if current_state not in {"running", "stopping"}:
                 return {"ok": False, "code": "bot_not_running", "state": current_state}
-            open_position = conn.execute(
-                """SELECT 1 FROM positions p
-                   JOIN live_position_metadata pm ON pm.position_id=p.id
-                   WHERE p.status IN ('pending_entry','open','partially_filled','closing')
-                   LIMIT 1"""
-            ).fetchone()
-            pending_order = conn.execute(
-                """SELECT 1 FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
-                   WHERE m.reconcile_status IN ('pending','reconciliation_required')
-                      OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
-                   LIMIT 1"""
-            ).fetchone()
-            if open_position:
-                message = "STOP solicitat: se opresc BUY-urile; se închid doar pozițiile existente la 99¢."
-            elif pending_order:
-                message = "STOP solicitat: ordinele existente sunt reconciliate; nu se mai deschid poziții."
-            else:
-                message = "STOP solicitat: se așteaptă terminarea ciclului activ; nu se mai execută strategia."
-            # Keep START locked out until the active worker cycle has fully quiesced.
             conn.execute(
                 "UPDATE live_engine_control SET state='stopping',message=?,updated_at_utc=? WHERE id=1",
-                (message, now_utc),
+                ("STOP solicitat: motorul își încheie operațiunea locală în curs; ordinele și pozițiile rămân nemodificate.", now_utc),
             )
 
         self._wake_event.set()
+        # The worker cycle lock is held for the complete strategy cycle. Waiting for it
+        # guarantees no local sign/post/manage operation can continue after STOP returns.
         async with self._cycle_lock:
             with self.database.connection() as conn:
-                open_position = conn.execute(
-                    """SELECT 1 FROM positions p
-                       JOIN live_position_metadata pm ON pm.position_id=p.id
-                       WHERE p.status IN ('pending_entry','open','partially_filled','closing')
-                       LIMIT 1"""
-                ).fetchone()
-                pending_order = conn.execute(
-                    """SELECT 1 FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
-                       WHERE m.reconcile_status IN ('pending','reconciliation_required')
-                          OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
-                       LIMIT 1"""
-                ).fetchone()
-                next_state = "stopping" if open_position or pending_order else "stopped"
-                if open_position:
-                    final_message = "STOP solicitat: se închid doar pozițiile LIVE existente la 99¢."
-                elif pending_order:
-                    final_message = "STOP solicitat: ordinele LIVE rămase necesită reconciliere; nu se mai deschid poziții."
-                else:
-                    final_message = "Botul este oprit."
                 conn.execute(
-                    "UPDATE live_engine_control SET state=?,message=?,updated_at_utc=? WHERE id=1",
-                    (next_state, final_message, now_utc),
+                    "UPDATE live_engine_control SET state='stopped',message=?,updated_at_utc=? WHERE id=1",
+                    ("Botul este oprit. Ordinele Polymarket și pozițiile au fost păstrate.", now_utc),
                 )
-        return {"ok": True, "state": next_state, "message": final_message}
+        await self._close_sdk()
+        return {
+            "ok": True, "state": "stopped",
+            "message": "Botul este oprit. Ordinele Polymarket și pozițiile au fost păstrate.",
+        }
 
     async def _connect_sdk(self) -> Any:
         if self._sdk is None:
@@ -392,16 +362,18 @@ class LiveTradingEngine:
         self._wake_event.clear()
 
     async def run(self) -> None:
-        """Background loop. START wakes it immediately; STOP runs only its exit path."""
+        """Run strategy only while explicitly started; STOP leaves exchange state untouched."""
         while not self._stop.is_set():
-            state = self._bot_state()
-            if state not in {"running", "stopping"}:
+            if self._bot_state() != "running":
                 await self._close_sdk()
                 await self._wait_for_next_cycle()
                 continue
             try:
                 sdk = await self._connect_sdk()
-                if state == "running" and not self._startup_recovery_done:
+                if self._bot_state() != "running":
+                    await self._close_sdk()
+                    continue
+                if not self._startup_recovery_done:
                     self.database.recover_live_redeem_submissions(_iso(_utc_now()))
                     self._startup_recovery_done = True
                 await self.run_once(sdk=sdk)
@@ -623,23 +595,16 @@ class LiveTradingEngine:
             await self._run_once_locked(sdk=sdk)
 
     async def _run_once_locked(self, *, sdk: Any | None = None) -> None:
-        state = self._bot_state()
-        if state != "running" and state != "stopping":
+        # STOP changes the persisted state immediately. The caller serializes this
+        # complete cycle with request_stop(), which waits for the cycle lock.
+        if self._bot_state() != "running":
             return
         sdk = sdk or await self._connect_sdk()
         now = _utc_now()
         now_text = _iso(now)
-        if state == "stopping":
-            await self._run_stop_cycle(sdk, now, now_text)
-            return
 
         await self._refresh_execution_gate(sdk, now)
-        state_after_gate = self._bot_state()
-        if state_after_gate == "stopping":
-            stop_now = _utc_now()
-            await self._run_stop_cycle(sdk, stop_now, _iso(stop_now))
-            return
-        if state_after_gate != "running":
+        if self._bot_state() != "running":
             return
         if (
             self._last_queue_alert_check is None
@@ -651,7 +616,10 @@ class LiveTradingEngine:
             except Exception:
                 LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
 
+        # Reconcile durable intents only while START is active.
         for order in self.database.live_orders_requiring_reconciliation():
+            if self._bot_state() != "running":
+                return
             try:
                 await reconcile_persisted_order(
                     self.database, sdk, order, reconciled_at_utc=now_text,
@@ -659,20 +627,14 @@ class LiveTradingEngine:
             except Exception as exc:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
                 self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
-
-        state_after_reconcile = self._bot_state()
-        if state_after_reconcile == "stopping":
-            stop_now = _utc_now()
-            await self._run_stop_cycle(sdk, stop_now, _iso(stop_now))
-            return
-        if state_after_reconcile != "running":
-            return
+            if self._bot_state() != "running":
+                return
 
         pending = self.database.live_orders_requiring_reconciliation()
         pending_position_ids = {str(item.get("position_id") or "") for item in pending}
         for position in self.database.live_open_positions():
             if self._bot_state() != "running":
-                break
+                return
             try:
                 await self._manage_position(
                     sdk, position, pending_position_ids=pending_position_ids,
@@ -681,13 +643,10 @@ class LiveTradingEngine:
             except Exception as exc:
                 LOGGER.exception("LIVE position management failed for %s", position.get("id"))
                 self._enqueue_error(str(position.get("id") or "position"), type(exc).__name__)
+            if self._bot_state() != "running":
+                return
 
-        state_after_management = self._bot_state()
-        if state_after_management == "stopping":
-            stop_now = _utc_now()
-            await self._run_stop_cycle(sdk, stop_now, _iso(stop_now))
-            return
-        if state_after_management != "running":
+        if self._bot_state() != "running":
             return
         positions = self.database.live_open_positions()
         pending = self.database.live_orders_requiring_reconciliation()
