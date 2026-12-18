@@ -1523,7 +1523,7 @@ class Database:
                         "LIVE BUY blocked because the latest match is no longer 0-0, "
                         "red-card-free, before minute 60, live, and fresh"
                     )
-            if side == "SELL" and live_state not in {"running", "stopping"}:
+            if side == "SELL" and live_state != "running":
                 raise RuntimeError("LIVE SELL blocked because the engine is stopped")
             conn.execute(
                 "UPDATE orders SET status='submitting',updated_at_utc=? WHERE id=?",
