@@ -259,6 +259,10 @@ class AlohaIngestionApiTests(unittest.TestCase):
         original_fetch_book = POLYMARKET.fetch_book
         original_fetch_history = POLYMARKET.fetch_history
         original_ws_connected = POLYMARKET._ws_connected
+        original_notify_selection_changed = POLYMARKET.notify_selection_changed
+        # This test verifies the explicit refresh endpoint. Keep the background
+        # selection-wakeup poll out of the test so it cannot race the endpoint.
+        POLYMARKET.notify_selection_changed = lambda: None
         POLYMARKET._ws_connected = True
         POLYMARKET.discover = AsyncMock(return_value={
             "status": "matched",
@@ -333,6 +337,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
             POLYMARKET.discover = original_discover
             POLYMARKET.fetch_book = original_fetch_book
             POLYMARKET.fetch_history = original_fetch_history
+            POLYMARKET.notify_selection_changed = original_notify_selection_changed
             POLYMARKET._ws_connected = original_ws_connected
             with sqlite3.connect(POLYMARKET.store.path) as conn:
                 conn.execute(
