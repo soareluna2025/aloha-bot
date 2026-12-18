@@ -557,8 +557,8 @@ class DatabaseFoundationTests(unittest.TestCase):
                 request={"side": "BUY"}, now_utc=stamp,
             )
             with db.connection() as conn:
-                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
-            with self.assertRaisesRegex(RuntimeError, "START is no longer active"):
+                conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+            with self.assertRaisesRegex(RuntimeError, "engine is stopped"):
                 db.mark_live_order_submission_started(intent["order_id"], stamp)
             with db.connection() as conn:
                 row = conn.execute(
@@ -808,6 +808,17 @@ class DatabaseFoundationTests(unittest.TestCase):
             }], stamp, terminal_status="filled")
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+            sell = db.prepare_live_sell_intent(
+                idempotency_key="live-sell:created-before-stop",
+                position_id=buy["position_id"],
+                request={"asset_id": "asset-1", "side": "SELL", "shares": "2", "min_price": "0.99"},
+                now_utc=stamp,
+            )
+            with self.assertRaisesRegex(RuntimeError, "engine is stopped"):
+                db.mark_live_order_submission_started(sell["order_id"], stamp)
+            with db.connection() as conn:
+                row = conn.execute("SELECT status FROM orders WHERE id=?", (sell["order_id"],)).fetchone()
+            self.assertEqual(row["status"], "pending_submit")
             with self.assertRaisesRegex(RuntimeError, "explicitly running"):
                 db.prepare_live_sell_intent(
                     idempotency_key="live-sell:blocked-after-stop",
