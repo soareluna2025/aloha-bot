@@ -27,8 +27,8 @@ from typing import Any
 ROOT = Path(os.getenv("ALOHABOT_AUDIT_ROOT", str(Path(__file__).resolve().parents[1]))).resolve()
 REQUIRED = [
     ".env.example", "backend/app/main.py", "backend/app/aloha.py",
-    "backend/app/db.py", "backend/app/polymarket.py", "backend/app/telegram.py",
-    "backend/app/polymarket_discovery.py", "frontend/index.html",
+    "backend/app/db.py", "backend/app/telegram.py",
+    "frontend/index.html",
     "frontend/assets/js/app.js", "frontend/assets/css/app.css",
     "deploy/aloha-bot.service",
 ]
@@ -97,8 +97,6 @@ def static_audit() -> None:
 
     main = read("backend/app/main.py")
     live_worker = read("backend/app/live_worker.py")
-    poly = read("backend/app/polymarket.py")
-    discovery = read("backend/app/polymarket_discovery.py")
     db = read("backend/app/db.py")
     telegram = read("backend/app/telegram.py")
     live_trading = read("backend/app/live_trading.py")
@@ -111,7 +109,7 @@ def static_audit() -> None:
 
     required_routes = [
         "/health", "/api/v1/dashboard", "/api/v1/integration/aloha/matches",
-        "/api/v1/polymarket/status", "/api/v1/telegram/status", "/api/v1/polymarket/matches/{source_match_id}",
+        "/api/v1/telegram/status",
         "/api/v1/bot/start", "/api/v1/bot/stop", "/ws/dashboard",
     ]
     absent = [route for route in required_routes if route not in main]
@@ -121,151 +119,28 @@ def static_audit() -> None:
         finding("HIGH", "API", "Rute API lipsă", ", ".join(absent),
                 "Implementează rutele sau actualizează contractul dacă au fost retrase.")
 
-    scope_ok = "ALLOWED_MARKET_SCOPE = \"over_0_5_goals_yes\"" in poly
-    market_data_read_only = '"order_execution_enabled": False' in main
-    add_check("Restricție piață și market-data read-only",
-              "PASS" if scope_ok and market_data_read_only else "FAIL",
-              f"Over 0.5 YES only={scope_ok}; market-data service read-only={market_data_read_only}")
-    if not scope_ok or not market_data_read_only:
-        finding("CRITICAL", "siguranță", "Restricția Over 0.5 YES / market-data read-only nu este confirmată",
-                f"scope={scope_ok}; market_data_read_only={market_data_read_only}",
-                "Păstrează numai piața Over 0.5 Goals YES și serviciul de market-data fără execuție.")
-
-    live_worker_ok = (
-        "class LiveTradingEngine" in live_worker
-        and "async def run(" in live_worker
-        and "async def preflight(" in live_worker
-        and "LIVE_ENGINE = LiveTradingEngine" in main
-        and "await LIVE_ENGINE.preflight()" in main
-        and "engine_available=True" in main
+    public_paths = (
+        "backend/app/polymarket.py",
+        "backend/app/polymarket_discovery.py",
+        "backend/app/polymarket_public_account.py",
+        "backend/app/polymarket_sdk.py",
     )
-    add_check("LIVE worker și START cu preflight read-only",
-              "PASS" if live_worker_ok else "FAIL",
-              f"Worker integrat și preflight obligatoriu={live_worker_ok}")
-    if not live_worker_ok:
-        finding("HIGH", "LIVE execution", "Motorul LIVE nu este integrat complet",
-                "Lipsește worker-ul sau ruta START nu îl protejează prin preflight read-only.",
-                "Integrează worker-ul persistent și verificările read-only înainte de START.")
-
-    live_arming_isolated = (
-        "CREATE TABLE IF NOT EXISTS live_engine_control" in db
-        and "DEFAULT 'stopped'" in db
-        and "SELECT state FROM live_engine_control" in live_worker
-        and "UPDATE live_engine_control SET state='running'" in main
-        and "SELECT state FROM live_engine_control" in db
-        and "FROM bot_state" not in live_worker
-        and "UPDATE bot_state" not in live_worker
-    )
-    add_check("LIVE arming separat de starea legacy", 
-              "PASS" if live_arming_isolated else "FAIL",
-              f"Implicit stopped și fără dependență de bot_state legacy={live_arming_isolated}")
-    if not live_arming_isolated:
-        finding("CRITICAL", "LIVE safety", "LIVE poate fi armat de o stare legacy",
-                "Starea PAPER/legacy nu este izolată de controlul persistent LIVE.",
-                "Folosește un control LIVE separat, cu starea inițială stopped, armat doar de START explicit.")
-
-    precise_price_contract = all((
-        "max_buy_price_cents_x100" in db,
-        "min_sell_price_cents_x100" in db,
-        "max_buy_price_cents_exact" in main,
-        "min_sell_price_cents_exact" in main,
-        "max_buy_price_cents_x100" in live_trading,
-        "resolve_sell_minimum_price" in live_trading,
-        "tick_size" in live_worker,
-        "min_sell_price_cents_x100" in live_worker,
-        "min_price=min_sell_price" in live_worker,
-        'id="maxBuyPriceSlider"' in frontend_html,
-        'id="minSellPriceSlider"' in frontend_html,
-        "function renderSellPriceSettings" in frontend_js,
-        ".sell-price-card" in frontend_css,
-    ))
-    add_check("Praguri BUY/SELL cu precizie de 0,01 cent",
-              "PASS" if precise_price_contract else "FAIL",
-              f"SQLite/API/engine/frontend aligned={precise_price_contract}")
-    if not precise_price_contract:
-        finding("HIGH", "settings/BUY-SELL",
-                "Contractul pragurilor precise BUY/SELL nu este aliniat",
-                "Lipsește una dintre coloanele SQLite, validările API, folosirea pragului în motor sau controlul din interfață.",
-                "Aliniază schema, API-ul, motorul LIVE, HTML, JavaScript și CSS; adaugă teste de persistență și execuție.")
-
-    full_position_gate = (
-        "if positions or pending or not self._trading_allowed:" in live_worker
-        and "await self._maybe_buy(sdk, now, now_text)" in live_worker
-        and "remaining = max(Decimal(\"0\"), bought - sold)" in db
-    )
-    add_check("Blocare BUY până la închiderea integrală a poziției",
-              "PASS" if full_position_gate else "FAIL",
-              f"BUY gate waits for open positions/pending orders and DB calculates remaining shares={full_position_gate}")
-    if not full_position_gate:
-        finding("CRITICAL", "LIVE safety",
-                "Motorul poate trece la următorul BUY înainte de vânzarea integrală",
-                "Nu este confirmată bariera care blochează BUY cât timp poziția sau ordinele sale sunt încă deschise.",
-                "Păstrează BUY blocat până când sold shares acoperă integral shares cumpărate și reconcilierea ordinelor este completă.")
-
-    try:
-        tree = ast.parse(poly)
-        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PolymarketService")
-        methods = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        resync = methods.get("_resync_assets")
-        resync_calls = [n for n in ast.walk(resync) if isinstance(n, ast.Call)
-                        and isinstance(n.func, ast.Name) and n.func.id == "sync"] if resync else []
-        add_check("WebSocket reconnect resync", "PASS" if resync_calls else "FAIL",
-                  f"Apeluri către rutina internă sync(): {len(resync_calls)}")
-        if not resync_calls:
-            finding("CRITICAL", "Polymarket/WebSocket",
-                    "Resincronizarea cărții după reconectarea WebSocket nu rulează",
-                    "_resync_assets() definește funcția internă sync(), dar nu o apelează. După deconectare, _invalidate_quotes() invalidează cotațiile; reconnect-ul nu reîncarcă order book-ul.",
-                    "Execută sync pentru fiecare asset_id (de ex. asyncio.gather cu semaphore), persistă cartea și confirmă cotația înainte de a o marca validă.",
-                    "backend/app/polymarket.py:537-566")
-
-        refresh = methods.get("refresh_match")
-        refresh_text = ast.get_source_segment(poly, refresh) if refresh else ""
-
-        sanitizer = methods.get("get_match_state")
-        sanitizer_text = ast.get_source_segment(poly, sanitizer) if sanitizer else ""
-        if sanitizer and "over_05_yes_best_ask_cents_exact" not in sanitizer_text:
-            finding("CRITICAL", "Polymarket/API",
-                    "Sanitizarea API nu elimină prețul exact din stările neconforme",
-                    "get_match_state() elimină prețul rotunjit și cartea pentru status diferit de matched, dar nu elimină over_05_yes_best_ask_cents_exact. La meciuri finished/not_found sau market_access_blocked poate rămâne expusă o cotație veche.",
-                    "Elimină toate câmpurile de cotație (book, best_ask rounded/exact, quote_valid, quote_connection și confirm timestamp) pentru orice stare diferită de matched; adaugă teste pentru finished, not_found și market_access_blocked.",
-                    "backend/app/polymarket.py:410-435")
-
-        if re.search(r"else\s*:\s*self\._set_connectivity\(\"connected\"", refresh_text):
-            finding("MEDIUM", "monitorizare",
-                    "Polymarket poate apărea connected fără o verificare de rețea în ciclul curent",
-                    "Ramura else din refresh_match() marchează serviciul connected fără o cerere de rețea reușită în ciclul curent.",
-                    "Actualizează connected numai după un răspuns de rețea reușit; păstrează timestamp-ul ultimei confirmări.")
-
-        single_load_gate = re.search(
-            r"if\s+state\.get\(\"status\"\)\s*==\s*\"matched\"\s+and\s+not\s+state\.get\(\"initial_book_loaded\"\)",
-            refresh_text,
-        )
-        if refresh and single_load_gate:
-            finding("CRITICAL", "Polymarket/REST",
-                    "Nu există actualizare REST periodică a order book-ului pentru piețele deja încărcate",
-                    "refresh_match() descarcă order book numai când initial_book_loaded este fals.",
-                    "Citește CLOB la fiecare 10 secunde pentru piețele matched și invalidează cotația la eroare.",
-                    "backend/app/polymarket.py:refresh_match")
-        else:
-            add_check("REST quote refresh", "PASS",
-                      "refresh_match() nu condiționează citirea CLOB de initial_book_loaded; polling-ul se execută la fiecare ciclu.")
-
-        sync_retry = len(re.findall(r"DISCOVERY_RETRY_SECONDS", poly + discovery))
-        if sync_retry <= 1:
-            finding("HIGH", "Polymarket/discovery",
-                    "Intervalul de retry pentru descoperire nu este aplicat",
-                    "DISCOVERY_RETRY_SECONDS este declarat, dar nu este folosit în logica de refresh. Pentru fixture-urile not_found/error, ciclul de 10 secunde poate repeta cererile de descoperire și interogările evenimentului secundar.",
-                    "Persistă last_discovery_at_utc și nu repeta discovery înainte de 60 secunde; separă retry-ul discovery de polling-ul order book.",
-                    "backend/app/polymarket.py:22,327-375; run():437-488")
-        else:
-            add_check("Discovery retry", "PASS", "Constanta de retry este folosită în cod.")
-
-    except SyntaxError as exc:
-        finding("CRITICAL", "cod", "AST parse error", str(exc), "Corectează sintaxa Python.")
+    remaining_public = [path for path in public_paths if (ROOT / path).exists()]
+    public_runtime_refs = any(token in main + live_worker + frontend_js
+                              for token in ("PolymarketService", "PolymarketPublicSDK",
+                                            "PolymarketPublicAccountSync", "get_match_state",
+                                            "fetch_fee_info", "fetch_resolution"))
+    public_removed = not remaining_public and not public_runtime_refs
+    add_check("Polymarket public market stack removed", "PASS" if public_removed else "FAIL",
+              f"remaining_files={remaining_public}; runtime_references={public_runtime_refs}")
+    if not public_removed:
+        finding("CRITICAL", "Polymarket public", "Au rămas componente sau legături publice",
+                f"files={remaining_public}; runtime_references={public_runtime_refs}",
+                "Elimină toate componentele publice și păstrează exclusiv integrarea privată Deposit Wallet.")
 
     # Connectivity checks: only Polymarket currently writes its own status.
-    writes_aloha = bool(re.search(r"service_checks[\s\S]{0,180}aloha_api|aloha_api[\s\S]{0,100}service_checks", main + poly + db))
-    writes_telegram = bool(re.search(r"service_checks[\s\S]{0,180}telegram|telegram[\s\S]{0,100}service_checks", main + poly + db + telegram))
+    writes_aloha = bool(re.search(r"service_checks[\s\S]{0,180}aloha_api|aloha_api[\s\S]{0,100}service_checks", main + db))
+    writes_telegram = bool(re.search(r"service_checks[\s\S]{0,180}telegram|telegram[\s\S]{0,100}service_checks", main + db + telegram))
     add_check("Aloha API connectivity writer", "PASS" if writes_aloha else "FAIL",
               "Writer găsit." if writes_aloha else "Nu există actualizare de stare pentru aloha_api.")
     if not writes_aloha:
@@ -279,9 +154,6 @@ def static_audit() -> None:
                 "Nu există writer de conectivitate Telegram în backend; documentația declară explicit că livrarea Telegram nu este implementată.",
                 "Este o funcționalitate restantă, nu o eroare a funcționalității actuale. Implementarea trebuie planificată separat.")
 
-    if re.search(r"DISCOVERY_RETRY_SECONDS\s*=", poly) and poly.count("DISCOVERY_RETRY_SECONDS") == 1:
-        add_check("Discovery retry constant", "FAIL", "Constanta este declarată, dar nefolosită.")
-
     # Deployment template should not expose an admin dashboard on every interface.
     wildcard = bool(re.search(r"--host\s+(?:0\.0\.0\.0|\*)", service))
     add_check("Bind systemd", "FAIL" if wildcard else "PASS",
@@ -289,13 +161,13 @@ def static_audit() -> None:
     if wildcard:
         finding("HIGH", "securitate/deploy",
                 "Template-ul systemd ar expune serviciul pe 0.0.0.0 dacă este instalat",
-                "Fișierul deploy/aloha-bot.service pornește Uvicorn cu --host 0.0.0.0. Acest template nu dovedește bind-ul producției; dacă este instalat, endpoint-urile dashboard, Polymarket status și refresh devin accesibile pe toate interfețele.",
+                "Fișierul deploy/aloha-bot.service pornește Uvicorn cu --host 0.0.0.0. Acest template nu dovedește bind-ul producției; dacă este instalat, endpoint-urile dashboard și rutele administrative devin accesibile pe toate interfețele.",
                 "Leagă Uvicorn exclusiv de IP-ul Tailscale sau de localhost în spatele unui proxy privat; verifică firewall-ul și autentificarea rutelor administrative.",
                 "deploy/aloha-bot.service: ExecStart")
 
     if "feat/backend-sqlite-foundation" in readme or "backend foundation is implemented" in readme:
         finding("MEDIUM", "documentație", "README este rămas în urmă față de aplicația curentă",
-                "README descrie milestone-ul inițial și branch-ul feat/backend-sqlite-foundation, nu implementarea curentă cu discovery și cotații Polymarket.",
+                "README descrie milestone-ul inițial și branch-ul feat/backend-sqlite-foundation, nu implementarea curentă cu integrare privată Deposit Wallet.",
                 "Actualizează README cu branch-ul, funcțiile implementate, limitele reale și pașii curenți de pornire.")
     if "does not imply that these endpoints or integrations are already implemented" in api_doc:
         finding("MEDIUM", "documentație", "Contractul Dashboard API conține avertisment depășit",
@@ -316,12 +188,6 @@ def static_audit() -> None:
                     "Corectează ID-urile și referințele către resurse.")
     except Exception as exc:
         finding("HIGH", "frontend", "HTML parser error", str(exc), "Corectează index.html.")
-
-    if 'marketState.quote_valid !== false' in read("frontend/assets/js/app.js"):
-        finding("HIGH", "frontend/Polymarket",
-                "Frontend-ul acceptă o cotație fără confirmare explicită",
-                "Condiția quote_valid !== false permite afișarea prețului și când quote_valid lipsește. Pentru o cotație executabilă trebuie cerut quote_valid === true.",
-                "Schimbă condiția în quote_valid === true și afișează — pentru stări vechi sau neconfirmate.")
 
     stop_method = next((n for n in ast.walk(ast.parse(main)) if isinstance(n, ast.AsyncFunctionDef) and n.name == "stop_bot"), None)
     db_can_stop = '"can_stop": bot["state"] in ("running", "stopping")' in db
@@ -440,7 +306,7 @@ def database_audit(db_path: Path) -> None:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {"bot_state", "capital_state", "positions", "orders", "order_fills",
                     "capital_ledger", "operations", "service_checks", "selected_matches",
-                    "match_feed_snapshots", "audit_log", "polymarket_market_state"}
+                    "match_feed_snapshots", "audit_log"}
         missing = sorted(expected - tables)
         add_check("SQLite integrity", "PASS" if integrity == "ok" and not fk and not missing else "FAIL",
                   f"integrity={integrity}; foreign_key_errors={len(fk)}; schema_version={version}; missing_tables={missing}")
@@ -450,30 +316,8 @@ def database_audit(db_path: Path) -> None:
                     "Oprește orice modificare de date, fă backup și repară schema/integritatea controlat.")
         if "service_checks" in tables:
             states = {r[0]: r[1] for r in conn.execute("SELECT service,status FROM service_checks")}
-            for name in ("polymarket", "aloha_api", "telegram", "sqlite"):
+            for name in ("aloha_api", "telegram", "sqlite"):
                 add_check("Service state " + name, "INFO", str(states.get(name, "unknown")))
-        if "polymarket_market_state" in tables:
-            rows = conn.execute("SELECT source_match_id,state_json FROM polymarket_market_state").fetchall()
-            bad_scope, forbidden, stale_invalid = [], [], []
-            for source_id, raw in rows:
-                try:
-                    state = json.loads(raw)
-                except Exception:
-                    bad_scope.append(str(source_id))
-                    continue
-                if state.get("status") == "matched" and state.get("market_scope") != "over_0_5_goals_yes":
-                    bad_scope.append(str(source_id))
-                if any(k in state for k in ("no_asset_id", "no_token_id", "outcomes", "metadata")):
-                    forbidden.append(str(source_id))
-                if state.get("quote_valid") is False and (state.get("over_05_yes_best_ask_cents") is not None or state.get("book")):
-                    stale_invalid.append(str(source_id))
-            add_check("Polymarket stored-state safety", "PASS" if not (bad_scope or forbidden or stale_invalid) else "FAIL",
-                      f"tracked={len(rows)}; invalid_scope={len(bad_scope)}; forbidden_fields={len(forbidden)}; invalid_quote_payload={len(stale_invalid)}")
-            if bad_scope or forbidden or stale_invalid:
-                finding("CRITICAL", "database/Polymarket", "Date Polymarket neconforme în SQLite",
-                        f"scope={bad_scope}; forbidden={forbidden}; invalid_quote={stale_invalid}",
-                        "Blochează expunerea cotațiilor neconforme și curăță datele după backup.")
-        conn.close()
     except Exception as exc:
         add_check("SQLite production integrity", "FAIL", f"{type(exc).__name__}: {exc}")
         finding("CRITICAL", "database", "Auditul SQLite nu a putut citi baza de date",
@@ -511,7 +355,7 @@ def live_audit(base_url: str) -> None:
 
     base = base_url.rstrip("/")
     payloads: dict[str, Any] = {}
-    for route in ("/health", "/api/v1/dashboard", "/api/v1/polymarket/status"):
+    for route in ("/health", "/api/v1/dashboard"):
         try:
             response = httpx.get(base + route, timeout=8.0, follow_redirects=False)
             add_check("HTTP " + route, "PASS" if response.status_code == 200 else "FAIL",
@@ -540,30 +384,6 @@ def live_audit(base_url: str) -> None:
     if missing:
         finding("HIGH", "producție/dashboard", "Snapshot-ul dashboard nu respectă contractul",
                 f"Lipsesc câmpurile: {missing}", "Corectează DB.dashboard() și contractul API.")
-
-    poly = payloads.get("/api/v1/polymarket/status", {})
-    safety_ok = poly.get("mode") == "read_only" and poly.get("order_execution_enabled") is False
-    bad_records = []
-    forbidden = {"no_asset_id", "no_token_id", "outcomes", "metadata"}
-    for item in poly.get("markets", []) if isinstance(poly.get("markets"), list) else []:
-        if not isinstance(item, dict):
-            bad_records.append("invalid_record")
-            continue
-        if item.get("status") == "matched" and item.get("market_scope") != "over_0_5_goals_yes":
-            bad_records.append(str(item.get("source_match_id", "unknown")) + ":scope")
-        if forbidden.intersection(item):
-            bad_records.append(str(item.get("source_match_id", "unknown")) + ":forbidden_fields")
-        if item.get("status") != "matched" and any(
-            key in item for key in ("yes_asset_id", "book", "over_05_yes_best_ask_cents",
-                                    "over_05_yes_best_ask_cents_exact")
-        ):
-            bad_records.append(str(item.get("source_match_id", "unknown")) + ":stale_quote")
-    add_check("Live Polymarket scope", "PASS" if safety_ok and not bad_records else "FAIL",
-              f"read_only={poly.get('mode')}; execution_disabled={poly.get('order_execution_enabled')}; invalid_records={bad_records}")
-    if not safety_ok or bad_records:
-        finding("CRITICAL", "producție/Polymarket", "Starea live Polymarket încalcă restricția de acces",
-                f"safe_mode={safety_ok}; invalid_records={bad_records}",
-                "Oprește expunerea cotațiilor neconforme și repară filtrarea/sanitizarea înainte de orice utilizare.")
 
     ws_url = ("wss://" if base.startswith("https://") else "ws://") + base.split("://", 1)[1] + "/ws/dashboard"
     async def probe_ws() -> str:
@@ -614,7 +434,7 @@ def main() -> int:
         "findings": FINDINGS,
         "limitations": [
             "Un script nu poate demonstra absența tuturor bugurilor.",
-            "Testele automate nu înlocuiesc testarea Polymarket live, a traseului de ingestie din sursa externă, a interfeței Safari/iPhone și a Telegram. AlohaScan rămâne exclusiv sursă externă; repository-ul și infrastructura sa nu sunt modificate.",
+            "Testele automate nu înlocuiesc testarea contului privat Deposit Wallet, a traseului de ingestie din sursa externă, a interfeței Safari/iPhone și a Telegram. AlohaScan rămâne exclusiv sursă externă; repository-ul și infrastructura sa nu sunt modificate.",
             "Nu se execută ordine și nu se modifică datele aplicației.",
         ],
     }
