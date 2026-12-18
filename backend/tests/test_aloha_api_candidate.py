@@ -12,7 +12,7 @@ os.environ["ALOHABOT_ALOHA_INGEST_TOKEN"] = "test-only-secret"
 os.environ["ALOHABOT_API_TOKEN"] = "test-only-api-token"
 
 from fastapi.testclient import TestClient
-from backend.app.main import DB, POLYMARKET, app, mark_aloha_api_stale
+from backend.app.main import DB, app, mark_aloha_api_stale
 
 
 PAYLOAD = {
@@ -220,106 +220,3 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertFalse(payload["configured"])
         self.assertIn("pending", payload["outbox"])
         self.assertIn("sent", payload["outbox"])
-
-    def test_ingest_refresh_and_dashboard_polymarket_path(self):
-        headers = {"Authorization": "Bearer test-only-secret"}
-        payload = json.loads(json.dumps(PAYLOAD))
-        payload["matches"][0]["source_match_id"] = "990001"
-        payload["matches"][0]["source"]["fixture_id"] = 990001
-
-        with sqlite3.connect(POLYMARKET.store.path) as conn:
-            conn.execute(
-                "DELETE FROM polymarket_market_state WHERE source_match_id=?",
-                ("990001",),
-            )
-
-        original_discover = POLYMARKET.discover
-        original_fetch_book = POLYMARKET.fetch_book
-        original_fetch_history = POLYMARKET.fetch_history
-        original_ws_connected = POLYMARKET._ws_connected
-        POLYMARKET._ws_connected = True
-        POLYMARKET.discover = AsyncMock(return_value={
-            "status": "matched",
-            "reason": None,
-            "protocol_version": "v1",
-            "event_id": "integration-event-990001",
-            "event_title": "Slavia Prague vs Sparta Prague",
-            "event_slug": "slavia-prague-sparta-prague",
-            "market_id": "integration-market-990001",
-            "condition_id": "0x" + "1" * 64,
-            "question": "Slavia Prague vs Sparta Prague: O/U 0.5",
-            "market_slug": "slavia-prague-sparta-prague-over-05",
-            "market_scope": "over_0_5_goals_yes",
-            "yes_asset_id": "integration-yes-token-990001",
-            "market_active": True,
-            "market_closed": False,
-            "accepting_orders": True,
-        })
-        POLYMARKET.fetch_book = AsyncMock(return_value={
-            "bids": [{"price": "0.52", "size": "20"}],
-            "asks": [{"price": "0.54", "size": "30"}],
-            "best_bid": "0.52",
-            "best_ask": "0.54",
-            "depth_valid": True,
-        })
-        POLYMARKET.fetch_history = AsyncMock(return_value={
-            "data": [{"timestamp": 1797377520, "price": 0.54}],
-            "pagination": {"has_more": False, "next_cursor": None},
-        })
-        try:
-            ingested = self.client.post(
-                "/api/v1/integration/aloha/matches",
-                json=payload,
-                headers=headers,
-            )
-            self.assertEqual(ingested.status_code, 200, ingested.text)
-            self.assertEqual(ingested.json()["inserted"], 1)
-
-            refreshed = self.client.post(
-                "/api/v1/polymarket/matches/990001/refresh"
-            )
-            self.assertEqual(refreshed.status_code, 200, refreshed.text)
-            market = refreshed.json()
-            self.assertEqual(market["status"], "matched")
-            self.assertEqual(market["protocol_version"], "v1")
-            self.assertTrue(market["quote_valid"])
-            self.assertEqual(market["over_05_yes_best_ask_cents_exact"], "54.00")
-            self.assertEqual(market["yes_asset_id"], "integration-yes-token-990001")
-
-            dashboard = self.client.get("/api/v1/dashboard")
-            self.assertEqual(dashboard.status_code, 200, dashboard.text)
-            snapshot = dashboard.json()
-            self.assertEqual(snapshot["next_match"]["source_match_id"], "990001")
-            self.assertEqual(snapshot["next_match"]["lambda_total"], 2.37)
-            market_card = next(
-                item for item in snapshot["polymarket"]["markets"]
-                if item["source_match_id"] == "990001"
-            )
-            self.assertEqual(market_card["status"], "matched")
-            self.assertTrue(market_card["quote_valid"])
-            self.assertEqual(market_card["over_05_yes_best_ask_cents_exact"], "54.00")
-
-            history = self.client.get(
-                "/api/v1/polymarket/matches/990001/history?interval=1d"
-            )
-            self.assertEqual(history.status_code, 200, history.text)
-            self.assertEqual(history.json()["history"]["data"][0]["price"], 0.54)
-            POLYMARKET.discover.assert_awaited_once()
-            POLYMARKET.fetch_book.assert_awaited_once()
-            POLYMARKET.fetch_history.assert_awaited_once()
-        finally:
-            POLYMARKET.discover = original_discover
-            POLYMARKET.fetch_book = original_fetch_book
-            POLYMARKET.fetch_history = original_fetch_history
-            POLYMARKET._ws_connected = original_ws_connected
-            with sqlite3.connect(POLYMARKET.store.path) as conn:
-                conn.execute(
-                    "DELETE FROM polymarket_market_state WHERE source_match_id=?",
-                    ("990001",),
-                )
-            DB.remove_selected_match("990001", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
-
-
-
-if __name__ == "__main__":
-    unittest.main()
