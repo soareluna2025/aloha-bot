@@ -508,6 +508,12 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["state"], "stopped")
         self.assertEqual(self.engine._bot_state(), "stopped")
         self.assertEqual(len(self.db.live_open_positions()), 1)
+        with self.db.connection() as conn:
+            position = conn.execute("SELECT status,filled_shares FROM positions").fetchone()
+            buy_order = conn.execute("SELECT status FROM orders WHERE side='BUY'").fetchone()
+        self.assertEqual(position["status"], "open")
+        self.assertEqual(position["filled_shares"], "5")
+        self.assertEqual(buy_order["status"], "filled")
         self.assertEqual(self.sdk.cancel_calls, [])
         self.assertEqual(self.sdk.redeem_calls, [])
         self.assertEqual(self.sdk.open_orders, [{"id": "existing-order", "side": "BUY"}])
@@ -595,6 +601,9 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         result = await asyncio.wait_for(stop, timeout=1.0)
         self.assertEqual(result["state"], "stopped")
         self.assertEqual(self.sdk.post_calls, [])
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT status FROM orders WHERE side='BUY'").fetchone()
+        self.assertEqual(row["status"], "pending_submit")
 
     async def test_stop_during_post_waits_for_post_then_stops(self):
         class BlockingPostSDK(FakeSDK):
