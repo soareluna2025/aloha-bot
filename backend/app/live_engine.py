@@ -27,6 +27,12 @@ def _reconciliation_grace_elapsed(order: dict[str, Any], reconciled_at_utc: str)
         return False
 
 
+def _engine_is_running(database: Any) -> bool:
+    with database.connection() as conn:
+        row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+    return bool(row and str(row["state"]) == "running")
+
+
 def _response_payload(response: Any) -> dict[str, Any]:
     if hasattr(response, "model_dump"):
         value = response.model_dump(mode="json")
@@ -64,6 +70,8 @@ async def submit_persisted_order(
     try:
         signed_order = await sdk.create_market_order(**order_arguments)
     except Exception as exc:
+        if not _engine_is_running(database):
+            return {"status": "blocked", "reason": "engine_stopped_during_signing"}
         database.mark_live_order_submission(
             order_id, status="rejected", exchange_order_id=None,
             response={"stage": "sign", "error_type": type(exc).__name__},
