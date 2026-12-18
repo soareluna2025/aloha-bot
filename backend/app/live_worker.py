@@ -202,6 +202,7 @@ class LiveTradingEngine:
                 await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text)
                 reconciled += 1
             self.database.recover_live_redeem_submissions(now_text)
+            open_orders = await sdk.list_wallet_open_orders_all()
             wallet_positions = await sdk.list_positions_all()
             # Import authenticated manual SELL fills against already tracked positions
             # before comparing local quantities with the live wallet snapshot.
@@ -260,7 +261,7 @@ class LiveTradingEngine:
                     if not source_id:
                         continue
                     market = self.market_service.get_match_state(source_id)
-                    if market and str(market.get("condition_id") or "") == condition_id and str(market.get("yes_asset_id") or "") == asset_id:
+                    if market and str(market.get("market_id") or "").strip() and str(market.get("condition_id") or "") == condition_id and str(market.get("yes_asset_id") or "") == asset_id:
                         mapped.append((match, market))
                 if len(mapped) != 1:
                     raise LiveTradingPreflightError("polymarket_unmapped_manual_position", "A wallet position was found but cannot be mapped uniquely to a selected Aloha match; START is blocked to prevent unmanaged exposure.")
@@ -268,6 +269,8 @@ class LiveTradingEngine:
                 average_price = _field(wallet_position, "avg_price", None)
                 if average_price is None:
                     average_price = _field(wallet_position, "average_price", None)
+                if average_price is None:
+                    average_price = _field(wallet_position, "avgPrice", None)
                 if average_price is None:
                     raise LiveTradingPreflightError("polymarket_manual_position_price_missing", "A manual wallet position has no verifiable average entry price; START is blocked.")
                 result = self.database.adopt_live_wallet_position(source_match_id=str(match["source_match_id"]), match_name=_match_name(match), market_id=str(market.get("market_id") or ""), condition_id=condition_id, asset_id=asset_id, match_payload=match, shares=str(shares), average_price=str(average_price), now_utc=now_text)
@@ -278,7 +281,7 @@ class LiveTradingEngine:
                     raise LiveTradingPreflightError("polymarket_position_state_mismatch", "Wallet positions do not match persisted LIVE positions after START synchronization.")
             except ValueError as exc:
                 raise LiveTradingPreflightError("polymarket_position_state_invalid", str(exc)) from exc
-            return {"orders_reconciled": reconciled, "manual_positions_adopted": adopted}
+            return {"orders_reconciled": reconciled, "manual_positions_adopted": adopted, "open_orders": len(open_orders)}
         finally:
             await sdk.close()
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
