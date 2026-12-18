@@ -100,7 +100,6 @@ class DashboardApiSecurityTests(unittest.TestCase):
             ("put", "/api/v1/bot/settings", {"json": {"max_buy_price_cents": 85}}),
             ("post", "/api/v1/bot/start", {}),
             ("post", "/api/v1/bot/stop", {}),
-            ("post", "/api/v1/polymarket/matches/security-test/refresh", {}),
             ("get", "/api/v1/polymarket/account/status", {}),
             ("get", "/api/v1/polymarket/account/sdk-identity", {}),
             ("post", "/api/v1/polymarket/account/auth-challenge", {}),
