@@ -30,6 +30,9 @@ class FakeSDK:
             "taking_amount": "12.5", "trade_ids": [],
         }
         self.closed = False
+        self.position_reads = 0
+        self.open_order_reads = 0
+        self.trade_reads = 0
 
     async def get_closed_only_mode(self):
         return self.closed_only
@@ -41,6 +44,7 @@ class FakeSDK:
         return {"balance": self.balance}
 
     async def list_wallet_open_orders_all(self):
+        self.open_order_reads += 1
         return list(self.open_orders)
 
     async def cancel_wallet_orders(self, order_ids):
@@ -49,6 +53,7 @@ class FakeSDK:
         return {"canceled": list(order_ids)}
 
     async def list_positions_all(self):
+        self.position_reads += 1
         return self.positions
 
     async def create_market_order(self, **kwargs):
@@ -61,6 +66,7 @@ class FakeSDK:
         return self.order_response
 
     async def list_account_trades_all(self, *, asset_id=None, market=None, after=None):
+        self.trade_reads += 1
         return list(self.account_trades)
 
     async def get_order(self, order_id):
@@ -476,6 +482,22 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls[0]["shares"], "2")
         self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
 
+    async def test_existing_manual_open_order_blocks_position_actions_without_canceling_it(self):
+        await self._create_open_position()
+        self.sdk.open_orders = [{"id": "manual-open-sell", "side": "SELL"}]
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "5",
+        }]
+        with self.db.connection() as conn:
+            conn.execute("UPDATE match_eligibility SET state='disqualified',reason='goal_confirmed_after_grace_period',updated_at_utc=? WHERE source_match_id='1001'", (self.stamp,))
+        self.market.best_bid = "0.99"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.open_orders, [{"id": "manual-open-sell", "side": "SELL"}])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
     async def test_stop_preserves_positions_orders_and_never_touches_polymarket(self):
         await self._create_open_position()
         self.sdk.open_orders = [{"id": "existing-order", "side": "BUY"}]
@@ -498,6 +520,9 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.post_calls, [])
         self.assertEqual(self.sdk.cancel_calls, [])
         self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(self.sdk.position_reads, 0)
+        self.assertEqual(self.sdk.open_order_reads, 0)
+        self.assertEqual(self.sdk.trade_reads, 0)
 
     async def test_stop_request_waits_for_active_cycle_then_reports_stopped(self):
         await self._create_open_position()
