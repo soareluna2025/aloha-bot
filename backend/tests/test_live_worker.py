@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -17,6 +18,10 @@ class FakeSDK:
         self.create_calls = []
         self.post_calls = []
         self.positions = []
+        self.account_trades = []
+        self.posted_event = asyncio.Event()
+        self.open_orders = []
+        self.cancel_calls = []
         self.balance = "100000000"
         self.redeem_calls = []
         self.order_response = {
@@ -25,6 +30,9 @@ class FakeSDK:
             "taking_amount": "12.5", "trade_ids": [],
         }
         self.closed = False
+        self.position_reads = 0
+        self.open_order_reads = 0
+        self.trade_reads = 0
 
     async def get_closed_only_mode(self):
         return self.closed_only
@@ -36,9 +44,16 @@ class FakeSDK:
         return {"balance": self.balance}
 
     async def list_wallet_open_orders_all(self):
-        return []
+        self.open_order_reads += 1
+        return list(self.open_orders)
+
+    async def cancel_wallet_orders(self, order_ids):
+        self.cancel_calls.append(list(order_ids))
+        self.open_orders = [item for item in self.open_orders if item.get("id") not in order_ids]
+        return {"canceled": list(order_ids)}
 
     async def list_positions_all(self):
+        self.position_reads += 1
         return self.positions
 
     async def create_market_order(self, **kwargs):
@@ -47,10 +62,12 @@ class FakeSDK:
 
     async def post_order(self, signed):
         self.post_calls.append(signed)
+        self.posted_event.set()
         return self.order_response
 
     async def list_account_trades_all(self, *, asset_id=None, market=None, after=None):
-        return []
+        self.trade_reads += 1
+        return list(self.account_trades)
 
     async def get_order(self, order_id):
         return None
@@ -68,6 +85,7 @@ class FakeMarketService:
     def __init__(self, now_text):
         self.now_text = now_text
         self.best_bid = "0.10"
+        self.tick_size = "0.0001"
         self.resolution = {"resolved": False, "reason": "market_not_closed"}
 
     def get_match_state(self, source_id):
@@ -78,7 +96,7 @@ class FakeMarketService:
             "quote_connection": "websocket",
             "quote_confirmed_at_utc": self.now_text,
             "book": {
-                "depth_valid": True, "best_ask": "0.80", "best_bid": self.best_bid,
+                "depth_valid": True, "tick_size": self.tick_size, "best_ask": "0.80", "best_bid": self.best_bid,
                 "asks": [{"price": "0.80", "size": "1000"}],
                 "bids": [{"price": "0.10", "size": "1000"}],
             },
@@ -170,6 +188,70 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
 
+    async def test_start_sync_adopts_manual_position_mapped_to_selected_match(self):
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2.5", "avg_price": "0.78",
+        }]
+        result = await self.engine.sync_before_start()
+        self.assertEqual(
+            result["manual_positions_adopted"], 1,
+            f"sync={result!r}; selected={self.db.selected_matches()!r}; wallet={self.sdk.positions!r}; positions={self.db.live_open_positions()!r}",
+        )
+        positions = self.db.live_open_positions()
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["source_match_id"], "1001")
+        self.assertEqual(positions[0]["filled_shares"], "2.5")
+        self.assertEqual(positions[0]["average_entry_price"], "0.78")
+        with self.db.connection() as conn:
+            adopted = conn.execute("SELECT COUNT(*) FROM orders WHERE idempotency_key LIKE 'wallet-adoption:v1:%'").fetchone()[0]
+        self.assertEqual(adopted, 1)
+
+    async def test_start_sync_reconciles_manual_sale_before_resuming_position_management(self):
+        await self._create_open_position()
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2", "avg_price": "0.80",
+        }]
+        self.sdk.account_trades = [{
+            "id": "manual-sell-while-stopped", "side": "SELL", "size": "3",
+            "price": "0.97", "fee_rate_bps": "0", "trader_side": "TAKER",
+            "matched_at": self.stamp, "taker_order_id": "manual-sell-order",
+        }]
+        result = await self.engine.sync_before_start()
+        self.assertEqual(result["manual_positions_adopted"], 0)
+        position = self.db.live_open_positions()[0]
+        self.assertEqual(position["filled_shares"], "2")
+        with self.db.connection() as conn:
+            external = conn.execute("SELECT status,filled_shares FROM orders WHERE idempotency_key LIKE 'live-external-sell:%'").fetchone()
+        self.assertEqual(external["status"], "filled")
+        self.assertEqual(external["filled_shares"], "3")
+    async def test_start_sync_adopts_manual_buy_top_up_to_existing_position(self):
+        await self._create_open_position()
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "7", "avg_price": "0.81",
+        }]
+        result = await self.engine.sync_before_start()
+        self.assertEqual(result["manual_positions_adopted"], 1)
+        position = self.db.live_open_positions()[0]
+        self.assertEqual(position["filled_shares"], "7")
+        self.assertEqual(position["average_entry_price"], "0.81")
+        with self.db.connection() as conn:
+            external = conn.execute("SELECT requested_shares,filled_shares,status FROM orders WHERE idempotency_key LIKE 'wallet-adoption:%'").fetchone()
+        self.assertEqual(external["requested_shares"], "2")
+        self.assertEqual(external["filled_shares"], "2")
+        self.assertEqual(external["status"], "filled")
+    async def test_start_sync_fails_closed_for_unmapped_manual_position(self):
+        self.sdk.positions = [{
+            "condition_id": "manual-condition", "asset_id": "manual-asset",
+            "current_size": "2", "avg_price": "0.78",
+        }]
+        with self.assertRaisesRegex(LiveTradingPreflightError, "cannot be mapped uniquely"):
+            await self.engine.sync_before_start()
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
     async def test_preflight_is_read_only_and_requires_approvals(self):
         self.sdk.approved = False
         with self.assertRaisesRegex(LiveTradingPreflightError, "approvals"):
@@ -299,10 +381,96 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["side"], "SELL")
         self.assertEqual(row["status"], "submitted")
 
-    async def test_stop_keeps_managing_existing_position_but_never_opens_a_new_buy(self):
+    async def test_normal_sell_uses_saved_minimum_price_to_two_decimal_cents(self):
         await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9875,
+        )
         with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.9875"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(len(self.sdk.create_calls), 1)
+        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.9875")
+
+    async def test_normal_sell_does_not_lower_99_99_floor_when_market_tick_cannot_represent_it(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9999,
+        )
+        self.market.tick_size = "0.001"
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.999"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_normal_sell_rounds_minimum_up_to_valid_market_tick(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9912,
+        )
+        self.market.tick_size = "0.001"
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.992"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.992")
+
+    async def test_normal_sell_waits_when_bid_is_below_saved_minimum(self):
+        await self._create_open_position()
+        self.db.update_bot_settings(
+            85, self.stamp, min_sell_price_cents_x100=9875,
+        )
+        with self.db.connection() as conn:
+            conn.execute(
+                """UPDATE match_eligibility SET state='disqualified',
+                   reason='goal_confirmed_after_grace_period',updated_at_utc=?
+                   WHERE source_match_id='1001'""",
+                (self.stamp,),
+            )
+        self.market.best_bid = "0.9874"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_partial_sell_keeps_engine_on_current_match_until_all_shares_are_sold(self):
+        position_intent = await self._create_open_position()
+        position = self.db.live_open_positions()[0]
+        sell_intent = self.db.prepare_live_sell_intent(
+            idempotency_key="test-partial-sell-before-next-match",
+            position_id=position["id"],
+            request={"asset_id": "asset-1001", "side": "SELL", "shares": "5", "min_price": "0.99", "order_type": "FAK"},
+            now_utc=self.stamp,
+        )
+        self.db.record_live_order_fills(
+            sell_intent["order_id"],
+            [{"trade_id": "partial-sell-fill", "side": "SELL", "shares": "3",
+              "price": "0.99", "fee": "0", "filled_at_utc": self.stamp}],
+            self.stamp, terminal_status="filled",
+        )
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2",
+        }]
+        with self.db.connection() as conn:
             conn.execute(
                 """UPDATE match_eligibility SET state='disqualified',
                    reason='goal_confirmed_after_grace_period',updated_at_utc=?
@@ -311,12 +479,119 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             )
         self.market.best_bid = "0.99"
         await self.engine.run_once(sdk=self.sdk)
-        self.assertEqual(len(self.sdk.create_calls), 1)
-        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
-        self.assertEqual(self.sdk.post_calls, [{"signed": True}])
-        self.assertEqual(self.engine._bot_state(), "stopping")
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+        self.assertEqual(self.db.live_open_positions()[0]["filled_shares"], "2")
+        self.assertEqual([item["side"] for item in self.sdk.create_calls], ["SELL"])
+        self.assertEqual(self.sdk.create_calls[0]["shares"], "2")
+        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
+
+    async def test_existing_manual_open_order_blocks_position_actions_without_canceling_it(self):
+        await self._create_open_position()
+        self.sdk.open_orders = [{"id": "manual-open-sell", "side": "SELL"}]
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "5",
+        }]
+        with self.db.connection() as conn:
+            conn.execute("UPDATE match_eligibility SET state='disqualified',reason='goal_confirmed_after_grace_period',updated_at_utc=? WHERE source_match_id='1001'", (self.stamp,))
+        self.market.best_bid = "0.99"
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.open_orders, [{"id": "manual-open-sell", "side": "SELL"}])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+    async def test_stop_preserves_positions_orders_and_never_touches_polymarket(self):
+        await self._create_open_position()
+        self.sdk.open_orders = [{"id": "existing-order", "side": "BUY"}]
+        result = await self.engine.request_stop(self.stamp)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(self.sdk.open_orders, [{"id": "existing-order", "side": "BUY"}])
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_stopped_worker_cycle_performs_no_polymarket_reads_or_writes(self):
+        await self._create_open_position()
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(self.sdk.position_reads, 0)
+        self.assertEqual(self.sdk.open_order_reads, 0)
+        self.assertEqual(self.sdk.trade_reads, 0)
+
+    async def test_stop_request_waits_for_active_cycle_then_reports_stopped(self):
+        await self._create_open_position()
+        await self.engine._cycle_lock.acquire()
+        task = asyncio.create_task(self.engine.request_stop(self.stamp))
+        await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertFalse(task.done())
+        self.engine._cycle_lock.release()
+        result = await task
+        self.assertEqual(result["state"], "stopped")
         self.assertEqual(len(self.db.live_open_positions()), 1)
 
+    async def test_stop_during_buy_signing_blocks_post_order(self):
+        class BlockingSignSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.sign_started = asyncio.Event()
+                self.release_sign = asyncio.Event()
+            async def create_market_order(self, **kwargs):
+                self.create_calls.append(kwargs)
+                self.sign_started.set()
+                await self.release_sign.wait()
+                return {"signed": True}
+        self.sdk = BlockingSignSDK()
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(self.sdk.sign_started.wait(), timeout=1.0)
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        for _ in range(100):
+            if self.engine._bot_state() == "stopping":
+                break
+            await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertFalse(stop.done())
+        self.sdk.release_sign.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_stop_during_post_waits_for_post_then_stops(self):
+        class BlockingPostSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.post_started = asyncio.Event()
+                self.release_post = asyncio.Event()
+            async def post_order(self, signed):
+                self.post_calls.append(signed)
+                self.post_started.set()
+                await self.release_post.wait()
+                return self.order_response
+        self.sdk = BlockingPostSDK()
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(self.sdk.post_started.wait(), timeout=1.0)
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        for _ in range(100):
+            if self.engine._bot_state() == "stopping":
+                break
+            await asyncio.sleep(0)
+        self.assertFalse(stop.done())
+        self.sdk.release_post.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(len(self.sdk.post_calls), 1)
+        self.assertEqual(self.engine._bot_state(), "stopped")
     async def test_ambiguous_redemption_blocks_any_followup_sell(self):
         intent = await self._create_open_position()
         position = self.db.live_open_positions()[0]
