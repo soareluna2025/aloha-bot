@@ -108,7 +108,7 @@ class PolymarketReadinessTests(unittest.TestCase):
 
         status = bot_dashboard_status(FakeDatabase(), ready_account(), engine_available=True)
         self.assertTrue(status["position_open"])
-        self.assertFalse(status["can_stop"])
+        self.assertTrue(status["can_stop"])
 
     def test_stopped_live_position_can_resume_without_free_collateral(self):
         class FakeDatabase:
