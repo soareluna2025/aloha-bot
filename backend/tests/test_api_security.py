@@ -228,6 +228,18 @@ class DashboardApiSecurityTests(unittest.TestCase):
         self.assertNotIn("polymarket", snapshot)
 
 
+    def test_public_market_data_routes_are_not_registered(self):
+        requests = (
+            ("get", "/api/v1/polymarket/status"),
+            ("get", "/api/v1/polymarket/matches/fixture-1"),
+            ("get", "/api/v1/polymarket/matches/fixture-1/history"),
+            ("post", "/api/v1/polymarket/matches/fixture-1/refresh"),
+        )
+        for method, path in requests:
+            with self.subTest(method=method, path=path):
+                response = getattr(self.client, method)(path)
+                self.assertEqual(response.status_code, 404, response.text)
+
     def test_websocket_requires_first_message_authentication(self):
         with self.assertRaises(WebSocketDisconnect):
             with self.client.websocket_connect("/ws/dashboard") as websocket:
