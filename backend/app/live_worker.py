@@ -455,14 +455,9 @@ class LiveTradingEngine:
                 await self._wait_for_next_cycle()
                 continue
             try:
-                sdk = await self._connect_sdk()
-                if self._bot_state() != "running":
-                    await self._close_sdk()
-                    continue
-                if not self._startup_recovery_done:
-                    self.database.recover_live_redeem_submissions(_iso(_utc_now()))
-                    self._startup_recovery_done = True
-                await self.run_once(sdk=sdk)
+                # run_once owns the cycle lock before connecting; STOP therefore
+                # cannot return while a connection or strategy cycle is starting.
+                await self.run_once()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -487,6 +482,9 @@ class LiveTradingEngine:
         if self._bot_state() != "running":
             return
         sdk = sdk or await self._connect_sdk()
+        if not self._startup_recovery_done:
+            self.database.recover_live_redeem_submissions(_iso(_utc_now()))
+            self._startup_recovery_done = True
         now = _utc_now()
         now_text = _iso(now)
 
