@@ -302,6 +302,13 @@ class LiveTradingEngine:
                             mapped.append((match, market))
                 if len(mapped) != 1:
                     raise LiveTradingPreflightError("polymarket_unmapped_manual_position", "A wallet position was found but cannot be mapped uniquely to a selected Aloha match; START is blocked to prevent unmanaged exposure.")
+                if tracked:
+                    try:
+                        tracked_shares = Decimal(str(tracked.get("filled_shares") or "0"))
+                    except Exception as exc:
+                        raise LiveTradingPreflightError("polymarket_position_state_invalid", "Persisted LIVE position size is invalid.") from exc
+                    if shares <= tracked_shares + Decimal("0.000001"):
+                        continue
                 match, market = mapped[0]
                 average_price = _field(wallet_position, "avg_price", None)
                 if average_price is None:
