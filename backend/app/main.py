@@ -1102,7 +1102,9 @@ async def _start_bot_impl() -> dict:
             detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
         )
     try:
+        resume_sync = await LIVE_ENGINE.sync_before_start()
         preflight = await LIVE_ENGINE.preflight()
+        preflight["resume_sync"] = resume_sync
     except LiveTradingPreflightError as exc:
         raise HTTPException(
             status_code=409,
