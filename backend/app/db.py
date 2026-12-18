@@ -750,8 +750,12 @@ class Database:
                 old_price = Decimal(str(existing["average_entry_price"] or price))
                 old_invested = Decimal(str(existing["invested"] or "0"))
                 old_original = Decimal(str(existing["original_invested"] or "0"))
-                total_invested = old_invested + delta * price
-                weighted_price = ((current * old_price) + (delta * price)) / quantity
+                delta_gross = (quantity * price) - (current * old_price)
+                if not delta_gross.is_finite() or delta_gross <= 0:
+                    raise RuntimeError("wallet average price cannot safely explain the additional manual BUY shares")
+                total_invested = old_invested + delta_gross
+                weighted_price = price
+                delta_price = delta_gross / delta
                 position_id = str(existing["id"])
             else:
                 active = conn.execute(
@@ -765,6 +769,7 @@ class Database:
                 old_original = Decimal("0")
                 total_invested = delta * price
                 weighted_price = price
+                delta_price = price
                 conn.execute(
                     "INSERT INTO positions (id,source_match_id,match_name,market,status,average_entry_price,filled_shares,invested,created_at_utc,updated_at_utc) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (position_id, source_match_id, match_name, "Over 0.5 Goals YES", "open", str(price), str(quantity), str(total_invested), now_utc, now_utc),
@@ -778,19 +783,19 @@ class Database:
             idempotency_key = fill_id
             conn.execute(
                 "INSERT INTO orders (id,idempotency_key,position_id,match_id,market,side,status,requested_shares,filled_shares,average_price,fees,created_at_utc,updated_at_utc) VALUES (?,?,?,?,?,'BUY','filled',?,?,?,?,?,?)",
-                (order_id, idempotency_key, position_id, source_match_id, "External Polymarket BUY", str(delta), str(delta), str(price), "0", now_utc, now_utc),
+                (order_id, idempotency_key, position_id, source_match_id, "External Polymarket BUY", str(delta), str(delta), str(delta_price), "0", now_utc, now_utc),
             )
             conn.execute(
                 "INSERT INTO live_order_metadata (order_id,request_json,response_json,reconcile_status,trade_ids_json,updated_at_utc) VALUES (?,?,?,?,?,?)",
-                (order_id, json.dumps({"source": "wallet_position_adoption", "asset_id": asset_id}, separators=(",", ":")), json.dumps({"shares": str(delta), "average_price": str(price)}, separators=(",", ":")), "complete", json.dumps([fill_id]), now_utc),
+                (order_id, json.dumps({"source": "wallet_position_adoption", "asset_id": asset_id}, separators=(",", ":")), json.dumps({"shares": str(delta), "average_price": str(delta_price)}, separators=(",", ":")), "complete", json.dumps([fill_id]), now_utc),
             )
             conn.execute(
                 "INSERT INTO order_fills (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc) VALUES (?,?,?,'BUY',?,?, '0',?)",
-                (str(uuid.uuid4()), order_id, fill_id, str(delta), str(price), now_utc),
+                (str(uuid.uuid4()), order_id, fill_id, str(delta), str(delta_price), now_utc),
             )
             conn.execute(
                 "INSERT INTO capital_ledger (event_type,amount,currency,order_id,external_ref,created_at_utc) VALUES ('buy_fill',?,'USDC',?,?,?)",
-                (str(-(delta * price)), order_id, fill_id, now_utc),
+                (str(-((quantity * price) - (current * (Decimal(str(existing["average_entry_price"] or price)) if existing else price)))), order_id, fill_id, now_utc),
             )
             if existing:
                 conn.execute(
