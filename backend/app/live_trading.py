@@ -6,7 +6,7 @@ It deliberately does not start a worker or submit orders on import.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_DOWN, ROUND_HALF_UP
 from typing import Any, Literal
 
 from .paper import (
@@ -159,10 +159,25 @@ def plan_live_entry(
     now: Any = None,
 ) -> LiveEntryPlan:
     """Build a bounded FAK BUY plan; no SDK calls or side effects occur here."""
-    max_price_cents = settings.get("max_buy_price_cents")
-    if isinstance(max_price_cents, bool) or not isinstance(max_price_cents, int) or not 60 <= max_price_cents <= 95:
-        raise ValueError("max_buy_price_cents must be an integer from 60 to 95")
-    max_price = Decimal(max_price_cents) / Decimal("100")
+    max_price_x100 = settings.get("max_buy_price_cents_x100")
+    if max_price_x100 is None:
+        legacy = settings.get("max_buy_price_cents")
+        if isinstance(legacy, bool) or not isinstance(legacy, int):
+            raise ValueError("max_buy_price_cents must be a valid price")
+        max_price_x100 = legacy * 100
+    if isinstance(max_price_x100, bool) or not isinstance(max_price_x100, int) or not 6000 <= max_price_x100 <= 9500:
+        raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
+    if not isinstance(market, dict):
+        raise ValueError("matched market data is required")
+    configured_max_price = Decimal(max_price_x100) / Decimal("10000")
+    book = market.get("book") if isinstance(market.get("book"), dict) else {}
+    tick_size = _decimal(book.get("tick_size"))
+    if tick_size is None or tick_size <= 0 or tick_size >= 1:
+        raise ValueError("authoritative market tick size is missing or invalid")
+    # BUY ceilings are rounded DOWN to the market's valid price grid; never exceed the saved cap.
+    max_price = (configured_max_price / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
+    if max_price < tick_size:
+        raise ValueError("saved BUY ceiling is below the market minimum tick")
     decision = evaluate_entry_candidate(
         match,
         market,
@@ -174,8 +189,6 @@ def plan_live_entry(
     if not decision.eligible:
         return LiveEntryPlan(decision, str(settings.get("stake_mode")), Decimal("0"),
                              Decimal("0"), Decimal("0"), Decimal("0"), max_price, "")
-    if not isinstance(market, dict):
-        raise ValueError("matched market data is required")
     asset_id = str(market.get("yes_asset_id") or "")
     if not asset_id:
         raise ValueError("authorized YES asset ID is missing")
@@ -186,7 +199,6 @@ def plan_live_entry(
     if rate is None or exponent is None or rate < 0 or exponent < 0:
         raise ValueError("authoritative market fee schedule is invalid")
     budget = resolve_stake_budget(settings, available_balance)
-    book = market.get("book") if isinstance(market.get("book"), dict) else {}
     fee_calculator = polymarket_fee_calculator(rate, exponent)
     fill: PaperFill = simulate_fak_buy_budget(
         budget,
@@ -220,14 +232,30 @@ def build_fak_buy_arguments(plan: LiveEntryPlan) -> dict[str, Any]:
     }
 
 
-def build_fak_sell_arguments(asset_id: str, shares: Decimal) -> dict[str, Any]:
+def resolve_sell_minimum_price(configured_min_price: Decimal, tick_size: Decimal) -> Decimal | None:
+    """Round a SELL floor UP to the market tick; None means no valid price can honor it."""
+    if (not isinstance(configured_min_price, Decimal) or not configured_min_price.is_finite()
+            or not Decimal("0") < configured_min_price < Decimal("1")
+            or not isinstance(tick_size, Decimal) or not tick_size.is_finite()
+            or not Decimal("0") < tick_size < Decimal("1")):
+        raise ValueError("configured SELL price and market tick size must be finite and positive")
+    effective = (configured_min_price / tick_size).to_integral_value(rounding=ROUND_CEILING) * tick_size
+    maximum_valid = Decimal("1") - tick_size
+    return effective if effective <= maximum_valid else None
+
+
+def build_fak_sell_arguments(
+    asset_id: str, shares: Decimal, min_price: Decimal = LIVE_TAKE_PROFIT_PRICE,
+) -> dict[str, Any]:
     if not asset_id or not shares.is_finite() or shares <= 0:
         raise ValueError("asset ID and positive share amount are required")
+    if not isinstance(min_price, Decimal) or not min_price.is_finite() or not Decimal("0") < min_price < Decimal("1"):
+        raise ValueError("minimum SELL price must be a finite value between zero and one")
     return {
         "asset_id": asset_id,
         "side": "SELL",
         "shares": str(shares),
-        "min_price": str(LIVE_TAKE_PROFIT_PRICE),
+        "min_price": str(min_price),
         "order_type": "FAK",
     }
 
