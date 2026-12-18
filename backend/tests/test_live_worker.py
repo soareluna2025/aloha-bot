@@ -194,7 +194,10 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             "current_size": "2.5", "avg_price": "0.78",
         }]
         result = await self.engine.sync_before_start()
-        self.assertEqual(result["manual_positions_adopted"], 1)
+        self.assertEqual(
+            result["manual_positions_adopted"], 1,
+            f"sync={result!r}; selected={self.db.selected_matches()!r}; wallet={self.sdk.positions!r}; positions={self.db.live_open_positions()!r}",
+        )
         positions = self.db.live_open_positions()
         self.assertEqual(len(positions), 1)
         self.assertEqual(positions[0]["source_match_id"], "1001")
