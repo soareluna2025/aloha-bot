@@ -766,7 +766,7 @@ class Database:
                     requested_shares,created_at_utc,updated_at_utc)
                    VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
                 (order_id, idempotency_key, position_id, None,
-                 "External Polymarket SELL", str(shares), now_utc, now_utc),
+                 "External account SELL", str(shares), now_utc, now_utc),
             )
             conn.execute(
                 """INSERT INTO live_order_metadata
@@ -1518,7 +1518,7 @@ class Database:
                 )
 
     def paper_open_matches(self) -> list[dict[str, Any]]:
-        """Return original match snapshots needed to manage open paper positions."""
+        """Return persisted entry snapshots for open PAPER positions."""
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT match_payload_json FROM paper_positions WHERE status='open' ORDER BY created_at_utc"
@@ -1838,7 +1838,6 @@ class Database:
 
         services = {}
         defaults = {
-            "polymarket": "waiting",  # No market can be checked until Aloha supplies a selected fixture.
             "aloha_api": "waiting",   # Becomes connected only after the first authenticated batch is accepted.
             "telegram": "not_configured",
         }

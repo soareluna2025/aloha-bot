@@ -48,7 +48,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -86,7 +86,6 @@
 
   function renderConnections(connections) {
     const map = [
-      ["polymarket", "connectionPolymarket"],
       ["aloha_api", "connectionAloha"],
       ["telegram", "connectionTelegram"],
       ["sqlite", "connectionSqlite"]
@@ -100,7 +99,7 @@
       $(id).className = "connection-status " + statusClass(status);
       if (statusClass(status) === "online") online++;
     }
-    text("connectivitySummary", online + " DIN 4 ACTIVE");
+    text("connectivitySummary", online + " DIN 3 ACTIVE");
     $("connectivityContent").hidden = !state.connectivityExpanded;
     $("connectivityToggle").setAttribute("aria-expanded", String(state.connectivityExpanded));
     $("connectivityToggle").classList.toggle("is-expanded", state.connectivityExpanded);
@@ -284,22 +283,12 @@
       const competitionName = String(item.competition || "").trim();
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
-      const marketState = state.polymarketByMatch.get(key);
-      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid === true
-        ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
-      els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
-        ? Number(bestAskCents).toFixed(1).replace(".", ",") + "¢" : "—";
-      const quoteTimestamp = marketState && marketState.quote_confirmed_at_utc;
-      const quoteSource = marketState && marketState.quote_connection;
-      els.priceUpdated.dataset.quoteTimestamp = quoteTimestamp || "";
-      els.priceUpdated.dataset.quoteSource = quoteSource || "";
-      els.priceUpdated.textContent = quoteTimestamp ? formatQuoteAge(quoteTimestamp, quoteSource) : "AȘTEPTARE PREȚ";
-      els.priceUpdated.title = quoteTimestamp
-        ? "Ora confirmării la server: " + quoteTimestamp
-        : "Nu a fost primită încă o confirmare de preț.";
-      els.price.title = quoteTimestamp
-        ? "Ultima confirmare Order Book la server: " + quoteTimestamp
-        : "Preț indisponibil sau neconfirmat";
+      els.price.textContent = "—";
+      els.priceUpdated.textContent = "COTAȚIE PRIVATĂ ÎN AȘTEPTARE";
+      els.priceUpdated.dataset.quoteTimestamp = "";
+      els.priceUpdated.dataset.quoteSource = "";
+      els.priceUpdated.title = "Cotațiile vor fi furnizate de integrarea privată Deposit Wallet.";
+      els.price.title = "Cotație indisponibilă până la integrarea privată.";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
@@ -890,8 +879,6 @@
   function render(snapshot) {
     if (!snapshot || typeof snapshot !== "object") return;
     state.snapshot = snapshot;
-    const marketStates = safeArray(snapshot.polymarket && snapshot.polymarket.markets);
-    state.polymarketByMatch = new Map(marketStates.map(item => [String(item.source_match_id), item]));
     const bot = snapshot.bot || {};
     const currency = (snapshot.active_position && snapshot.active_position.currency) || "USDC";
     renderBot(bot);
