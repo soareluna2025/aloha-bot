@@ -198,6 +198,25 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             adopted = conn.execute("SELECT COUNT(*) FROM orders WHERE idempotency_key LIKE 'live-wallet-adoption:%'").fetchone()[0]
         self.assertEqual(adopted, 1)
 
+    async def test_start_sync_reconciles_manual_sale_before_resuming_position_management(self):
+        await self._create_open_position()
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2", "avg_price": "0.80",
+        }]
+        self.sdk.account_trades = [{
+            "id": "manual-sell-while-stopped", "side": "SELL", "size": "3",
+            "price": "0.97", "fee_rate_bps": "0", "trader_side": "TAKER",
+            "matched_at": self.stamp, "taker_order_id": "manual-sell-order",
+        }]
+        result = await self.engine.sync_before_start()
+        self.assertEqual(result["manual_positions_adopted"], 0)
+        position = self.db.live_open_positions()[0]
+        self.assertEqual(position["filled_shares"], "2")
+        with self.db.connection() as conn:
+            external = conn.execute("SELECT status,filled_shares FROM orders WHERE idempotency_key LIKE 'live-external-sell:%'").fetchone()
+        self.assertEqual(external["status"], "filled")
+        self.assertEqual(external["filled_shares"], "3")
     async def test_start_sync_fails_closed_for_unmapped_manual_position(self):
         self.sdk.positions = [{
             "condition_id": "manual-condition", "asset_id": "manual-asset",
