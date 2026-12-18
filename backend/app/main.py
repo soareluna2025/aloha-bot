@@ -1079,6 +1079,11 @@ async def start_bot() -> dict:
 
 
 async def _start_bot_impl() -> dict:
+    if LIVE_ENGINE._bot_state() != "stopped":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "bot_not_stopped", "message": "Botul trebuie să fie complet oprit înainte de START."},
+        )
     try:
         resume_sync = await LIVE_ENGINE.sync_before_start()
     except LiveTradingPreflightError as exc:
