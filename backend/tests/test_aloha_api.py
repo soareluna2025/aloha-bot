@@ -46,6 +46,11 @@ PAYLOAD = {
 
 class AlohaIngestionApiTests(unittest.TestCase):
     def setUp(self):
+        self._polymarket_run_patch = None
+        if self._testMethodName == "test_ingest_refresh_and_dashboard_polymarket_path":
+            # This test verifies the explicit refresh endpoint, not the background poller.
+            self._polymarket_run_patch = patch.object(POLYMARKET, "run", new=AsyncMock())
+            self._polymarket_run_patch.start()
         self.client_context = TestClient(app, headers={"Authorization": "Bearer test-only-api-token"})
         self.client = self.client_context.__enter__()
         with DB.connection() as conn:
@@ -56,6 +61,8 @@ class AlohaIngestionApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
+        if self._polymarket_run_patch is not None:
+            self._polymarket_run_patch.stop()
 
     def test_requires_bearer_token(self):
         response = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD)
@@ -259,10 +266,6 @@ class AlohaIngestionApiTests(unittest.TestCase):
         original_fetch_book = POLYMARKET.fetch_book
         original_fetch_history = POLYMARKET.fetch_history
         original_ws_connected = POLYMARKET._ws_connected
-        original_notify_selection_changed = POLYMARKET.notify_selection_changed
-        # This test verifies the explicit refresh endpoint. Keep the background
-        # selection-wakeup poll out of the test so it cannot race the endpoint.
-        POLYMARKET.notify_selection_changed = lambda: None
         POLYMARKET._ws_connected = True
         POLYMARKET.discover = AsyncMock(return_value={
             "status": "matched",
@@ -337,7 +340,6 @@ class AlohaIngestionApiTests(unittest.TestCase):
             POLYMARKET.discover = original_discover
             POLYMARKET.fetch_book = original_fetch_book
             POLYMARKET.fetch_history = original_fetch_history
-            POLYMARKET.notify_selection_changed = original_notify_selection_changed
             POLYMARKET._ws_connected = original_ws_connected
             with sqlite3.connect(POLYMARKET.store.path) as conn:
                 conn.execute(
