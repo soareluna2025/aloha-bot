@@ -230,6 +230,22 @@ class LiveTradingEngine:
                     if pending_without_id or any(is_trade_for_order(trade, order_id) for order_id in pending_ids):
                         continue
                     fill = parse_account_trade(trade)
+                    try:
+                        trade_at = datetime.fromisoformat(str(fill.filled_at).replace("Z", "+00:00"))
+                        position_at = datetime.fromisoformat(
+                            str(position.get("created_at_utc") or "").replace("Z", "+00:00")
+                        )
+                        if trade_at.tzinfo is None:
+                            trade_at = trade_at.replace(tzinfo=timezone.utc)
+                        if position_at.tzinfo is None:
+                            position_at = position_at.replace(tzinfo=timezone.utc)
+                    except (TypeError, ValueError) as exc:
+                        raise LiveTradingPreflightError(
+                            "polymarket_trade_timestamp_invalid",
+                            "A wallet trade has an invalid timestamp; START synchronization is blocked.",
+                        ) from exc
+                    if trade_at < position_at:
+                        continue
                     external = self.database.prepare_live_external_sell_intent(
                         position_id=position_id, asset_id=asset_id,
                         fill={"trade_id": fill.trade_id, "side": fill.side, "shares": str(fill.shares),
