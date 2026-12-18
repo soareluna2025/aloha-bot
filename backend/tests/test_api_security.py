@@ -299,6 +299,7 @@ class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
             patch.object(main_module, "polymarket_account_status", return_value={}),
             patch.object(main_module, "polymarket_account_readiness", return_value=(True, [])),
+            patch.object(main_module.LIVE_ENGINE, "sync_before_start", new=AsyncMock(return_value={"orders_reconciled": 0, "manual_positions_adopted": 0, "open_orders": 0})),
             patch.object(main_module.LIVE_ENGINE, "preflight", new=delayed_preflight),
             patch.object(main_module.LIVE_ENGINE, "notify_start") as notify_start,
             patch.object(main_module, "dashboard_snapshot", return_value={}),
