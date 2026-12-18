@@ -50,6 +50,7 @@ POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
 LIVE_ENGINE = LiveTradingEngine(DB, POLYMARKET, TELEGRAM)
+LIVE_CONTROL_LOCK = asyncio.Lock()
 LIVE_START_IN_PROGRESS = False
 LIVE_START_CANCEL_REQUESTED = False
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
@@ -1061,22 +1062,23 @@ def update_bot_price_settings(payload: dict) -> dict:
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
     global LIVE_START_IN_PROGRESS, LIVE_START_CANCEL_REQUESTED
-    if LIVE_START_IN_PROGRESS:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "live_start_in_progress", "message": "START este deja în curs de verificare."},
-        )
-    LIVE_START_IN_PROGRESS = True
-    LIVE_START_CANCEL_REQUESTED = False
-    try:
-        try:
-            await sockets.request_dashboard_update()
-        except Exception:
-            LOGGER.exception("Could not broadcast LIVE start-preflight state")
-        return await _start_bot_impl()
-    finally:
-        LIVE_START_IN_PROGRESS = False
+    async with LIVE_CONTROL_LOCK:
+        if LIVE_START_IN_PROGRESS:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "live_start_in_progress", "message": "START este deja în curs de verificare."},
+            )
+        LIVE_START_IN_PROGRESS = True
         LIVE_START_CANCEL_REQUESTED = False
+        try:
+            try:
+                await sockets.request_dashboard_update()
+            except Exception:
+                LOGGER.exception("Could not broadcast LIVE start-preflight state")
+            return await _start_bot_impl()
+        finally:
+            LIVE_START_IN_PROGRESS = False
+            LIVE_START_CANCEL_REQUESTED = False
 
 
 async def _start_bot_impl() -> dict:
@@ -1157,27 +1159,22 @@ async def _start_bot_impl() -> dict:
 
 @app.post("/api/v1/bot/stop", dependencies=[Depends(require_api_token)])
 async def stop_bot() -> dict:
-    global LIVE_START_CANCEL_REQUESTED
-    if LIVE_START_IN_PROGRESS and LIVE_ENGINE._bot_state() == "stopped":
-        LIVE_START_CANCEL_REQUESTED = True
-        message = "START a fost anulat înainte ca motorul LIVE să pornească."
+    async with LIVE_CONTROL_LOCK:
+        now = iso_utc(utc_now())
+        result = await LIVE_ENGINE.request_stop(now)
+        if result.get("ok") is not True:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": result.get("code") or "bot_not_running", "message": "Botul nu rulează."},
+            )
+        next_state = str(result["state"])
+        message = str(result["message"])
+        try:
+            TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
+        except Exception:
+            LOGGER.exception("Could not enqueue Telegram STOP notification")
         await sockets.request_dashboard_update()
-        return {"state": "stopped", "message": message}
-    now = iso_utc(utc_now())
-    result = await LIVE_ENGINE.request_stop(now)
-    if result.get("ok") is not True:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": result.get("code") or "bot_not_running", "message": "Botul nu rulează."},
-        )
-    next_state = str(result["state"])
-    message = str(result["message"])
-    try:
-        TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
-    except Exception:
-        LOGGER.exception("Could not enqueue Telegram STOP notification")
-    await sockets.request_dashboard_update()
-    return {"state": next_state, "message": message}
+        return {"state": next_state, "message": message}
 
 
 @app.websocket("/ws/dashboard")
