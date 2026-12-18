@@ -209,7 +209,7 @@ class LiveTradingEngine:
             now_text = _iso(_utc_now())
             reconciled = 0
             for order in self.database.live_orders_requiring_reconciliation():
-                await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text)
+                await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text, should_continue=(lambda: self._bot_state() == "running") if abort_if_stopped else None)
                 ensure_running()
                 reconciled += 1
             if recover_redeems:
@@ -768,6 +768,8 @@ class LiveTradingEngine:
                     self._last_geoblock_check = _utc_now()
                 except Exception:
                     self._geoblock_allowed = False
+                if self._bot_state() != "running":
+                    return
                 if not self._geoblock_allowed:
                     self._enqueue_error(position_id, "server_ip_geoblock_unverified")
                     return
