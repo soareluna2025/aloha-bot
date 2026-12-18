@@ -217,6 +217,22 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             external = conn.execute("SELECT status,filled_shares FROM orders WHERE idempotency_key LIKE 'live-external-sell:%'").fetchone()
         self.assertEqual(external["status"], "filled")
         self.assertEqual(external["filled_shares"], "3")
+    async def test_start_sync_adopts_manual_buy_top_up_to_existing_position(self):
+        await self._create_open_position()
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "7", "avg_price": "0.81",
+        }]
+        result = await self.engine.sync_before_start()
+        self.assertEqual(result["manual_positions_adopted"], 1)
+        position = self.db.live_open_positions()[0]
+        self.assertEqual(position["filled_shares"], "7")
+        self.assertEqual(position["average_entry_price"], "0.8028571428571428571428571429")
+        with self.db.connection() as conn:
+            external = conn.execute("SELECT requested_shares,filled_shares,status FROM orders WHERE idempotency_key LIKE 'wallet-adoption:%'").fetchone()
+        self.assertEqual(external["requested_shares"], "2")
+        self.assertEqual(external["filled_shares"], "2")
+        self.assertEqual(external["status"], "filled")
     async def test_start_sync_fails_closed_for_unmapped_manual_position(self):
         self.sdk.positions = [{
             "condition_id": "manual-condition", "asset_id": "manual-asset",
