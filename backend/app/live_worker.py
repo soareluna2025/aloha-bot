@@ -517,6 +517,11 @@ class LiveTradingEngine:
 
         pending = self.database.live_orders_requiring_reconciliation()
         pending_position_ids = {str(item.get("position_id") or "") for item in pending}
+        # Never compete with a manual or tracked order already resting on Polymarket.
+        # Leave it untouched and resume position management once the order is gone.
+        wallet_open_orders = await sdk.list_wallet_open_orders_all()
+        if self._bot_state() != "running" or wallet_open_orders:
+            return
         for position in self.database.live_open_positions():
             if self._bot_state() != "running":
                 return
