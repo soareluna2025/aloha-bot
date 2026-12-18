@@ -767,7 +767,8 @@ class Database:
                 current = Decimal("0")
                 delta = quantity
                 old_original = Decimal("0")
-                total_invested = delta * price
+                delta_gross = delta * price
+                total_invested = delta_gross
                 weighted_price = price
                 delta_price = price
                 conn.execute(
@@ -795,7 +796,7 @@ class Database:
             )
             conn.execute(
                 "INSERT INTO capital_ledger (event_type,amount,currency,order_id,external_ref,created_at_utc) VALUES ('buy_fill',?,'USDC',?,?,?)",
-                (str(-((quantity * price) - (current * (Decimal(str(existing["average_entry_price"] or price)) if existing else price)))), order_id, fill_id, now_utc),
+                (str(-delta_gross), order_id, fill_id, now_utc),
             )
             if existing:
                 conn.execute(
