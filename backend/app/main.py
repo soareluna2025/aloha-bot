@@ -205,11 +205,7 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
         await asyncio.to_thread(TELEGRAM.enqueue, f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
         return f"Balanța virtuală PAPER a fost configurată la {amount} USDC. Motorul este încă oprit."
     if command == "/paper_start":
-        result = await asyncio.to_thread(PAPER.start, event_key)
-        if not result.get("ok"):
-            return f"START refuzat: {result.get('reason')}."
-        # A successful /paper_start is intentionally silent: only BUY/SELL alerts are sent.
-        return ""
+        return "PAPER este suspendat până la integrarea datelor de piață prin contul privat Deposit Wallet."
     if command == "/paper_stop":
         result = await asyncio.to_thread(PAPER.stop, event_key)
         if not result.get("ok"):
@@ -520,7 +516,7 @@ def dashboard_snapshot() -> dict:
             aloha_check["status"] = "unknown"
     account_status = polymarket_account_status()
     data["polymarket_account"] = account_status
-    bot_status = bot_dashboard_status(DB, account_status, engine_available=True)
+    bot_status = bot_dashboard_status(DB, account_status, engine_available=False)
     if LIVE_START_IN_PROGRESS:
         bot_status["state"] = "starting"
         bot_status["can_start"] = False
@@ -703,11 +699,7 @@ def configure_paper(payload: dict, x_paper_control_token: str | None = Header(de
 @app.post("/api/v1/paper/start")
 def start_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
     require_paper_control_token(x_paper_control_token)
-    result = PAPER.start(f"paper-start:{iso_utc(utc_now())}")
-    if not result.get("ok"):
-        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER start refused."))
-    TELEGRAM.enqueue(f"paper-start:{iso_utc(utc_now())}", "PAPER — monitorizarea simulată a fost pornită manual.")
-    return result
+    raise HTTPException(status_code=503, detail="PAPER is suspended until private Deposit Wallet market data is integrated.")
 
 
 @app.post("/api/v1/paper/stop")
@@ -859,23 +851,10 @@ def update_bot_price_settings(payload: dict) -> dict:
 
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
-    global LIVE_START_IN_PROGRESS, LIVE_START_CANCEL_REQUESTED
-    if LIVE_START_IN_PROGRESS:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "live_start_in_progress", "message": "START este deja în curs de verificare."},
-        )
-    LIVE_START_IN_PROGRESS = True
-    LIVE_START_CANCEL_REQUESTED = False
-    try:
-        try:
-            await sockets.request_dashboard_update()
-        except Exception:
-            LOGGER.exception("Could not broadcast LIVE start-preflight state")
-        return await _start_bot_impl()
-    finally:
-        LIVE_START_IN_PROGRESS = False
-        LIVE_START_CANCEL_REQUESTED = False
+    raise HTTPException(
+        status_code=503,
+        detail={"code": "private_market_data_not_integrated", "message": "LIVE este suspendat până când cotațiile, comisioanele și rezoluțiile sunt conectate prin contul privat Deposit Wallet."},
+    )
 
 
 async def _start_bot_impl() -> dict:
