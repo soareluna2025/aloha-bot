@@ -270,6 +270,8 @@ async def reconcile_persisted_order(
         return {"status": "unresolved", "reason": "exchange_order_amounts_invalid"}
     if total_filled < matched:
         if fill_rows:
+            if not active():
+                return {"status": "stopped", "reason": "engine_stopped"}
             database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
         return {"status": "pending", "reason": "account_trades_not_yet_complete",
                 "matched_shares": str(matched), "observed_fills": str(total_filled)}
@@ -279,11 +281,15 @@ async def reconcile_persisted_order(
         terminal_status = str(getattr(exchange_order, "status", "") or "").upper()
         if terminal_status not in {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "FAILED"}:
             return {"status": "pending", "reason": "zero_fill_order_not_confirmed_terminal"}
+        if not active():
+            return {"status": "stopped", "reason": "engine_stopped"}
         database.mark_live_order_reconciled_without_fill(
             order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
         )
         return {"status": "no_fill", "reason": terminal_status.lower()}
     terminal = "filled" if original > 0 and matched >= original else "cancelled"
+    if not active():
+        return {"status": "stopped", "reason": "engine_stopped"}
     database.record_live_order_fills(
         order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
     )
