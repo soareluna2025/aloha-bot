@@ -715,6 +715,69 @@ class Database:
                 "sold_shares": exact_amount(sold), "remaining_shares": exact_amount(remaining),
                 "position_status": pos_status}
 
+    def adopt_live_wallet_position(
+        self, *, source_match_id: str, match_name: str, market_id: str,
+        condition_id: str, asset_id: str, match_payload: dict[str, Any],
+        shares: str, average_price: str, now_utc: str,
+    ) -> dict[str, Any]:
+        """Adopt a manual wallet BUY only when its market is mapped to a selected fixture."""
+        from decimal import Decimal, InvalidOperation
+        try:
+            quantity, price = Decimal(shares), Decimal(average_price)
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("manual wallet position amounts are invalid") from exc
+        if (not source_match_id or not market_id or not condition_id or not asset_id
+                or not now_utc or not isinstance(match_payload, dict)
+                or not quantity.is_finite() or quantity <= 0
+                or not price.is_finite() or price <= 0 or price >= 1):
+            raise ValueError("manual wallet position identity or amounts are invalid")
+        position_id, order_id = str(uuid.uuid4()), str(uuid.uuid4())
+        fill_id = f"wallet-adoption:v1:{condition_id}:{asset_id}:{source_match_id}"
+        idempotency_key = f"live-wallet-adoption:v1:{source_match_id}"
+        invested = quantity * price
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT position_id FROM live_position_metadata WHERE source_match_id=?",
+                (source_match_id,),
+            ).fetchone()
+            if existing:
+                return {"created": False, "position_id": str(existing["position_id"]),
+                        "reason": "fixture_already_tracked"}
+            active = conn.execute(
+                "SELECT id FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
+            ).fetchone()
+            if active:
+                raise RuntimeError("another LIVE position is already active; manual wallet position cannot be adopted")
+            conn.execute(
+                "INSERT INTO positions (id,source_match_id,match_name,market,status,average_entry_price,filled_shares,invested,created_at_utc,updated_at_utc) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (position_id, source_match_id, match_name, "Over 0.5 Goals YES", "open", str(price), str(quantity), str(invested), now_utc, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO live_position_metadata (position_id,source_match_id,market_id,condition_id,asset_id,match_payload_json,original_invested,updated_at_utc) VALUES (?,?,?,?,?,?,?,?)",
+                (position_id, source_match_id, market_id, condition_id, asset_id, json.dumps(match_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True), str(invested), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO orders (id,idempotency_key,position_id,match_id,market,side,status,requested_shares,filled_shares,average_price,fees,created_at_utc,updated_at_utc) VALUES (?,?,?,?,?,'BUY','filled',?,?,?,?,?,?)",
+                (order_id, idempotency_key, position_id, source_match_id, "External Polymarket BUY", str(quantity), str(quantity), str(price), "0", now_utc, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO live_order_metadata (order_id,request_json,response_json,reconcile_status,trade_ids_json,updated_at_utc) VALUES (?,?,?,?,?,?)",
+                (order_id, json.dumps({"source": "wallet_position_adoption", "asset_id": asset_id}, separators=(",", ":")), json.dumps({"shares": str(quantity), "average_price": str(price)}, separators=(",", ":")), "complete", json.dumps([fill_id]), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO order_fills (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc) VALUES (?,?,?,'BUY',?,?, '0',?)",
+                (str(uuid.uuid4()), order_id, fill_id, str(quantity), str(price), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO capital_ledger (event_type,amount,currency,order_id,external_ref,created_at_utc) VALUES ('buy_fill',?,'USDC',?,?,?)",
+                (str(-invested), order_id, fill_id, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_manual_wallet_position_adopted", json.dumps({"position_id": position_id, "source_match_id": source_match_id, "condition_id": condition_id, "asset_id": asset_id, "shares": str(quantity), "average_price": str(price)}, separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "position_id": position_id, "shares": str(quantity), "average_price": str(price)}
     def prepare_live_external_sell_intent(
         self, *, position_id: str, asset_id: str, fill: dict[str, Any],
         now_utc: str,
