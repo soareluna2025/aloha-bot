@@ -519,6 +519,9 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.open_orders, [{"id": "existing-order", "side": "BUY"}])
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.position_reads, 0)
+        self.assertEqual(self.sdk.open_order_reads, 0)
+        self.assertEqual(self.sdk.trade_reads, 0)
 
     async def test_stopped_worker_cycle_performs_no_polymarket_reads_or_writes(self):
         await self._create_open_position()
