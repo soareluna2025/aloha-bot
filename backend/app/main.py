@@ -1099,7 +1099,9 @@ async def _start_bot_impl() -> dict:
 
     account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     live_work_pending = bool(
-        DB.live_open_positions() or DB.live_orders_requiring_reconciliation()
+        DB.live_open_positions()
+        or DB.live_orders_requiring_reconciliation()
+        or int(resume_sync.get("open_orders") or 0) > 0
     )
     account_ready, blockers = polymarket_account_readiness(
         account, allow_zero_collateral=live_work_pending,
