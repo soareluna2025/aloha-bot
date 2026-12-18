@@ -11,6 +11,8 @@ from .live_trading import (
     build_fak_buy_arguments,
     build_fak_sell_arguments,
     collateral_usdc_from_base_units,
+    parse_account_trade,
+    is_trade_for_order,
     plan_live_entry,
     resolve_sell_minimum_price,
 )
@@ -199,7 +201,43 @@ class LiveTradingEngine:
             for order in self.database.live_orders_requiring_reconciliation():
                 await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text)
                 reconciled += 1
+            self.database.recover_live_redeem_submissions(now_text)
             wallet_positions = await sdk.list_positions_all()
+            # Import authenticated manual SELL fills against already tracked positions
+            # before comparing local quantities with the live wallet snapshot.
+            pending_by_position: dict[str, list[dict[str, Any]]] = {}
+            for item in self.database.live_orders_requiring_reconciliation():
+                pending_by_position.setdefault(str(item.get("position_id") or ""), []).append(item)
+            for position in self.database.live_open_positions():
+                position_id = str(position["id"])
+                asset_id = str(position.get("asset_id") or "")
+                condition_id = str(position.get("condition_id") or "")
+                if not asset_id or not condition_id:
+                    raise LiveTradingPreflightError("polymarket_position_state_invalid", "A persisted LIVE position has incomplete market identity.")
+                pending_sells = [item for item in pending_by_position.get(position_id, []) if str(item.get("side") or "").upper() == "SELL"]
+                pending_without_id = any(not str(item.get("exchange_order_id") or "").strip() for item in pending_sells)
+                pending_ids = {str(item.get("exchange_order_id") or "").strip() for item in pending_sells if str(item.get("exchange_order_id") or "").strip()}
+                trades = await sdk.list_account_trades_all(asset_id=asset_id, market=condition_id)
+                for trade in trades:
+                    raw = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else trade
+                    if not isinstance(raw, dict) or str(raw.get("side") or "").upper() != "SELL":
+                        continue
+                    if pending_without_id or any(is_trade_for_order(trade, order_id) for order_id in pending_ids):
+                        continue
+                    fill = parse_account_trade(trade)
+                    external = self.database.prepare_live_external_sell_intent(
+                        position_id=position_id, asset_id=asset_id,
+                        fill={"trade_id": fill.trade_id, "side": fill.side, "shares": str(fill.shares),
+                              "price": str(fill.price), "fee": str(fill.fee), "filled_at_utc": fill.filled_at},
+                        now_utc=now_text,
+                    )
+                    if external.get("created"):
+                        self.database.record_live_order_fills(
+                            external["order_id"],
+                            [{"trade_id": fill.trade_id, "side": fill.side, "shares": str(fill.shares),
+                              "price": str(fill.price), "fee": str(fill.fee), "filled_at_utc": fill.filled_at}],
+                            now_text, terminal_status="filled",
+                        )
             selected = self.database.selected_matches()
             adopted = 0
             for wallet_position in wallet_positions:
