@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS bot_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     max_buy_price_cents INTEGER NOT NULL DEFAULT 85
         CHECK (max_buy_price_cents BETWEEN 60 AND 95),
+    max_buy_price_cents_x100 INTEGER NOT NULL DEFAULT 8500
+        CHECK (max_buy_price_cents_x100 BETWEEN 6000 AND 9500),
+    min_sell_price_cents_x100 INTEGER NOT NULL DEFAULT 9900
+        CHECK (min_sell_price_cents_x100 BETWEEN 8000 AND 9999),
     stake_mode TEXT NOT NULL DEFAULT 'fixed'
         CHECK (stake_mode IN ('fixed','unlimited')),
     stake_amount_usdc INTEGER NOT NULL DEFAULT 100
@@ -242,17 +246,27 @@ class Database:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # WAL lets dashboard readers proceed while the ingestion and trading workers write.
+        with sqlite3.connect(self.path, timeout=10) as wal_conn:
+            journal_mode = str(wal_conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]).casefold()
+            if journal_mode != "wal":
+                raise RuntimeError(f"SQLite WAL mode could not be enabled (got {journal_mode!r}).")
         with self.connection() as conn:
             conn.executescript(SCHEMA)
             paper_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_positions)").fetchall()}
             if "match_payload_json" not in paper_columns:
                 conn.execute("ALTER TABLE paper_positions ADD COLUMN match_payload_json TEXT NOT NULL DEFAULT '{}'")
             settings_columns = {row["name"] for row in conn.execute("PRAGMA table_info(bot_settings)").fetchall()}
+            if "max_buy_price_cents_x100" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN max_buy_price_cents_x100 INTEGER NOT NULL DEFAULT 8500 CHECK (max_buy_price_cents_x100 BETWEEN 6000 AND 9500)")
+                conn.execute("UPDATE bot_settings SET max_buy_price_cents_x100=max_buy_price_cents*100 WHERE id=1")
+            if "min_sell_price_cents_x100" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN min_sell_price_cents_x100 INTEGER NOT NULL DEFAULT 9900 CHECK (min_sell_price_cents_x100 BETWEEN 8000 AND 9999)")
             if "stake_mode" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
             if "stake_amount_usdc" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
-            conn.execute("PRAGMA user_version = 10")
+            conn.execute("PRAGMA user_version = 11")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -269,6 +283,7 @@ class Database:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 10000")
+        conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
             conn.commit()
@@ -282,6 +297,7 @@ class Database:
         with self.connection() as conn:
             conn.execute("SELECT 1").fetchone()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            journal_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).casefold()
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -291,7 +307,7 @@ class Database:
                    detail=excluded.detail""",
                 (checked_at,),
             )
-        return {"status": "connected", "schema_version": version}
+        return {"status": "connected", "schema_version": version, "journal_mode": journal_mode}
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
         inserted = updated = duplicates = stale = 0
@@ -699,6 +715,201 @@ class Database:
                 "sold_shares": exact_amount(sold), "remaining_shares": exact_amount(remaining),
                 "position_status": pos_status}
 
+    def adopt_live_wallet_position(
+        self, *, source_match_id: str, match_name: str, market_id: str,
+        condition_id: str, asset_id: str, match_payload: dict[str, Any],
+        shares: str, average_price: str, now_utc: str,
+    ) -> dict[str, Any]:
+        """Adopt or top up a wallet position only when its market maps exactly to a selected fixture."""
+        from decimal import Decimal, InvalidOperation
+        try:
+            quantity, price = Decimal(shares), Decimal(average_price)
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("manual wallet position amounts are invalid") from exc
+        if (not source_match_id or not market_id or not condition_id or not asset_id
+                or not now_utc or not isinstance(match_payload, dict)
+                or not quantity.is_finite() or quantity <= 0
+                or not price.is_finite() or price <= 0 or price >= 1):
+            raise ValueError("manual wallet position identity or amounts are invalid")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT p.id,p.status,p.filled_shares,p.average_entry_price,p.invested,pm.condition_id,pm.asset_id,pm.original_invested "
+                "FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id WHERE pm.source_match_id=?",
+                (source_match_id,),
+            ).fetchone()
+            if existing:
+                if str(existing["condition_id"]) != condition_id or str(existing["asset_id"]) != asset_id:
+                    raise RuntimeError("wallet position market identity conflicts with the persisted fixture position")
+                current = Decimal(str(existing["filled_shares"] or "0"))
+                if quantity <= current:
+                    return {"created": False, "position_id": str(existing["id"]), "reason": "position_already_synchronized"}
+                if str(existing["status"]) not in {"open", "partially_filled"}:
+                    raise RuntimeError("wallet position exists for a fixture whose persisted position is not open")
+                delta = quantity - current
+                old_price = Decimal(str(existing["average_entry_price"] or price))
+                old_invested = Decimal(str(existing["invested"] or "0"))
+                old_original = Decimal(str(existing["original_invested"] or "0"))
+                delta_gross = (quantity * price) - (current * old_price)
+                if not delta_gross.is_finite() or delta_gross <= 0:
+                    raise RuntimeError("wallet average price cannot safely explain the additional manual BUY shares")
+                total_invested = old_invested + delta_gross
+                weighted_price = price
+                delta_price = delta_gross / delta
+                position_id = str(existing["id"])
+            else:
+                active = conn.execute(
+                    "SELECT id FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing') LIMIT 1"
+                ).fetchone()
+                if active:
+                    raise RuntimeError("another LIVE position is already active; manual wallet position cannot be adopted")
+                position_id = str(uuid.uuid4())
+                current = Decimal("0")
+                delta = quantity
+                old_original = Decimal("0")
+                delta_gross = delta * price
+                total_invested = delta_gross
+                weighted_price = price
+                delta_price = price
+                conn.execute(
+                    "INSERT INTO positions (id,source_match_id,match_name,market,status,average_entry_price,filled_shares,invested,created_at_utc,updated_at_utc) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (position_id, source_match_id, match_name, "Over 0.5 Goals YES", "open", str(price), str(quantity), str(total_invested), now_utc, now_utc),
+                )
+                conn.execute(
+                    "INSERT INTO live_position_metadata (position_id,source_match_id,market_id,condition_id,asset_id,match_payload_json,original_invested,updated_at_utc) VALUES (?,?,?,?,?,?,?,?)",
+                    (position_id, source_match_id, market_id, condition_id, asset_id, json.dumps(match_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True), str(total_invested), now_utc),
+                )
+            fill_id = f"wallet-adoption:v1:{condition_id}:{asset_id}:{source_match_id}:{quantity}"
+            order_id = str(uuid.uuid4())
+            idempotency_key = fill_id
+            conn.execute(
+                "INSERT INTO orders (id,idempotency_key,position_id,match_id,market,side,status,requested_shares,filled_shares,average_price,fees,created_at_utc,updated_at_utc) VALUES (?,?,?,?,?,'BUY','filled',?,?,?,?,?,?)",
+                (order_id, idempotency_key, position_id, source_match_id, "External Polymarket BUY", str(delta), str(delta), str(delta_price), "0", now_utc, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO live_order_metadata (order_id,request_json,response_json,reconcile_status,trade_ids_json,updated_at_utc) VALUES (?,?,?,?,?,?)",
+                (order_id, json.dumps({"source": "wallet_position_adoption", "asset_id": asset_id}, separators=(",", ":")), json.dumps({"shares": str(delta), "average_price": str(delta_price)}, separators=(",", ":")), "complete", json.dumps([fill_id]), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO order_fills (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc) VALUES (?,?,?,'BUY',?,?, '0',?)",
+                (str(uuid.uuid4()), order_id, fill_id, str(delta), str(delta_price), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO capital_ledger (event_type,amount,currency,order_id,external_ref,created_at_utc) VALUES ('buy_fill',?,'USDC',?,?,?)",
+                (str(-delta_gross), order_id, fill_id, now_utc),
+            )
+            if existing:
+                conn.execute(
+                    "UPDATE positions SET status='open',average_entry_price=?,filled_shares=?,invested=?,updated_at_utc=? WHERE id=?",
+                    (str(weighted_price), str(quantity), str(total_invested), now_utc, position_id),
+                )
+                conn.execute(
+                    "UPDATE live_position_metadata SET original_invested=?,updated_at_utc=? WHERE position_id=?",
+                    (str(old_original + delta_gross), now_utc, position_id),
+                )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_manual_wallet_position_adopted", json.dumps({"position_id": position_id, "source_match_id": source_match_id, "condition_id": condition_id, "asset_id": asset_id, "shares": str(delta), "wallet_total_shares": str(quantity), "average_price": str(price)}, separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "position_id": position_id, "shares": str(delta), "wallet_total_shares": str(quantity), "average_price": str(price)}
+    def prepare_live_external_sell_intent(
+        self, *, position_id: str, asset_id: str, fill: dict[str, Any],
+        now_utc: str,
+    ) -> dict[str, Any]:
+        """Persist a wallet-observed SELL fill made outside the LIVE engine exactly once."""
+        from decimal import Decimal, InvalidOperation
+
+        trade_id = str(fill.get("trade_id") or "")
+        if not position_id or not asset_id or not trade_id or not now_utc:
+            raise ValueError("external LIVE sell fill identity is incomplete")
+        if str(fill.get("side") or "").upper() != "SELL":
+            raise ValueError("external LIVE fill must be a SELL")
+        try:
+            shares = Decimal(str(fill.get("shares")))
+            price = Decimal(str(fill.get("price")))
+            fee = Decimal(str(fill.get("fee")))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("external LIVE sell fill amounts are invalid")
+        if (not shares.is_finite() or shares <= 0 or not price.is_finite()
+                or price <= 0 or price >= 1 or not fee.is_finite() or fee < 0):
+            raise ValueError("external LIVE sell fill amounts are outside allowed bounds")
+        idempotency_key = f"live-external-sell:v1:{position_id}:{trade_id}"
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing_fill = conn.execute(
+                "SELECT 1 FROM order_fills WHERE exchange_fill_id=? LIMIT 1", (trade_id,)
+            ).fetchone()
+            if existing_fill:
+                return {"created": False, "reason": "fill_already_recorded"}
+            existing_order = conn.execute(
+                "SELECT id,status FROM orders WHERE idempotency_key=?", (idempotency_key,)
+            ).fetchone()
+            if existing_order:
+                return {"created": False, "order_id": str(existing_order["id"]),
+                        "status": str(existing_order["status"])}
+            position = conn.execute(
+                """SELECT p.status,pm.asset_id FROM positions p
+                   JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if not position or str(position["status"]) not in {"open", "partially_filled"}:
+                raise RuntimeError("external SELL does not match an open LIVE position")
+            if str(position["asset_id"]) != asset_id:
+                raise ValueError("external SELL asset does not match the LIVE position")
+            order_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    requested_shares,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
+                (order_id, idempotency_key, position_id, None,
+                 "External Polymarket SELL", str(shares), now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?, 'pending', ?)""",
+                (order_id, json.dumps({
+                    "side": "SELL", "shares": str(shares), "asset_id": asset_id,
+                    "source": "wallet_observed_external_sale", "trade_id": trade_id,
+                }, separators=(",", ":"), sort_keys=True), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_external_sell_fill_observed",
+                 json.dumps({"position_id": position_id, "trade_id": trade_id,
+                             "shares": str(shares), "price": str(price)},
+                            separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
+    def mark_live_position_wallet_absent(self, position_id: str, at_utc: str) -> None:
+        """Close a local position only after a complete wallet-position read confirms zero shares."""
+        if not position_id or not at_utc:
+            raise ValueError("LIVE position and wallet-check timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?", (position_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE position does not exist")
+            if str(row["status"]) == "closed":
+                return
+            conn.execute(
+                """UPDATE positions SET status='closed',filled_shares='0',
+                   closed_at_utc=?,updated_at_utc=? WHERE id=?""",
+                (at_utc, at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_absent_from_wallet_after_stop",
+                 json.dumps({"position_id": position_id,
+                             "previous_shares": str(row["filled_shares"] or "0")},
+                            separators=(",", ":")), at_utc),
+            )
+
     def live_orders_requiring_reconciliation(self) -> list[dict[str, Any]]:
         """Return persisted LIVE orders that must be checked against the wallet before any retry."""
         with self.connection() as conn:
@@ -846,6 +1057,11 @@ class Database:
             raise ValueError("LIVE redemption position and timestamp are required")
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            if not live_state or str(live_state["state"]) != "running":
+                raise RuntimeError("LIVE redemption is blocked unless the engine is running")
             row = conn.execute(
                 """SELECT p.status,pm.condition_id,pm.redeem_status
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1175,8 +1391,9 @@ class Database:
             live_state = conn.execute(
                 "SELECT state FROM live_engine_control WHERE id=1"
             ).fetchone()
-            if not live_state or str(live_state["state"]) not in {"running", "stopping"}:
-                raise RuntimeError("LIVE SELL requires an explicitly running or stopping engine")
+            current_state = str(live_state["state"]) if live_state else "stopped"
+            if current_state != "running":
+                raise RuntimeError("LIVE SELL requires an explicitly running engine")
             position = conn.execute(
                 """SELECT p.status,p.filled_shares,pm.asset_id
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1228,7 +1445,9 @@ class Database:
         return {"created": True, "order_id": order_id, "position_id": position_id,
                 "status": "pending_submit"}
 
-    def mark_live_order_submission_started(self, order_id: str, started_at_utc: str) -> None:
+    def mark_live_order_submission_started(
+        self, order_id: str, started_at_utc: str,
+    ) -> None:
         """Persist the transition immediately before POST; a crash afterward is ambiguous."""
         if not order_id or not started_at_utc:
             raise ValueError("LIVE order ID and submission timestamp are required")
@@ -1246,8 +1465,8 @@ class Database:
             ).fetchone()
             live_state = str(live_state["state"]) if live_state else "stopped"
             side = str(row["side"]).upper()
-            if side == "BUY" and live_state != "running":
-                raise RuntimeError("LIVE BUY blocked because explicit START is no longer active")
+            if live_state != "running":
+                raise RuntimeError("LIVE order blocked because the engine is stopped")
             if side == "BUY":
                 eligibility = conn.execute(
                     """SELECT e.state FROM match_eligibility e
@@ -1548,13 +1767,26 @@ class Database:
     def get_bot_settings(self) -> dict[str, Any]:
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT max_buy_price_cents, stake_mode, stake_amount_usdc, updated_at_utc FROM bot_settings WHERE id=1"
+                """SELECT max_buy_price_cents,max_buy_price_cents_x100,
+                          min_sell_price_cents_x100,stake_mode,stake_amount_usdc,updated_at_utc
+                   FROM bot_settings WHERE id=1"""
             ).fetchone()
         if row is None:
-            return {"max_buy_price_cents": 85, "stake_mode": "fixed",
-                    "stake_amount_usdc": 100, "updated_at_utc": None}
+            return {
+                "max_buy_price_cents": 85, "max_buy_price_cents_x100": 8500,
+                "max_buy_price_cents_exact": "85.00",
+                "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00",
+                "stake_mode": "fixed", "stake_amount_usdc": 100, "updated_at_utc": None,
+            }
+        buy_x100 = int(row["max_buy_price_cents_x100"])
+        sell_x100 = int(row["min_sell_price_cents_x100"])
         return {
-            "max_buy_price_cents": int(row["max_buy_price_cents"]),
+            # Legacy integer key remains available for older clients; exact keys are canonical.
+            "max_buy_price_cents": buy_x100 // 100,
+            "max_buy_price_cents_x100": buy_x100,
+            "max_buy_price_cents_exact": f"{buy_x100 // 100}.{buy_x100 % 100:02d}",
+            "min_sell_price_cents_x100": sell_x100,
+            "min_sell_price_cents_exact": f"{sell_x100 // 100}.{sell_x100 % 100:02d}",
             "stake_mode": str(row["stake_mode"]),
             "stake_amount_usdc": int(row["stake_amount_usdc"]),
             "updated_at_utc": row["updated_at_utc"],
@@ -1563,26 +1795,41 @@ class Database:
     def update_bot_settings(
         self, max_buy_price_cents: int, updated_at_utc: str,
         stake_mode: str | None = None, stake_amount_usdc: int | None = None,
+        max_buy_price_cents_x100: int | None = None,
+        min_sell_price_cents_x100: int | None = None,
     ) -> dict[str, Any]:
-        if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
-            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
-        if not 60 <= max_buy_price_cents <= 95:
-            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+        if max_buy_price_cents_x100 is None:
+            if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
+                raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+            max_buy_x100 = max_buy_price_cents * 100
+        else:
+            max_buy_x100 = max_buy_price_cents_x100
+        if isinstance(max_buy_x100, bool) or not isinstance(max_buy_x100, int) or not 6000 <= max_buy_x100 <= 9500:
+            raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500.")
         current = self.get_bot_settings()
+        min_sell_x100 = current["min_sell_price_cents_x100"] if min_sell_price_cents_x100 is None else min_sell_price_cents_x100
+        if isinstance(min_sell_x100, bool) or not isinstance(min_sell_x100, int) or not 8000 <= min_sell_x100 <= 9999:
+            raise ValueError("min_sell_price_cents_x100 must be between 8000 and 9999.")
         mode = current["stake_mode"] if stake_mode is None else stake_mode
         amount = current["stake_amount_usdc"] if stake_amount_usdc is None else stake_amount_usdc
         if mode not in ("fixed", "unlimited"):
             raise ValueError("stake_mode must be fixed or unlimited.")
         if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 5000:
             raise ValueError("stake_amount_usdc must be an integer between 1 and 5000.")
+        legacy_buy = max_buy_x100 // 100
         with self.connection() as conn:
             conn.execute(
-                """UPDATE bot_settings SET max_buy_price_cents=?, stake_mode=?,
-                   stake_amount_usdc=?, updated_at_utc=? WHERE id=1""",
-                (max_buy_price_cents, mode, amount, updated_at_utc),
+                """UPDATE bot_settings SET max_buy_price_cents=?,max_buy_price_cents_x100=?,
+                   min_sell_price_cents_x100=?,stake_mode=?,stake_amount_usdc=?,updated_at_utc=?
+                   WHERE id=1""",
+                (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, updated_at_utc),
             )
             detail = {
-                "max_buy_price_cents": max_buy_price_cents,
+                "max_buy_price_cents": legacy_buy,
+                "max_buy_price_cents_x100": max_buy_x100,
+                "max_buy_price_cents_exact": f"{max_buy_x100 // 100}.{max_buy_x100 % 100:02d}",
+                "min_sell_price_cents_x100": min_sell_x100,
+                "min_sell_price_cents_exact": f"{min_sell_x100 // 100}.{min_sell_x100 % 100:02d}",
                 "stake_mode": mode,
                 "stake_amount_usdc": amount,
             }
