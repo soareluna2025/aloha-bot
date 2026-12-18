@@ -743,7 +743,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "price": "0.80", "fee": "0.016",
             }], stamp, terminal_status="filled")
             with db.connection() as conn:
-                conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             request = {"asset_id": "asset-4", "side": "SELL", "shares": "10", "min_price": "0.99"}
             sell = db.prepare_live_sell_intent(
                 idempotency_key="live-sell:sell-test", position_id=buy["position_id"],

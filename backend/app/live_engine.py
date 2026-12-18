@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
 from polymarket.errors import RequestRejectedError
 
 LIVE_ORDER_NOT_FOUND_GRACE_SECONDS = 120
 
+from .db import LiveEngineStopped
 from .live_trading import collect_fills_for_order, parse_order_response
 
 
@@ -53,11 +54,17 @@ async def submit_persisted_order(
     order_arguments: dict[str, Any],
     side: str,
     now_utc: str,
+    expected_epoch: int | None = None,
 ) -> dict[str, Any]:
     """Sign, persist the pre-POST boundary, then post exactly once.
 
     A signing failure is a definite no-submit. Any exception after the durable
     submission boundary is ambiguous and must be reconciled before another order.
+
+    STOP safety: the pre-POST boundary is written in one DB transaction that also
+    verifies the engine is still running in the same epoch. If STOP arrived while
+    signing, the boundary is refused, nothing is posted, and the intent stays
+    pending_submit so the next START reconciles it as "no POST was ever sent".
     """
     if side not in {"BUY", "SELL"}:
         raise ValueError("LIVE order side must be BUY or SELL")
@@ -71,7 +78,12 @@ async def submit_persisted_order(
         )
         return {"status": "rejected", "reason": "signing_failed"}
 
-    database.mark_live_order_submission_started(order_id, now_utc)
+    try:
+        database.mark_live_order_submission_started(
+            order_id, now_utc, expected_epoch=expected_epoch,
+        )
+    except LiveEngineStopped:
+        return {"status": "aborted_by_stop", "reason": "stop_before_post"}
     try:
         response = await sdk.post_order(signed_order)
     except Exception as exc:
@@ -135,8 +147,16 @@ async def reconcile_persisted_order(
     order: dict[str, Any],
     *,
     reconciled_at_utc: str,
+    guard: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Reconcile one known exchange order using complete trades and wallet-order pages."""
+    """Reconcile one known exchange order using complete trades and wallet-order pages.
+
+    ``guard`` raises when STOP (or a cancelled START) is active. It runs before every
+    network read and once before the first DB write, so a stopped engine starts no new
+    Polymarket call and persists no reconciliation result; the order stays pending and
+    is reconciled again at the next START.
+    """
+    _guard = guard or (lambda: None)
     exchange_order_id = str(order.get("exchange_order_id") or "")
     asset_id = str(order.get("asset_id") or "")
     condition_id = str(order.get("condition_id") or "")
@@ -144,6 +164,7 @@ async def reconcile_persisted_order(
     if not exchange_order_id:
         if str(order.get("status") or "") == "pending_submit" and not order.get("submitted_at_utc"):
             # The durable pre-POST boundary was never crossed; no network submission occurred.
+            _guard()
             database.mark_live_order_reconciled_without_fill(
                 order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
             )
@@ -155,11 +176,14 @@ async def reconcile_persisted_order(
         return {"status": "unresolved", "reason": "persisted_order_identity_incomplete"}
 
     # Both paginators must finish before absence can be treated as evidence.
+    _guard()
     trades = await sdk.list_account_trades_all(asset_id=asset_id, market=condition_id)
+    _guard()
     open_orders = await sdk.list_wallet_open_orders_all()
     is_open = any(str(getattr(item, "id", item.get("id") if isinstance(item, dict) else "")) == exchange_order_id
                   for item in open_orders)
 
+    _guard()
     try:
         exchange_order = await sdk.get_order(exchange_order_id)
     except RequestRejectedError as exc:
@@ -167,6 +191,7 @@ async def reconcile_persisted_order(
             raise
         exchange_order = None
 
+    _guard()  # last check before any reconciliation result is written to the DB
     fills = collect_fills_for_order(trades, exchange_order_id, side)  # type: ignore[arg-type]
     fill_rows = [
         {

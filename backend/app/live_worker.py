@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
 
+from .db import LiveEngineStopped
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .live_trading import (
     build_fak_buy_arguments,
@@ -92,6 +93,38 @@ class LiveTradingEngine:
         self._geoblock_allowed = False
         self._last_gate_blocker: str | None = None
         self._startup_recovery_done = False
+        # STOP plumbing. request_stop() only flips these in memory: no lock, no await, no I/O.
+        self._halted = False
+        self._stop_generation = 0
+        self._cycle_generation = 0
+        self._cycle_epoch: int | None = None
+
+    # ------------------------------------------------------------------ STOP / START hooks
+    def request_stop(self) -> None:
+        """Immediate, non-blocking STOP signal. Safe to call from the event loop at any time.
+
+        It waits for nothing (no cycle lock, no SDK call, no network, no DB). Every worker
+        checkpoint sees it before starting the next operation.
+        """
+        self._halted = True
+        self._stop_generation += 1
+
+    def wake(self) -> None:
+        """Re-arm the worker. Called only by START, after the DB state is persisted running."""
+        self._halted = False
+
+    @property
+    def stop_generation(self) -> int:
+        return self._stop_generation
+
+    @property
+    def halted(self) -> bool:
+        return self._halted
+
+    def _check_active(self) -> None:
+        """Checkpoint placed before every new scan, read, write, BUY, SELL or redeem."""
+        if self._halted or self._stop_generation != self._cycle_generation:
+            raise LiveEngineStopped("LIVE engine stopped; no further operation may start")
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
@@ -264,6 +297,7 @@ class LiveTradingEngine:
             and (now - self._last_geoblock_check).total_seconds() < 60
         ):
             return self._trading_allowed
+        self._check_active()
         self._last_geoblock_check = now
         try:
             geoblock = await self.geoblock_checker()
@@ -314,8 +348,7 @@ class LiveTradingEngine:
     async def run(self) -> None:
         """Background loop. It is inert while the persisted bot state is stopped."""
         while not self._stop.is_set():
-            state = self._bot_state()
-            if state not in {"running", "stopping"}:
+            if self._halted or self._bot_state() != "running":
                 await self._close_sdk()
                 await self.sleep(1)
                 continue
@@ -327,6 +360,8 @@ class LiveTradingEngine:
                 await self.run_once(sdk=sdk)
             except asyncio.CancelledError:
                 raise
+            except LiveEngineStopped:
+                LOGGER.info("LIVE worker interrupted by STOP")
             except Exception as exc:
                 LOGGER.exception("LIVE trading worker cycle failed: %s", type(exc).__name__)
                 self._enqueue_error("worker", type(exc).__name__)
@@ -338,10 +373,25 @@ class LiveTradingEngine:
         await self._close_sdk()
 
     async def run_once(self, *, sdk: Any | None = None) -> None:
+        """One worker cycle. A stopped or halted engine does nothing at all."""
+        control = self.database.live_engine_control()
+        if control["state"] != "running" or self._halted:
+            return
+        self._cycle_generation = self._stop_generation
+        self._cycle_epoch = int(control["epoch"])
+        try:
+            await self._run_cycle(sdk)
+        except LiveEngineStopped:
+            LOGGER.info("LIVE cycle interrupted by STOP; no new operation was started")
+
+    async def _run_cycle(self, sdk: Any | None) -> None:
+        self._check_active()
         sdk = sdk or await self._connect_sdk()
+        self._check_active()
         now = _utc_now()
         now_text = _iso(now)
         await self._refresh_execution_gate(sdk, now)
+        self._check_active()
         if (
             self._last_queue_alert_check is None
             or (now - self._last_queue_alert_check).total_seconds() >= 5
@@ -354,10 +404,14 @@ class LiveTradingEngine:
 
         # Reconcile every durable intent before considering another BUY.
         for order in self.database.live_orders_requiring_reconciliation():
+            self._check_active()
             try:
                 await reconcile_persisted_order(
                     self.database, sdk, order, reconciled_at_utc=now_text,
+                    guard=self._check_active,
                 )
+            except LiveEngineStopped:
+                raise
             except Exception as exc:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
                 self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
@@ -365,29 +419,25 @@ class LiveTradingEngine:
         pending = self.database.live_orders_requiring_reconciliation()
         pending_position_ids = {str(item.get("position_id") or "") for item in pending}
 
+        self._check_active()
         positions = self.database.live_open_positions()
         for position in positions:
+            self._check_active()
             try:
                 await self._manage_position(
                     sdk, position, pending_position_ids=pending_position_ids,
                     now_utc=now_text,
                 )
+            except LiveEngineStopped:
+                raise
             except Exception as exc:
                 LOGGER.exception("LIVE position management failed for %s", position.get("id"))
                 self._enqueue_error(str(position.get("id") or "position"), type(exc).__name__)
 
-        state = self._bot_state()
+        self._check_active()
         positions = self.database.live_open_positions()
         pending = self.database.live_orders_requiring_reconciliation()
-        if state == "stopping":
-            if not positions and not pending:
-                self._set_bot_state("stopped", "STOP finalizat: toate pozițiile sunt închise.", now_text)
-                self.telegram.enqueue(
-                    f"live-stop:v1:completed:{now_text[:16]}",
-                    "ALOHA-BOT — STOP finalizat. Nu mai există poziții LIVE deschise.",
-                )
-            return
-        if state != "running" or positions or pending or not self._trading_allowed:
+        if positions or pending or not self._trading_allowed:
             return
         await self._maybe_buy(sdk, now, now_text)
 
@@ -397,14 +447,17 @@ class LiveTradingEngine:
             and (now - self._last_entry_scan_at).total_seconds() < 3
         ):
             return
+        self._check_active()
         self._last_entry_scan_at = now
         matches = self.database.eligible_selected_matches()
         if not matches:
             return
+        self._check_active()
         wallet_orders = await sdk.list_wallet_open_orders_all()
         if wallet_orders:
             self._enqueue_error("wallet", "untracked_open_orders")
             return
+        self._check_active()
         try:
             wallet_positions = await sdk.list_positions_all()
             if self._has_untracked_wallet_positions(wallet_positions):
@@ -413,16 +466,19 @@ class LiveTradingEngine:
         except Exception:
             LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
             return
+        self._check_active()
         balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
         available = collateral_usdc_from_base_units(balance_data.get("balance"))
         settings = self.database.get_bot_settings()
         for match in matches:
+            self._check_active()
             if not within_selection_window(match, now):
                 continue
             source_id = str(match.get("source_match_id") or "")
             market = self.market_service.get_match_state(source_id)
             if not market or market.get("status") != "matched":
                 continue
+            self._check_active()
             try:
                 fee_info = await self.market_service.fetch_fee_info(market)
                 plan = plan_live_entry(match, market, settings, available, fee_info, now)
@@ -451,12 +507,14 @@ class LiveTradingEngine:
                 match_payload=match,
                 request=arguments,
                 now_utc=now_text,
+                expected_epoch=self._cycle_epoch,
             )
             if not intent.get("created"):
                 continue
             await submit_persisted_order(
                 self.database, sdk, order_id=intent["order_id"],
                 order_arguments=arguments, side="BUY", now_utc=now_text,
+                expected_epoch=self._cycle_epoch,
             )
             return
 
@@ -464,6 +522,7 @@ class LiveTradingEngine:
         self, sdk: Any, position: dict[str, Any], *,
         pending_position_ids: set[str], now_utc: str,
     ) -> None:
+        self._check_active()
         position_id = str(position["id"])
         source_id = str(position["source_match_id"])
         if position_id in pending_position_ids:
@@ -492,7 +551,9 @@ class LiveTradingEngine:
             market["quote_valid"] = False
         checked_at = self._resolution_checked_at.get(position_id)
         if checked_at is None or (_utc_now() - checked_at).total_seconds() >= 15:
+            self._check_active()
             resolution = await self.market_service.fetch_resolution(market)
+            self._check_active()
             self._resolution_checked_at[position_id] = _utc_now()
         else:
             resolution = {"resolved": False, "reason": "resolution_check_throttled"}
@@ -500,9 +561,11 @@ class LiveTradingEngine:
             redeem_state = str(position.get("redeem_status") or "not_started")
             if resolution.get("outcome") == "no":
                 if redeem_state == "not_started":
+                    self._check_active()
                     self.database.mark_live_position_lost(position_id, now_utc)
                 return
             if resolution.get("outcome") == "yes" and redeem_state == "not_started":
+                self._check_active()
                 try:
                     geoblock = await self.geoblock_checker()
                     self._geoblock_allowed = (
@@ -516,10 +579,16 @@ class LiveTradingEngine:
                 if not self._geoblock_allowed:
                     self._enqueue_error(position_id, "server_ip_geoblock_unverified")
                     return
+                self._check_active()
                 if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
                     return
-                identity = self.database.mark_live_redeem_started(position_id, now_utc)
+                self._check_active()
+                # DB guard: running + same epoch are verified in the same transaction that
+                # records the redeem boundary, so STOP cannot slip between check and start.
+                identity = self.database.mark_live_redeem_started(
+                    position_id, now_utc, expected_epoch=self._cycle_epoch,
+                )
                 try:
                     outcome = await sdk.redeem_positions(condition_id=identity["condition_id"])
                     tx_hash = _field(outcome, "transaction_hash")
@@ -560,6 +629,7 @@ class LiveTradingEngine:
             except Exception:
                 return
             if best_bid >= Decimal("0.99") and shares > 0:
+                self._check_active()
                 if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
                     return
@@ -569,12 +639,61 @@ class LiveTradingEngine:
                 intent = self.database.prepare_live_sell_intent(
                     idempotency_key=f"live-sell:{position_id}:{shares}:{now_utc}",
                     position_id=position_id, request=arguments, now_utc=now_utc,
+                    expected_epoch=self._cycle_epoch,
                 )
                 if intent.get("created"):
                     await submit_persisted_order(
                         self.database, sdk, order_id=intent["order_id"],
                         order_arguments=arguments, side="SELL", now_utc=now_utc,
+                        expected_epoch=self._cycle_epoch,
                     )
+
+    async def sync_wallet_state(self, guard: Callable[[], None]) -> dict[str, Any]:
+        """START steps 2-3: read-only wallet, open-order and position sync. Never writes to Polymarket."""
+        guard()
+        sdk = await self.sdk_factory()
+        try:
+            guard()
+            open_orders = await sdk.list_wallet_open_orders_all()
+            guard()
+            positions = await sdk.list_positions_all()
+            guard()
+            balance = _balance_data(await sdk.get_collateral_balance_allowance())
+            guard()
+            return {
+                "wallet_open_orders": len(open_orders),
+                "wallet_positions": len(positions),
+                "available_usdc": str(collateral_usdc_from_base_units(balance.get("balance"))),
+            }
+        finally:
+            await sdk.close()
+
+    async def reconcile_for_start(self, guard: Callable[[], None]) -> dict[str, Any]:
+        """START step 4: resolve every uncertain intent left from before STOP, before arming.
+
+        Network failures raise, which keeps the engine stopped. Orders the exchange cannot
+        yet settle stay locked exactly as before and are retried by the worker.
+        """
+        guard()
+        now_text = _iso(_utc_now())
+        recovered = self.database.recover_live_redeem_submissions(now_text)
+        sdk = await self.sdk_factory()
+        try:
+            checked = 0
+            for order in self.database.live_orders_requiring_reconciliation():
+                guard()
+                await reconcile_persisted_order(
+                    self.database, sdk, order, reconciled_at_utc=now_text, guard=guard,
+                )
+                checked += 1
+            guard()
+            return {
+                "orders_reconciled_attempts": checked,
+                "orders_still_unresolved": len(self.database.live_orders_requiring_reconciliation()),
+                "redeem_submissions_locked": recovered,
+            }
+        finally:
+            await sdk.close()
 
     def _enqueue_error(self, identity: str, reason: str) -> None:
         stamp = _iso(_utc_now())

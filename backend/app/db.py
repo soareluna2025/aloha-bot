@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS live_engine_control (
     id INTEGER PRIMARY KEY CHECK (id=1),
     state TEXT NOT NULL DEFAULT 'stopped' CHECK (state IN ('stopped','running','stopping','error')),
     message TEXT NOT NULL DEFAULT 'LIVE engine is stopped.',
-    updated_at_utc TEXT NOT NULL
+    updated_at_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO live_engine_control (id,state,message,updated_at_utc)
 VALUES (1,'stopped','LIVE engine is stopped.',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
@@ -236,6 +237,29 @@ CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
 """
 
 
+class LiveEngineStopped(RuntimeError):
+    """The LIVE engine is not running, or STOP/START changed its epoch since the cycle began."""
+
+
+def _require_live_running(
+    conn: sqlite3.Connection, expected_epoch: int | None, action: str,
+    not_running_message: str | None = None,
+) -> None:
+    """Check the persisted engine state inside the caller's own write transaction.
+
+    Every external LIVE operation passes through this check in the same transaction that
+    records its "started" boundary, so STOP can never fall between check and start.
+    """
+    row = conn.execute("SELECT state,epoch FROM live_engine_control WHERE id=1").fetchone()
+    if row is None or str(row["state"]) != "running":
+        raise LiveEngineStopped(
+            not_running_message
+            or f"LIVE {action} blocked because explicit START is no longer active"
+        )
+    if expected_epoch is not None and int(row["epoch"]) != int(expected_epoch):
+        raise LiveEngineStopped(f"LIVE {action} blocked because STOP intervened after this cycle began")
+
+
 class Database:
     def __init__(self, path: Path = DEFAULT_DB_PATH) -> None:
         self.path = path
@@ -252,6 +276,15 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
             if "stake_amount_usdc" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
+            control_columns = {row["name"] for row in conn.execute("PRAGMA table_info(live_engine_control)").fetchall()}
+            if "epoch" not in control_columns:
+                conn.execute("ALTER TABLE live_engine_control ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0")
+            # STOP is now immediate; the legacy graceful 'stopping' state is retired.
+            conn.execute(
+                """UPDATE live_engine_control SET state='stopped',epoch=epoch+1,
+                   message='STOP: motorul este oprit. START reia lucrul după verificări.'
+                   WHERE state='stopping'"""
+            )
             conn.execute("PRAGMA user_version = 10")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
@@ -800,6 +833,66 @@ class Database:
 
         self.maybe_enqueue_live_queue_low_notification(reconciled_at_utc)
 
+    def live_engine_control(self) -> dict[str, Any]:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT state,message,epoch FROM live_engine_control WHERE id=1"
+            ).fetchone()
+        if row is None:
+            return {"state": "stopped", "message": "", "epoch": 0, "initialized": False}
+        return {"state": str(row["state"]), "message": str(row["message"]),
+                "epoch": int(row["epoch"]), "initialized": True}
+
+    def request_live_stop(self, now_utc: str, message: str) -> dict[str, Any]:
+        """Immediate STOP: one short write that always advances the epoch.
+
+        It never touches the exchange and never waits on engine locks. Advancing the epoch
+        even when the state is already stopped cancels any START still in flight.
+        """
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            previous = conn.execute(
+                "SELECT state,epoch FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            if previous is None:
+                raise RuntimeError("live_engine_control is not initialized")
+            conn.execute(
+                "UPDATE live_engine_control SET state='stopped',message=?,updated_at_utc=?,"
+                "epoch=epoch+1 WHERE id=1",
+                (message, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_bot_stopped", json.dumps(
+                    {"previous_state": str(previous["state"]),
+                     "previous_epoch": int(previous["epoch"])}, separators=(",", ":")), now_utc),
+            )
+            current = conn.execute("SELECT epoch FROM live_engine_control WHERE id=1").fetchone()
+        return {"previous_state": str(previous["state"]), "epoch": int(current["epoch"])}
+
+    def commit_live_start(
+        self, expected_epoch: int, now_utc: str, message: str, detail: dict[str, Any],
+    ) -> int | None:
+        """Persist running only if nobody pressed STOP or START since expected_epoch was read.
+
+        Returns the new epoch, or None when the guard rejected the write (START lost).
+        """
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                "UPDATE live_engine_control SET state='running',message=?,updated_at_utc=?,"
+                "epoch=epoch+1 WHERE id=1 AND state='stopped' AND epoch=?",
+                (message, now_utc, int(expected_epoch)),
+            )
+            if cursor.rowcount != 1:
+                return None
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_bot_started", json.dumps(detail, separators=(",", ":")), now_utc),
+            )
+            row = conn.execute("SELECT epoch FROM live_engine_control WHERE id=1").fetchone()
+        return int(row["epoch"])
+
     def recover_live_redeem_submissions(self, recovered_at_utc: str) -> int:
         """Convert interrupted relayer submissions into locked reconciliation state."""
         with self.connection() as conn:
@@ -840,12 +933,15 @@ class Database:
             result.append(item)
         return result
 
-    def mark_live_redeem_started(self, position_id: str, started_at_utc: str) -> dict[str, str]:
+    def mark_live_redeem_started(
+        self, position_id: str, started_at_utc: str, expected_epoch: int | None = None,
+    ) -> dict[str, str]:
         """Persist a one-shot redemption boundary before calling the relayer."""
         if not position_id or not started_at_utc:
             raise ValueError("LIVE redemption position and timestamp are required")
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            _require_live_running(conn, expected_epoch, "redemption")
             row = conn.execute(
                 """SELECT p.status,pm.condition_id,pm.redeem_status
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1072,6 +1168,7 @@ class Database:
         self, *, idempotency_key: str, source_match_id: str, match_name: str,
         market: str, market_id: str, condition_id: str, asset_id: str,
         match_payload: dict[str, Any], request: dict[str, Any], now_utc: str,
+        expected_epoch: int | None = None,
     ) -> dict[str, Any]:
         """Atomically persist one LIVE BUY intent before any network submission."""
         required = (idempotency_key, source_match_id, match_name, market,
@@ -1099,9 +1196,10 @@ class Database:
             if previous_match:
                 return {"created": False, "position_id": str(previous_match["position_id"]),
                         "reason": "match_already_traded"}
-            bot = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
-            if not bot or str(bot["state"]) != "running":
-                raise RuntimeError("LIVE engine is not explicitly armed")
+            _require_live_running(
+                conn, expected_epoch, "BUY intent",
+                not_running_message="LIVE engine is not explicitly armed",
+            )
             active = conn.execute(
                 """SELECT id FROM positions
                    WHERE status IN ('pending_entry','open','partially_filled','closing')
@@ -1154,7 +1252,7 @@ class Database:
 
     def prepare_live_sell_intent(
         self, *, idempotency_key: str, position_id: str, request: dict[str, Any],
-        now_utc: str,
+        now_utc: str, expected_epoch: int | None = None,
     ) -> dict[str, Any]:
         """Persist a SELL intent against an existing open position before posting it."""
         from decimal import Decimal, InvalidOperation
@@ -1172,11 +1270,10 @@ class Database:
             if existing:
                 return {"created": False, "order_id": str(existing["id"]),
                         "position_id": str(existing["position_id"]), "status": str(existing["status"])}
-            live_state = conn.execute(
-                "SELECT state FROM live_engine_control WHERE id=1"
-            ).fetchone()
-            if not live_state or str(live_state["state"]) not in {"running", "stopping"}:
-                raise RuntimeError("LIVE SELL requires an explicitly running or stopping engine")
+            _require_live_running(
+                conn, expected_epoch, "SELL intent",
+                not_running_message="LIVE SELL requires an explicitly running engine",
+            )
             position = conn.execute(
                 """SELECT p.status,p.filled_shares,pm.asset_id
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
@@ -1228,7 +1325,9 @@ class Database:
         return {"created": True, "order_id": order_id, "position_id": position_id,
                 "status": "pending_submit"}
 
-    def mark_live_order_submission_started(self, order_id: str, started_at_utc: str) -> None:
+    def mark_live_order_submission_started(
+        self, order_id: str, started_at_utc: str, expected_epoch: int | None = None,
+    ) -> None:
         """Persist the transition immediately before POST; a crash afterward is ambiguous."""
         if not order_id or not started_at_utc:
             raise ValueError("LIVE order ID and submission timestamp are required")
@@ -1241,13 +1340,15 @@ class Database:
                 raise ValueError("LIVE order intent does not exist")
             if str(row["status"]) != "pending_submit":
                 raise RuntimeError("LIVE order is not in the pending_submit state")
-            live_state = conn.execute(
-                "SELECT state FROM live_engine_control WHERE id=1"
-            ).fetchone()
-            live_state = str(live_state["state"]) if live_state else "stopped"
             side = str(row["side"]).upper()
-            if side == "BUY" and live_state != "running":
-                raise RuntimeError("LIVE BUY blocked because explicit START is no longer active")
+            # BUY and SELL share one rule: after STOP no POST boundary may be crossed.
+            _require_live_running(
+                conn, expected_epoch, f"{side} submission",
+                not_running_message=(
+                    "LIVE BUY blocked because explicit START is no longer active"
+                    if side == "BUY" else "LIVE SELL blocked because the engine is stopped"
+                ),
+            )
             if side == "BUY":
                 eligibility = conn.execute(
                     """SELECT e.state FROM match_eligibility e
@@ -1304,8 +1405,6 @@ class Database:
                         "LIVE BUY blocked because the latest match is no longer 0-0, "
                         "red-card-free, before minute 60, live, and fresh"
                     )
-            if side == "SELL" and live_state not in {"running", "stopping"}:
-                raise RuntimeError("LIVE SELL blocked because the engine is stopped")
             conn.execute(
                 "UPDATE orders SET status='submitting',updated_at_utc=? WHERE id=?",
                 (started_at_utc, order_id),

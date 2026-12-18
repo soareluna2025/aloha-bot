@@ -97,6 +97,7 @@ def static_audit() -> None:
 
     main = read("backend/app/main.py")
     live_worker = read("backend/app/live_worker.py")
+    live_control = read("backend/app/live_control.py")
     poly = read("backend/app/polymarket.py")
     discovery = read("backend/app/polymarket_discovery.py")
     db = read("backend/app/db.py")
@@ -132,7 +133,8 @@ def static_audit() -> None:
         and "async def run(" in live_worker
         and "async def preflight(" in live_worker
         and "LIVE_ENGINE = LiveTradingEngine" in main
-        and "await LIVE_ENGINE.preflight()" in main
+        and "await self.engine.preflight()" in live_control
+        and "LIVE_CONTROL.start(" in main
         and "engine_available=True" in main
     )
     add_check("LIVE worker și START cu preflight read-only",
@@ -147,7 +149,8 @@ def static_audit() -> None:
         "CREATE TABLE IF NOT EXISTS live_engine_control" in db
         and "DEFAULT 'stopped'" in db
         and "SELECT state FROM live_engine_control" in live_worker
-        and "UPDATE live_engine_control SET state='running'" in main
+        and "UPDATE live_engine_control SET state='running'" in db
+        and "AND state='stopped' AND epoch=?" in db
         and "SELECT state FROM live_engine_control" in db
         and "FROM bot_state" not in live_worker
         and "UPDATE bot_state" not in live_worker

@@ -90,7 +90,10 @@ def polymarket_account_readiness(
     return not blockers, blockers
 
 
-def bot_dashboard_status(database: Any, account: dict[str, Any], engine_available: bool = False) -> dict[str, Any]:
+def bot_dashboard_status(
+    database: Any, account: dict[str, Any], engine_available: bool = False,
+    start_in_progress: bool = False,
+) -> dict[str, Any]:
     with database.connection() as conn:
         bot = conn.execute("SELECT state, message FROM live_engine_control WHERE id=1").fetchone()
         position = conn.execute(
@@ -111,8 +114,13 @@ def bot_dashboard_status(database: Any, account: dict[str, Any], engine_availabl
     return {
         "state": state,
         "message": str(bot["message"]) if bot else "Motorul de tranzacționare nu este activ.",
-        "can_start": bot is not None and state == "stopped" and account_ready and engine_available,
-        "can_stop": state in {"running", "stopping"},
+        "can_start": (
+            bot is not None and state == "stopped" and account_ready
+            and engine_available and not start_in_progress
+        ),
+        # STOP stays available while a START is still synchronizing, so it can cancel it.
+        "can_stop": state == "running" or start_in_progress,
+        "start_in_progress": start_in_progress,
         "account_ready": account_ready,
         "trading_engine_available": engine_available,
         "start_blockers": blockers,

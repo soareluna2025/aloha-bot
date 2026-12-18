@@ -299,10 +299,12 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["side"], "SELL")
         self.assertEqual(row["status"], "submitted")
 
-    async def test_stop_keeps_managing_existing_position_but_never_opens_a_new_buy(self):
+    async def test_stop_leaves_existing_position_untouched_and_idle_until_start(self):
+        # STOP now means complete inactivity: even a position that is ready to be sold is
+        # neither sold nor redeemed while stopped. START is the only way to resume.
         await self._create_open_position()
         with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
             conn.execute(
                 """UPDATE match_eligibility SET state='disqualified',
                    reason='goal_confirmed_after_grace_period',updated_at_utc=?
@@ -311,10 +313,10 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             )
         self.market.best_bid = "0.99"
         await self.engine.run_once(sdk=self.sdk)
-        self.assertEqual(len(self.sdk.create_calls), 1)
-        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
-        self.assertEqual(self.sdk.post_calls, [{"signed": True}])
-        self.assertEqual(self.engine._bot_state(), "stopping")
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(self.engine._bot_state(), "stopped")
         self.assertEqual(len(self.db.live_open_positions()), 1)
 
     async def test_ambiguous_redemption_blocks_any_followup_sell(self):
