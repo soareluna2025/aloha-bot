@@ -709,6 +709,8 @@ class LiveTradingEngine:
             self._resolution_checked_at[position_id] = _utc_now()
         else:
             resolution = {"resolved": False, "reason": "resolution_check_throttled"}
+        if self._bot_state() != "running":
+            return
         if resolution.get("resolved") is True:
             redeem_state = str(position.get("redeem_status") or "not_started")
             if resolution.get("outcome") == "no":
