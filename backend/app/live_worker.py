@@ -66,6 +66,10 @@ class LiveTradingPreflightError(RuntimeError):
         self.code = code
 
 
+class _LiveCycleStopped(Exception):
+    """Internal signal: STOP arrived during a background synchronization cycle."""
+
+
 class LiveTradingEngine:
     """Single-position LIVE worker. All external writes pass through durable intents."""
 
@@ -191,15 +195,22 @@ class LiveTradingEngine:
 
     async def sync_before_start(
         self, sdk: Any | None = None, *, recover_redeems: bool = False,
+        abort_if_stopped: bool = False,
     ) -> dict[str, Any]:
         """Reconcile persisted orders and adopt manual wallet changes before strategy decisions."""
         owns_sdk = sdk is None
         sdk = sdk or await self.sdk_factory()
         try:
+            def ensure_running() -> None:
+                if abort_if_stopped and self._bot_state() != "running":
+                    raise _LiveCycleStopped()
+
+            ensure_running()
             now_text = _iso(_utc_now())
             reconciled = 0
             for order in self.database.live_orders_requiring_reconciliation():
                 await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text)
+                ensure_running()
                 reconciled += 1
             if recover_redeems:
                 self.database.recover_live_redeem_submissions(now_text)
@@ -211,7 +222,9 @@ class LiveTradingEngine:
                 return {"orders_reconciled": reconciled, "manual_positions_adopted": 0,
                         "open_orders": 0, "wallet_sync_skipped": True}
             open_orders = await sdk.list_wallet_open_orders_all()
+            ensure_running()
             wallet_positions = await sdk.list_positions_all()
+            ensure_running()
             # Import authenticated manual SELL fills against already tracked positions
             # before comparing local quantities with the live wallet snapshot.
             pending_by_position: dict[str, list[dict[str, Any]]] = {}
@@ -226,8 +239,11 @@ class LiveTradingEngine:
                 pending_sells = [item for item in pending_by_position.get(position_id, []) if str(item.get("side") or "").upper() == "SELL"]
                 pending_without_id = any(not str(item.get("exchange_order_id") or "").strip() for item in pending_sells)
                 pending_ids = {str(item.get("exchange_order_id") or "").strip() for item in pending_sells if str(item.get("exchange_order_id") or "").strip()}
+                ensure_running()
                 trades = await sdk.list_account_trades_all(asset_id=asset_id, market=condition_id)
+                ensure_running()
                 for trade in trades:
+                    ensure_running()
                     raw = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else trade
                     if not isinstance(raw, dict) or str(raw.get("side") or "").upper() != "SELL":
                         continue
@@ -250,6 +266,7 @@ class LiveTradingEngine:
                         ) from exc
                     if trade_at < position_at:
                         continue
+                    ensure_running()
                     external = self.database.prepare_live_external_sell_intent(
                         position_id=position_id, asset_id=asset_id,
                         fill={"trade_id": fill.trade_id, "side": fill.side, "shares": str(fill.shares),
@@ -257,6 +274,7 @@ class LiveTradingEngine:
                         now_utc=now_text,
                     )
                     if external.get("created"):
+                        ensure_running()
                         self.database.record_live_order_fills(
                             external["order_id"],
                             [{"trade_id": fill.trade_id, "side": fill.side, "shares": str(fill.shares),
@@ -266,6 +284,7 @@ class LiveTradingEngine:
             selected = self.database.selected_matches()
             adopted = 0
             for wallet_position in wallet_positions:
+                ensure_running()
                 try:
                     shares = Decimal(str(_field(wallet_position, "current_size", "0") or "0"))
                 except Exception as exc:
@@ -293,7 +312,9 @@ class LiveTradingEngine:
                         source_id = str(match.get("source_match_id") or "")
                         if not source_id:
                             continue
+                        ensure_running()
                         market = self.market_service.get_match_state(source_id)
+                        ensure_running()
                         if market and str(market.get("market_id") or "").strip() and str(market.get("condition_id") or "") == condition_id and str(market.get("yes_asset_id") or "") == asset_id:
                             mapped.append((match, market))
                 if len(mapped) != 1:
@@ -313,9 +334,11 @@ class LiveTradingEngine:
                     average_price = _field(wallet_position, "avgPrice", None)
                 if average_price is None:
                     raise LiveTradingPreflightError("polymarket_manual_position_price_missing", "A manual wallet position has no verifiable average entry price; START is blocked.")
+                ensure_running()
                 result = self.database.adopt_live_wallet_position(source_match_id=str(match["source_match_id"]), match_name=_match_name(match), market_id=str(market.get("market_id") or ""), condition_id=condition_id, asset_id=asset_id, match_payload=match, shares=str(shares), average_price=str(average_price), now_utc=now_text)
                 if result.get("created"):
                     adopted += 1
+            ensure_running()
             try:
                 if self._has_untracked_wallet_positions(wallet_positions):
                     raise LiveTradingPreflightError("polymarket_position_state_mismatch", "Wallet positions do not match persisted LIVE positions after START synchronization.")
@@ -555,8 +578,11 @@ class LiveTradingEngine:
         try:
             await self.sync_before_start(
                 sdk=sdk, recover_redeems=not self._startup_recovery_done,
+                abort_if_stopped=True,
             )
             self._startup_recovery_done = True
+        except _LiveCycleStopped:
+            return
         except LiveTradingPreflightError as exc:
             self._enqueue_error("resume-sync", exc.code)
             return
