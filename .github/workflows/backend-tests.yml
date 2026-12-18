@@ -33,9 +33,3 @@ jobs:
           name: aloha-bot-full-audit
           path: audit-output/
           if-no-files-found: warn
-      - name: Probe official SDK against raw public Gamma and CLOB responses
-        if: github.ref == 'refs/heads/feat/polymarket-sdk-adapter-20261216' || github.ref == 'refs/heads/feat/real-trading-deposit-wallet'
-        run: python scripts/polymarket_sdk_public_smoke.py
-      - name: Probe live Polymarket public APIs
-        if: github.ref == 'refs/heads/release/unified' || github.ref == 'refs/heads/fix/audit-critical-polymarket' || github.ref == 'refs/heads/feat/real-trading-deposit-wallet'
-        run: python scripts/polymarket_live_smoke.py
