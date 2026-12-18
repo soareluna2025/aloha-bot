@@ -140,8 +140,15 @@ async def reconcile_persisted_order(
     order: dict[str, Any],
     *,
     reconciled_at_utc: str,
+    should_continue: Any | None = None,
 ) -> dict[str, Any]:
     """Reconcile one known exchange order using complete trades and wallet-order pages."""
+
+    def active() -> bool:
+        return should_continue is None or bool(should_continue())
+
+    if not active():
+        return {"status": "stopped", "reason": "engine_stopped"}
     exchange_order_id = str(order.get("exchange_order_id") or "")
     asset_id = str(order.get("asset_id") or "")
     condition_id = str(order.get("condition_id") or "")
@@ -161,16 +168,24 @@ async def reconcile_persisted_order(
 
     # Both paginators must finish before absence can be treated as evidence.
     trades = await sdk.list_account_trades_all(asset_id=asset_id, market=condition_id)
+    if not active():
+        return {"status": "stopped", "reason": "engine_stopped"}
     open_orders = await sdk.list_wallet_open_orders_all()
+    if not active():
+        return {"status": "stopped", "reason": "engine_stopped"}
     is_open = any(str(getattr(item, "id", item.get("id") if isinstance(item, dict) else "")) == exchange_order_id
                   for item in open_orders)
 
     try:
         exchange_order = await sdk.get_order(exchange_order_id)
+        if not active():
+            return {"status": "stopped", "reason": "engine_stopped"}
     except RequestRejectedError as exc:
         if getattr(exc, "status", None) != 404:
             raise
         exchange_order = None
+    if not active():
+        return {"status": "stopped", "reason": "engine_stopped"}
 
     fills = collect_fills_for_order(trades, exchange_order_id, side)  # type: ignore[arg-type]
     fill_rows = [
@@ -185,6 +200,8 @@ async def reconcile_persisted_order(
 
     if is_open:
         if fill_rows:
+            if not active():
+                return {"status": "stopped", "reason": "engine_stopped"}
             database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
         return {"status": "pending", "reason": "exchange_order_still_open",
                 "filled_shares": str(total_filled)}
@@ -198,6 +215,8 @@ async def reconcile_persisted_order(
         observed_trade_ids = {str(item.trade_id) for item in fills}
         grace_elapsed = _reconciliation_grace_elapsed(order, reconciled_at_utc)
         if fill_rows:
+            if not active():
+                return {"status": "stopped", "reason": "engine_stopped"}
             # Persist every authenticated fill even when the response/trade index disagrees.
             # The order remains locked until the complete fill set is proven.
             database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
@@ -216,12 +235,16 @@ async def reconcile_persisted_order(
                         "expected_shares": str(expected_shares),
                         "observed_fills": str(total_filled),
                         "missing_trade_ids": sorted(missing_trade_ids)}
+            if not active():
+                return {"status": "stopped", "reason": "engine_stopped"}
             database.record_live_order_fills(
                 order["id"], fill_rows, reconciled_at_utc, terminal_status="filled",
             )
             return {"status": "reconciled", "reason": "filled",
                     "filled_shares": str(total_filled)}
         if str(order.get("status") or "") == "pending_submit":
+            if not active():
+                return {"status": "stopped", "reason": "engine_stopped"}
             database.mark_live_order_reconciled_without_fill(
                 order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
             )
@@ -234,6 +257,8 @@ async def reconcile_persisted_order(
                     "expected_trade_ids": sorted(expected_trade_ids)}
         if not grace_elapsed:
             return {"status": "pending", "reason": "exchange_order_not_found_within_grace_period"}
+        if not active():
+            return {"status": "stopped", "reason": "engine_stopped"}
         database.mark_live_order_reconciled_without_fill(
             order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
         )
