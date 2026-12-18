@@ -345,9 +345,11 @@ class LiveTradingEngine:
             )
         balance = _balance_data(await sdk.get_collateral_balance_allowance())
         available = collateral_usdc_from_base_units(balance.get("balance"))
+        open_orders = await sdk.list_wallet_open_orders_all()
         live_work_pending = bool(
             self.database.live_open_positions()
             or self.database.live_orders_requiring_reconciliation()
+            or open_orders
         )
         settings = self.database.get_bot_settings()
         if not live_work_pending and available <= 0:
@@ -364,7 +366,6 @@ class LiveTradingEngine:
                 "polymarket_fixed_stake_unfunded",
                 "Available collateral is below the saved fixed stake; the stake will not be reduced.",
             )
-        open_orders = await sdk.list_wallet_open_orders_all()
         known = {
             str(item.get("exchange_order_id") or "")
             for item in self.database.live_orders_requiring_reconciliation()
