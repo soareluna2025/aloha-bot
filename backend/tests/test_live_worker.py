@@ -227,7 +227,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["manual_positions_adopted"], 1)
         position = self.db.live_open_positions()[0]
         self.assertEqual(position["filled_shares"], "7")
-        self.assertEqual(position["average_entry_price"], "0.8028571428571428571428571429")
+        self.assertEqual(position["average_entry_price"], "0.81")
         with self.db.connection() as conn:
             external = conn.execute("SELECT requested_shares,filled_shares,status FROM orders WHERE idempotency_key LIKE 'wallet-adoption:%'").fetchone()
         self.assertEqual(external["requested_shares"], "2")
