@@ -319,6 +319,30 @@ class StopIsImmediateTests(LiveStartStopBase):
         self.assertNotIn("redeem_positions", self.sdk.calls)
         self.assertEqual(self.db.live_open_positions()[0]["redeem_status"], "not_started")
 
+    async def test_stop_during_redeem_geoblock_check_prevents_followup_sdk_reads(self):
+        await self._create_open_position()
+        self.market.resolution = {"resolved": True, "outcome": "yes"}
+        self.engine._last_geoblock_check = self.now
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocked_geoblock():
+            entered.set()
+            await release.wait()
+            return {"blocked": False, "ip": "192.0.2.10", "country": "US"}
+
+        self.engine.geoblock_checker = blocked_geoblock
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await _wait(entered)
+        calls_at_stop = list(self.sdk.calls)
+        self.control.stop()
+        release.set()
+        await cycle
+
+        self.assertEqual(self.sdk.calls, calls_at_stop)
+        self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(self.db.live_open_positions()[0]["redeem_status"], "not_started")
+
 
 class WorkerStaysIdleTests(LiveStartStopBase):
     """Criterion 6: completely inactive until START."""
