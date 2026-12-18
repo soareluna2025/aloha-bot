@@ -555,7 +555,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.sdk.sign_started.wait(), timeout=1.0)
         stop = asyncio.create_task(self.engine.request_stop(self.stamp))
         for _ in range(100):
-            if self.engine._bot_state() == "stopping":
+            if self.engine._bot_state() == "stopped":
                 break
             await asyncio.sleep(0)
         self.assertEqual(self.engine._bot_state(), "stopped")
@@ -582,7 +582,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.sdk.post_started.wait(), timeout=1.0)
         stop = asyncio.create_task(self.engine.request_stop(self.stamp))
         for _ in range(100):
-            if self.engine._bot_state() == "stopping":
+            if self.engine._bot_state() == "stopped":
                 break
             await asyncio.sleep(0)
         self.assertFalse(stop.done())
