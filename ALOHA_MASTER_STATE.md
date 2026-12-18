@@ -4,7 +4,7 @@ Ultima actualizare: 18 decembrie 2026
 
 ## Update 2026-12-18 — eliminarea infrastructurii Polymarket public
 
-Ramură izolată: `work/remove-public-polymarket-20261218`, bazată pe `feat/real-trading-deposit-wallet`. Nicio modificare nu a fost instalată în Production și nicio bază de date de pe server nu a fost atinsă.
+Ramură izolată: `work/remove-public-polymarket-20261218`, bazată pe `feat/real-trading-deposit-wallet`. Draft PR #40 deschis pentru verificare; nu este merged. Nicio modificare nu a fost instalată în Production și nicio bază de date de pe server nu a fost atinsă.
 
 Eliminate din această ramură:
 - `backend/app/polymarket.py` — serviciul public de discovery/cotații/order book/rezoluții;
