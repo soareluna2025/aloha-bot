@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,7 +95,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "test.sqlite3")
             db.initialize()
             db.initialize()
-            self.assertEqual(db.health()["schema_version"], 10)
+            self.assertEqual(db.health()["schema_version"], 11)
             with db.connection() as conn:
                 tables = {row["name"] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -102,6 +103,15 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertIn("order_fills", tables)
             self.assertIn("capital_ledger", tables)
             self.assertIn("selected_matches", tables)
+
+    def test_database_uses_wal_for_concurrent_dashboard_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "wal.sqlite3")
+            db.initialize()
+            with db.connection() as conn:
+                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(str(mode).casefold(), "wal")
+            self.assertEqual(db.health()["journal_mode"], "wal")
 
     def test_live_position_snapshot_survives_selected_match_removal(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -747,15 +757,18 @@ class DatabaseFoundationTests(unittest.TestCase):
             request = {"asset_id": "asset-4", "side": "SELL", "shares": "10", "min_price": "0.99"}
             sell = db.prepare_live_sell_intent(
                 idempotency_key="live-sell:sell-test", position_id=buy["position_id"],
-                request=request, now_utc=stamp,
+                request=request, now_utc=stamp, allow_stopping=True,
             )
             self.assertTrue(sell["created"])
             with self.assertRaisesRegex(ValueError, "exceed available"):
                 db.prepare_live_sell_intent(
                     idempotency_key="live-sell:too-much", position_id=buy["position_id"],
                     request=dict(request, shares="10.01"), now_utc=stamp,
+                    allow_stopping=True,
                 )
-            db.mark_live_order_submission_started(sell["order_id"], stamp)
+            db.mark_live_order_submission_started(
+                sell["order_id"], stamp, allow_stopping=True,
+            )
             db.mark_live_order_submission(
                 sell["order_id"], status="submitted", exchange_order_id="sell-exchange",
                 response={"ok": True}, submitted_at_utc=stamp,
@@ -856,7 +869,7 @@ class DatabaseFoundationTests(unittest.TestCase):
 
             db.initialize()
 
-            self.assertEqual(db.health()["schema_version"], 10)
+            self.assertEqual(db.health()["schema_version"], 11)
             self.assertEqual(db.selected_matches()[0]["source_match_id"], "production-fixture-42")
             self.assertEqual(db.selected_matches()[0]["lambda_total"], 2.15)
             with db.connection() as conn:
@@ -880,7 +893,57 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(db.dashboard()["bot_settings"]["max_buy_price_cents"], 91)
             with db.connection() as conn:
                 event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
-            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "stake_mode": "fixed", "stake_amount_usdc": 100})
+            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "max_buy_price_cents_x100": 9100, "max_buy_price_cents_exact": "91.00", "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100})
+
+    def test_schema_v10_migration_preserves_legacy_settings_and_adds_sell_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "schema-v10.sqlite3"
+            conn = sqlite3.connect(path)
+            conn.execute(
+                """CREATE TABLE bot_settings (
+                    id INTEGER PRIMARY KEY CHECK (id=1),
+                    max_buy_price_cents INTEGER NOT NULL DEFAULT 85
+                        CHECK (max_buy_price_cents BETWEEN 60 AND 95),
+                    stake_mode TEXT NOT NULL DEFAULT 'fixed'
+                        CHECK (stake_mode IN ('fixed','unlimited')),
+                    stake_amount_usdc INTEGER NOT NULL DEFAULT 100
+                        CHECK (stake_amount_usdc BETWEEN 1 AND 5000),
+                    updated_at_utc TEXT NOT NULL
+                )"""
+            )
+            conn.execute(
+                "INSERT INTO bot_settings VALUES (1,88,'fixed',1,'2026-12-17T12:00:00Z')"
+            )
+            conn.execute("PRAGMA user_version=10")
+            conn.commit()
+            conn.close()
+
+            db = Database(path)
+            db.initialize()
+            settings = db.get_bot_settings()
+            self.assertEqual(settings["max_buy_price_cents_x100"], 8800)
+            self.assertEqual(settings["max_buy_price_cents_exact"], "88.00")
+            self.assertEqual(settings["min_sell_price_cents_x100"], 9900)
+            self.assertEqual(settings["min_sell_price_cents_exact"], "99.00")
+            self.assertEqual(settings["stake_mode"], "fixed")
+            self.assertEqual(settings["stake_amount_usdc"], 1)
+            self.assertEqual(db.health()["schema_version"], 11)
+
+    def test_precise_buy_and_sell_thresholds_persist_across_initialization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "precise-settings.sqlite3")
+            db.initialize()
+            saved = db.update_bot_settings(
+                85, "2026-12-17T12:00:00Z",
+                max_buy_price_cents_x100=8512,
+                min_sell_price_cents_x100=9912,
+            )
+            self.assertEqual(saved["max_buy_price_cents_exact"], "85.12")
+            self.assertEqual(saved["min_sell_price_cents_exact"], "99.12")
+            db.initialize()
+            persisted = db.get_bot_settings()
+            self.assertEqual(persisted["max_buy_price_cents_x100"], 8512)
+            self.assertEqual(persisted["min_sell_price_cents_x100"], 9912)
 
     def test_max_buy_price_setting_rejects_out_of_range_values(self):
         with tempfile.TemporaryDirectory() as tmp:
