@@ -1517,6 +1517,22 @@ class Database:
                     (event_id, message, submitted_at_utc, submitted_at_utc),
                 )
 
+    def paper_open_matches(self) -> list[dict[str, Any]]:
+        """Return persisted entry snapshots for open PAPER positions."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT match_payload_json FROM paper_positions WHERE status='open' ORDER BY created_at_utc"
+            ).fetchall()
+        matches = []
+        for row in rows:
+            try:
+                payload = json.loads(row["match_payload_json"])
+                if isinstance(payload, dict) and payload.get("source_match_id"):
+                    matches.append(payload)
+            except (TypeError, ValueError):
+                continue
+        return matches
+
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
