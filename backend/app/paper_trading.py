@@ -20,16 +20,16 @@ def _normalise(value: Any) -> str:
 def _is_over_half_goals(question: str) -> bool:
     raw = str(question or "").strip()
     lowered = raw.casefold()
-    if re.search(r"\\b(?:1st|2nd|first|second)\\s+half\\b|\\b[12]h\\b", lowered):
+    if re.search(r"\b(?:1st|2nd|first|second)\s+half\b|\b[12]h\b", lowered):
         return False
     value = _normalise(raw)
-    if re.search(r"\\bo\\s*/\\s*u\\s+0[.,]5(?:\\s+goals?)?\\s*$", lowered):
+    if re.search(r"\bo\s*/\s*u\s+0[.,]5(?:\s+goals?)?\s*$", lowered):
         return True
     return bool(
-        re.search(r"\\bover\\s+0[.,]5\\s+(?:total\\s+)?goals?\\b", lowered)
-        or re.search(r"\\btotal\\s+goals?\\s+over\\s+0[.,]5\\b", lowered)
-        or re.search(r"\\bover\\s+0\\s+5\\s+(?:total\\s+)?goals?\\b", value)
-        or re.search(r"\\btotal\\s+goals?\\s+over\\s+0\\s+5\\b", value)
+        re.search(r"\bover\s+0[.,]5\s+(?:total\s+)?goals?\b", lowered)
+        or re.search(r"\btotal\s+goals?\s+over\s+0[.,]5\b", lowered)
+        or re.search(r"\bover\s+0\s+5\s+(?:total\s+)?goals?\b", value)
+        or re.search(r"\btotal\s+goals?\s+over\s+0\s+5\b", value)
     )
 
 
