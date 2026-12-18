@@ -118,6 +118,10 @@ finally:
     conn.close()
 PY
 )"
+case "${LIVE_CONTROL_TABLE_BEFORE}" in
+  missing|stopped) ;;
+  *) echo "LIVE trebuie să fie oprit înainte de instalare (stare: ${LIVE_CONTROL_TABLE_BEFORE}); oprește-l din dashboard și reîncearcă." >&2; exit 1 ;;
+esac
 
 python3 - "${DB_FILE}" "${BACKUP_DIR}/aloha-bot.sqlite3" "${BACKUP_DIR}/database-schema-version.txt" <<'PY'
 import sqlite3, sys
@@ -253,15 +257,9 @@ PY
 [[ "${DB_SCHEMA_AFTER}" == "${EXPECTED_DB_SCHEMA_VERSION}" ]] || {
   echo "Versiune SQLite neașteptată: ${DB_SCHEMA_AFTER}; expected ${EXPECTED_DB_SCHEMA_VERSION}." >&2; exit 1;
 }
-case "${LIVE_CONTROL_STATE_AFTER}" in
-  stopped|running|stopping|error) ;;
-  *) echo "Stare LIVE invalidă după migrare: ${LIVE_CONTROL_STATE_AFTER}" >&2; exit 1 ;;
-esac
-if [[ "${LIVE_CONTROL_TABLE_BEFORE}" == "missing" && "${LIVE_CONTROL_STATE_AFTER}" != "stopped" ]]; then
-  echo "Prima migrare LIVE nu a pornit în starea stopped; rollback." >&2; exit 1
-fi
-if [[ "${LIVE_CONTROL_TABLE_BEFORE}" != "missing" && "${LIVE_CONTROL_TABLE_BEFORE}" != "${LIVE_CONTROL_STATE_AFTER}" ]]; then
-  echo "Starea LIVE persistentă s-a modificat neașteptat în timpul instalării; rollback." >&2; exit 1
+if [[ "${LIVE_CONTROL_STATE_AFTER}" != "stopped" ]]; then
+  echo "LIVE nu a rămas oprit după instalare (stare: ${LIVE_CONTROL_STATE_AFTER}); rollback." >&2
+  exit 1
 fi
 
 preserve_manifest "${BACKUP_DIR}/protected-files.after.sha256"
