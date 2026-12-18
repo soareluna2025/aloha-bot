@@ -375,20 +375,14 @@ async def lifespan(_: FastAPI):
         if SYNTHETIC_PAPER_ENABLED else None
     )
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
-    live_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-trading-worker")
     try:
         yield
     finally:
-        live_worker.cancel()
         aloha_monitor.cancel()
         private_account_sync_worker.cancel()
         if synthetic_paper_monitor is not None:
             synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
-        try:
-            await live_worker
-        except asyncio.CancelledError:
-            pass
         await LIVE_ENGINE.close()
         try:
             await aloha_monitor
