@@ -2,7 +2,7 @@
 
 **Authoritative continuation record:** [`ALOHA_MASTER_STATE.md`](ALOHA_MASTER_STATE.md) — current inventory, exact GitHub references, verified CI evidence, unknown production facts, hard boundaries and next delivery step. Read this first before resuming work.
 
-Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-data service. It receives the user's manually selected matches from an external API and displays the source-provided match data plus the static pre-match `lambda_total` value.
+Aloha-Bot is a private, mobile-first dashboard that receives manually selected fixtures from AlohaScan and connects to the user's authenticated Polymarket Deposit Wallet. Public Polymarket market-data services have been removed; private market-data integration is the next implementation step.
 
 ## Current implementation
 
@@ -12,22 +12,20 @@ Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-d
 - Match queue is controlled by the user's AlohaScan selection; the bot does not select fixtures independently.
 - Only source-provided \`lambda_total\` is retained as static pre-match information and displayed on the match card; forbidden Lambda variants are ignored.
 - Dashboard HTTP API and WebSocket snapshots.
-- Public Polymarket Gamma discovery and CLOB order-book data for selected fixtures.
-- Polymarket access is restricted in the backend to **Over 0.5 Goals YES only**, for supported V1 and V2 markets.
-- YES order book is polled every 10 seconds; reconnect performs a fresh CLOB book synchronization.
-- Quote is displayed only while the market is matched, the quote is valid, and the Polymarket WebSocket is connected.
+- Private Polymarket Deposit Wallet authentication, identity verification and account synchronization scaffold.
+- No Gamma discovery, public CLOB market-data feed, public Data API history, or public-market fallback remains in the application.
 - AlohaScan connectivity is recorded on successful authenticated ingestion and marked disconnected after 30 seconds without a new ingestion.
 - SQLite health is persisted in \`service_checks\` and exposed through the dashboard.
 
 ## Deliberately disabled / not implemented
 
 - Real order placement, cancellation, settlement, or trading execution.
-- Polymarket account access, signing keys, wallet access, or authenticated account APIs.
-- START and STOP execution controls: both endpoints return HTTP 409 while no validated execution worker exists; dashboard flags remain false.
+- LIVE execution and PAPER monitoring are suspended until quotes, order books, fees and resolutions are implemented through the authenticated private account interface.
+- No public Polymarket market-data endpoint is used as a fallback.
+- LIVE START returns HTTP 503 until private market-data integration is complete; the LIVE worker is not started. STOP remains available for a persisted running state.
 - Telegram Bot API notifications are implemented through a persistent SQLite outbox; delivery remains inactive until `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are configured.
-- An isolated persistent PAPER engine is implemented with its own SQLite account, position, ledger and decision tables. It can only simulate FOK entries, ≥99¢ exits, market resolution and virtual withdrawals; it has no live order or wallet API.
-- PAPER controls are separate from the real bot: `/api/v1/paper/configure`, `/start`, `/stop`, `/reset-loss` and `/status` require `X-Paper-Control-Token` from `ALOHABOT_PAPER_CONTROL_TOKEN`. The monitor is idle until a virtual balance is configured and PAPER is manually started.
-- No other Polymarket market types are accessible to the bot.
+- The persistent PAPER ledger remains, but its monitor and START are suspended until private market data is integrated.
+- PAPER controls remain protected by `X-Paper-Control-Token`; PAPER START currently returns HTTP 503 and Telegram `/paper_start` reports the suspension.
 
 ## API
 
@@ -35,11 +33,10 @@ Aloha-Bot is a private, mobile-first dashboard and read-only Polymarket market-d
 - \`GET /api/v1/dashboard\` — dashboard snapshot.
 - \`POST /api/v1/integration/aloha/matches\` — authenticated AlohaScan batch ingestion.
 - \`DELETE /api/v1/integration/aloha/matches/{source_match_id}\` — remove one selected fixture.
-- \`GET /api/v1/polymarket/status\` — read-only market-data status and tracked selected fixtures.
-- \`GET /api/v1/polymarket/matches/{source_match_id}\` — one selected fixture's Polymarket state.
-- \`GET /api/v1/polymarket/matches/{source_match_id}/history\` — public price history where supported.
-- \`POST /api/v1/polymarket/matches/{source_match_id}/refresh\` — read-only discovery/book refresh.
-- \`POST /api/v1/bot/start\` and \`POST /api/v1/bot/stop\` — intentionally disabled; HTTP 409.
+- \`GET /api/v1/polymarket/account/status\` — authenticated private account snapshot.
+- \`GET /api/v1/polymarket/account/sdk-identity\` — read-only Deposit Wallet SDK identity/balance verification.
+- \`POST /api/v1/polymarket/account/auth-challenge\` and `/authorize` — private CLOB authorization.
+- \`POST /api/v1/bot/start\` — suspended with HTTP 503 until private market data is integrated; STOP remains available.
 - \`WS /ws/dashboard\` — initial dashboard snapshot and subsequent dashboard updates.
 
 See [docs/dashboard-api.md](docs/dashboard-api.md) for request/response behavior and safety rules.
@@ -54,19 +51,20 @@ Telegram delivery is optional and disabled until both environment variables are 
 
 PAPER control uses a separate `ALOHABOT_PAPER_CONTROL_TOKEN`. It is independent of the Aloha ingestion token and must be set as a long random server-side secret. No token is committed. A virtual balance is configured explicitly through the authenticated PAPER API; there is no default amount. The PAPER monitor does nothing while the account is unconfigured or stopped.
 
-The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated at enqueue by event ID, retried with bounded backoff, and recovered after a restart. Delivery is at-least-once: a process/network interruption after Telegram accepts a message but before local acknowledgement can cause a retry; the event reference is included in each message to make such duplicates identifiable. Telegram delivery failures do not block match ingestion or Polymarket market-data processing. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
+The application verifies the bot and destination with `getMe` and `getChat`. Notifications are persisted in SQLite before delivery, deduplicated at enqueue by event ID, retried with bounded backoff, and recovered after a restart. Delivery is at-least-once: a process/network interruption after Telegram accepts a message but before local acknowledgement can cause a retry; the event reference is included in each message to make such duplicates identifiable. Telegram delivery failures do not block Aloha match ingestion. The dashboard exposes the connection state and `GET /api/v1/telegram/status` exposes outbox counts.
 
-Current notifications cover Aloha match-selection synchronization/removal, Aloha API connection recovery/loss, Polymarket connection transitions, market association changes and market resolution. Trade/order reports remain unavailable until a separately validated execution engine exists.
+Current notifications cover Aloha match-selection synchronization/removal and Aloha API connection recovery/loss. Market-association and market-resolution alerts are suspended with the public market-data service. Trade/order reports remain unavailable until a separately validated execution engine exists.
 
 ## Architecture
 
 - \`backend/app/main.py\` — FastAPI routes, Aloha ingestion, dashboard WebSocket, Aloha heartbeat monitor.
 - \`backend/app/aloha.py\` — AlohaScan payload validation.
 - \`backend/app/db.py\` — SQLite schema, persistence, service health and dashboard projection.
-- \`backend/app/polymarket.py\` — read-only Polymarket service, CLOB order books, WebSocket, polling and quote validation.
-- \`backend/app/polymarket_discovery.py\` — Gamma event/market discovery and strict Over 0.5 YES matching.
+- \`backend/app/polymarket_deposit_wallet.py\` — authenticated private Deposit Wallet SDK adapter.
+- \`backend/app/polymarket_private_auth.py\` — private CLOB authentication and account synchronization scaffold.
+- \`backend/app/polymarket_account.py\` — private account API and readiness projection.
 - \`frontend/\` — dashboard interface.
-- \`backend/tests/\` — API, database, discovery and market-data tests.
+- \`backend/tests/\` — Aloha ingestion, database, private-account, PAPER and LIVE safety tests.
 - \`scripts/full_audit.py\` — static, test and optional live audit.
 - \`PLANUL_PROIECTULUI.md\` — project plan, audit register and remediation history.
 - \`deploy/aloha-bot.service\` — Stockholm systemd template; binds Uvicorn to the private Tailscale interface \`100.119.133.60:8081\`.
