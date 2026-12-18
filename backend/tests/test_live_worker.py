@@ -182,6 +182,32 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
 
+    async def test_start_sync_adopts_manual_position_mapped_to_selected_match(self):
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "2.5", "avg_price": "0.78",
+        }]
+        result = await self.engine.sync_before_start()
+        self.assertEqual(result["manual_positions_adopted"], 1)
+        positions = self.db.live_open_positions()
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["source_match_id"], "1001")
+        self.assertEqual(positions[0]["filled_shares"], "2.5")
+        self.assertEqual(positions[0]["average_entry_price"], "0.78")
+        with self.db.connection() as conn:
+            adopted = conn.execute("SELECT COUNT(*) FROM orders WHERE idempotency_key LIKE 'live-wallet-adoption:%'").fetchone()[0]
+        self.assertEqual(adopted, 1)
+
+    async def test_start_sync_fails_closed_for_unmapped_manual_position(self):
+        self.sdk.positions = [{
+            "condition_id": "manual-condition", "asset_id": "manual-asset",
+            "current_size": "2", "avg_price": "0.78",
+        }]
+        with self.assertRaisesRegex(LiveTradingPreflightError, "cannot be mapped uniquely"):
+            await self.engine.sync_before_start()
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
     async def test_preflight_is_read_only_and_requires_approvals(self):
         self.sdk.approved = False
         with self.assertRaisesRegex(LiveTradingPreflightError, "approvals"):
