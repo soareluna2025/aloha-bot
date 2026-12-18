@@ -605,6 +605,32 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             row = conn.execute("SELECT status FROM orders WHERE side='BUY'").fetchone()
         self.assertEqual(row["status"], "pending_submit")
 
+    async def test_stop_during_signing_failure_preserves_pending_order_state(self):
+        class BlockingFailedSignSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.sign_started = asyncio.Event()
+                self.release_sign = asyncio.Event()
+            async def create_market_order(self, **kwargs):
+                self.create_calls.append(kwargs)
+                self.sign_started.set()
+                await self.release_sign.wait()
+                raise RuntimeError("sign failed after STOP")
+        self.sdk = BlockingFailedSignSDK()
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(self.sdk.sign_started.wait(), timeout=1.0)
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.sdk.release_sign.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+        self.assertEqual(result["state"], "stopped")
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT status FROM orders WHERE side='BUY'").fetchone()
+        self.assertEqual(row["status"], "pending_submit")
+        self.assertEqual(self.sdk.post_calls, [])
+
     async def test_stop_during_post_waits_for_post_then_stops(self):
         class BlockingPostSDK(FakeSDK):
             def __init__(self):
