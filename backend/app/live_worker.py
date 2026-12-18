@@ -72,7 +72,7 @@ class LiveTradingEngine:
     def __init__(
         self,
         database: Any,
-        market_service: Any,
+        unused_dependency: Any,
         telegram: Any,
         *,
         sdk_factory: Callable[[], Any] | None = None,
@@ -80,7 +80,6 @@ class LiveTradingEngine:
         sleep: Callable[[float], Any] = asyncio.sleep,
     ) -> None:
         self.database = database
-        self.market_service = market_service
         self.telegram = telegram
         self.sdk_factory = sdk_factory or PolymarketDepositWalletSDK.connect_from_server_credentials
         self.geoblock_checker = geoblock_checker or fetch_geoblock_state
@@ -88,7 +87,6 @@ class LiveTradingEngine:
         self._sdk: Any | None = None
         self._stop = asyncio.Event()
         self._last_geoblock_check: datetime | None = None
-        self._resolution_checked_at: dict[str, datetime] = {}
         self._last_entry_scan_at: datetime | None = None
         self._last_queue_alert_check: datetime | None = None
         self._trading_allowed = False
@@ -696,236 +694,14 @@ class LiveTradingEngine:
         await self._maybe_buy(sdk, now, now_text)
 
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
-        if self._bot_state() != "running":
-            return
-        if (
-            self._last_entry_scan_at is not None
-            and (now - self._last_entry_scan_at).total_seconds() < 3
-        ):
-            return
-        self._last_entry_scan_at = now
-        matches = self.database.eligible_selected_matches()
-        if not matches:
-            return
-        wallet_orders = await sdk.list_wallet_open_orders_all()
-        if self._bot_state() != "running":
-            return
-        if wallet_orders:
-            self._enqueue_error("wallet", "untracked_open_orders")
-            return
-        try:
-            wallet_positions = await sdk.list_positions_all()
-            if self._bot_state() != "running":
-                return
-            if self._has_untracked_wallet_positions(wallet_positions):
-                self._enqueue_error("wallet", "untracked_positions_or_share_mismatch")
-                return
-        except Exception:
-            LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
-            return
-        balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
-        if self._bot_state() != "running":
-            return
-        available = collateral_usdc_from_base_units(balance_data.get("balance"))
-        settings = self.database.get_bot_settings()
-        for match in matches:
-            if self._bot_state() != "running":
-                return
-            if not within_selection_window(match, now):
-                continue
-            source_id = str(match.get("source_match_id") or "")
-            market = self.market_service.get_match_state(source_id)
-            if not market or market.get("status") != "matched":
-                continue
-            try:
-                fee_info = await self.market_service.fetch_fee_info(market)
-                if self._bot_state() != "running":
-                    return
-                plan = plan_live_entry(match, market, settings, available, fee_info, now)
-            except Exception as exc:
-                LOGGER.warning("LIVE entry planning rejected %s: %s", source_id, type(exc).__name__)
-                self._enqueue_error(source_id, "entry_plan_" + type(exc).__name__)
-                continue
-            if not plan.decision.eligible:
-                continue
-            if not await self._refresh_execution_gate(sdk, now, force=True):
-                return
-            if self._bot_state() != "running":
-                return
-            arguments = build_fak_buy_arguments(plan)
-            market_id = str(market.get("market_id") or "")
-            condition_id = str(market.get("condition_id") or "")
-            asset_id = str(market.get("yes_asset_id") or "")
-            if not market_id or not condition_id or not asset_id:
-                continue
-            # STOP and the final BUY sign+POST sequence are mutually exclusive.
-            async with self._entry_lock:
-                if self._bot_state() != "running":
-                    return
-                intent = self.database.prepare_live_buy_intent(
-                    idempotency_key=f"live-buy:v1:{source_id}:{market_id}",
-                    source_match_id=source_id,
-                    match_name=_match_name(match),
-                    market="Over 0.5 Goals YES",
-                    market_id=market_id,
-                    condition_id=condition_id,
-                    asset_id=asset_id,
-                    match_payload=match,
-                    request=arguments,
-                    now_utc=now_text,
-                )
-                if not intent.get("created"):
-                    continue
-                await submit_persisted_order(
-                    self.database, sdk, order_id=intent["order_id"],
-                    order_arguments=arguments, side="BUY", now_utc=now_text,
-                )
-            return
-
+        # Fail closed until private Deposit Wallet market-data methods are wired.
+        return
     async def _manage_position(
         self, sdk: Any, position: dict[str, Any], *,
         pending_position_ids: set[str], now_utc: str,
     ) -> None:
-        if self._bot_state() != "running":
-            return
-        position_id = str(position["id"])
-        source_id = str(position["source_match_id"])
-        if position_id in pending_position_ids:
-            return
-        try:
-            position_shares = Decimal(str(position.get("filled_shares") or "0"))
-        except Exception:
-            self._enqueue_error(position_id, "persisted_position_shares_invalid")
-            return
-        if not position_shares.is_finite() or position_shares <= 0:
-            return
-        current_market = self.market_service.get_match_state(source_id)
-        market = dict(current_market or {})
-        persisted_market_id = str(position.get("market_id") or "")
-        persisted_condition_id = str(position.get("condition_id") or "")
-        association_matches = (
-            current_market is not None
-            and str(current_market.get("market_id") or "") == persisted_market_id
-            and str(current_market.get("condition_id") or "") == persisted_condition_id
-        )
-        market["market_id"] = persisted_market_id
-        market["condition_id"] = persisted_condition_id
-        if not association_matches:
-            # Resolve only the persisted market; never trade a newly associated market.
-            market["status"] = "association_changed"
-            market["quote_valid"] = False
-        checked_at = self._resolution_checked_at.get(position_id)
-        if checked_at is None or (_utc_now() - checked_at).total_seconds() >= 15:
-            resolution = await self.market_service.fetch_resolution(market)
-            self._resolution_checked_at[position_id] = _utc_now()
-        else:
-            resolution = {"resolved": False, "reason": "resolution_check_throttled"}
-        if resolution.get("resolved") is True:
-            redeem_state = str(position.get("redeem_status") or "not_started")
-            if resolution.get("outcome") == "no":
-                if redeem_state == "not_started":
-                    self.database.mark_live_position_lost(position_id, now_utc)
-                return
-            if resolution.get("outcome") == "yes" and redeem_state == "not_started":
-                if self._bot_state() != "running":
-                    return
-                try:
-                    geoblock = await self.geoblock_checker()
-                    self._geoblock_allowed = (
-                        isinstance(geoblock, dict)
-                        and geoblock.get("blocked") is False
-                        and bool(str(geoblock.get("ip") or "").strip())
-                    )
-                    self._last_geoblock_check = _utc_now()
-                except Exception:
-                    self._geoblock_allowed = False
-                if not self._geoblock_allowed:
-                    self._enqueue_error(position_id, "server_ip_geoblock_unverified")
-                    return
-                if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
-                    self._enqueue_error(position_id, "wallet_position_size_mismatch")
-                    return
-                identity = self.database.mark_live_redeem_started(position_id, now_utc)
-                try:
-                    outcome = await sdk.redeem_positions(condition_id=identity["condition_id"])
-                    tx_hash = _field(outcome, "transaction_hash")
-                    if not tx_hash:
-                        raise RuntimeError("relayer redemption completed without a transaction hash")
-                    self.database.mark_live_redeem_completed(
-                        position_id, str(tx_hash), now_utc,
-                    )
-                except Exception as exc:
-                    self.database.mark_live_redeem_unknown(
-                        position_id, now_utc, type(exc).__name__,
-                    )
-                    self._enqueue_error(position_id, "redeem_" + type(exc).__name__)
-                return
-            # An ambiguous relayer result is deliberately never retried automatically.
-            return
-
-        if str(position.get("redeem_status") or "") in {"submitting", "reconciliation_required"}:
-            # Never sell or submit another relayer action while redemption outcome is ambiguous.
-            return
-
-        eligibility = next(
-            (item for item in self.database.live_open_matches()
-             if str(item.get("source_match_id")) == source_id),
-            {},
-        )
-        if (
-            self._bot_state() == "running"
-            and self._trading_allowed
-            and str(eligibility.get("eligibility_reason") or "") == "goal_confirmed_after_grace_period"
-            and position_id not in pending_position_ids
-            and market.get("status") == "matched"
-            and market.get("quote_valid") is True
-        ):
-            book = market.get("book") if isinstance(market.get("book"), dict) else {}
-            try:
-                best_bid = Decimal(str(book.get("best_bid")))
-                shares = Decimal(str(position.get("filled_shares") or "0"))
-            except Exception:
-                return
-            settings = self.database.get_bot_settings()
-            min_sell_x100 = settings.get("min_sell_price_cents_x100", 9900)
-            if (isinstance(min_sell_x100, bool) or not isinstance(min_sell_x100, int)
-                    or not 8000 <= min_sell_x100 <= 9999):
-                self._enqueue_error(position_id, "minimum_sell_price_setting_invalid")
-                return
-            configured_min_sell_price = Decimal(min_sell_x100) / Decimal("10000")
-            tick_size = None
-            try:
-                tick_size = Decimal(str(book.get("tick_size")))
-            except Exception:
-                pass
-            if tick_size is None or not tick_size.is_finite() or tick_size <= 0 or tick_size >= 1:
-                self._enqueue_error(position_id, "market_tick_size_missing_or_invalid")
-                return
-            min_sell_price = resolve_sell_minimum_price(configured_min_sell_price, tick_size)
-            if min_sell_price is None:
-                # The configured floor cannot be represented within this market's valid price grid.
-                # Never lower the operator's floor to force an order.
-                self._enqueue_error(position_id, "minimum_sell_price_not_supported_by_market_tick")
-                return
-            if best_bid >= min_sell_price and shares > 0:
-                if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
-                    self._enqueue_error(position_id, "wallet_position_size_mismatch")
-                    return
-                if not await self._refresh_execution_gate(sdk, _utc_now(), force=True):
-                    return
-                arguments = build_fak_sell_arguments(
-                    str(position["asset_id"]), shares, min_price=min_sell_price,
-                )
-                intent = self.database.prepare_live_sell_intent(
-                    idempotency_key=f"live-sell:{position_id}:{shares}:{now_utc}",
-                    position_id=position_id, request=arguments, now_utc=now_utc,
-                )
-                if intent.get("created"):
-                    await submit_persisted_order(
-                        self.database, sdk, order_id=intent["order_id"],
-                        order_arguments=arguments, side="SELL", now_utc=now_utc,
-                    )
-
+        # Existing positions are not modified without private market data.
+        return
     def _enqueue_error(self, identity: str, reason: str) -> None:
         stamp = _iso(_utc_now())
         event_id = f"live-error:v1:{identity}:{reason}"
