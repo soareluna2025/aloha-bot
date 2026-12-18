@@ -24,7 +24,7 @@ Siguranță temporară:
 - niciun motor nu folosește fallback public;
 - AlohaScan rămâne sursa externă de fixture-uri, fără apel către serviciul public Polymarket.
 
-Verificarea GitHub Actions de pe commitul anterior a eșuat cu 7 probleme; au fost corectate testele și dependențele raportate, iar rerularea este în așteptare. Nu declara ramura validată până când unit tests și auditul complet nu trec.
+Validare GitHub Actions: run #2057, commit `7e88fe55b044de3a1e331ac8e7429daa37e558ec` — 253 teste unitare PASS; audit complet PASS, 12 verificări, 0 findings (0 CRITICAL/HIGH). Ramura este verificată automat, dar PR #40 rămâne draft și nemerged; nu este instalată în Production.
 
 Secțiunile istorice de mai jos descriu starea din 15 decembrie 2026 și nu mai reprezintă arhitectura codului din ramura de eliminare.
 
