@@ -138,7 +138,7 @@ def static_audit() -> None:
                 f"files={remaining_public}; runtime_references={public_runtime_refs}",
                 "Elimină toate componentele publice și păstrează exclusiv integrarea privată Deposit Wallet.")
 
-    # Connectivity checks: only Polymarket currently writes its own status.
+    # Connectivity checks for the remaining external integrations.
     writes_aloha = bool(re.search(r"service_checks[\s\S]{0,180}aloha_api|aloha_api[\s\S]{0,100}service_checks", main + db))
     writes_telegram = bool(re.search(r"service_checks[\s\S]{0,180}telegram|telegram[\s\S]{0,100}service_checks", main + db + telegram))
     add_check("Aloha API connectivity writer", "PASS" if writes_aloha else "FAIL",
