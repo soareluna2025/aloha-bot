@@ -190,6 +190,59 @@ class LiveTradingEngine:
             return True
         return any(abs(observed[key] - expected[key]) > tolerance for key in expected)
 
+    async def sync_before_start(self) -> dict[str, Any]:
+        """Reconcile persisted orders and adopt manual positions only when market identity is exact."""
+        sdk = await self.sdk_factory()
+        try:
+            now_text = _iso(_utc_now())
+            reconciled = 0
+            for order in self.database.live_orders_requiring_reconciliation():
+                await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text)
+                reconciled += 1
+            wallet_positions = await sdk.list_positions_all()
+            selected = self.database.selected_matches()
+            adopted = 0
+            for wallet_position in wallet_positions:
+                try:
+                    shares = Decimal(str(_field(wallet_position, "current_size", "0") or "0"))
+                except Exception as exc:
+                    raise LiveTradingPreflightError("polymarket_position_state_invalid", "Wallet position size is invalid.") from exc
+                if not shares.is_finite() or shares < 0:
+                    raise LiveTradingPreflightError("polymarket_position_state_invalid", "Wallet position size is invalid.")
+                if shares == 0:
+                    continue
+                condition_id = str(_field(wallet_position, "condition_id", "") or "")
+                asset_id = str(_field(wallet_position, "asset_id", "") or "")
+                known = any(str(item.get("condition_id") or "") == condition_id and str(item.get("asset_id") or "") == asset_id for item in self.database.live_open_positions())
+                if known:
+                    continue
+                mapped = []
+                for match in selected:
+                    source_id = str(match.get("source_match_id") or "")
+                    if not source_id:
+                        continue
+                    market = self.market_service.get_match_state(source_id)
+                    if market and str(market.get("condition_id") or "") == condition_id and str(market.get("yes_asset_id") or "") == asset_id:
+                        mapped.append((match, market))
+                if len(mapped) != 1:
+                    raise LiveTradingPreflightError("polymarket_unmapped_manual_position", "A wallet position was found but cannot be mapped uniquely to a selected Aloha match; START is blocked to prevent unmanaged exposure.")
+                match, market = mapped[0]
+                average_price = _field(wallet_position, "avg_price", None)
+                if average_price is None:
+                    average_price = _field(wallet_position, "average_price", None)
+                if average_price is None:
+                    raise LiveTradingPreflightError("polymarket_manual_position_price_missing", "A manual wallet position has no verifiable average entry price; START is blocked.")
+                result = self.database.adopt_live_wallet_position(source_match_id=str(match["source_match_id"]), match_name=_match_name(match), market_id=str(market.get("market_id") or ""), condition_id=condition_id, asset_id=asset_id, match_payload=match, shares=str(shares), average_price=str(average_price), now_utc=now_text)
+                if result.get("created"):
+                    adopted += 1
+            try:
+                if self._has_untracked_wallet_positions(wallet_positions):
+                    raise LiveTradingPreflightError("polymarket_position_state_mismatch", "Wallet positions do not match persisted LIVE positions after START synchronization.")
+            except ValueError as exc:
+                raise LiveTradingPreflightError("polymarket_position_state_invalid", str(exc)) from exc
+            return {"orders_reconciled": reconciled, "manual_positions_adopted": adopted}
+        finally:
+            await sdk.close()
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
         geoblock = await self.geoblock_checker()
         if (
@@ -249,11 +302,8 @@ class LiveTradingEngine:
             item for item in open_orders
             if not _order_id(item).strip() or _order_id(item) not in known
         ]
-        if unknown_open:
-            raise LiveTradingPreflightError(
-                "polymarket_untracked_open_orders",
-                "Deposit Wallet has open orders not owned by the LIVE engine; reconcile them first.",
-            )
+        # Manual orders are never canceled or adopted. Their presence blocks new
+        # BUY decisions in _maybe_buy(), while existing tracked positions keep running.
         wallet_positions = await sdk.list_positions_all()
         try:
             untracked_positions = self._has_untracked_wallet_positions(wallet_positions)
@@ -279,6 +329,7 @@ class LiveTradingEngine:
                 )
             ),
             "open_orders": len(open_orders),
+            "untracked_open_orders": len(unknown_open),
             "approvals_confirmed": True,
             "closed_only_mode": False,
         }
