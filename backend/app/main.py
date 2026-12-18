@@ -1082,6 +1082,21 @@ async def start_bot() -> dict:
 
 
 async def _start_bot_impl() -> dict:
+    try:
+        resume_sync = await LIVE_ENGINE.sync_before_start()
+    except LiveTradingPreflightError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        LOGGER.exception("LIVE resume synchronization failed")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "live_resume_sync_failed",
+                    "message": "Sincronizarea portofelului înainte de START nu a putut fi finalizată."},
+        ) from exc
+
     account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     live_work_pending = bool(
         DB.live_open_positions() or DB.live_orders_requiring_reconciliation()
@@ -1104,7 +1119,6 @@ async def _start_bot_impl() -> dict:
             detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
         )
     try:
-        resume_sync = await LIVE_ENGINE.sync_before_start()
         preflight = await LIVE_ENGINE.preflight()
         preflight["resume_sync"] = resume_sync
     except LiveTradingPreflightError as exc:
