@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 import sqlite3
 
 TEST_HOME = tempfile.TemporaryDirectory()
