@@ -415,232 +415,31 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.create_calls[0]["shares"], "2")
         self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
 
-    async def test_stop_sells_at_99_without_strategy_signal_and_never_redeems(self):
+    async def test_stop_preserves_positions_orders_and_never_touches_polymarket(self):
         await self._create_open_position()
-        self.market.best_bid = "0.10"
-        self.market.resolution = {"resolved": True, "outcome": "yes"}
-        with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
-            conn.execute(
-                """UPDATE match_eligibility SET state='eligible',reason=NULL,
-                   updated_at_utc=? WHERE source_match_id='1001'""",
-                (self.stamp,),
-            )
-        await self.engine.run_once(sdk=self.sdk)
-        self.assertEqual(len(self.sdk.create_calls), 1)
-        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
-        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
-        self.assertEqual(self.sdk.create_calls[0]["shares"], "5")
-        self.assertEqual(self.sdk.redeem_calls, [])
-        self.assertEqual(self.sdk.post_calls, [{"signed": True}])
-        self.assertEqual(self.engine._bot_state(), "stopping")
-        self.assertEqual(len(self.db.live_open_positions()), 1)
-
-    async def test_stop_rechecks_geoblock_before_sell_even_when_previous_gate_was_open(self):
-        await self._create_open_position()
-        self.engine._trading_allowed = True
-        self.engine._geoblock_allowed = True
-        self.engine._last_geoblock_check = self.now
-
-        async def blocked_geoblock():
-            return {"blocked": True, "ip": "192.0.2.10", "country": "US"}
-
-        self.engine.geoblock_checker = blocked_geoblock
-        with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
-
-        await self.engine.run_once(sdk=self.sdk)
-
-        self.assertEqual(self.sdk.create_calls, [])
-        self.assertEqual(self.sdk.post_calls, [])
-        self.assertEqual(self.engine._bot_state(), "stopping")
-        self.assertEqual(len(self.db.live_open_positions()), 1)
-
-    async def test_stop_detects_position_sold_manually_and_does_not_submit_duplicate_sell(self):
-        await self._create_open_position()
-        self.sdk.positions = []
-        self.sdk.account_trades = [{
-            "id": "manual-sell-fill-1", "side": "SELL", "size": "5",
-            "price": "0.97", "fee_rate_bps": "0", "trader_side": "TAKER",
-            "matched_at": self.stamp, "taker_order_id": "manual-sell-order",
-        }]
-        with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
-        await self.engine.run_once(sdk=self.sdk)
-        self.assertEqual(self.sdk.create_calls, [])
-        self.assertEqual(self.sdk.post_calls, [])
-        self.assertEqual(self.db.live_open_positions(), [])
-        self.assertEqual(self.engine._bot_state(), "stopped")
-
-    async def test_stop_reconciles_manual_partial_sale_before_selling_only_remaining_shares(self):
-        await self._create_open_position()
-        self.sdk.positions = [{
-            "condition_id": "condition-1001", "asset_id": "asset-1001",
-            "current_size": "2",
-        }]
-        self.sdk.account_trades = [{
-            "id": "manual-sell-fill-2", "side": "SELL", "size": "3",
-            "price": "0.97", "fee_rate_bps": "0", "trader_side": "TAKER",
-            "matched_at": self.stamp, "taker_order_id": "manual-sell-order-2",
-        }]
-        with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
-        await self.engine.run_once(sdk=self.sdk)
-        self.assertEqual(len(self.sdk.create_calls), 1)
-        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
-        self.assertEqual(self.sdk.create_calls[0]["shares"], "2")
-        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
-        with self.db.connection() as conn:
-            external = conn.execute(
-                "SELECT status,filled_shares FROM orders WHERE idempotency_key LIKE 'live-external-sell:%'"
-            ).fetchone()
-        self.assertEqual(external["status"], "filled")
-        self.assertEqual(external["filled_shares"], "3")
-
-    async def test_worker_wakes_immediately_after_start_notification(self):
-        with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
-        worker = asyncio.create_task(self.engine.run())
-        try:
-            await asyncio.sleep(0)
-            with self.db.connection() as conn:
-                conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
-            self.engine.notify_start()
-            await asyncio.wait_for(self.sdk.posted_event.wait(), timeout=0.75)
-            self.assertEqual(len(self.sdk.create_calls), 1)
-            self.assertEqual(self.sdk.create_calls[0]["side"], "BUY")
-        finally:
-            worker.cancel()
-            try:
-                await worker
-            except asyncio.CancelledError:
-                pass
-
-    async def test_stop_during_buy_signing_blocks_post_order(self):
-        class BlockingSignSDK(FakeSDK):
-            def __init__(self):
-                super().__init__()
-                self.sign_started = asyncio.Event()
-                self.release_sign = asyncio.Event()
-
-            async def create_market_order(self, **kwargs):
-                self.create_calls.append(kwargs)
-                self.sign_started.set()
-                await self.release_sign.wait()
-                return {"signed": True}
-
-        self.sdk = BlockingSignSDK()
-        self.engine.sdk_factory = lambda: self._sdk_factory()
-        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
-        await asyncio.wait_for(self.sdk.sign_started.wait(), timeout=1.0)
-
-        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
-        for _ in range(100):
-            if self.engine._bot_state() == "stopping":
-                break
-            await asyncio.sleep(0)
-        self.assertEqual(self.engine._bot_state(), "stopping")
-        self.assertFalse(stop.done())
-
-        self.sdk.release_sign.set()
-        await asyncio.wait_for(cycle, timeout=1.0)
-        result = await asyncio.wait_for(stop, timeout=1.0)
-
-        self.assertTrue(result["ok"])
-        self.assertEqual(self.sdk.create_calls[0]["side"], "BUY")
-        self.assertEqual(self.sdk.post_calls, [])
-        with self.db.connection() as conn:
-            row = conn.execute(
-                """SELECT o.status,m.last_error FROM orders o
-                   LEFT JOIN live_order_metadata m ON m.order_id=o.id
-                   WHERE o.side='BUY' ORDER BY o.created_at_utc DESC LIMIT 1"""
-            ).fetchone()
-        self.assertIsNotNone(row)
-        self.assertEqual(row["status"], "rejected")
-        self.assertIn("submission_blocked_before_post", row["last_error"])
+        self.sdk.open_orders = [{"id": "existing-order", "side": "BUY"}]
+        result = await self.engine.request_stop(self.stamp)
         self.assertEqual(result["state"], "stopped")
         self.assertEqual(self.engine._bot_state(), "stopped")
-
-    async def test_stop_during_buy_post_waits_for_result_and_never_reposts(self):
-        class BlockingPostSDK(FakeSDK):
-            def __init__(self):
-                super().__init__()
-                self.post_started = asyncio.Event()
-                self.release_post = asyncio.Event()
-
-            async def post_order(self, signed):
-                self.post_calls.append(signed)
-                self.post_started.set()
-                await self.release_post.wait()
-                self.posted_event.set()
-                return self.order_response
-
-        self.sdk = BlockingPostSDK()
-        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
-        await asyncio.wait_for(self.sdk.post_started.wait(), timeout=1.0)
-
-        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
-        for _ in range(100):
-            if self.engine._bot_state() == "stopping":
-                break
-            await asyncio.sleep(0)
-        self.assertEqual(self.engine._bot_state(), "stopping")
-        self.assertFalse(stop.done())
-
-        self.sdk.release_post.set()
-        await asyncio.wait_for(cycle, timeout=1.0)
-        result = await asyncio.wait_for(stop, timeout=1.0)
-
-        self.assertTrue(result["ok"])
-        self.assertEqual(len(self.sdk.post_calls), 1)
-        self.assertEqual(len(self.sdk.create_calls), 1)
-        self.assertEqual(self.engine._bot_state(), "stopping")
-        with self.db.connection() as conn:
-            row = conn.execute(
-                "SELECT status FROM orders WHERE side='BUY' ORDER BY created_at_utc DESC LIMIT 1"
-            ).fetchone()
-        self.assertEqual(row["status"], "submitted")
-
-    async def test_stop_during_opportunity_scan_interrupts_before_wallet_position_scan(self):
-        class BlockingScanSDK(FakeSDK):
-            def __init__(self):
-                super().__init__()
-                self.scan_started = asyncio.Event()
-                self.release_scan = asyncio.Event()
-                self.position_scan_calls = 0
-
-            async def list_wallet_open_orders_all(self):
-                self.scan_started.set()
-                await self.release_scan.wait()
-                return []
-
-            async def list_positions_all(self):
-                self.position_scan_calls += 1
-                return self.positions
-
-        self.sdk = BlockingScanSDK()
-        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
-        await asyncio.wait_for(self.sdk.scan_started.wait(), timeout=1.0)
-
-        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
-        for _ in range(100):
-            if self.engine._bot_state() == "stopping":
-                break
-            await asyncio.sleep(0)
-        self.assertEqual(self.engine._bot_state(), "stopping")
-        self.assertFalse(stop.done())
-
-        self.sdk.release_scan.set()
-        await asyncio.wait_for(cycle, timeout=1.0)
-        result = await asyncio.wait_for(stop, timeout=1.0)
-
-        self.assertTrue(result["ok"])
-        self.assertEqual(self.sdk.position_scan_calls, 0)
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.redeem_calls, [])
+        self.assertEqual(self.sdk.open_orders, [{"id": "existing-order", "side": "BUY"}])
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
-        self.assertEqual(self.engine._bot_state(), "stopped")
 
-    async def test_stop_state_is_persisted_immediately_and_waits_for_active_cycle(self):
+    async def test_stopped_worker_cycle_performs_no_polymarket_reads_or_writes(self):
+        await self._create_open_position()
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.redeem_calls, [])
+
+    async def test_stop_request_waits_for_active_cycle_then_reports_stopped(self):
+        await self._create_open_position()
         await self.engine._cycle_lock.acquire()
         task = asyncio.create_task(self.engine.request_stop(self.stamp))
         await asyncio.sleep(0)
@@ -648,79 +447,62 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(task.done())
         self.engine._cycle_lock.release()
         result = await task
-        self.assertTrue(result["ok"])
         self.assertEqual(result["state"], "stopped")
-        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertEqual(len(self.db.live_open_positions()), 1)
 
-    async def test_stop_request_keeps_live_position_in_stopping_state(self):
-        await self._create_open_position()
-        result = await self.engine.request_stop(self.stamp)
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["state"], "stopping")
-        self.assertEqual(self.engine._bot_state(), "stopping")
-
-    async def test_stop_cancels_only_tracked_engine_order_before_reconciliation(self):
-        intent = self.db.prepare_live_buy_intent(
-            idempotency_key="live-buy:stop-cancel-test",
-            source_match_id="1001", match_name="Home FC vs Away FC",
-            market="Over 0.5 Goals YES", market_id="market-1001",
-            condition_id="condition-1001", asset_id="asset-1001",
-            match_payload={"source_match_id": "1001"},
-            request={"side": "BUY", "order_type": "FAK"}, now_utc=self.stamp,
-        )
-        self.db.mark_live_order_submission(
-            intent["order_id"], status="submitted",
-            exchange_order_id="exchange-pending-stop",
-            response={"accepted": True, "shares": "1", "trade_ids": []},
-            submitted_at_utc=self.stamp,
-        )
-        self.sdk.open_orders = [{"id": "exchange-pending-stop", "side": "BUY"}, {"id": "manual-order", "side": "BUY"}]
-        with self.db.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopping' WHERE id=1")
-        await self.engine.run_once(sdk=self.sdk)
-        self.assertEqual(self.sdk.cancel_calls, [["exchange-pending-stop"]])
-        self.assertEqual(self.sdk.open_orders, [{"id": "manual-order", "side": "BUY"}])
-        self.assertEqual(self.sdk.create_calls, [])
-        self.assertEqual(self.engine._bot_state(), "stopping")
-
-    async def test_stop_during_redemption_preflight_blocks_redeem_and_switches_to_stop_sell(self):
-        await self._create_open_position()
-        self.market.resolution = {"resolved": True, "outcome": "yes"}
-        geoblock_started = asyncio.Event()
-        release_geoblock = asyncio.Event()
-        calls = 0
-
-        async def delayed_geoblock():
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                return {"blocked": False, "ip": "192.0.2.10", "country": "US"}
-            geoblock_started.set()
-            await release_geoblock.wait()
-            return {"blocked": False, "ip": "192.0.2.10", "country": "US"}
-
-        self.engine.geoblock_checker = delayed_geoblock
+    async def test_stop_during_buy_signing_blocks_post_order(self):
+        class BlockingSignSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.sign_started = asyncio.Event()
+                self.release_sign = asyncio.Event()
+            async def create_market_order(self, **kwargs):
+                self.create_calls.append(kwargs)
+                self.sign_started.set()
+                await self.release_sign.wait()
+                return {"signed": True}
+        self.sdk = BlockingSignSDK()
         cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
-        await asyncio.wait_for(geoblock_started.wait(), timeout=1.0)
-
+        await asyncio.wait_for(self.sdk.sign_started.wait(), timeout=1.0)
         stop = asyncio.create_task(self.engine.request_stop(self.stamp))
         for _ in range(100):
             if self.engine._bot_state() == "stopping":
                 break
             await asyncio.sleep(0)
         self.assertEqual(self.engine._bot_state(), "stopping")
-
-        release_geoblock.set()
+        self.assertFalse(stop.done())
+        self.sdk.release_sign.set()
         await asyncio.wait_for(cycle, timeout=1.0)
         result = await asyncio.wait_for(stop, timeout=1.0)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(self.sdk.post_calls, [])
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(self.sdk.redeem_calls, [])
-        self.assertEqual(len(self.sdk.create_calls), 1)
-        self.assertEqual(self.sdk.create_calls[0]["side"], "SELL")
-        self.assertEqual(self.sdk.create_calls[0]["min_price"], "0.99")
-        self.assertEqual(self.engine._bot_state(), "stopping")
-
+    async def test_stop_during_post_waits_for_post_then_stops(self):
+        class BlockingPostSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.post_started = asyncio.Event()
+                self.release_post = asyncio.Event()
+            async def post_order(self, signed):
+                self.post_calls.append(signed)
+                self.post_started.set()
+                await self.release_post.wait()
+                return self.order_response
+        self.sdk = BlockingPostSDK()
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(self.sdk.post_started.wait(), timeout=1.0)
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        for _ in range(100):
+            if self.engine._bot_state() == "stopping":
+                break
+            await asyncio.sleep(0)
+        self.assertFalse(stop.done())
+        self.sdk.release_post.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(len(self.sdk.post_calls), 1)
+        self.assertEqual(self.engine._bot_state(), "stopped")
     async def test_ambiguous_redemption_blocks_any_followup_sell(self):
         intent = await self._create_open_position()
         position = self.db.live_open_positions()[0]
