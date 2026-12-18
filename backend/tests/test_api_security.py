@@ -198,11 +198,9 @@ class DashboardApiSecurityTests(unittest.TestCase):
         account = {"safety": {"real_order_execution_enabled": False}}
         with (
             patch.object(main_module.DB, "dashboard", return_value=base),
-            patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
             patch.object(main_module, "polymarket_account_status", return_value=account),
             patch.object(main_module, "bot_dashboard_status", return_value=bot),
             patch.object(main_module.PAPER, "status", return_value={}),
-            patch.object(main_module.POLYMARKET.store, "all", return_value={}),
             patch.object(main_module, "SYNTHETIC_PAPER_ENABLED", False),
             patch.object(main_module, "LIVE_START_IN_PROGRESS", True),
         ):
@@ -213,26 +211,23 @@ class DashboardApiSecurityTests(unittest.TestCase):
         self.assertTrue(snapshot["bot"]["can_stop"])
         self.assertTrue(snapshot["bot"]["start_in_progress"])
 
-    def test_dashboard_snapshot_reuses_preloaded_market_rows(self):
+    def test_dashboard_snapshot_excludes_public_market_projection(self):
         from backend.app import main as main_module
 
-        cached = {"status": "ambiguous", "source_match_id": "cached-match"}
         base = {"connectivity": {"aloha_api": {}}}
         account = {"safety": {"real_order_execution_enabled": False}}
         with (
             patch.object(main_module.DB, "dashboard", return_value=base),
-            patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
             patch.object(main_module, "polymarket_account_status", return_value=account),
             patch.object(main_module, "bot_dashboard_status", return_value={}),
             patch.object(main_module.PAPER, "status", return_value={}),
-            patch.object(main_module.POLYMARKET.store, "all", return_value={"cached-match": cached}),
-            patch.object(main_module.POLYMARKET, "get_match_state", return_value={"source_match_id": "cached-match"}) as get_state,
             patch.object(main_module, "SYNTHETIC_PAPER_ENABLED", False),
         ):
             snapshot = main_module.dashboard_snapshot()
 
-        self.assertEqual(snapshot["polymarket"]["markets"], [{"source_match_id": "cached-match"}])
-        get_state.assert_called_once_with("cached-match", cached_state=cached)
+        self.assertIn("polymarket_account", snapshot)
+        self.assertNotIn("polymarket", snapshot)
+
 
     def test_websocket_requires_first_message_authentication(self):
         with self.assertRaises(WebSocketDisconnect):
@@ -280,49 +275,14 @@ class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.call_count, 2)
         self.assertEqual(broadcast.await_count, 2)
 
-    async def test_stop_cancels_start_while_read_only_preflight_is_in_progress(self):
+    async def test_live_start_fails_closed_until_private_market_data_is_integrated(self):
         from backend.app import main as main_module
 
-        main_module.DB.initialize()
-        with main_module.DB.connection() as conn:
-            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        with self.assertRaises(HTTPException) as raised:
+            await main_module.start_bot()
 
-        preflight_started = asyncio.Event()
-        release_preflight = asyncio.Event()
-
-        async def delayed_preflight():
-            preflight_started.set()
-            await release_preflight.wait()
-            return {"server_ip": "192.0.2.10", "available_usdc": "1"}
-
-        with (
-            patch.object(main_module.POLYMARKET_ACCOUNT_SYNC, "snapshot", return_value={}),
-            patch.object(main_module, "polymarket_account_status", return_value={}),
-            patch.object(main_module, "polymarket_account_readiness", return_value=(True, [])),
-            patch.object(main_module.LIVE_ENGINE, "preflight", new=delayed_preflight),
-            patch.object(main_module.LIVE_ENGINE, "notify_start") as notify_start,
-            patch.object(main_module, "dashboard_snapshot", return_value={}),
-            patch.object(main_module.sockets, "broadcast", new_callable=AsyncMock),
-            patch.object(main_module.DB, "maybe_enqueue_live_queue_low_notification"),
-        ):
-            start_task = asyncio.create_task(main_module.start_bot())
-            await asyncio.wait_for(preflight_started.wait(), timeout=1.0)
-
-            stop_result = await main_module.stop_bot()
-            self.assertEqual(stop_result["state"], "stopped")
-            self.assertIn("anulat", stop_result["message"].casefold())
-
-            release_preflight.set()
-            with self.assertRaises(HTTPException) as raised:
-                await asyncio.wait_for(start_task, timeout=1.0)
-
-            self.assertEqual(raised.exception.status_code, 409)
-            self.assertEqual(raised.exception.detail["code"], "start_cancelled_by_stop")
-            notify_start.assert_not_called()
-
-        with main_module.DB.connection() as conn:
-            row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
-        self.assertEqual(row["state"], "stopped")
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertEqual(raised.exception.detail["code"], "private_market_data_not_integrated")
 
 
 if __name__ == "__main__":
