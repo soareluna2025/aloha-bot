@@ -462,8 +462,20 @@ class LiveTradingEngine:
         self._last_geoblock_check = now
         try:
             geoblock = await self.geoblock_checker()
+            if self._bot_state() != "running":
+                self._trading_allowed = False
+                self._geoblock_allowed = False
+                return False
             closed_only = await sdk.get_closed_only_mode()
+            if self._bot_state() != "running":
+                self._trading_allowed = False
+                self._geoblock_allowed = False
+                return False
             approvals = await sdk.get_trading_approvals_state()
+            if self._bot_state() != "running":
+                self._trading_allowed = False
+                self._geoblock_allowed = False
+                return False
             fully_approved = (
                 approvals.get("is_fully_approved") is True
                 if isinstance(approvals, dict)
