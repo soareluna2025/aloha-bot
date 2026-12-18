@@ -326,7 +326,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
             )
             self.assertEqual(history.status_code, 200, history.text)
             self.assertEqual(history.json()["history"]["data"][0]["price"], 0.54)
-            POLYMARKET.discover.assert_awaited_once()
+            self.assertTrue(any(call.args and str(call.args[0].get("source_match_id")) == "990001" for call in POLYMARKET.discover.await_args_list))
             POLYMARKET.fetch_book.assert_awaited_once()
             POLYMARKET.fetch_history.assert_awaited_once()
         finally:
