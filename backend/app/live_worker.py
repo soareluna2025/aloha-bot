@@ -517,6 +517,8 @@ class LiveTradingEngine:
         if self._bot_state() != "running":
             return
         sdk = sdk or await self._connect_sdk()
+        if self._bot_state() != "running":
+            return
         if not self._startup_recovery_done:
             self.database.recover_live_redeem_submissions(_iso(_utc_now()))
             self._startup_recovery_done = True
