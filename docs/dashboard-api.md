@@ -24,18 +24,17 @@ This document describes the current backend routes and their actual behavior. A 
 | GET | \`/api/v1/dashboard\` | Implemented | Returns the dashboard snapshot and selected Aloha match queue. |
 | POST | \`/api/v1/integration/aloha/matches\` | Implemented | Requires the existing Bearer integration token; validates timestamps and fixture identity; persists the batch before acknowledging. |
 | DELETE | \`/api/v1/integration/aloha/matches/{source_match_id}\` | Implemented | Requires the Bearer token and removes only the named selected fixture. |
-| GET | \`/api/v1/polymarket/status\` | Implemented, read-only | Returns tracked selected fixtures and Over 0.5 YES market state only. |
 | GET | \`/api/v1/telegram/status\` | Implemented, read-only | Reports Telegram configuration, connection state and persistent outbox counts. |
+| GET | \`/api/v1/polymarket/account/status\` | Implemented, authenticated | Returns private Deposit Wallet account state only. |
+| GET | \`/api/v1/polymarket/account/sdk-identity\` | Implemented, authenticated | Performs a read-only private SDK identity and balance check. |
+| POST | \`/api/v1/polymarket/account/auth-challenge\` and `/authorize` | Implemented, authenticated | Establishes private CLOB account authorization. |
 | GET | /api/v1/paper/status | Implemented, protected | Returns the isolated virtual PAPER account; requires X-Paper-Control-Token. |
 | POST | /api/v1/paper/configure | Implemented, protected | Configures a virtual starting balance only; no wallet or transfer. |
-| POST | /api/v1/paper/start | Implemented, protected | Manually starts the PAPER monitor after reconciliation. |
+| POST | /api/v1/paper/start | Suspended, protected | Returns HTTP 503 until private market data is integrated. |
 | POST | /api/v1/paper/stop | Implemented, protected | Stops new PAPER entries; an open virtual position continues to be managed. |
 | POST | /api/v1/paper/reset-loss | Implemented, protected | Manually resets the persistent PAPER loss latch with a required reason; does not start the monitor. |
-| GET | \`/api/v1/polymarket/matches/{source_match_id}\` | Implemented, read-only | Returns one selected fixture's authorized market state. |
-| GET | \`/api/v1/polymarket/matches/{source_match_id}/history\` | Implemented, read-only | Public history uses Data API v2 `/v2/prices-history` for supported V1 and V2 Over 0.5 YES outcome asset IDs. |
-| POST | \`/api/v1/polymarket/matches/{source_match_id}/refresh\` | Implemented, read-only | Refreshes discovery and the authorized YES order book; does not place orders. |
-| POST | \`/api/v1/bot/start\` | Disabled | Returns HTTP 409 until a validated execution worker exists. |
-| POST | \`/api/v1/bot/stop\` | Disabled | Returns HTTP 409 while no execution worker is running. |
+| POST | \`/api/v1/bot/start\` | Suspended | Returns HTTP 503 until private market data is integrated. |
+| POST | \`/api/v1/bot/stop\` | Implemented | Stops a persisted LIVE state; no LIVE worker is started in this interim branch. |
 | WS | \`/ws/dashboard\` | Implemented | Sends an initial snapshot, coalesced updates (maximum one per second), and 25-second heartbeat messages. |
 
 ## AlohaScan ingestion
@@ -56,9 +55,7 @@ Successful response includes \`status=accepted\`, \`received_at_utc\`, \`matches
 
 ## Dashboard update pipeline
 
-- Market, ingestion and monitor events are coalesced into at most one WebSocket dashboard broadcast per second.
-- SQLite-backed snapshot generation and CLOB market-state persistence run in worker threads rather than blocking the asyncio event loop.
-- Each snapshot loads the Polymarket state rows once and reuses them when building market cards; it does not issue one additional SQLite lookup per match.
+- Ingestion and account events are coalesced into at most one WebSocket dashboard broadcast per second.
 - SQLite uses WAL mode so dashboard readers can proceed alongside ingestion and market-state writes.
 - WebSocket clients receive one initial snapshot, event-driven updates and lightweight 25-second heartbeats; the heartbeat does not rebuild a database snapshot.
 
@@ -85,7 +82,6 @@ Successful response includes \`status=accepted\`, \`received_at_utc\`, \`matches
   "selected_matches": [],
   "operations": [],
   "connectivity": {
-    "polymarket": { "status": "unknown", "checked_at_utc": null },
     "aloha_api": { "status": "unknown", "checked_at_utc": null },
     "telegram": { "status": "unknown", "checked_at_utc": null },
     "sqlite": { "status": "connected", "checked_at_utc": "ISO-8601" }
@@ -103,29 +99,22 @@ This is a schema example, not live account data. Monetary values must come from 
 - Only \`lambda_total\` is exposed. It is informational only and must never affect match eligibility, buying, selling or other bot decisions. Forbidden Lambda variants are not persisted or exposed.
 - Missing source values remain \`null\`; do not fabricate or derive them.
 
-## Polymarket read-only scope and quote validity
+## Polymarket private account
 
-The backend is technically restricted to **Over 0.5 Goals YES**. No other market type, outcome, or asset is available to the bot.
+The application retains authenticated Deposit Wallet account access only:
+- private signer and Deposit Wallet identity verification;
+- private balance, open-order and trade synchronization;
+- private order, cancellation and redemption methods in the SDK adapter.
 
-- Discovery uses Gamma; executable best ask/order-book data is read from CLOB.
-- Supported market protocols: V1 and V2, with the YES asset selected by outcome label.
-- The CLOB YES book is polled every 10 seconds.
-- On WebSocket reconnect, the service reloads the authorized YES book through CLOB \`/book\`.
-- A REST response in flight must not overwrite a newer WebSocket update.
-- The frontend displays a price only when the market is \`matched\` and \`quote_valid === true\`.
-- While the Polymarket WebSocket is disconnected, the quote is invalid and the card displays \`—\`, even if a REST request succeeds.
-- If the market is not matched or the quote is invalid, API responses must not expose old book data, rounded/exact prices, or a paper estimate.
-- Discovery retry for \`not_found\`/error states is limited to 60 seconds; a changed fixture identity permits immediate rediscovery.
-- A stale/empty/failed quote must not be replaced by last-trade price, Gamma indicative price, or a cached old quote.
+The public Gamma discovery service, public market CLOB feed, market WebSocket and Data API price-history integration have been removed. There are no public market-data endpoints or fallback paths in this branch.
 
-\`order_execution_enabled\` is always \`false\`. A paper estimate is a read-only estimate from visible YES asks, not an order or a fill.
+Quotes, order books, fees and market resolutions are not yet wired through the private account interface. LIVE and PAPER are therefore suspended and must remain fail-closed until those private methods are implemented and tested.
 
 ## Connectivity
 
 Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 
 - \`aloha_api\`: successful authenticated ingestion writes \`connected\`; 90 seconds without ingestion changes it to \`disconnected\`.
-- \`polymarket\`: updated only after successful Gamma/CLOB network requests. A separate stale timeout remains a tracked follow-up.
 - \`sqlite\`: written during initialization and after successful health checks; dashboard reads the persisted service check.
 - \`telegram\`: remains \`unknown\` while credentials are absent; when configured, the worker verifies the bot and destination chat and records \`connected\`/\`degraded\` from actual API results. Delivery is asynchronous through the persistent SQLite outbox.
 
@@ -139,7 +128,7 @@ Supported states: \`connected\`, \`disconnected\`, \`degraded\`, \`unknown\`.
 - Pending messages are claimed transactionally; messages left in `sending` during a restart are returned to `pending`. Delivery is at-least-once: an ambiguous failure after Telegram accepts a message but before local acknowledgement can cause a retry; the unique event reference is included in the message.
 - Telegram 429 responses honor `retry_after`; transient errors use bounded exponential backoff (maximum 12 attempts); permanent non-retryable 4xx failures are marked failed.
 - Delivery failures never block Aloha ingestion or Polymarket market-data processing.
-- Current operational alerts cover Aloha selection changes, Aloha API connection changes, Polymarket connectivity transitions, market association changes and market resolution.
+- Current operational alerts cover Aloha selection changes and Aloha API connection changes. Market association and resolution alerts are suspended until private market data is integrated.
 - PAPER buy/sell/result/virtual-withdrawal/stop/error notifications are queued by the isolated simulator. They must always be described as simulated; no real order, claim, redeem or withdrawal notification is supported.
 
 ## PAPER dashboard and control
