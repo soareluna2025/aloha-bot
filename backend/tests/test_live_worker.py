@@ -527,6 +527,36 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.open_order_reads, 0)
         self.assertEqual(self.sdk.trade_reads, 0)
 
+    async def test_stop_aborts_wallet_sync_before_next_polymarket_read(self):
+        class BlockingOpenOrdersSDK(FakeSDK):
+            def __init__(self):
+                super().__init__()
+                self.open_orders_started = asyncio.Event()
+                self.release_open_orders = asyncio.Event()
+            async def list_wallet_open_orders_all(self):
+                self.open_order_reads += 1
+                self.open_orders_started.set()
+                await self.release_open_orders.wait()
+                return list(self.open_orders)
+
+        self.sdk = BlockingOpenOrdersSDK()
+        cycle = asyncio.create_task(self.engine.run_once(sdk=self.sdk))
+        await asyncio.wait_for(self.sdk.open_orders_started.wait(), timeout=1.0)
+        stop = asyncio.create_task(self.engine.request_stop(self.stamp))
+        await asyncio.sleep(0)
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        self.assertFalse(stop.done())
+        self.sdk.release_open_orders.set()
+        await asyncio.wait_for(cycle, timeout=1.0)
+        result = await asyncio.wait_for(stop, timeout=1.0)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(self.sdk.position_reads, 0)
+        self.assertEqual(self.sdk.trade_reads, 0)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(self.sdk.redeem_calls, [])
+
     async def test_stop_request_waits_for_active_cycle_then_reports_stopped(self):
         await self._create_open_position()
         await self.engine._cycle_lock.acquire()
