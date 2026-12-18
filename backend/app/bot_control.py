@@ -4,7 +4,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 READY_CREDENTIAL_STATES = {"configured", "ready", "active"}
-READY_SESSION_STATES = {"active", "authorized", "ready"}
 REQUIRED_PERMISSIONS = (
     "read_account",
     "read_balance",
@@ -30,10 +29,10 @@ def polymarket_account_readiness(
         len(signer) != 42
         or not signer.startswith("0x")
         or any(char not in "0123456789abcdefABCDEF" for char in signer[2:])
-        or identity.get("wallet_type") in (None, "", "unverified")
+        or str(identity.get("wallet_type") or "").upper() != "DEPOSIT_WALLET"
     ):
         blockers.append("polymarket_identity_unverified")
-    if identity.get("identity_status") not in {"verified", "ready"}:
+    if identity.get("identity_status") not in {"verified", "ready", "configured"}:
         blockers.append("polymarket_identity_not_verified")
 
     connection = account.get("connection") or {}
@@ -43,8 +42,6 @@ def polymarket_account_readiness(
     authentication = account.get("authentication") or {}
     if authentication.get("clob_credentials") not in READY_CREDENTIAL_STATES:
         blockers.append("polymarket_clob_credentials_missing")
-    if authentication.get("session_key") not in READY_SESSION_STATES:
-        blockers.append("polymarket_session_key_not_active")
 
     account_data = account.get("account_data") or {}
     balance = account_data.get("balance") or {}
@@ -112,7 +109,7 @@ def bot_dashboard_status(database: Any, account: dict[str, Any], engine_availabl
         "state": state,
         "message": str(bot["message"]) if bot else "Motorul de tranzacționare nu este activ.",
         "can_start": bot is not None and state == "stopped" and account_ready and engine_available,
-        "can_stop": state in {"running", "stopping"},
+        "can_stop": state == "running",
         "account_ready": account_ready,
         "trading_engine_available": engine_available,
         "start_blockers": blockers,
