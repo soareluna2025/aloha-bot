@@ -53,7 +53,12 @@ fi
 STAGED_FILES="$(run_git diff --cached --name-only)"
 UNTRACKED_FILES="$(run_git ls-files --others --exclude-standard)"
 MODIFIED_FILES="$(run_git diff --name-only)"
-EXPECTED_MODIFIED_FILES=
+EXPECTED_MODIFIED_FILES="$(printf '%s\n' 'frontend/assets/js/app.js' 'frontend/index.html')"
+if [[ -n "${STAGED_FILES}" || -n "${UNTRACKED_FILES}" || "${MODIFIED_FILES}" != "${EXPECTED_MODIFIED_FILES}" ]]; then
+  echo "Modificări locale neașteptate. Sunt permise exclusiv app.js și index.html; nu ating alte fișiere." >&2
+  printf 'Staged: %s\nUntracked: %s\nModified: %s\n' "${STAGED_FILES}" "${UNTRACKED_FILES}" "${MODIFIED_FILES}" >&2
+  exit 1
+fi
 
 OLD_SHA="$(run_git rev-parse HEAD)"
 DB_OWNER="$(stat -c '%u:%g' "${DB_FILE}")"
