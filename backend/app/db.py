@@ -766,7 +766,7 @@ class Database:
                     requested_shares,created_at_utc,updated_at_utc)
                    VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
                 (order_id, idempotency_key, position_id, None,
-                 "External Polymarket SELL", str(shares), now_utc, now_utc),
+                 "External account SELL", str(shares), now_utc, now_utc),
             )
             conn.execute(
                 """INSERT INTO live_order_metadata
@@ -1517,22 +1517,6 @@ class Database:
                     (event_id, message, submitted_at_utc, submitted_at_utc),
                 )
 
-    def paper_open_matches(self) -> list[dict[str, Any]]:
-        """Return original match snapshots needed to manage open paper positions."""
-        with self.connection() as conn:
-            rows = conn.execute(
-                "SELECT match_payload_json FROM paper_positions WHERE status='open' ORDER BY created_at_utc"
-            ).fetchall()
-        matches = []
-        for row in rows:
-            try:
-                payload = json.loads(row["match_payload_json"])
-                if isinstance(payload, dict) and payload.get("source_match_id"):
-                    matches.append(payload)
-            except (TypeError, ValueError):
-                continue
-        return matches
-
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
@@ -1838,7 +1822,6 @@ class Database:
 
         services = {}
         defaults = {
-            "polymarket": "waiting",  # No market can be checked until Aloha supplies a selected fixture.
             "aloha_api": "waiting",   # Becomes connected only after the first authenticated batch is accepted.
             "telegram": "not_configured",
         }
