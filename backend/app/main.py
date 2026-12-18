@@ -920,20 +920,48 @@ def get_bot_price_settings() -> dict:
     return DB.get_bot_settings()
 
 
+def _price_cents_x100(raw_value: Any, *, field: str, minimum: Decimal, maximum: Decimal) -> int:
+    if isinstance(raw_value, bool):
+        raise HTTPException(status_code=422, detail=f"{field} must have at most two decimal places.")
+    try:
+        value = Decimal(str(raw_value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail=f"{field} must be a valid decimal price.")
+    scaled = value * Decimal("100")
+    if (not value.is_finite() or value < minimum or value > maximum
+            or scaled != scaled.to_integral_value()):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field} must be between {minimum:.2f} and {maximum:.2f} cents with at most two decimal places.",
+        )
+    return int(scaled)
+
+
 @app.put("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
 def update_bot_price_settings(payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Settings payload must be an object.")
     current = DB.get_bot_settings()
-    raw_price = payload.get("max_buy_price_cents", current["max_buy_price_cents"])
-    if isinstance(raw_price, bool):
-        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
-    try:
-        price = Decimal(str(raw_price))
-    except (InvalidOperation, TypeError, ValueError):
-        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
-    if not price.is_finite() or price != price.to_integral_value() or price < 60 or price > 95:
-        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
+    if "max_buy_price_cents_exact" in payload:
+        buy_x100 = _price_cents_x100(
+            payload["max_buy_price_cents_exact"], field="max_buy_price_cents_exact",
+            minimum=Decimal("60"), maximum=Decimal("95"),
+        )
+    elif "max_buy_price_cents" in payload:
+        buy_x100 = _price_cents_x100(
+            payload["max_buy_price_cents"], field="max_buy_price_cents",
+            minimum=Decimal("60"), maximum=Decimal("95"),
+        )
+    else:
+        buy_x100 = int(current["max_buy_price_cents_x100"])
+
+    if "min_sell_price_cents_exact" in payload:
+        sell_x100 = _price_cents_x100(
+            payload["min_sell_price_cents_exact"], field="min_sell_price_cents_exact",
+            minimum=Decimal("80"), maximum=Decimal("99.99"),
+        )
+    else:
+        sell_x100 = int(current["min_sell_price_cents_x100"])
 
     mode = payload.get("stake_mode", current["stake_mode"])
     if mode not in ("fixed", "unlimited"):
@@ -948,7 +976,9 @@ def update_bot_price_settings(payload: dict) -> dict:
     if not amount.is_finite() or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
         raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
     return DB.update_bot_settings(
-        int(price), iso_utc(utc_now()), mode, int(amount)
+        buy_x100 // 100, iso_utc(utc_now()), mode, int(amount),
+        max_buy_price_cents_x100=buy_x100,
+        min_sell_price_cents_x100=sell_x100,
     )
 
 
