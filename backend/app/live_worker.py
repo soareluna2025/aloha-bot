@@ -192,16 +192,20 @@ class LiveTradingEngine:
             return True
         return any(abs(observed[key] - expected[key]) > tolerance for key in expected)
 
-    async def sync_before_start(self) -> dict[str, Any]:
-        """Reconcile persisted orders and adopt manual positions only when market identity is exact."""
-        sdk = await self.sdk_factory()
+    async def sync_before_start(
+        self, sdk: Any | None = None, *, recover_redeems: bool = False,
+    ) -> dict[str, Any]:
+        """Reconcile persisted orders and adopt manual wallet changes before strategy decisions."""
+        owns_sdk = sdk is None
+        sdk = sdk or await self.sdk_factory()
         try:
             now_text = _iso(_utc_now())
             reconciled = 0
             for order in self.database.live_orders_requiring_reconciliation():
                 await reconcile_persisted_order(self.database, sdk, order, reconciled_at_utc=now_text)
                 reconciled += 1
-            self.database.recover_live_redeem_submissions(now_text)
+            if recover_redeems:
+                self.database.recover_live_redeem_submissions(now_text)
             open_orders = await sdk.list_wallet_open_orders_all()
             wallet_positions = await sdk.list_positions_all()
             # Import authenticated manual SELL fills against already tracked positions
@@ -283,7 +287,9 @@ class LiveTradingEngine:
                 raise LiveTradingPreflightError("polymarket_position_state_invalid", str(exc)) from exc
             return {"orders_reconciled": reconciled, "manual_positions_adopted": adopted, "open_orders": len(open_orders)}
         finally:
-            await sdk.close()
+            if owns_sdk:
+                await sdk.close()
+
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
         geoblock = await self.geoblock_checker()
         if (
@@ -504,19 +510,22 @@ class LiveTradingEngine:
             except Exception:
                 LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
 
-        # Reconcile durable intents only while START is active.
-        for order in self.database.live_orders_requiring_reconciliation():
-            if self._bot_state() != "running":
-                return
-            try:
-                await reconcile_persisted_order(
-                    self.database, sdk, order, reconciled_at_utc=now_text,
-                )
-            except Exception as exc:
-                LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
-                self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
-            if self._bot_state() != "running":
-                return
+        # Sync all exchange state before making a strategy decision. This also
+        # adopts mapped manual BUYs and imports manual SELL fills made while stopped.
+        try:
+            await self.sync_before_start(
+                sdk=sdk, recover_redeems=not self._startup_recovery_done,
+            )
+            self._startup_recovery_done = True
+        except LiveTradingPreflightError as exc:
+            self._enqueue_error("resume-sync", exc.code)
+            return
+        except Exception as exc:
+            LOGGER.exception("LIVE wallet synchronization failed before strategy cycle")
+            self._enqueue_error("resume-sync", type(exc).__name__)
+            return
+        if self._bot_state() != "running":
+            return
 
         pending = self.database.live_orders_requiring_reconciliation()
         pending_position_ids = {str(item.get("position_id") or "") for item in pending}
