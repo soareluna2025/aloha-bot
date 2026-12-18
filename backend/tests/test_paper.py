@@ -67,36 +67,15 @@ class PaperRulesTests(unittest.TestCase):
                 require_paper_control_token("paper-secret")
             self.assertEqual(missing.exception.status_code, 503)
 
-    def test_paper_monitor_is_idle_until_account_is_running(self):
-        from unittest.mock import patch
-        from backend.app import main
-        class IdlePaper:
-            def status(self):
-                return {"state": "stopped", "open_position": None}
-        with patch.object(main, "PAPER", IdlePaper()):
-            import asyncio
-            asyncio.run(main.paper_monitor_once())
-
-
-    def test_paper_monitor_stops_new_entries_when_control_token_is_missing(self):
+    def test_paper_start_api_fails_closed_without_private_market_data(self):
         import os
-        import asyncio
         from unittest.mock import patch
+        from fastapi import HTTPException
         from backend.app import main
-        class RunningPaper:
-            def __init__(self):
-                self.stopped = False
-            def status(self):
-                return {"state": "running" if not self.stopped else "stopped", "open_position": None}
-            def stop(self, event_key):
-                self.stopped = True
-                self.event_key = event_key
-                return {"ok": True, "state": "stopped"}
-        fake = RunningPaper()
-        with patch.object(main, "PAPER", fake), patch.dict(os.environ, {}, clear=True):
-            asyncio.run(main.paper_monitor_once())
-        self.assertTrue(fake.stopped)
-        self.assertTrue(fake.event_key.startswith("paper-control-token-missing:"))
+        with patch.dict(os.environ, {"ALOHABOT_PAPER_CONTROL_TOKEN": "paper-secret"}):
+            with self.assertRaises(HTTPException) as raised:
+                main.start_paper("paper-secret")
+        self.assertEqual(raised.exception.status_code, 503)
 
     def test_rest_snapshot_is_allowed_when_quote_is_valid_and_fresh(self):
         current = datetime.now(timezone.utc)
@@ -106,27 +85,17 @@ class PaperRulesTests(unittest.TestCase):
         self.assertTrue(evaluate_entry_candidate(data, quote, current).eligible)
 
 
-    def test_telegram_paper_start_command_controls_paper_only(self):
+    def test_telegram_paper_start_is_suspended_until_private_market_data(self):
         import asyncio
         from unittest.mock import patch
         from backend.app import main
         class FakePaper:
-            def __init__(self):
-                self.event_key = None
             def start(self, event_key):
-                self.event_key = event_key
-                return {"ok": True, "state": "running"}
-        class FakeTelegram:
-            def __init__(self):
-                self.events = []
-            def enqueue(self, event_id, message):
-                self.events.append((event_id, message))
-        paper, telegram = FakePaper(), FakeTelegram()
-        with patch.object(main, "PAPER", paper), patch.object(main, "TELEGRAM", telegram):
+                raise AssertionError("PAPER must not start without private market data")
+        paper = FakePaper()
+        with patch.object(main, "PAPER", paper):
             reply = asyncio.run(main.handle_telegram_command("/paper_start", "123", "123", 700))
-        self.assertEqual(reply, "")
-        self.assertEqual(paper.event_key, "telegram-command:700")
-        self.assertEqual(telegram.events, [])
+        self.assertIn("suspendat", reply.casefold())
 
     def test_candidate_eligible_below_70(self):
         decision = evaluate_entry_candidate(match(minute=69), market(), NOW)
