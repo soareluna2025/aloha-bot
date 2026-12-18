@@ -24,12 +24,11 @@ from pydantic import ValidationError
 
 from .aloha import AlohaMatchBatch
 from .db import Database
-from .polymarket import PolymarketService
-from .paper import PaperEngine, polymarket_fee_calculator
+from .paper import PaperEngine
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
-from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
-from .polymarket_private_auth import run_private_account_sync
+from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
+from .polymarket_private_auth import run_private_account_sync, sync_private_account
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -46,10 +45,9 @@ with ALOHA_SCHEMA_PATH.open("r", encoding="utf-8") as schema_file:
 Draft202012Validator.check_schema(ALOHA_SCHEMA)
 ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=FormatChecker())
 DB = Database()
-POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
-LIVE_ENGINE = LiveTradingEngine(DB, POLYMARKET, TELEGRAM)
+LIVE_ENGINE = LiveTradingEngine(DB, None, TELEGRAM)
 LIVE_START_IN_PROGRESS = False
 LIVE_START_CANCEL_REQUESTED = False
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
@@ -176,16 +174,6 @@ def require_paper_control_token(supplied: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid PAPER control credentials.")
 
 
-def _paper_fee_calculator(info: dict) -> Any:
-    if not isinstance(info, dict) or info.get("supported") is not True:
-        return None
-    try:
-        return polymarket_fee_calculator(Decimal(str(info["rate"])), Decimal(str(info["exponent"])))
-    except (KeyError, InvalidOperation, TypeError, ValueError):
-        return None
-
-
-
 async def handle_telegram_command(command_text: str, user_id: str, chat_id: str, update_id: int) -> str:
     parts = command_text.strip().split(maxsplit=1)
     command = parts[0].split("@", 1)[0].casefold()
@@ -288,113 +276,6 @@ def _paper_sell_message(result: dict) -> str:
     )
 
 
-async def paper_monitor_once() -> None:
-    account = await asyncio.to_thread(PAPER.status)
-    state = account.get("state")
-    if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip() and not TELEGRAM.command_control_ready:
-        await asyncio.to_thread(PAPER.stop, f"paper-control-token-missing:{iso_utc(utc_now())}")
-        account = await asyncio.to_thread(PAPER.status)
-        state = account.get("state")
-    if state not in {"running", "stopping"}:
-        return
-    open_position = account.get("open_position")
-    if open_position:
-        source_id = str(open_position.get("source_match_id") or "")
-        market = await asyncio.to_thread(POLYMARKET.get_match_state, source_id)
-        if not market:
-            return
-        if market.get("status") == "market_resolved" or market.get("market_closed") is True:
-            resolution = await POLYMARKET.fetch_resolution(market)
-            if resolution.get("resolved") is True:
-                result = await asyncio.to_thread(
-                    PAPER.resolve_position,
-                    source_id, str(resolution["outcome"]), True,
-                    f"paper-resolution:{source_id}:{resolution['outcome']}",
-                )
-                # Market resolution closes the PAPER ledger, but it is not a sale.
-                # Telegram SELL alerts are reserved for a completed take-profit sale.
-            return
-        if market.get("status") != "matched":
-            return
-        book = market.get("book") if isinstance(market.get("book"), dict) else {}
-        bids = book.get("bids") if isinstance(book.get("bids"), list) else []
-        best_bid = max(
-            (Decimal(str(level.get("price"))) for level in bids if isinstance(level, dict)
-             and level.get("price") is not None),
-            default=Decimal("0"),
-        )
-        if best_bid < Decimal("0.99"):
-            return
-        fee_info = await POLYMARKET.fetch_fee_info(market)
-        result = await asyncio.to_thread(
-            PAPER.close_take_profit,
-            source_id, market, _paper_fee_calculator(fee_info), f"paper-sell:{source_id}",
-        )
-        if result.get("ok"):
-            await asyncio.to_thread(
-                TELEGRAM.enqueue,
-                f"paper-sell:v2:{source_id}",
-                _paper_sell_message(result),
-            )
-        return
-
-    if state != "running":
-        return
-    selected = await asyncio.to_thread(DB.selected_matches)
-    eligible_selected = [
-        match for match in selected
-        if match.get("eligibility_state", "eligible") == "eligible"
-        and match.get("purchase_suspended") is not True
-        and within_selection_window(match)
-    ]
-    markets = await asyncio.to_thread(
-        lambda: {
-            str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
-            for match in eligible_selected if match.get("source_match_id")
-        }
-    )
-    queue = await asyncio.to_thread(PAPER.evaluate_queue, eligible_selected, markets)
-    source_id = queue.get("selected")
-    if not source_id:
-        return
-    match = next((item for item in eligible_selected if str(item.get("source_match_id")) == source_id), None)
-    market = markets.get(source_id)
-    if not match or not market:
-        return
-    fee_info = await POLYMARKET.fetch_fee_info(market)
-    result = await asyncio.to_thread(
-        PAPER.open_position,
-        match, market, _paper_fee_calculator(fee_info), f"paper-buy:{source_id}",
-    )
-    if result.get("ok"):
-        await asyncio.to_thread(
-            TELEGRAM.enqueue,
-            f"paper-buy:v2:{source_id}",
-            _paper_buy_message(result.get("match_name") or source_id, result),
-        )
-
-
-def _paper_status_signature() -> str:
-    return json.dumps(PAPER.status(), sort_keys=True, separators=(",", ":"))
-
-
-async def monitor_paper() -> None:
-    previous = await asyncio.to_thread(_paper_status_signature)
-    while True:
-        try:
-            await paper_monitor_once()
-            current = await asyncio.to_thread(_paper_status_signature)
-            if current != previous:
-                previous = current
-                await sockets.request_dashboard_update()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            LOGGER.exception("PAPER monitor cycle failed")
-            # Operational errors remain in server logs; Telegram is reserved for BUY/SELL.
-        await asyncio.sleep(1)
-
-
 def _synthetic_local_time(value: str | None) -> str:
     if not value:
         return "—"
@@ -479,7 +360,6 @@ async def monitor_synthetic_paper() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
-    POLYMARKET.initialize()
     TELEGRAM.initialize()
     if TELEGRAM.configured and TELEGRAM.authorized_user_id:
         try:
@@ -492,10 +372,7 @@ async def lifespan(_: FastAPI):
             LOGGER.exception("Initial Telegram command-control verification failed")
     await asyncio.to_thread(PAPER.reconcile)
     await sockets.start()
-    worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
-    paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
-    account_sync_worker = asyncio.create_task(POLYMARKET_ACCOUNT_SYNC.run(), name="polymarket-public-account-sync")
     private_account_sync_worker = asyncio.create_task(run_private_account_sync(), name="polymarket-private-account-sync")
     synthetic_paper_monitor = (
         asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
@@ -508,8 +385,6 @@ async def lifespan(_: FastAPI):
     finally:
         live_worker.cancel()
         aloha_monitor.cancel()
-        paper_monitor.cancel()
-        account_sync_worker.cancel()
         private_account_sync_worker.cancel()
         if synthetic_paper_monitor is not None:
             synthetic_paper_monitor.cancel()
@@ -521,14 +396,6 @@ async def lifespan(_: FastAPI):
         await LIVE_ENGINE.close()
         try:
             await aloha_monitor
-        except asyncio.CancelledError:
-            pass
-        try:
-            await paper_monitor
-        except asyncio.CancelledError:
-            pass
-        try:
-            await account_sync_worker
         except asyncio.CancelledError:
             pass
         try:
@@ -544,14 +411,8 @@ async def lifespan(_: FastAPI):
             await telegram_worker
         except asyncio.CancelledError:
             pass
-        worker.cancel()
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
         await sockets.stop()
         await TELEGRAM.close()
-        await POLYMARKET.close()
 
 
 app = FastAPI(
@@ -638,7 +499,6 @@ async def broadcast_market_update() -> None:
     await sockets.request_dashboard_update()
 
 
-POLYMARKET._update_callback = broadcast_market_update
 TELEGRAM.set_update_callback(broadcast_market_update)
 
 
@@ -658,7 +518,7 @@ def dashboard_snapshot() -> dict:
                 aloha_check["status"] = "stale"
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
-    account_status = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
+    account_status = polymarket_account_status()
     data["polymarket_account"] = account_status
     bot_status = bot_dashboard_status(DB, account_status, engine_available=True)
     if LIVE_START_IN_PROGRESS:
@@ -673,15 +533,6 @@ def dashboard_snapshot() -> dict:
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
         data["synthetic_paper"] = SYNTHETIC_PAPER.status()
-    states = POLYMARKET.store.all()
-    data["polymarket"] = {
-        "mode": "live" if account_status["safety"]["real_order_execution_enabled"] is True else "read_only",
-        "order_execution_enabled": account_status["safety"]["real_order_execution_enabled"] is True,
-        "tracked_matches": len(states),
-        "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
-        "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
-        "markets": [POLYMARKET.get_match_state(source_id, cached_state=market_state) for source_id, market_state in states.items()],
-    }
     return data
 
 
@@ -773,8 +624,6 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
                 )
 
         await asyncio.to_thread(record_ingest_heartbeat)
-        if counts["inserted"] or counts["updated"]:
-            POLYMARKET.notify_selection_changed()
         if counts["inserted"] > 0:
             inserted_matches = [
                 item for item in normalized
@@ -818,7 +667,6 @@ async def remove_aloha_match(source_match_id: str, authorization: str | None = H
     removed = await asyncio.to_thread(DB.remove_selected_match, source_match_id, removed_at)
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
-    POLYMARKET.notify_selection_changed()
     await asyncio.to_thread(
         TELEGRAM.enqueue,
         f"aloha-match-removed:{source_match_id}:{removed_at}",
@@ -942,55 +790,6 @@ def get_telegram_status() -> dict:
     }
 
 
-@app.get("/api/v1/polymarket/status")
-def get_polymarket_status() -> dict:
-    states = POLYMARKET.store.all()
-    return {
-        "mode": "read_only",
-        "order_execution_enabled": False,
-        "tracked_matches": len(states),
-        "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
-        "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
-        "markets": [POLYMARKET.get_match_state(source_id) for source_id in states],
-    }
-
-
-@app.get("/api/v1/polymarket/matches/{source_match_id}")
-def get_polymarket_match(source_match_id: str, budget_usdc: str | None = Query(default=None)) -> dict:
-    try:
-        state = POLYMARKET.get_match_state(source_match_id, budget_usdc)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if state is None:
-        raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
-    return state
-
-
-@app.get("/api/v1/polymarket/matches/{source_match_id}/history")
-async def get_polymarket_price_history(source_match_id: str, interval: str = Query(default="1d")) -> dict:
-    state = await asyncio.to_thread(POLYMARKET.store.get, source_match_id)
-    if state is None:
-        raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
-    try:
-        history = await POLYMARKET.fetch_history(state, interval)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Polymarket price history is temporarily unavailable.") from exc
-    return {"source_match_id": source_match_id, "interval": interval, "history": history}
-
-
-@app.post("/api/v1/polymarket/matches/{source_match_id}/refresh", dependencies=[Depends(require_api_token)])
-async def refresh_polymarket_match(source_match_id: str) -> dict:
-    selected_matches = await asyncio.to_thread(DB.selected_matches)
-    matches = {str(item.get("source_match_id")): item for item in selected_matches}
-    match = matches.get(source_match_id)
-    if match is None:
-        raise HTTPException(status_code=404, detail="Fixture is not in the Aloha selection queue.")
-    state = await POLYMARKET.refresh_match(match)
-    return await asyncio.to_thread(POLYMARKET.get_match_state, source_match_id) or state
-
-
 @app.get("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
 def get_bot_price_settings() -> dict:
     return DB.get_bot_settings()
@@ -1080,7 +879,7 @@ async def start_bot() -> dict:
 
 
 async def _start_bot_impl() -> dict:
-    account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
+    account = polymarket_account_status()
     live_work_pending = bool(
         DB.live_open_positions() or DB.live_orders_requiring_reconciliation()
     )
