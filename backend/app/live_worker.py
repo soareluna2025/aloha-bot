@@ -91,6 +91,7 @@ class LiveTradingEngine:
         self._resolution_checked_at: dict[str, datetime] = {}
         self._last_entry_scan_at: datetime | None = None
         self._last_queue_alert_check: datetime | None = None
+        self._last_wallet_sync_at: datetime | None = None
         self._trading_allowed = False
         self._geoblock_allowed = False
         self._last_gate_blocker: str | None = None
@@ -206,6 +207,13 @@ class LiveTradingEngine:
                 reconciled += 1
             if recover_redeems:
                 self.database.recover_live_redeem_submissions(now_text)
+            if (
+                not owns_sdk
+                and self._last_wallet_sync_at is not None
+                and (_utc_now() - self._last_wallet_sync_at).total_seconds() < 5
+            ):
+                return {"orders_reconciled": reconciled, "manual_positions_adopted": 0,
+                        "open_orders": 0, "wallet_sync_skipped": True}
             open_orders = await sdk.list_wallet_open_orders_all()
             wallet_positions = await sdk.list_positions_all()
             # Import authenticated manual SELL fills against already tracked positions
@@ -310,7 +318,8 @@ class LiveTradingEngine:
                     raise LiveTradingPreflightError("polymarket_position_state_mismatch", "Wallet positions do not match persisted LIVE positions after START synchronization.")
             except ValueError as exc:
                 raise LiveTradingPreflightError("polymarket_position_state_invalid", str(exc)) from exc
-            return {"orders_reconciled": reconciled, "manual_positions_adopted": adopted, "open_orders": len(open_orders)}
+            self._last_wallet_sync_at = _utc_now()
+            return {"orders_reconciled": reconciled, "manual_positions_adopted": adopted, "open_orders": len(open_orders), "wallet_sync_skipped": False}
         finally:
             if owns_sdk:
                 await sdk.close()
