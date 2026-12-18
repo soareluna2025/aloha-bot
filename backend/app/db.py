@@ -805,7 +805,7 @@ class Database:
                 )
                 conn.execute(
                     "UPDATE live_position_metadata SET original_invested=?,updated_at_utc=? WHERE position_id=?",
-                    (str(old_original + delta * price), now_utc, position_id),
+                    (str(old_original + delta_gross), now_utc, position_id),
                 )
             conn.execute(
                 "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
