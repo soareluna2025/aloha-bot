@@ -140,6 +140,7 @@ class PolymarketReadinessTests(unittest.TestCase):
         self.assertTrue(status["account_ready"])
         self.assertTrue(status["position_open"])
         self.assertTrue(status["can_start"])
+        self.assertFalse(status["can_stop"])
 
     def test_paper_position_does_not_allow_live_start_without_collateral(self):
         class FakeDatabase:
