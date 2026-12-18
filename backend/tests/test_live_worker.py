@@ -204,7 +204,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(positions[0]["filled_shares"], "2.5")
         self.assertEqual(positions[0]["average_entry_price"], "0.78")
         with self.db.connection() as conn:
-            adopted = conn.execute("SELECT COUNT(*) FROM orders WHERE idempotency_key LIKE 'live-wallet-adoption:%'").fetchone()[0]
+            adopted = conn.execute("SELECT COUNT(*) FROM orders WHERE idempotency_key LIKE 'wallet-adoption:v1:%'").fetchone()[0]
         self.assertEqual(adopted, 1)
 
     async def test_start_sync_reconciles_manual_sale_before_resuming_position_management(self):
