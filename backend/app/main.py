@@ -604,7 +604,15 @@ def dashboard_snapshot() -> dict:
             aloha_check["status"] = "unknown"
     account_status = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
     data["polymarket_account"] = account_status
-    data["bot"] = bot_dashboard_status(DB, account_status, engine_available=True)
+    bot_status = bot_dashboard_status(DB, account_status, engine_available=True)
+    if LIVE_START_IN_PROGRESS:
+        bot_status["state"] = "starting"
+        bot_status["can_start"] = False
+        bot_status["can_stop"] = True
+        bot_status["start_in_progress"] = True
+    else:
+        bot_status["start_in_progress"] = False
+    data["bot"] = bot_status
     data["paper"] = PAPER.status()
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
