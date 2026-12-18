@@ -256,17 +256,26 @@ class LiveTradingEngine:
                     continue
                 condition_id = str(_field(wallet_position, "condition_id", "") or "")
                 asset_id = str(_field(wallet_position, "asset_id", "") or "")
-                known = any(str(item.get("condition_id") or "") == condition_id and str(item.get("asset_id") or "") == asset_id for item in self.database.live_open_positions())
-                if known:
-                    continue
+                tracked = next((
+                    item for item in self.database.live_open_positions()
+                    if str(item.get("condition_id") or "") == condition_id
+                    and str(item.get("asset_id") or "") == asset_id
+                ), None)
                 mapped = []
-                for match in selected:
-                    source_id = str(match.get("source_match_id") or "")
-                    if not source_id:
-                        continue
-                    market = self.market_service.get_match_state(source_id)
-                    if market and str(market.get("market_id") or "").strip() and str(market.get("condition_id") or "") == condition_id and str(market.get("yes_asset_id") or "") == asset_id:
-                        mapped.append((match, market))
+                if tracked:
+                    mapped.append((
+                        tracked.get("match_payload") or {"source_match_id": tracked.get("source_match_id")},
+                        {"market_id": tracked.get("market_id"), "condition_id": condition_id,
+                         "yes_asset_id": asset_id},
+                    ))
+                else:
+                    for match in selected:
+                        source_id = str(match.get("source_match_id") or "")
+                        if not source_id:
+                            continue
+                        market = self.market_service.get_match_state(source_id)
+                        if market and str(market.get("market_id") or "").strip() and str(market.get("condition_id") or "") == condition_id and str(market.get("yes_asset_id") or "") == asset_id:
+                            mapped.append((match, market))
                 if len(mapped) != 1:
                     raise LiveTradingPreflightError("polymarket_unmapped_manual_position", "A wallet position was found but cannot be mapped uniquely to a selected Aloha match; START is blocked to prevent unmanaged exposure.")
                 match, market = mapped[0]
