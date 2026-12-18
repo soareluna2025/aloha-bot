@@ -801,8 +801,13 @@ class LiveTradingEngine:
                 if not self._geoblock_allowed:
                     self._enqueue_error(position_id, "server_ip_geoblock_unverified")
                     return
-                if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
+                wallet_positions = await sdk.list_positions_all()
+                if self._bot_state() != "running":
+                    return
+                if self._has_untracked_wallet_positions(wallet_positions):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
+                    return
+                if self._bot_state() != "running":
                     return
                 identity = self.database.mark_live_redeem_started(position_id, now_utc)
                 try:
@@ -867,10 +872,15 @@ class LiveTradingEngine:
                 self._enqueue_error(position_id, "minimum_sell_price_not_supported_by_market_tick")
                 return
             if best_bid >= min_sell_price and shares > 0:
-                if self._has_untracked_wallet_positions(await sdk.list_positions_all()):
+                wallet_positions = await sdk.list_positions_all()
+                if self._bot_state() != "running":
+                    return
+                if self._has_untracked_wallet_positions(wallet_positions):
                     self._enqueue_error(position_id, "wallet_position_size_mismatch")
                     return
                 if not await self._refresh_execution_gate(sdk, _utc_now(), force=True):
+                    return
+                if self._bot_state() != "running":
                     return
                 arguments = build_fak_sell_arguments(
                     str(position["asset_id"]), shares, min_price=min_sell_price,
