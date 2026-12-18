@@ -19,6 +19,7 @@ from eth_account.messages import encode_typed_data
 
 CLOB_BASE = "https://clob.polymarket.com"
 CHAIN_ID = 137
+DEPOSIT_WALLET_SIGNATURE_TYPE = 3
 PROFILE_USERNAME = "Laganenze"
 PROFILE_WALLET_ADDRESS = "0xe3de7d713fac453f61ff4cd6a82292d17ff33aca"
 AUTH_MESSAGE = "This message attests that I control the given wallet"
@@ -287,7 +288,7 @@ async def sync_private_account() -> dict[str, Any]:
             headers = _l2_headers(credentials, "GET", request_path, timestamp)
             response = await client.get(
                 f"{CLOB_BASE}{request_path}",
-                params={"asset_type": "COLLATERAL", "signature_type": 1},
+                params={"asset_type": "COLLATERAL", "signature_type": DEPOSIT_WALLET_SIGNATURE_TYPE},
                 headers=headers,
             )
             response.raise_for_status()

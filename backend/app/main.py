@@ -8,26 +8,30 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import timedelta
+import secrets
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 
 from .aloha import AlohaMatchBatch
 from .db import Database
-from .polymarket import PolymarketService
-from .paper import PaperEngine, polymarket_fee_calculator
+from .paper import PaperEngine
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
-from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router, PUBLIC_ACCOUNT_SYNC as POLYMARKET_ACCOUNT_SYNC
-from .polymarket_private_auth import run_private_account_sync
+from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
+from .polymarket_private_auth import run_private_account_sync, sync_private_account
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
+from .live_worker import LiveTradingEngine, LiveTradingPreflightError
+from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 if SYNTHETIC_PAPER_ENABLED:
@@ -41,9 +45,11 @@ with ALOHA_SCHEMA_PATH.open("r", encoding="utf-8") as schema_file:
 Draft202012Validator.check_schema(ALOHA_SCHEMA)
 ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=FormatChecker())
 DB = Database()
-POLYMARKET = PolymarketService(DB.path, DB)
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
+LIVE_ENGINE = LiveTradingEngine(DB, None, TELEGRAM)
+LIVE_START_IN_PROGRESS = False
+LIVE_START_CANCEL_REQUESTED = False
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
@@ -150,8 +156,8 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
 async def monitor_aloha_api() -> None:
     while True:
         try:
-            if mark_aloha_api_stale():
-                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+            if await asyncio.to_thread(mark_aloha_api_stale):
+                await sockets.request_dashboard_update()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -168,16 +174,6 @@ def require_paper_control_token(supplied: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid PAPER control credentials.")
 
 
-def _paper_fee_calculator(info: dict) -> Any:
-    if not isinstance(info, dict) or info.get("supported") is not True:
-        return None
-    try:
-        return polymarket_fee_calculator(Decimal(str(info["rate"])), Decimal(str(info["exponent"])))
-    except (KeyError, InvalidOperation, TypeError, ValueError):
-        return None
-
-
-
 async def handle_telegram_command(command_text: str, user_id: str, chat_id: str, update_id: int) -> str:
     parts = command_text.strip().split(maxsplit=1)
     command = parts[0].split("@", 1)[0].casefold()
@@ -187,7 +183,7 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
     if command in {"/paper_help", "/help"}:
         return "Comenzi PAPER: /paper_status, /paper_configure <USDC>, /paper_start, /paper_stop, /paper_reset_loss <motiv>. Nu există comenzi pentru ordine reale."
     if command == "/paper_status":
-        status = PAPER.status()
+        status = await asyncio.to_thread(PAPER.status)
         position = status.get("open_position")
         position_text = (
             f"Poziție: {position['source_match_id']} ({position['shares']} shares)."
@@ -203,30 +199,26 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
             amount = Decimal(argument)
         except (InvalidOperation, ValueError):
             return "Format invalid. Folosește /paper_configure 200"
-        result = PAPER.configure_balance(amount, event_key)
+        result = await asyncio.to_thread(PAPER.configure_balance, amount, event_key)
         if not result.get("ok"):
             return f"Configurare refuzată: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
+        await asyncio.to_thread(TELEGRAM.enqueue, f"paper-configured:{update_id}", f"PAPER — balanță virtuală configurată: {amount} USDC.")
         return f"Balanța virtuală PAPER a fost configurată la {amount} USDC. Motorul este încă oprit."
     if command == "/paper_start":
-        result = PAPER.start(event_key)
-        if not result.get("ok"):
-            return f"START refuzat: {result.get('reason')}."
-        # A successful /paper_start is intentionally silent: only BUY/SELL alerts are sent.
-        return ""
+        return "PAPER este suspendat până la integrarea datelor de piață prin contul privat Deposit Wallet."
     if command == "/paper_stop":
-        result = PAPER.stop(event_key)
+        result = await asyncio.to_thread(PAPER.stop, event_key)
         if not result.get("ok"):
             return f"STOP refuzat: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-stop:{update_id}", f"PAPER — STOP manual; stare: {result['state']}.")
+        await asyncio.to_thread(TELEGRAM.enqueue, f"paper-stop:{update_id}", f"PAPER — STOP manual; stare: {result['state']}.")
         return f"PAPER STOP: stare {result['state']}. Poziția deschisă va fi gestionată până la închidere/rezoluție."
     if command == "/paper_reset_loss":
         if not argument:
             return "Reset refuzat: adaugă motivul manual, de exemplu /paper_reset_loss verificare finalizată."
-        result = PAPER.manual_reset_loss_latch(event_key, argument, operator_confirmed=True)
+        result = await asyncio.to_thread(PAPER.manual_reset_loss_latch, event_key, argument, operator_confirmed=True)
         if not result.get("ok"):
             return f"Reset refuzat: {result.get('reason')}."
-        TELEGRAM.enqueue(f"paper-loss-reset:{update_id}", "PAPER — loss latch resetat manual prin Telegram.")
+        await asyncio.to_thread(TELEGRAM.enqueue, f"paper-loss-reset:{update_id}", "PAPER — loss latch resetat manual prin Telegram.")
         return "Loss latch resetat manual. PAPER rămâne oprit; folosește /paper_start separat."
     return "Comandă necunoscută. Folosește /paper_help."
 
@@ -278,106 +270,6 @@ def _paper_sell_message(result: dict) -> str:
         f"{status}\n"
         f"{result_label}"
     )
-
-
-async def paper_monitor_once() -> None:
-    account = PAPER.status()
-    state = account.get("state")
-    if state == "running" and not os.getenv("ALOHABOT_PAPER_CONTROL_TOKEN", "").strip() and not TELEGRAM.command_control_ready:
-        PAPER.stop(f"paper-control-token-missing:{iso_utc(utc_now())}")
-        account = PAPER.status()
-        state = account.get("state")
-    if state not in {"running", "stopping"}:
-        return
-    open_position = account.get("open_position")
-    if open_position:
-        source_id = str(open_position.get("source_match_id") or "")
-        market = POLYMARKET.get_match_state(source_id)
-        if not market:
-            return
-        if market.get("status") == "market_resolved" or market.get("market_closed") is True:
-            resolution = await POLYMARKET.fetch_resolution(market)
-            if resolution.get("resolved") is True:
-                result = PAPER.resolve_position(
-                    source_id, str(resolution["outcome"]), True,
-                    f"paper-resolution:{source_id}:{resolution['outcome']}",
-                )
-                # Market resolution closes the PAPER ledger, but it is not a sale.
-                # Telegram SELL alerts are reserved for a completed take-profit sale.
-            return
-        if market.get("status") != "matched":
-            return
-        book = market.get("book") if isinstance(market.get("book"), dict) else {}
-        bids = book.get("bids") if isinstance(book.get("bids"), list) else []
-        best_bid = max(
-            (Decimal(str(level.get("price"))) for level in bids if isinstance(level, dict)
-             and level.get("price") is not None),
-            default=Decimal("0"),
-        )
-        if best_bid < Decimal("0.99"):
-            return
-        fee_info = await POLYMARKET.fetch_fee_info(market)
-        result = PAPER.close_take_profit(
-            source_id, market, _paper_fee_calculator(fee_info), f"paper-sell:{source_id}",
-        )
-        if result.get("ok"):
-            TELEGRAM.enqueue(
-                f"paper-sell:v2:{source_id}",
-                _paper_sell_message(result),
-            )
-        return
-
-    if state != "running":
-        return
-    selected = DB.selected_matches()
-    eligible_selected = [
-        match for match in selected
-        if match.get("eligibility_state", "eligible") == "eligible"
-        and match.get("purchase_suspended") is not True
-        and within_selection_window(match)
-    ]
-    markets = {
-        str(match.get("source_match_id") or ""): POLYMARKET.get_match_state(str(match.get("source_match_id") or ""))
-        for match in eligible_selected if match.get("source_match_id")
-    }
-    queue = PAPER.evaluate_queue(eligible_selected, markets)
-    source_id = queue.get("selected")
-    if not source_id:
-        return
-    match = next((item for item in eligible_selected if str(item.get("source_match_id")) == source_id), None)
-    market = markets.get(source_id)
-    if not match or not market:
-        return
-    fee_info = await POLYMARKET.fetch_fee_info(market)
-    result = PAPER.open_position(
-        match, market, _paper_fee_calculator(fee_info), f"paper-buy:{source_id}",
-    )
-    if result.get("ok"):
-        TELEGRAM.enqueue(
-            f"paper-buy:v2:{source_id}",
-            _paper_buy_message(result.get("match_name") or source_id, result),
-        )
-
-
-def _paper_status_signature() -> str:
-    return json.dumps(PAPER.status(), sort_keys=True, separators=(",", ":"))
-
-
-async def monitor_paper() -> None:
-    previous = _paper_status_signature()
-    while True:
-        try:
-            await paper_monitor_once()
-            current = _paper_status_signature()
-            if current != previous:
-                previous = current
-                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            LOGGER.exception("PAPER monitor cycle failed")
-            # Operational errors remain in server logs; Telegram is reserved for BUY/SELL.
-        await asyncio.sleep(1)
 
 
 def _synthetic_local_time(value: str | None) -> str:
@@ -433,7 +325,8 @@ async def monitor_synthetic_paper() -> None:
             if opened and not previous_opened:
                 source_id = str(opened.get("source_match_id") or "unknown")
                 event_id = f"synthetic-paper-buy:{session_id}:{source_id}"
-                if not TELEGRAM.enqueue(
+                if not await asyncio.to_thread(
+                    TELEGRAM.enqueue,
                     event_id,
                     _synthetic_paper_buy_message(opened, current_status),
                 ):
@@ -442,7 +335,8 @@ async def monitor_synthetic_paper() -> None:
             if closed and not previous_status.get("closed_position"):
                 source_id = str(closed.get("source_match_id") or "unknown")
                 event_id = f"synthetic-paper-sell:{session_id}:{source_id}"
-                if not TELEGRAM.enqueue(
+                if not await asyncio.to_thread(
+                    TELEGRAM.enqueue,
                     event_id,
                     _synthetic_paper_sell_message(closed, current_status),
                 ):
@@ -450,7 +344,7 @@ async def monitor_synthetic_paper() -> None:
             current = json.dumps(current_status, sort_keys=True, separators=(",", ":"))
             if current != previous:
                 previous = current
-                await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+                await sockets.request_dashboard_update()
             previous_status = current_status
         except asyncio.CancelledError:
             raise
@@ -462,7 +356,6 @@ async def monitor_synthetic_paper() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
-    POLYMARKET.initialize()
     TELEGRAM.initialize()
     if TELEGRAM.configured and TELEGRAM.authorized_user_id:
         try:
@@ -473,11 +366,9 @@ async def lifespan(_: FastAPI):
         except Exception:
             TELEGRAM._command_polling_healthy = False
             LOGGER.exception("Initial Telegram command-control verification failed")
-    PAPER.reconcile()
-    worker = asyncio.create_task(POLYMARKET.run(), name="polymarket-read-only")
+    await asyncio.to_thread(PAPER.reconcile)
+    await sockets.start()
     aloha_monitor = asyncio.create_task(monitor_aloha_api(), name="aloha-api-heartbeat")
-    paper_monitor = asyncio.create_task(monitor_paper(), name="paper-trading-monitor")
-    account_sync_worker = asyncio.create_task(POLYMARKET_ACCOUNT_SYNC.run(), name="polymarket-public-account-sync")
     private_account_sync_worker = asyncio.create_task(run_private_account_sync(), name="polymarket-private-account-sync")
     synthetic_paper_monitor = (
         asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
@@ -488,22 +379,13 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         aloha_monitor.cancel()
-        paper_monitor.cancel()
-        account_sync_worker.cancel()
         private_account_sync_worker.cancel()
         if synthetic_paper_monitor is not None:
             synthetic_paper_monitor.cancel()
         telegram_worker.cancel()
+        await LIVE_ENGINE.close()
         try:
             await aloha_monitor
-        except asyncio.CancelledError:
-            pass
-        try:
-            await paper_monitor
-        except asyncio.CancelledError:
-            pass
-        try:
-            await account_sync_worker
         except asyncio.CancelledError:
             pass
         try:
@@ -519,27 +401,68 @@ async def lifespan(_: FastAPI):
             await telegram_worker
         except asyncio.CancelledError:
             pass
-        worker.cancel()
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+        await sockets.stop()
         await TELEGRAM.close()
-        await POLYMARKET.close()
 
 
 app = FastAPI(
     title="Aloha-Bot API",
     version="0.2.0",
-    description="Aloha selected-match ingestion and dashboard. Trading execution remains disabled.",
+    description="Aloha selected-match dashboard with LIVE execution behind explicit START and read-only wallet, approval, and server-IP geoblock preflight. No automatic approvals.",
     lifespan=lifespan,
 )
 app.include_router(polymarket_account_router)
 
 
 class DashboardSockets:
+    BROADCAST_INTERVAL_SECONDS = 1.0
+
     def __init__(self) -> None:
         self.clients: set[WebSocket] = set()
+        self._update_requested = asyncio.Event()
+        self._update_task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        if self._update_task is None or self._update_task.done():
+            # Lifespans can restart under tests; bind a fresh Event to the active loop.
+            self._update_requested = asyncio.Event()
+            self._update_task = asyncio.create_task(self._run_updates(), name="dashboard-broadcast-coalescer")
+
+    async def stop(self) -> None:
+        task = self._update_task
+        self._update_task = None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def request_dashboard_update(self) -> None:
+        if self._update_task is None or self._update_task.done():
+            payload = await asyncio.to_thread(dashboard_snapshot)
+            await self.broadcast({"type": "dashboard", "data": payload})
+            return
+        self._update_requested.set()
+
+    async def _run_updates(self) -> None:
+        loop = asyncio.get_running_loop()
+        last_broadcast = 0.0
+        while True:
+            await self._update_requested.wait()
+            self._update_requested.clear()
+            delay = max(0.0, self.BROADCAST_INTERVAL_SECONDS - (loop.time() - last_broadcast))
+            if delay:
+                await asyncio.sleep(delay)
+            self._update_requested.clear()
+            try:
+                snapshot = await asyncio.to_thread(dashboard_snapshot)
+                await self.broadcast({"type": "dashboard", "data": snapshot})
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("Dashboard snapshot broadcast failed")
+            last_broadcast = loop.time()
 
     async def connect(self, socket: WebSocket) -> None:
         await socket.accept()
@@ -563,10 +486,9 @@ sockets = DashboardSockets()
 
 
 async def broadcast_market_update() -> None:
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
 
 
-POLYMARKET._update_callback = broadcast_market_update
 TELEGRAM.set_update_callback(broadcast_market_update)
 
 
@@ -586,23 +508,56 @@ def dashboard_snapshot() -> dict:
                 aloha_check["status"] = "stale"
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
-    account_status = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
+    account_status = polymarket_account_status()
     data["polymarket_account"] = account_status
-    data["bot"] = bot_dashboard_status(DB, account_status, engine_available=False)
+    bot_status = bot_dashboard_status(DB, account_status, engine_available=False)
+    if LIVE_START_IN_PROGRESS:
+        bot_status["state"] = "starting"
+        bot_status["can_start"] = False
+        bot_status["can_stop"] = True
+        bot_status["start_in_progress"] = True
+    else:
+        bot_status["start_in_progress"] = False
+    data["bot"] = bot_status
     data["paper"] = PAPER.status()
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
         data["synthetic_paper"] = SYNTHETIC_PAPER.status()
-    states = POLYMARKET.store.all()
-    data["polymarket"] = {
-        "mode": "read_only",
-        "order_execution_enabled": False,
-        "tracked_matches": len(states),
-        "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
-        "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
-        "markets": [POLYMARKET.get_match_state(source_id) for source_id in states],
-    }
     return data
+
+
+@app.post("/api/v1/auth/login")
+async def dashboard_login(payload: dict) -> JSONResponse:
+    password = payload.get("password") if isinstance(payload, dict) else None
+    if not isinstance(password, str) or len(password) > 1024 or not dashboard_password_is_valid(password):
+        raise HTTPException(status_code=401, detail="Parolă incorectă.")
+    now = utc_now()
+    token = secrets.token_urlsafe(48)
+    expires = now + timedelta(days=30)
+    await asyncio.to_thread(create_dashboard_session, token, iso_utc(now), iso_utc(expires))
+    result = JSONResponse({"authenticated": True, "expires_at_utc": iso_utc(expires)})
+    result.set_cookie(
+        key=SESSION_COOKIE_NAME, value=token, max_age=30 * 24 * 60 * 60,
+        expires=30 * 24 * 60 * 60, path="/", secure=False, httponly=True,
+        samesite="strict",
+    )
+    result.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@app.get("/api/v1/auth/session")
+def dashboard_session(request: Request) -> dict:
+    valid = dashboard_session_is_valid(request.cookies.get(SESSION_COOKIE_NAME))
+    return {"authenticated": valid}
+
+
+@app.post("/api/v1/auth/logout")
+def dashboard_logout(request: Request) -> JSONResponse:
+    revoke_dashboard_session(request.cookies.get(SESSION_COOKIE_NAME), iso_utc(utc_now()))
+    result = JSONResponse({"authenticated": False})
+    result.delete_cookie(key=SESSION_COOKIE_NAME, path="/", secure=False, httponly=True, samesite="strict")
+    result.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @app.get("/health")
@@ -613,10 +568,10 @@ def health() -> dict:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
-@app.get("/api/v1/dashboard")
-def get_dashboard() -> dict:
+@app.get("/api/v1/dashboard", dependencies=[Depends(require_api_token)])
+async def get_dashboard() -> dict:
     try:
-        return dashboard_snapshot()
+        return await asyncio.to_thread(dashboard_snapshot)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Dashboard data unavailable") from exc
 
@@ -634,35 +589,31 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
         item["updated_at_utc"] = iso_utc(match.updated_at_utc)
         normalized.append(item)
     try:
-        with DB.connection() as conn:
-            previous_aloha = conn.execute(
-                "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
-            ).fetchone()
-            previous_match_ids = {
-                str(row["source_match_id"])
-                for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
-            }
-        previous_queue_count = len(DB.dashboard()["selected_matches"])
-        counts = DB.ingest_aloha_matches(normalized, received_at)
-        with DB.connection() as conn:
-            conn.execute(
-                """INSERT INTO service_checks(service,status,checked_at_utc,detail)
-                   VALUES('aloha_api','connected',?,?)
-                   ON CONFLICT(service) DO UPDATE SET status=excluded.status,
-                   checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
-                (received_at, f"Authenticated AlohaScan batch accepted; matches={len(normalized)}."),
-            )
-        if counts["inserted"] or counts["updated"]:
-            POLYMARKET.notify_selection_changed()
-        current_queue_count = len(DB.dashboard()["selected_matches"])
-        if (
-            (previous_queue_count > 10 and current_queue_count <= 10)
-            or (previous_queue_count == 0 and current_queue_count == 10)
-        ):
-            TELEGRAM.enqueue(
-                f"aloha-queue-10:{batch.batch_id or received_at}",
-                f"ALOHA-BOT — în „Următorul meci” au rămas {current_queue_count} meciuri.",
-            )
+        def load_ingest_context():
+            with DB.connection() as conn:
+                previous = conn.execute(
+                    "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
+                ).fetchone()
+                match_ids = {
+                    str(row["source_match_id"])
+                    for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
+                }
+            return previous, match_ids
+
+        previous_aloha, previous_match_ids = await asyncio.to_thread(load_ingest_context)
+        counts = await asyncio.to_thread(DB.ingest_aloha_matches, normalized, received_at)
+
+        def record_ingest_heartbeat():
+            with DB.connection() as conn:
+                conn.execute(
+                    """INSERT INTO service_checks(service,status,checked_at_utc,detail)
+                       VALUES('aloha_api','connected',?,?)
+                       ON CONFLICT(service) DO UPDATE SET status=excluded.status,
+                       checked_at_utc=excluded.checked_at_utc,detail=excluded.detail""",
+                    (received_at, f"Authenticated AlohaScan batch accepted; matches={len(normalized)}."),
+                )
+
+        await asyncio.to_thread(record_ingest_heartbeat)
         if counts["inserted"] > 0:
             inserted_matches = [
                 item for item in normalized
@@ -673,18 +624,20 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             ))
             fingerprint = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()[:24]
             event_id = f"aloha-ingest:{batch.batch_id or fingerprint}"
-            TELEGRAM.enqueue(
+            await asyncio.to_thread(
+                TELEGRAM.enqueue,
                 event_id,
                 "ALOHA-BOT — selecția de meciuri a fost sincronizată. "
                 f"Noi: {counts['inserted']}; actualizate: {counts['updated']}; "
                 f"duplicate: {counts['duplicates']}; învechite: {counts['stale']}.",
             )
         if previous_aloha and previous_aloha["status"] != "connected":
-            TELEGRAM.enqueue(
+            await asyncio.to_thread(
+                TELEGRAM.enqueue,
                 f"service:aloha_api:connected:{received_at}",
                 "ALOHA-BOT — conexiunea Aloha API a fost RESTABILITĂ.",
             )
-        await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+        await sockets.request_dashboard_update()
         return {
             "status": "accepted",
             "batch_id": batch.batch_id,
@@ -701,15 +654,15 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
 async def remove_aloha_match(source_match_id: str, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
     removed_at = iso_utc(utc_now())
-    removed = DB.remove_selected_match(source_match_id, removed_at)
+    removed = await asyncio.to_thread(DB.remove_selected_match, source_match_id, removed_at)
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
-    POLYMARKET.notify_selection_changed()
-    TELEGRAM.enqueue(
+    await asyncio.to_thread(
+        TELEGRAM.enqueue,
         f"aloha-match-removed:{source_match_id}:{removed_at}",
         f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
     )
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return {"status": "removed", "source_match_id": source_match_id}
 
 
@@ -740,11 +693,7 @@ def configure_paper(payload: dict, x_paper_control_token: str | None = Header(de
 @app.post("/api/v1/paper/start")
 def start_paper(x_paper_control_token: str | None = Header(default=None)) -> dict:
     require_paper_control_token(x_paper_control_token)
-    result = PAPER.start(f"paper-start:{iso_utc(utc_now())}")
-    if not result.get("ok"):
-        raise HTTPException(status_code=409, detail=result.get("reason", "PAPER start refused."))
-    TELEGRAM.enqueue(f"paper-start:{iso_utc(utc_now())}", "PAPER — monitorizarea simulată a fost pornită manual.")
-    return result
+    raise HTTPException(status_code=503, detail="PAPER is suspended until private Deposit Wallet market data is integrated.")
 
 
 @app.post("/api/v1/paper/stop")
@@ -787,7 +736,7 @@ async def start_synthetic_paper(x_paper_control_token: str | None = Header(defau
     result = SYNTHETIC_PAPER.start()
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER start refused."))
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return result
 
 
@@ -797,7 +746,7 @@ async def stop_synthetic_paper(x_paper_control_token: str | None = Header(defaul
     result = SYNTHETIC_PAPER.stop()
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER stop refused."))
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return result
 
 
@@ -807,7 +756,7 @@ async def close_synthetic_paper_position(x_paper_control_token: str | None = Hea
     result = SYNTHETIC_PAPER.close_position()
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason", "Synthetic PAPER close refused."))
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    await sockets.request_dashboard_update()
     return result
 
 
@@ -827,77 +776,89 @@ def get_telegram_status() -> dict:
     }
 
 
-@app.get("/api/v1/polymarket/status")
-def get_polymarket_status() -> dict:
-    states = POLYMARKET.store.all()
-    return {
-        "mode": "read_only",
-        "order_execution_enabled": False,
-        "tracked_matches": len(states),
-        "matched_markets": sum(1 for item in states.values() if item.get("status") == "matched"),
-        "needs_review": sum(1 for item in states.values() if item.get("status") in ("ambiguous", "unsupported_protocol")),
-        "markets": [POLYMARKET.get_match_state(source_id) for source_id in states],
-    }
-
-
-@app.get("/api/v1/polymarket/matches/{source_match_id}")
-def get_polymarket_match(source_match_id: str, budget_usdc: str | None = Query(default=None)) -> dict:
-    try:
-        state = POLYMARKET.get_match_state(source_match_id, budget_usdc)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if state is None:
-        raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
-    return state
-
-
-@app.get("/api/v1/polymarket/matches/{source_match_id}/history")
-async def get_polymarket_price_history(source_match_id: str, interval: str = Query(default="1d")) -> dict:
-    state = POLYMARKET.store.get(source_match_id)
-    if state is None:
-        raise HTTPException(status_code=404, detail="No Polymarket discovery record for this Aloha fixture.")
-    try:
-        history = await POLYMARKET.fetch_history(state, interval)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Polymarket price history is temporarily unavailable.") from exc
-    return {"source_match_id": source_match_id, "interval": interval, "history": history}
-
-
-@app.post("/api/v1/polymarket/matches/{source_match_id}/refresh")
-async def refresh_polymarket_match(source_match_id: str) -> dict:
-    matches = {str(item.get("source_match_id")): item for item in DB.selected_matches()}
-    match = matches.get(source_match_id)
-    if match is None:
-        raise HTTPException(status_code=404, detail="Fixture is not in the Aloha selection queue.")
-    state = await POLYMARKET.refresh_match(match)
-    return POLYMARKET.get_match_state(source_match_id) or state
-
-
-@app.get("/api/v1/bot/settings")
+@app.get("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
 def get_bot_price_settings() -> dict:
     return DB.get_bot_settings()
 
 
-@app.put("/api/v1/bot/settings")
-def update_bot_price_settings(payload: dict) -> dict:
-    raw_value = payload.get("max_buy_price_cents") if isinstance(payload, dict) else None
+def _price_cents_x100(raw_value: Any, *, field: str, minimum: Decimal, maximum: Decimal) -> int:
     if isinstance(raw_value, bool):
-        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
+        raise HTTPException(status_code=422, detail=f"{field} must have at most two decimal places.")
     try:
         value = Decimal(str(raw_value))
     except (InvalidOperation, TypeError, ValueError):
-        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
-    if not value.is_finite() or value != value.to_integral_value() or value < 60 or value > 95:
-        raise HTTPException(status_code=422, detail="max_buy_price_cents must be an integer from 60 to 95.")
-    return DB.update_bot_settings(int(value), iso_utc(utc_now()))
+        raise HTTPException(status_code=422, detail=f"{field} must be a valid decimal price.")
+    scaled = value * Decimal("100")
+    if (not value.is_finite() or value < minimum or value > maximum
+            or scaled != scaled.to_integral_value()):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field} must be between {minimum:.2f} and {maximum:.2f} cents with at most two decimal places.",
+        )
+    return int(scaled)
 
 
-@app.post("/api/v1/bot/start")
+@app.put("/api/v1/bot/settings", dependencies=[Depends(require_api_token)])
+def update_bot_price_settings(payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Settings payload must be an object.")
+    current = DB.get_bot_settings()
+    if "max_buy_price_cents_exact" in payload:
+        buy_x100 = _price_cents_x100(
+            payload["max_buy_price_cents_exact"], field="max_buy_price_cents_exact",
+            minimum=Decimal("60"), maximum=Decimal("95"),
+        )
+    elif "max_buy_price_cents" in payload:
+        buy_x100 = _price_cents_x100(
+            payload["max_buy_price_cents"], field="max_buy_price_cents",
+            minimum=Decimal("60"), maximum=Decimal("95"),
+        )
+    else:
+        buy_x100 = int(current["max_buy_price_cents_x100"])
+
+    if "min_sell_price_cents_exact" in payload:
+        sell_x100 = _price_cents_x100(
+            payload["min_sell_price_cents_exact"], field="min_sell_price_cents_exact",
+            minimum=Decimal("80"), maximum=Decimal("99.99"),
+        )
+    else:
+        sell_x100 = int(current["min_sell_price_cents_x100"])
+
+    mode = payload.get("stake_mode", current["stake_mode"])
+    if mode not in ("fixed", "unlimited"):
+        raise HTTPException(status_code=422, detail="stake_mode must be fixed or unlimited.")
+    raw_amount = payload.get("stake_amount_usdc", current["stake_amount_usdc"])
+    if isinstance(raw_amount, bool):
+        raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    try:
+        amount = Decimal(str(raw_amount))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    if not amount.is_finite() or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
+        raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    return DB.update_bot_settings(
+        buy_x100 // 100, iso_utc(utc_now()), mode, int(amount),
+        max_buy_price_cents_x100=buy_x100,
+        min_sell_price_cents_x100=sell_x100,
+    )
+
+
+@app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
-    account = polymarket_account_status(POLYMARKET_ACCOUNT_SYNC.snapshot())
-    account_ready, blockers = polymarket_account_readiness(account)
+    raise HTTPException(
+        status_code=503,
+        detail={"code": "private_market_data_not_integrated", "message": "LIVE este suspendat până când cotațiile, comisioanele și rezoluțiile sunt conectate prin contul privat Deposit Wallet."},
+    )
+
+
+async def _start_bot_impl() -> dict:
+    account = polymarket_account_status()
+    live_work_pending = bool(
+        DB.live_open_positions() or DB.live_orders_requiring_reconciliation()
+    )
+    account_ready, blockers = polymarket_account_readiness(
+        account, allow_zero_collateral=live_work_pending,
+    )
     if not account_ready:
         raise HTTPException(
             status_code=409,
@@ -907,51 +868,116 @@ async def start_bot() -> dict:
                 "blockers": blockers,
             },
         )
-    # Fail closed until the real trading engine and its execution/reconciliation loop exist.
-    raise HTTPException(
-        status_code=503,
-        detail={
-            "code": "trading_engine_not_implemented",
-            "message": "Contul este pregătit, dar motorul real de tranzacționare nu este încă implementat.",
-        },
-    )
+    if LIVE_START_CANCEL_REQUESTED:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
+        )
+    try:
+        preflight = await LIVE_ENGINE.preflight()
+    except LiveTradingPreflightError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        LOGGER.exception("LIVE trading preflight failed")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "live_preflight_failed",
+                    "message": "Verificarea LIVE read-only nu a putut fi finalizată."},
+        ) from exc
 
+    if LIVE_START_CANCEL_REQUESTED:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
+        )
 
-@app.post("/api/v1/bot/stop")
-async def stop_bot() -> dict:
     now = iso_utc(utc_now())
     with DB.connection() as conn:
-        current = conn.execute("SELECT state FROM bot_state WHERE id=1").fetchone()
-        current_state = str(current["state"]) if current else "stopped"
-        if current_state not in {"running", "stopping"}:
+        current = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+        if current is None:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "live_engine_control_missing",
+                        "message": "Starea de siguranță LIVE nu este inițializată."},
+            )
+        if str(current["state"]) != "stopped":
             raise HTTPException(
                 status_code=409,
-                detail={"code": "bot_not_running", "message": "Botul nu rulează."},
+                detail={"code": "bot_not_stopped", "message": "Botul nu este în starea stopped."},
             )
-        open_position = conn.execute(
-            "SELECT 1 FROM positions WHERE status IN ('open','partially_filled','closing') LIMIT 1"
-        ).fetchone()
-        next_state = "stopping" if open_position else "stopped"
-        message = (
-            "STOP solicitat: poziția existentă este gestionată până la închidere."
-            if open_position else "Botul este oprit."
+        conn.execute(
+            "UPDATE live_engine_control SET state='running',message=?,updated_at_utc=? WHERE id=1",
+            ("LIVE pornit după verificările read-only ale contului și portofelului.", now),
         )
         conn.execute(
-            "UPDATE bot_state SET state=?,message=?,updated_at_utc=? WHERE id=1",
-            (next_state, message, now),
+            "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+            ("live_bot_started", json.dumps(preflight, separators=(",", ":")), now),
         )
-    await sockets.broadcast({"type": "dashboard", "data": dashboard_snapshot()})
+    LIVE_ENGINE.notify_start()
+    try:
+        DB.maybe_enqueue_live_queue_low_notification(now)
+    except Exception:
+        LOGGER.exception("Could not enqueue low-match Telegram warning on LIVE start")
+    await sockets.request_dashboard_update()
+    return {"state": "running", "message": "LIVE bot pornit.", "preflight": preflight}
+
+
+@app.post("/api/v1/bot/stop", dependencies=[Depends(require_api_token)])
+async def stop_bot() -> dict:
+    global LIVE_START_CANCEL_REQUESTED
+    if LIVE_START_IN_PROGRESS and LIVE_ENGINE._bot_state() == "stopped":
+        LIVE_START_CANCEL_REQUESTED = True
+        message = "START a fost anulat înainte ca motorul LIVE să pornească."
+        await sockets.request_dashboard_update()
+        return {"state": "stopped", "message": message}
+    now = iso_utc(utc_now())
+    result = await LIVE_ENGINE.request_stop(now)
+    if result.get("ok") is not True:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": result.get("code") or "bot_not_running", "message": "Botul nu rulează."},
+        )
+    next_state = str(result["state"])
+    message = str(result["message"])
+    try:
+        TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
+    except Exception:
+        LOGGER.exception("Could not enqueue Telegram STOP notification")
+    await sockets.request_dashboard_update()
     return {"state": next_state, "message": message}
 
 
 @app.websocket("/ws/dashboard")
 async def dashboard_websocket(socket: WebSocket) -> None:
-    await sockets.connect(socket)
+    await socket.accept()
+    cookie_token = socket.cookies.get(SESSION_COOKIE_NAME)
     try:
-        await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
+        cookie_valid = await asyncio.to_thread(dashboard_session_is_valid, cookie_token)
+    except HTTPException:
+        await socket.close(code=1011, reason="Session store unavailable.")
+        return
+    if not cookie_valid:
+        try:
+            authentication = await asyncio.wait_for(socket.receive_json(), timeout=10)
+        except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
+            await socket.close(code=4401, reason="Authentication required.")
+            return
+        supplied_token = authentication.get("token") if isinstance(authentication, dict) and authentication.get("type") == "authenticate" else None
+        if not api_token_is_valid(supplied_token):
+            await socket.close(code=4401, reason="Unauthorized.")
+            return
+    sockets.clients.add(socket)
+    try:
+        initial_snapshot = await asyncio.to_thread(dashboard_snapshot)
+        await socket.send_json({"type": "dashboard", "data": initial_snapshot})
         while True:
-            await asyncio.sleep(15)
-            await socket.send_json({"type": "dashboard", "data": dashboard_snapshot()})
+            try:
+                await asyncio.wait_for(socket.receive_text(), timeout=25)
+            except asyncio.TimeoutError:
+                await socket.send_json({"type": "heartbeat", "at_utc": iso_utc(utc_now())})
     except WebSocketDisconnect:
         sockets.disconnect(socket)
     except Exception:

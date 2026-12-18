@@ -378,3 +378,15 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Documentația Render TEST indică feed AlohaScan neconectat; logurile request pentru endpointul de ingestie nu au returnat înregistrări în fereastra consultată. Nu s-a accesat AlohaScan și nu s-a trimis un payload real.
 - Rezultat: revizie statică PASS; flux real AlohaScan → TEST NEVERIFICAT. Următorul pas este confirmarea contractelor DELETE/red-card și probă controlată pe TEST cu token separat.
 - Fără modificări de cod, Render, Production sau AlohaScan.
+
+
+## 2026-12-16 — Deposit Wallet API security and read-only SDK preparation
+
+- Implemented fail-closed `ALOHABOT_API_TOKEN` protection for dashboard, bot settings/start/stop, Polymarket match refresh, all Polymarket account routes, and dashboard WebSocket first-message authentication. AlohaScan ingestion auth and route remain unchanged.
+- Frontend requests now send a runtime-entered Bearer token held in sessionStorage for the current browser session; no token value is committed.
+- Installer prepared to allow HTTP :8080 only on `tailscale0` and deny other inbound interfaces. It was not executed.
+- SDK 0.24.0 source verified: `AsyncSecureClient.create()` accepts `credentials: ApiKeyCreds` and can run wallet-readiness logic that deploys an undeployed Deposit Wallet.
+- Added read-only deployment preflight, exact `deployed is True` guard, active saved CLOB key precheck, systemd owner-key credential reader, identity validation, and protected `/api/v1/polymarket/account/sdk-identity` diagnostic route.
+- Disabled the legacy Session Key SDK adapter. MetaMask CLOB credential bootstrap remains until the SDK identity check passes on Stockholm.
+- CI audit: 14 checks, 0 findings; API/security and SDK simulation tests pass. Live Polymarket probes remain skipped.
+- No owner key provisioned, no server deployment, no script/UFW execution, no service restart, no live SDK connection, and no financial transaction.

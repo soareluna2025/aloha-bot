@@ -26,8 +26,11 @@ class FakeResponse:
 
 
 class PrivateSyncClient:
+    instances = []
+
     def __init__(self, timeout=None):
         self.calls = []
+        self.__class__.instances.append(self)
 
     async def __aenter__(self):
         return self
@@ -59,6 +62,7 @@ class PrivateSyncClient:
 
 class PolymarketPrivateAuthTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        PrivateSyncClient.instances.clear()
         auth.PRIVATE_ACCOUNT_SNAPSHOT.clear()
         auth.PRIVATE_ACCOUNT_SNAPSHOT.update({
             "status": "not_synced", "balance": None, "open_orders": None,
@@ -105,6 +109,8 @@ class PolymarketPrivateAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["reserved_usdc"], "4.6")
         self.assertEqual(snapshot["available_usdc"], "20.4")
         self.assertEqual(snapshot["balance"]["balance"], "25000000")
+        balance_calls = [call for call in PrivateSyncClient.instances[-1].calls if call[0].endswith("/balance-allowance")]
+        self.assertEqual(balance_calls[0][1], {"asset_type": "COLLATERAL", "signature_type": 3})
 
     def test_reserved_collateral_refuses_incomplete_or_invalid_order_data(self):
         self.assertIsNone(auth._reserved_buy_collateral([

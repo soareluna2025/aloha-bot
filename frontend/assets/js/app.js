@@ -3,7 +3,52 @@
 
   const $ = (id) => document.getElementById(id);
   const API_BASE = "";
-  const state = { connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, buyPriceDirty: false, buyPriceSavePending: false, authInProgress: false, maxBuyPriceCents: 85, polymarketByMatch: new Map() };
+  const nativeFetch = window.fetch.bind(window);
+  const API_FETCH_TIMEOUT_MS = 9000;
+
+  function fetchWithTimeout(url, options = {}, timeoutMs = API_FETCH_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    return nativeFetch(url, { ...options, signal: controller.signal }).finally(() => window.clearTimeout(timeout));
+  }
+
+  function apiHeaders(headers = {}) { return { ...headers }; }
+  function showLogin(message = "") {
+    state.authenticated = false;
+    if (state.socket) { const current = state.socket; state.socket = null; current.close(); }
+    if ($("loginOverlay")) $("loginOverlay").hidden = false;
+    if ($("loginError")) $("loginError").textContent = message;
+    setConnection(false, "AUTENTIFICARE NECESARĂ");
+  }
+  function hideLogin() {
+    state.authenticated = true;
+    $("loginOverlay").hidden = true;
+    $("loginError").textContent = "";
+  }
+  async function loginWithPassword(password) {
+    const button = $("loginButton");
+    button.disabled = true;
+    try {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/auth/login", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ password }), cache: "no-store"
+      });
+      if (!response.ok) throw new Error(response.status === 401 ? "Parolă incorectă." : "Autentificarea nu este disponibilă.");
+      hideLogin();
+      await refresh();
+      connectSocket();
+    } catch (error) { showLogin(error.message || "Autentificare eșuată."); }
+    finally { button.disabled = false; $("loginPassword").value = ""; }
+  }
+  async function logoutDashboard() {
+    try { await fetchWithTimeout(API_BASE + "/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" }); }
+    finally {
+      if (state.socket) state.socket.close();
+      showLogin("Sesiunea a fost închisă.");
+    }
+  }
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, botStatusExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -41,7 +86,6 @@
 
   function renderConnections(connections) {
     const map = [
-      ["polymarket", "connectionPolymarket"],
       ["aloha_api", "connectionAloha"],
       ["telegram", "connectionTelegram"],
       ["sqlite", "connectionSqlite"]
@@ -55,7 +99,7 @@
       $(id).className = "connection-status " + statusClass(status);
       if (statusClass(status) === "online") online++;
     }
-    text("connectivitySummary", online + " DIN 4 ACTIVE");
+    text("connectivitySummary", online + " DIN 3 ACTIVE");
     $("connectivityContent").hidden = !state.connectivityExpanded;
     $("connectivityToggle").setAttribute("aria-expanded", String(state.connectivityExpanded));
     $("connectivityToggle").classList.toggle("is-expanded", state.connectivityExpanded);
@@ -239,22 +283,12 @@
       const competitionName = String(item.competition || "").trim();
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
-      const marketState = state.polymarketByMatch.get(key);
-      const bestAskCents = marketState && marketState.status === "matched" && marketState.quote_valid === true
-        ? (marketState.over_05_yes_best_ask_cents_exact ?? marketState.over_05_yes_best_ask_cents) : null;
-      els.price.textContent = bestAskCents !== null && bestAskCents !== undefined && Number.isFinite(Number(bestAskCents))
-        ? Number(bestAskCents).toFixed(1).replace(".", ",") + "¢" : "—";
-      const quoteTimestamp = marketState && marketState.quote_confirmed_at_utc;
-      const quoteSource = marketState && marketState.quote_connection;
-      els.priceUpdated.dataset.quoteTimestamp = quoteTimestamp || "";
-      els.priceUpdated.dataset.quoteSource = quoteSource || "";
-      els.priceUpdated.textContent = quoteTimestamp ? formatQuoteAge(quoteTimestamp, quoteSource) : "AȘTEPTARE PREȚ";
-      els.priceUpdated.title = quoteTimestamp
-        ? "Ora confirmării la server: " + quoteTimestamp
-        : "Nu a fost primită încă o confirmare de preț.";
-      els.price.title = quoteTimestamp
-        ? "Ultima confirmare Order Book la server: " + quoteTimestamp
-        : "Preț indisponibil sau neconfirmat";
+      els.price.textContent = "—";
+      els.priceUpdated.textContent = "COTAȚIE PRIVATĂ ÎN AȘTEPTARE";
+      els.priceUpdated.dataset.quoteTimestamp = "";
+      els.priceUpdated.dataset.quoteSource = "";
+      els.priceUpdated.title = "Cotațiile vor fi furnizate de integrarea privată Deposit Wallet.";
+      els.price.title = "Cotație indisponibilă până la integrarea privată.";
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
@@ -331,8 +365,8 @@
       const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
       if (!Array.isArray(accounts) || !accounts[0]) throw new Error("MetaMask nu a furnizat un cont.");
       const signer = String(accounts[0]);
-      const challengeResponse = await fetch(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
-        method: "POST", headers: { Accept: "application/json" }, cache: "no-store"
+      const challengeResponse = await fetchWithTimeout(API_BASE + "/api/v1/polymarket/account/auth-challenge", {
+        method: "POST", headers: apiHeaders({ Accept: "application/json" }), cache: "no-store"
       });
       const challenge = await challengeResponse.json().catch(() => ({}));
       if (!challengeResponse.ok) throw new Error(challenge.detail || "Serverul nu a putut crea provocarea de autentificare.");
@@ -345,9 +379,9 @@
         method: "eth_signTypedData_v4",
         params: [signer, JSON.stringify(typedData)]
       });
-      const authorizationResponse = await fetch(API_BASE + "/api/v1/polymarket/account/authorize", {
+      const authorizationResponse = await fetchWithTimeout(API_BASE + "/api/v1/polymarket/account/authorize", {
         method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        headers: apiHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
         cache: "no-store",
         body: JSON.stringify({ challenge_id: challenge.challenge_id, signature })
       });
@@ -372,60 +406,121 @@
   function renderPolymarketAccount(account) {
     if (!account || typeof account !== "object") return;
     const profile = account.profile || {};
-    const identity = account.identity || {};
     const connection = account.connection || {};
-    const authentication = account.authentication || {};
     const data = account.account_data || {};
     const balance = data.balance || {};
-    const portfolio = data.portfolio_value || {};
     const positions = data.positions || {};
-    const orders = data.open_orders || {};
-    const activity = data.activity || {};
     const trades = data.trades || {};
     const pnlHistory = data.pnl_history || {};
+
+    const connectionStatus = String(connection.status || "not_connected");
     const labels = {
       not_connected: "NECONECTAT",
       connected: "CONECTAT",
       authenticated: "AUTENTIFICAT",
-      not_configured: "NECONFIGURAT",
-      not_synced: "NESINCRONIZAT",
-      pending: "ÎN AȘTEPTARE",
-      unverified: "NEVERIFICAT",
-      ready: "PREGĂTIT",
-      revoked: "REVOCAT",
-      expired: "EXPIRAT",
-      DEPOSIT_WALLET: "DEPOSIT WALLET",
-      POLY_PROXY: "POLY PROXY",
       partial: "DATE PARȚIALE",
       error: "EROARE"
     };
-    const connectionStatus = String(connection.status || "not_connected");
-    text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
-    $("polymarketAccountState").className = "account-state " + (connection.authenticated === true && connection.status === "connected" ? "online" : "");
+    const stateNode = $("polymarketAccountState");
+    if (stateNode) {
+      text("polymarketAccountState", labels[connectionStatus] || connectionStatus.replaceAll("_", " ").toUpperCase());
+      stateNode.className = "account-state " + (connectionStatus === "connected" ? "online" : "");
+    }
+
+    text("polymarketAccountUsername", profile.username || "Laganenze");
+    const authenticated = connection.authenticated === true;
+    const connectRow = $("polymarketConnectRow");
     const connectButton = $("polymarketConnectButton");
+    if (connectRow) connectRow.hidden = authenticated;
     if (connectButton) {
       connectButton.disabled = state.authInProgress;
-      connectButton.textContent = connection.authenticated === true ? "REAUTENTIFICĂ METAMASK" : "CONECTEAZĂ CU METAMASK";
+      connectButton.textContent = state.authInProgress ? "SE AUTENTIFICĂ…" : "Conectează cu MetaMask";
     }
-    text("polymarketAuthHint", connection.authenticated === true
-      ? "Autentificarea CLOB este salvată criptat pe server. Relayer și Session Key rămân independente."
-      : "Semnătura se face în MetaMask. Cheia privată nu părăsește portofelul.");
-    text("polymarketAccountUsername", profile.username || "—");
-    text("polymarketProfileWallet", profile.profile_wallet_address || "—");
-    text("polymarketSignerAddress", identity.signer_address || "NEIDENTIFICAT");
-    text("polymarketWalletType", labels[identity.wallet_type] || String(identity.wallet_type || "unverified").replaceAll("_", " ").toUpperCase());
-    text("polymarketClobStatus", labels[authentication.clob_credentials] || String(authentication.clob_credentials || "not_configured").replaceAll("_", " ").toUpperCase());
-    text("polymarketRelayerStatus", labels[authentication.relayer_credentials] || String(authentication.relayer_credentials || "not_configured").replaceAll("_", " ").toUpperCase());
-    text("polymarketSessionStatus", labels[authentication.session_key] || String(authentication.session_key || "not_configured").replaceAll("_", " ").toUpperCase());
+
     const asset = balance.asset || "USDC";
     text("polymarketBalanceTotal", balance.status === "synced" ? money(balance.total, asset) : "—");
     text("polymarketBalanceAvailable", balance.status === "synced" ? money(balance.available, asset) : "—");
-    text("polymarketBalanceAllowance", balance.status === "synced" ? money(balance.allowance, asset) : "—");
-    text("polymarketPortfolioValue", portfolio.status === "synced" && portfolio.total != null ? money(portfolio.total, portfolio.asset || "USD") : "—");
-    text("polymarketPositionsCount", positions.status === "synced" && positions.count != null ? positions.count : "—");
-    text("polymarketOrdersCount", orders.status === "synced" && orders.count != null ? orders.count : "—");
-    text("polymarketTradesCount", trades.status === "synced" && trades.count != null ? trades.count : "—");
-    text("polymarketActivityCount", activity.status === "synced" && activity.count != null ? activity.count : "—");
+
+    const positionRoot = $("polymarketOpenPosition");
+    const positionStatus = $("polymarketPositionStatus");
+    if (positionRoot) {
+      positionRoot.replaceChildren();
+      const items = Array.isArray(positions.items) ? positions.items : [];
+      const positionSize = item => Number(item && (item.current_size ?? item.size ?? 0));
+      const positionState = item => String(item && item.status || "").trim().toUpperCase();
+      const isTerminalPosition = item => {
+        const status = positionState(item);
+        return item && (item.redeemable === true || item.archived === true ||
+          ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(status));
+      };
+      const active = items.find(item => positionSize(item) > 0 && !isTerminalPosition(item)) || null;
+      const displayed = active || items[0] || null;
+      if (!displayed) {
+        if (positionStatus) {
+          positionStatus.textContent = positions.status === "synced" ? "FĂRĂ POZIȚIE" : "NESINCRONIZAT";
+          positionStatus.className = "account-position-status";
+        }
+        const empty = document.createElement("span");
+        empty.className = "account-empty";
+        empty.textContent = positions.status === "synced" ? "Nu există poziții în portofel." : "Pozițiile nu sunt sincronizate.";
+        positionRoot.append(empty);
+      } else {
+        const rawStatus = positionState(displayed);
+        const redeemable = isTerminalPosition(displayed);
+        const statusLabel = active ? "OPEN" :
+          (displayed.redeemable === true || rawStatus === "REDEEMABLE" ? "RĂSCUMPĂRABILĂ" :
+          (["RESOLVED", "SETTLED", "CLOSED", "REDEEMED"].includes(rawStatus) ? "REZOLVATĂ" :
+          (displayed.archived === true ? "ARHIVATĂ" : (rawStatus || "INACTIVĂ").replaceAll("_", " ").toUpperCase())));
+        if (positionStatus) {
+          positionStatus.textContent = statusLabel;
+          positionStatus.className = "account-position-status" + (active ? " online" : "");
+        }
+        const title = displayed.eventTitle || displayed.event_title || displayed.title || displayed.market_title || displayed.slug || "Eveniment Polymarket";
+        const outcome = displayed.outcome || displayed.side || "";
+        const invested = Number(displayed.total_cost_usdc ?? displayed.initialValue ?? displayed.initial_value ?? displayed.entry_cost_usdc ?? displayed.cost ?? NaN);
+        const current = Number(displayed.current_value ?? displayed.currentValue ?? displayed.value ?? NaN);
+        const pnl = Number(displayed.total_pnl ?? displayed.totalPnl ?? NaN);
+        const delta = Number.isFinite(pnl) ? pnl :
+          (Number.isFinite(invested) && Number.isFinite(current) ? current - invested : NaN);
+        const shares = positionSize(displayed);
+        const titleNode = document.createElement("strong");
+        titleNode.className = "account-position-title";
+        titleNode.textContent = title;
+        positionRoot.append(titleNode);
+        if (outcome) {
+          const meta = document.createElement("span");
+          meta.className = "account-position-meta";
+          meta.textContent = outcome;
+          positionRoot.append(meta);
+        }
+        const metrics = document.createElement("div");
+        metrics.className = "account-position-metrics";
+        const addMetric = (label, value) => {
+          const cell = document.createElement("div");
+          const name = document.createElement("span");
+          const amount = document.createElement("strong");
+          name.textContent = label;
+          amount.textContent = value;
+          cell.append(name, amount);
+          metrics.append(cell);
+        };
+        addMetric("SUMĂ INVESTITĂ", Number.isFinite(invested) ? money(invested, "USDC") : "—");
+        addMetric("VALOARE ACTUALĂ", Number.isFinite(current) ? money(current, "USDC") : "—");
+        addMetric("ACȚIUNI", Number.isFinite(shares) ? shares.toLocaleString("ro-RO", { maximumFractionDigits: 4 }) : "—");
+        positionRoot.append(metrics);
+        const deltaNode = document.createElement("div");
+        deltaNode.className = "account-position-delta";
+        if (Number.isFinite(delta)) {
+          const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+          deltaNode.classList.add(delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
+          deltaNode.textContent = sign + money(Math.abs(delta), "USDC") + " PnL total";
+        } else {
+          deltaNode.textContent = "PnL-ul poziției nu este disponibil.";
+          deltaNode.classList.add("neutral");
+        }
+        positionRoot.append(deltaNode);
+      }
+    }
 
     const renderRows = (id, rows, mapper, emptyText) => {
       const root = $(id);
@@ -433,6 +528,7 @@
       root.replaceChildren();
       if (!Array.isArray(rows) || rows.length === 0) {
         const empty = document.createElement("span");
+        empty.className = "account-empty";
         empty.textContent = emptyText;
         root.append(empty);
         return;
@@ -450,6 +546,7 @@
         heading.textContent = mapped.title || "—";
         meta.textContent = mapped.meta || "";
         value.textContent = mapped.value || "";
+        if (mapped.kind) value.classList.add(mapped.kind);
         main.append(heading, meta);
         row.append(main, value);
         root.append(row);
@@ -460,82 +557,252 @@
       const rawTime = Number(point.timestamp);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO") : "—";
       const pnl = point.economic_pnl ?? point.realized_pnl ?? point.trade_pnl;
-      const label = point.economic_pnl != null ? "PnL economic" : "PnL realizat";
-      return { title: date, meta: label, value: pnl == null ? "—" : money(pnl, "USD") };
-    }, pnlHistory.status === "synced" ? "Nu există puncte PnL." : "Istoricul PnL nu este sincronizat.");
+      const label = point.economic_pnl != null ? "PNL economic" : "PNL realizat";
+      const number = Number(pnl);
+      return { title: date, meta: label, value: pnl == null ? "—" : money(pnl, "USD"), kind: number > 0 ? "positive" : number < 0 ? "negative" : "neutral" };
+    }, pnlHistory.status === "synced" ? "Nu există puncte PNL." : "Istoricul PNL nu este sincronizat.");
 
     renderRows("polymarketRecentTrades", trades.items, trade => {
-      const title = trade.title || trade.market_title || trade.event_title || trade.slug || "Tranzacție Polymarket";
-      const side = [trade.side, trade.outcome].filter(Boolean).join(" · ");
+      const title = trade.eventTitle || trade.event_title || trade.title || trade.market_title || trade.slug || "Tranzacție Polymarket";
+      const side = String(trade.side || "").toUpperCase();
+      const outcome = trade.outcome || "";
       const rawTime = Number(trade.timestamp || trade.match_time);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleString("ro-RO") : "";
-      const size = trade.size == null ? "" : Number(trade.size).toLocaleString("ro-RO") + " shares";
-      const price = trade.price == null ? "" : (Number(trade.price) * 100).toFixed(1).replace(".", ",") + "¢";
-      return { title, meta: [side, date, size].filter(Boolean).join(" · "), value: price };
+      const shares = Number(trade.size);
+      const price = Number(trade.price);
+      const metaParts = [side, outcome, date, Number.isFinite(shares) ? shares.toLocaleString("ro-RO") + " shares" : ""].filter(Boolean);
+      const amount = Number.isFinite(shares) && Number.isFinite(price) ? shares * price : Number(trade.usdcSize ?? trade.amount ?? NaN);
+      const currency = trade.asset ? "USDC" : "USDC";
+      return { title, meta: metaParts.join(" · "), value: Number.isFinite(amount) ? money(amount, currency) : (Number.isFinite(price) ? (price * 100).toFixed(1) + "¢" : "—") };
     }, trades.status === "synced" ? "Nu există tranzacții în istoricul returnat." : "Istoricul tranzacțiilor nu este sincronizat.");
+  }
 
-    text("polymarketAccountNote", account.message || "Date publice Polymarket sincronizate. Soldul cash și ordinele private necesită autentificare separată.");
+  function centsText(valueX100) {
+    return Math.floor(valueX100 / 100) + "." + String(valueX100 % 100).padStart(2, "0");
+  }
+
+  function parseCentsInput(rawValue, minimumX100, maximumX100) {
+    const raw = String(rawValue ?? "").trim().replace(",", ".");
+    if (!/^\d{1,2}(?:\.\d{1,2})?$/.test(raw)) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return null;
+    const scaled = Math.round(value * 100);
+    return Math.abs(value * 100 - scaled) < 1e-7 && scaled >= minimumX100 && scaled <= maximumX100 ? scaled : null;
   }
 
   function renderBuyPriceSettings(settings) {
     if (!settings || typeof settings !== "object") return;
-    const cents = Number(settings.max_buy_price_cents);
-    if (!Number.isInteger(cents) || cents < 60 || cents > 95) return;
-    state.maxBuyPriceCents = cents;
+    const centsX100 = Number(settings.max_buy_price_cents_x100 ?? Number(settings.max_buy_price_cents) * 100);
+    if (!Number.isInteger(centsX100) || centsX100 < 6000 || centsX100 > 9500) return;
+    state.maxBuyPriceCents = centsX100 / 100;
     if (!state.buyPriceDirty) {
-      $("maxBuyPriceSlider").value = String(cents);
-      $("maxBuyPriceInput").value = String(cents);
-      text("maxBuyPriceValue", cents + "¢");
-      text("buyPriceStatus", "Setare salvată: " + cents + "¢");
+      $("maxBuyPriceSlider").value = String(centsX100);
+      $("maxBuyPriceInput").value = centsText(centsX100);
+      text("maxBuyPriceValue", centsText(centsX100) + "¢");
+      text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
     }
-    $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && !state.buyPriceSavePending);
+    const buyDraftValid = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500) !== null;
+    $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && buyDraftValid && !state.buyPriceSavePending);
   }
 
   function updateBuyPriceDraft(rawValue, source) {
-    const value = Number(rawValue);
-    const valid = Number.isInteger(value) && value >= 60 && value <= 95;
+    const centsX100 = source === "slider" ? Number(rawValue) : parseCentsInput(rawValue, 6000, 9500);
+    const valid = Number.isInteger(centsX100) && centsX100 >= 6000 && centsX100 <= 9500;
     state.buyPriceDirty = true;
-    if (source !== "slider" && valid) $("maxBuyPriceSlider").value = String(value);
-    if (source !== "input" && valid) $("maxBuyPriceInput").value = String(value);
-    text("maxBuyPriceValue", valid ? value + "¢" : "—");
-    text("buyPriceStatus", valid ? "Modificare nesalvată: " + value + "¢" : "Introdu un număr întreg între 60 și 95.");
+    if (valid && source !== "slider") $("maxBuyPriceSlider").value = String(centsX100);
+    if (valid && source !== "input") $("maxBuyPriceInput").value = centsText(centsX100);
+    text("maxBuyPriceValue", valid ? centsText(centsX100) + "¢" : "—");
+    text("buyPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 60,00 și 95,00, cu maximum două zecimale.");
     $("saveBuyPriceButton").disabled = !(state.connected && valid && !state.buyPriceSavePending);
   }
 
   async function saveBuyPriceSettings() {
     if (!state.connected || state.buyPriceSavePending) return;
-    const value = Number($("maxBuyPriceInput").value);
-    if (!Number.isInteger(value) || value < 60 || value > 95) {
+    const centsX100 = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500);
+    if (centsX100 === null) {
       updateBuyPriceDraft($("maxBuyPriceInput").value, "input");
-      toast("Introdu un preț întreg între 60¢ și 95¢.");
+      toast("Introdu un preț între 60,00¢ și 95,00¢.");
       return;
     }
     state.buyPriceSavePending = true;
     $("saveBuyPriceButton").disabled = true;
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/settings", {
-        method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" },
-        cache: "no-store", body: JSON.stringify({ max_buy_price_cents: value })
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store", body: JSON.stringify({ max_buy_price_cents_exact: centsText(centsX100) })
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
-      state.maxBuyPriceCents = Number(payload.max_buy_price_cents);
+      state.maxBuyPriceCents = centsX100 / 100;
       state.buyPriceDirty = false;
-      text("buyPriceStatus", "Setare salvată: " + state.maxBuyPriceCents + "¢");
+      text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
       toast("Prețul maxim BUY a fost salvat.");
       await refresh();
     } catch (error) {
       toast(error.message || "Setarea nu a putut fi salvată.");
     } finally {
       state.buyPriceSavePending = false;
-      renderBuyPriceSettings({ max_buy_price_cents: state.maxBuyPriceCents });
+      renderBuyPriceSettings({ max_buy_price_cents_x100: Math.round(state.maxBuyPriceCents * 100) });
+    }
+  }
+
+  function renderSellPriceSettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const centsX100 = Number(settings.min_sell_price_cents_x100 ?? 9900);
+    if (!Number.isInteger(centsX100) || centsX100 < 8000 || centsX100 > 9999) return;
+    state.minSellPriceCentsX100 = centsX100;
+    if (!state.sellPriceDirty) {
+      $("minSellPriceSlider").value = String(centsX100);
+      $("minSellPriceInput").value = centsText(centsX100);
+      text("minSellPriceValue", centsText(centsX100) + "¢");
+      text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+    }
+    const sellDraftValid = parseCentsInput($("minSellPriceInput").value, 8000, 9999) !== null;
+    $("saveSellPriceButton").disabled = !(state.connected && state.sellPriceDirty && sellDraftValid && !state.sellPriceSavePending);
+  }
+
+  function updateSellPriceDraft(rawValue, source) {
+    const centsX100 = source === "slider" ? Number(rawValue) : parseCentsInput(rawValue, 8000, 9999);
+    const valid = Number.isInteger(centsX100) && centsX100 >= 8000 && centsX100 <= 9999;
+    state.sellPriceDirty = true;
+    if (valid && source !== "slider") $("minSellPriceSlider").value = String(centsX100);
+    if (valid && source !== "input") $("minSellPriceInput").value = centsText(centsX100);
+    text("minSellPriceValue", valid ? centsText(centsX100) + "¢" : "—");
+    text("sellPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 80,00 și 99,99, cu maximum două zecimale.");
+    $("saveSellPriceButton").disabled = !(state.connected && valid && !state.sellPriceSavePending);
+  }
+
+  async function saveSellPriceSettings() {
+    if (!state.connected || state.sellPriceSavePending) return;
+    const centsX100 = parseCentsInput($("minSellPriceInput").value, 8000, 9999);
+    if (centsX100 === null) {
+      updateSellPriceDraft($("minSellPriceInput").value, "input");
+      toast("Introdu un preț între 80,00¢ și 99,99¢.");
+      return;
+    }
+    state.sellPriceSavePending = true;
+    $("saveSellPriceButton").disabled = true;
+    try {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store", body: JSON.stringify({ min_sell_price_cents_exact: centsText(centsX100) })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
+      state.minSellPriceCentsX100 = centsX100;
+      state.sellPriceDirty = false;
+      text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+      toast("Prețul minim SELL a fost salvat.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Setarea nu a putut fi salvată.");
+    } finally {
+      state.sellPriceSavePending = false;
+      renderSellPriceSettings({ min_sell_price_cents_x100: state.minSellPriceCentsX100 });
+    }
+  }
+
+
+  function renderStakeSettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const mode = settings.stake_mode === "unlimited" ? "unlimited" : "fixed";
+    const amount = Number(settings.stake_amount_usdc);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 5000) return;
+    if (state.stakeDirty) {
+      $("saveStakeButton").disabled = !(state.connected && state.stakeDraftValid && !state.stakeSavePending);
+      return;
+    }
+    state.stakeMode = mode;
+    state.stakeAmountUsdc = amount;
+    $("stakeSlider").value = mode === "unlimited" ? "5001" : String(amount);
+    $("stakeInput").value = mode === "unlimited" ? "" : String(amount);
+    $("stakeInput").disabled = mode === "unlimited";
+    $("stakeUnit").textContent = mode === "unlimited" ? "Nelimitat" : "USDC";
+    $("stakeUnit").classList.toggle("is-unlimited", mode === "unlimited");
+    text("stakeCurrentValue", mode === "unlimited" ? "Nelimitat" : amount.toLocaleString("ro-RO") + " USDC");
+    text("stakeStatus", "Setare salvată: " + (mode === "unlimited" ? "Nelimitat" : amount + " USDC"));
+    $("saveStakeButton").disabled = true;
+  }
+
+  function updateStakeDraft(rawValue, source) {
+    const unlimited = source === "slider" && Number(rawValue) === 5001;
+    const amount = Number(rawValue);
+    const valid = unlimited || (Number.isInteger(amount) && amount >= 1 && amount <= 5000);
+    state.stakeDirty = true;
+    state.stakeDraftValid = valid;
+    if (unlimited) {
+      state.stakeMode = "unlimited";
+      $("stakeSlider").value = "5001";
+      $("stakeInput").value = "";
+      $("stakeInput").disabled = true;
+      $("stakeUnit").textContent = "Nelimitat";
+      $("stakeUnit").classList.add("is-unlimited");
+      text("stakeCurrentValue", "Nelimitat");
+      text("stakeStatus", "Modificare nesalvată: Nelimitat");
+    } else if (valid) {
+      state.stakeMode = "fixed";
+      state.stakeAmountUsdc = amount;
+      if (source !== "slider") $("stakeSlider").value = String(amount);
+      if (source !== "input") $("stakeInput").value = String(amount);
+      $("stakeInput").disabled = false;
+      $("stakeUnit").textContent = "USDC";
+      $("stakeUnit").classList.remove("is-unlimited");
+      text("stakeCurrentValue", amount.toLocaleString("ro-RO") + " USDC");
+      text("stakeStatus", "Modificare nesalvată: " + amount + " USDC per eveniment");
+    } else {
+      text("stakeCurrentValue", "—");
+      text("stakeStatus", "Introdu un număr întreg între 1 și 5.000 USDC.");
+    }
+    $("saveStakeButton").disabled = !(state.connected && valid && !state.stakeSavePending);
+  }
+
+  async function saveStakeSettings() {
+    if (!state.connected || state.stakeSavePending) return;
+    if (state.stakeMode === "fixed") {
+      const amount = Number($("stakeInput").value);
+      if (!Number.isInteger(amount) || amount < 1 || amount > 5000) {
+        updateStakeDraft($("stakeInput").value, "input");
+        toast("Introdu o sumă între 1 și 5.000 USDC.");
+        return;
+      }
+      state.stakeAmountUsdc = amount;
+    }
+    state.stakeSavePending = true;
+    $("saveStakeButton").disabled = true;
+    try {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT",
+        headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store",
+        body: JSON.stringify({
+          stake_mode: state.stakeMode,
+          stake_amount_usdc: state.stakeAmountUsdc
+        })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea sumei nu a putut fi salvată.");
+      state.stakeMode = payload.stake_mode;
+      state.stakeAmountUsdc = Number(payload.stake_amount_usdc);
+      state.stakeDirty = false;
+      state.stakeDraftValid = false;
+      renderStakeSettings(payload);
+      toast("Setarea sumei per cumpărare a fost salvată.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Setarea sumei nu a putut fi salvată.");
+    } finally {
+      state.stakeSavePending = false;
+      renderStakeSettings({
+        stake_mode: state.stakeMode,
+        stake_amount_usdc: state.stakeAmountUsdc
+      });
     }
   }
 
   function renderBot(bot) {
     const current = bot || {};
     const stateName = String(current.state || "stopped");
-    const labels = { stopped: "OPRIT", running: "ACTIV", stopping: "OPRIRE", error: "EROARE" };
+    const labels = { stopped: "OPRIT", starting: "PORNIRE", running: "ACTIV", stopping: "OPRIRE", error: "EROARE" };
     const badge = $("botStateBadge");
     badge.textContent = labels[stateName] || stateName.toUpperCase();
     badge.classList.toggle("running", stateName === "running");
@@ -549,11 +816,13 @@
 
     const start = $("startButton");
     const stop = $("stopButton");
-    start.disabled = !(state.connected && current.can_start === true && !state.controlPending);
-    stop.disabled = !(state.connected && current.can_stop === true && !state.controlPending);
+    start.disabled = !(state.connected && current.can_start === true && !state.startPending && !state.stopPending);
+    const stopDuringStart = state.startPending && current.start_in_progress === true;
+    stop.disabled = !(state.connected && (current.can_stop === true || stopDuringStart) && !state.stopPending);
 
     let note = "Botul este oprit.";
-    if (stateName === "running") note = "Botul monitorizează meciurile transmise de AlohaScan.";
+    if (stateName === "starting") note = "START verifică în siguranță contul și portofelul. STOP poate anula pornirea.";
+    else if (stateName === "running") note = "Botul monitorizează meciurile transmise de AlohaScan.";
     else if (stateName === "stopping") note = "STOP solicitat. Poziția existentă este gestionată până la închidere.";
     else if (current.account_ready !== true) note = "START blocat: contul Polymarket trebuie conectat, autentificat, autorizat și sincronizat complet.";
     else if (current.trading_engine_available !== true) note = "Contul Polymarket este pregătit, dar motorul real de tranzacționare nu este încă implementat.";
@@ -562,28 +831,47 @@
   }
 
   async function requestBotAction(action) {
-    if (state.controlPending || !state.connected) return;
+    if (!state.connected) return;
+    if (action === "start") {
+      if (state.startPending || state.stopPending) return;
+      state.startPending = true;
+    } else {
+      if (state.stopPending) return;
+      const currentBot = state.snapshot && state.snapshot.bot;
+      const startWasAcknowledged = state.startPending && currentBot && (
+        currentBot.start_in_progress === true || currentBot.can_stop === true
+      );
+      if (state.startPending && !startWasAcknowledged) return;
+      state.stopPending = true;
+    }
     state.controlPending = true;
     if (state.snapshot) renderBot(state.snapshot.bot);
     try {
-      const response = await fetch(API_BASE + "/api/v1/bot/" + action, {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/" + action, {
         method: "POST",
-        headers: { Accept: "application/json" },
+        headers: apiHeaders({ Accept: "application/json" }),
         cache: "no-store"
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = payload.detail;
+        const code = detail && typeof detail === "object" ? detail.code : "";
         const message = detail && typeof detail === "object" ? detail.message : detail;
-        throw new Error(message || ("Comanda " + action.toUpperCase() + " a fost refuzată (HTTP " + response.status + ")."));
+        if (!(action === "start" && code === "start_cancelled_by_stop")) {
+          throw new Error(message || ("Comanda " + action.toUpperCase() + " a fost refuzată (HTTP " + response.status + ")."));
+        }
+        toast("Pornirea LIVE a fost anulată de STOP.");
+      } else {
+        toast(action === "start" ? "Aloha-Bot a pornit." : "Comanda STOP a fost executată.");
       }
-      toast(action === "start" ? "Aloha-Bot a pornit." : "Comanda STOP a fost executată.");
       await refresh();
     } catch (error) {
       toast(error.message || "Comanda nu a putut fi executată.");
       await refresh();
     } finally {
-      state.controlPending = false;
+      if (action === "start") state.startPending = false;
+      else state.stopPending = false;
+      state.controlPending = state.startPending || state.stopPending;
       if (state.snapshot) renderBot(state.snapshot.bot);
     }
   }
@@ -591,8 +879,6 @@
   function render(snapshot) {
     if (!snapshot || typeof snapshot !== "object") return;
     state.snapshot = snapshot;
-    const marketStates = safeArray(snapshot.polymarket && snapshot.polymarket.markets);
-    state.polymarketByMatch = new Map(marketStates.map(item => [String(item.source_match_id), item]));
     const bot = snapshot.bot || {};
     const currency = (snapshot.active_position && snapshot.active_position.currency) || "USDC";
     renderBot(bot);
@@ -602,23 +888,46 @@
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
     renderBuyPriceSettings(snapshot.bot_settings);
+    renderSellPriceSettings(snapshot.bot_settings);
+    renderStakeSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
   async function refresh() {
+    if (state.refreshPromise) return state.refreshPromise;
+    const pending = (async () => {
+      try {
+        const response = await fetchWithTimeout(API_BASE + "/api/v1/dashboard", {
+          headers: apiHeaders({ Accept: "application/json" }), cache: "no-store"
+        });
+        if (response.status === 401) {
+          showLogin("Sesiunea a expirat. Introdu parola pentru a continua.");
+          return;
+        }
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const data = await response.json();
+        setConnection(true, "API CONECTAT");
+        try {
+          render(data);
+        } catch (renderError) {
+          console.error("Dashboard render failed; API response was received successfully.", renderError);
+          setConnection(true, "API CONECTAT");
+        }
+      } catch (error) {
+        const timedOut = error && error.name === "AbortError";
+        setConnection(false, timedOut ? "API TIMEOUT" : (error && error.message && error.message.includes("Token API") ? "TOKEN INVALID" : "API INDISPONIBIL"));
+      }
+    })();
+    state.refreshPromise = pending;
     try {
-      const response = await fetch(API_BASE + "/api/v1/dashboard", { headers: { Accept: "application/json" }, cache: "no-store" });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const data = await response.json();
-      setConnection(true, "API CONECTAT");
-      render(data);
-    } catch (error) {
-      setConnection(false, "API INDISPONIBIL");
+      await pending;
+    } finally {
+      if (state.refreshPromise === pending) state.refreshPromise = null;
     }
   }
 
   function connectSocket() {
-    if (!("WebSocket" in window)) return;
+    if (!state.authenticated || !("WebSocket" in window)) return;
     let retryDelay = 1000;
     let retryTimer = null;
     const open = () => {
@@ -629,18 +938,30 @@
         state.socket = socket;
         socket.addEventListener("open", () => {
           retryDelay = 1000;
-          setConnection(true, "API CONECTAT");
           refresh();
         });
         socket.addEventListener("message", (event) => {
           try {
             const payload = JSON.parse(event.data);
-            if (payload.type === "dashboard" && payload.data) render(payload.data);
-            else if (payload.data) render(payload.data);
+            if (payload && payload.type === "heartbeat") {
+              setConnection(true, "API CONECTAT");
+              return;
+            }
+            const snapshot = payload && payload.type === "dashboard" ? payload.data : (payload && payload.data);
+            if (snapshot && typeof snapshot === "object") {
+              setConnection(true, "API CONECTAT");
+              try {
+                render(snapshot);
+              } catch (renderError) {
+                console.error("Dashboard WebSocket render failed; connection remains active.", renderError);
+                setConnection(true, "API CONECTAT");
+              }
+            }
           } catch (_) { /* Ignore malformed push; REST refresh remains available. */ }
         });
         socket.addEventListener("close", () => {
           if (state.socket === socket) state.socket = null;
+          if (!state.authenticated) return;
           retryTimer = window.setTimeout(open, retryDelay);
           retryDelay = Math.min(retryDelay * 2, 30000);
         });
@@ -656,6 +977,12 @@
   $("maxBuyPriceSlider").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "slider"));
   $("maxBuyPriceInput").addEventListener("input", event => updateBuyPriceDraft(event.target.value, "input"));
   $("saveBuyPriceButton").addEventListener("click", saveBuyPriceSettings);
+  $("minSellPriceSlider").addEventListener("input", event => updateSellPriceDraft(event.target.value, "slider"));
+  $("minSellPriceInput").addEventListener("input", event => updateSellPriceDraft(event.target.value, "input"));
+  $("saveSellPriceButton").addEventListener("click", saveSellPriceSettings);
+  $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
+  $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
+  $("saveStakeButton").addEventListener("click", saveStakeSettings);
   $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("botStatusToggle").addEventListener("click", () => {
@@ -675,7 +1002,22 @@
     state.connectivityExpanded = !state.connectivityExpanded;
     if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
-  refresh();
-  connectSocket();
-  window.setInterval(refresh, 15000);
+  $("loginForm").addEventListener("submit", event => {
+    event.preventDefault();
+    loginWithPassword($("loginPassword").value || "");
+  });
+  $("logoutButton").addEventListener("click", logoutDashboard);
+  async function bootstrapDashboard() {
+    try {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/auth/session", { credentials: "same-origin", cache: "no-store" });
+      const session = response.ok ? await response.json() : { authenticated: false };
+      if (session.authenticated) {
+        hideLogin();
+        await refresh();
+        connectSocket();
+      } else showLogin();
+    } catch (_) { showLogin("Nu se poate verifica sesiunea. Reîncearcă."); }
+  }
+  bootstrapDashboard();
+  window.setInterval(() => { if ($("loginOverlay").hidden) refresh(); }, 15000);
 })();

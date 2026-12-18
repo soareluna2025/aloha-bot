@@ -69,6 +69,23 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["event_id"] for item in claimed], [first_buy, first_sell, second_buy, second_sell])
         self.assertEqual([item["message"] for item in claimed], [first_buy, first_sell, second_buy, second_sell])
 
+    def test_live_transaction_and_safety_notifications_are_allowlisted(self):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        allowed = [
+            "live-buy:v1:order-1",
+            "live-sell:v1:order-2",
+            "live-redeem:v1:condition-3",
+            "live-error:v1:reconcile-4",
+            "live-stop:v1:stop-5",
+        ]
+        for event_id in allowed:
+            self.assertTrue(self.database.enqueue_telegram_notification(event_id, event_id, now))
+        self.assertFalse(self.database.enqueue_telegram_notification(
+            "live-admin:v1:unsafe", "must not be queued", now,
+        ))
+        claimed = self.database.claim_telegram_notifications(now, limit=10)
+        self.assertEqual([item["event_id"] for item in claimed], allowed)
+
     def test_restart_recovers_notifications_left_in_sending_state(self):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         self.database.enqueue_telegram_notification("paper-buy:v2:event-restart", "resume me", now)

@@ -1,5 +1,34 @@
 # ALOHA MASTER STATE
 
+Ultima actualizare: 18 decembrie 2026
+
+## Update 2026-12-18 — eliminarea infrastructurii Polymarket public
+
+Ramură izolată: `work/remove-public-polymarket-20261218`, bazată pe `feat/real-trading-deposit-wallet`. Draft PR #40 deschis pentru verificare; nu este merged. Nicio modificare nu a fost instalată în Production și nicio bază de date de pe server nu a fost atinsă.
+
+Eliminate din această ramură:
+- `backend/app/polymarket.py` — serviciul public de discovery/cotații/order book/rezoluții;
+- `backend/app/polymarket_discovery.py`;
+- `backend/app/polymarket_public_account.py`;
+- `backend/app/polymarket_sdk.py`;
+- rutele publice de status, discovery, refresh și price history;
+- workerul public, sincronizarea publică de cont și callback-urile AlohaScan către serviciul public;
+- scripturile și documentația dedicate testării API-urilor publice;
+- testele care verificau fluxul public retras.
+
+Păstrate: autentificarea privată, Deposit Wallet SDK, HMAC private-account sync, geoblock și relayer-ul privat. Aceste componente nu au fost încă unificate într-o singură instanță SDK; acesta este un pas ulterior.
+
+Siguranță temporară:
+- LIVE nu pornește workerul și endpoint-ul START răspunde 503 până la integrarea datelor de piață private;
+- PAPER nu pornește monitorul și START este blocat;
+- niciun motor nu folosește fallback public;
+- AlohaScan rămâne sursa externă de fixture-uri, fără apel către serviciul public Polymarket.
+
+Validare GitHub Actions: run #2057, commit `7e88fe55b044de3a1e331ac8e7429daa37e558ec` — 253 teste unitare PASS; audit complet PASS, 12 verificări, 0 findings (0 CRITICAL/HIGH). Ramura este verificată automat, dar PR #40 rămâne draft și nemerged; nu este instalată în Production.
+
+Secțiunile istorice de mai jos descriu starea din 15 decembrie 2026 și nu mai reprezintă arhitectura codului din ramura de eliminare.
+
+
 Ultima verificare: 15 decembrie 2026  
 Scop: un singur registru de adevăr pentru continuarea proiectului. Acest document separă explicit codul din GitHub, codul testat și codul instalat efectiv. Nu deduce instalarea din existența unui commit sau dintr-un CI verde.
 

@@ -4,7 +4,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 READY_CREDENTIAL_STATES = {"configured", "ready", "active"}
-READY_SESSION_STATES = {"active", "authorized", "ready"}
 REQUIRED_PERMISSIONS = (
     "read_account",
     "read_balance",
@@ -16,8 +15,10 @@ REQUIRED_PERMISSIONS = (
 )
 
 
-def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[str]]:
-    """Fail-closed readiness gate for enabling the main trading bot."""
+def polymarket_account_readiness(
+    account: dict[str, Any], *, allow_zero_collateral: bool = False,
+) -> tuple[bool, list[str]]:
+    """Fail-closed readiness gate; existing LIVE positions may resume without free USDC."""
     blockers: list[str] = []
     if account.get("connector_enabled") is not True:
         blockers.append("polymarket_connector_disabled")
@@ -28,10 +29,10 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
         len(signer) != 42
         or not signer.startswith("0x")
         or any(char not in "0123456789abcdefABCDEF" for char in signer[2:])
-        or identity.get("wallet_type") in (None, "", "unverified")
+        or str(identity.get("wallet_type") or "").upper() != "DEPOSIT_WALLET"
     ):
         blockers.append("polymarket_identity_unverified")
-    if identity.get("identity_status") not in {"verified", "ready"}:
+    if identity.get("identity_status") not in {"verified", "ready", "configured"}:
         blockers.append("polymarket_identity_not_verified")
 
     connection = account.get("connection") or {}
@@ -41,8 +42,6 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
     authentication = account.get("authentication") or {}
     if authentication.get("clob_credentials") not in READY_CREDENTIAL_STATES:
         blockers.append("polymarket_clob_credentials_missing")
-    if authentication.get("session_key") not in READY_SESSION_STATES:
-        blockers.append("polymarket_session_key_not_active")
 
     account_data = account.get("account_data") or {}
     balance = account_data.get("balance") or {}
@@ -50,7 +49,7 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
         blockers.append("polymarket_balance_not_synced")
     if not balance.get("asset") or balance.get("total") is None or balance.get("available") is None:
         blockers.append("polymarket_balance_incomplete")
-    if balance.get("allowance") is None:
+    if balance.get("allowance") is None and not allow_zero_collateral:
         blockers.append("polymarket_allowance_unverified")
     try:
         total = Decimal(str(balance.get("total")))
@@ -61,9 +60,9 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
     except (InvalidOperation, TypeError, ValueError):
         blockers.append("polymarket_balance_values_invalid")
     else:
-        if total <= 0 or available <= 0:
+        if not allow_zero_collateral and (total <= 0 or available <= 0):
             blockers.append("polymarket_available_balance_empty")
-        if balance.get("allowance") is not None and allowance <= 0:
+        if not allow_zero_collateral and balance.get("allowance") is not None and allowance <= 0:
             blockers.append("polymarket_allowance_zero")
 
     for key, code in (
@@ -89,21 +88,27 @@ def polymarket_account_readiness(account: dict[str, Any]) -> tuple[bool, list[st
 
 
 def bot_dashboard_status(database: Any, account: dict[str, Any], engine_available: bool = False) -> dict[str, Any]:
-    account_ready, blockers = polymarket_account_readiness(account)
+    with database.connection() as conn:
+        bot = conn.execute("SELECT state, message FROM live_engine_control WHERE id=1").fetchone()
+        position = conn.execute(
+            """SELECT 1 FROM positions p
+               JOIN live_position_metadata pm ON pm.position_id=p.id
+               WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+               LIMIT 1"""
+        ).fetchone()
+    account_ready, blockers = polymarket_account_readiness(
+        account, allow_zero_collateral=position is not None,
+    )
     if not engine_available:
         blockers.append("trading_engine_not_implemented")
 
-    with database.connection() as conn:
-        bot = conn.execute("SELECT state, message FROM bot_state WHERE id=1").fetchone()
-        position = conn.execute(
-            "SELECT 1 FROM positions WHERE status IN ('open','partially_filled','closing') LIMIT 1"
-        ).fetchone()
-
     state = str(bot["state"]) if bot else "stopped"
+    if bot is None:
+        blockers.append("live_engine_control_missing")
     return {
         "state": state,
         "message": str(bot["message"]) if bot else "Motorul de tranzacționare nu este activ.",
-        "can_start": state == "stopped" and account_ready and engine_available,
+        "can_start": bot is not None and state == "stopped" and account_ready and engine_available,
         "can_stop": state in {"running", "stopping"},
         "account_ready": account_ready,
         "trading_engine_available": engine_available,

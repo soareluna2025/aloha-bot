@@ -5,14 +5,14 @@ This integration adds read-only authenticated CLOB access to the existing Stockh
 ## Scope
 
 - MetaMask signs a short-lived EIP-712 CLOB challenge in the browser.
-- The private key never leaves MetaMask and is never sent to Aloha-Bot.
+- The private key used by MetaMask for this short-lived signature is never sent to Aloha-Bot. The separate owner signer credential for the SDK is handled independently and, when provisioned, is delivered only through encrypted systemd credentials.
 - The server exchanges the signature for CLOB API credentials.
 - API credentials are encrypted at rest with AES-256-GCM.
 - The AES key is supplied to the service as a systemd encrypted credential.
 - The private sync reads collateral balance, open orders, and trades only.
-- It does not place orders, cancel orders, transfer funds, or change PAPER/Session Key behavior.
+- It does not place orders, cancel orders, deploy wallets, transfer funds, or change PAPER behavior.
 
-The account identity is the Laganenze profile proxy wallet and its configured signer EOA. The current integration uses CLOB signature type 1 (POLY_PROXY), which must match the account's Magic/email proxy-wallet arrangement.
+The account identity is the existing Laganenze Deposit Wallet and its owner signer EOA. The configured wallet type is DEPOSIT_WALLET with signature_type=3; the previous POLY_PROXY/signature_type=1 classification is obsolete.
 
 ## Server setup
 
@@ -24,7 +24,7 @@ The setup script does not restart the service. The installer backs up the curren
 
 ## User authorization
 
-Open the Aloha-Bot dashboard in a browser with MetaMask installed and select the configured signer EOA. In the Polymarket account card, choose **Conectează cu MetaMask** and approve the EIP-712 signature. This signature is an authentication attestation, not a transaction and does not transfer funds.
+Until the SDK identity check succeeds on the Stockholm server, keep the current MetaMask bootstrap available. Open the dashboard with MetaMask, select the configured signer EOA, choose **Conectează cu MetaMask**, and approve the EIP-712 signature. This obtains the saved CLOB credentials; it is an authentication attestation, not a transaction. The MetaMask flow must not be removed before the protected SDK identity check succeeds.
 
 ## Verification
 
@@ -32,3 +32,11 @@ Open the Aloha-Bot dashboard in a browser with MetaMask installed and select the
 - Private sync status must report \`connected\`.
 - The dashboard must show balance, available collateral, open orders, and trades.
 - Real order execution remains disabled.
+
+
+## Current transition boundary (16 December 2026)
+
+- The API now requires server-side `ALOHABOT_API_TOKEN`; missing configuration fails closed.
+- The SDK adapter uses `polymarket-owner-private-key` as a systemd credential and reuses the saved encrypted CLOB credentials via SDK `credentials=`.
+- The adapter preflights the relayer `/deployed?address=...&type=WALLET` endpoint and refuses to call `AsyncSecureClient.create()` unless `deployed` is exactly true.
+- The owner key has not been provisioned, the installer has not been run, and the live server SDK check remains pending. MetaMask bootstrap remains enabled.

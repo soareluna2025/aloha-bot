@@ -66,8 +66,16 @@ def evaluate_entry_candidate(
     match: dict[str, Any],
     market: dict[str, Any] | None,
     now: datetime | None = None,
+    *,
+    max_live_minute: int = MAX_LIVE_MINUTE,
+    max_entry_price: Decimal = MAX_ENTRY_PRICE,
+    max_quote_age_seconds: int = MAX_QUOTE_AGE_SECONDS,
 ) -> EntryDecision:
-    """Fail-closed evaluation of the user's live-entry rules; never sends an order."""
+    """Fail-closed evaluation of entry rules; never sends an order.
+
+    Defaults preserve the existing PAPER behaviour. LIVE callers pass the
+    separately approved minute and max-price settings explicitly.
+    """
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None or current.utcoffset() is None:
         return EntryDecision(str(match.get("source_match_id") or ""), False, "clock_not_timezone_aware")
@@ -112,7 +120,7 @@ def evaluate_entry_candidate(
         effective_minute = minute + added_time
     except (TypeError, ValueError):
         return EntryDecision(source_id, False, "match_minute_missing_or_invalid", kickoff.isoformat(), fixture_id)
-    if effective_minute < 0 or effective_minute >= MAX_LIVE_MINUTE:
+    if max_live_minute <= 0 or effective_minute < 0 or effective_minute >= max_live_minute:
         return EntryDecision(source_id, False, "minute_limit_reached", kickoff.isoformat(), fixture_id)
 
     if not isinstance(market, dict):
@@ -122,7 +130,7 @@ def evaluate_entry_candidate(
     if market.get("quote_valid") is not True or market.get("quote_connection") not in {"websocket", "rest"}:
         return EntryDecision(source_id, False, "market_quote_not_websocket_valid", kickoff.isoformat(), fixture_id)
     quote_time = market.get("quote_confirmed_at_utc") or market.get("last_market_update_at_utc")
-    if not _fresh(quote_time, current, MAX_QUOTE_AGE_SECONDS):
+    if not _fresh(quote_time, current, max_quote_age_seconds):
         return EntryDecision(source_id, False, "market_quote_stale_or_unsynchronized", kickoff.isoformat(), fixture_id)
 
     book = market.get("book") if isinstance(market.get("book"), dict) else {}
@@ -139,8 +147,9 @@ def evaluate_entry_candidate(
         return EntryDecision(source_id, False, "best_ask_invalid", kickoff.isoformat(), fixture_id)
     if min(ask_prices) != best_ask:
         return EntryDecision(source_id, False, "best_ask_depth_mismatch", kickoff.isoformat(), fixture_id)
-    if best_ask > MAX_ENTRY_PRICE:
-        return EntryDecision(source_id, False, "entry_price_above_85_cents", kickoff.isoformat(), fixture_id)
+    if best_ask > max_entry_price:
+        reason = "entry_price_above_85_cents" if max_entry_price == MAX_ENTRY_PRICE else "entry_price_above_configured_limit"
+        return EntryDecision(source_id, False, reason, kickoff.isoformat(), fixture_id)
     return EntryDecision(source_id, True, "eligible", kickoff.isoformat(), fixture_id, best_ask)
 
 

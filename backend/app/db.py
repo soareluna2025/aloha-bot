@@ -4,6 +4,8 @@ import json
 import os
 from datetime import datetime, timezone
 import sqlite3
+import uuid
+from decimal import Decimal
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -21,10 +23,26 @@ CREATE TABLE IF NOT EXISTS bot_state (
 );
 INSERT OR IGNORE INTO bot_state (id, state, message, updated_at_utc)
 VALUES (1, 'stopped', 'Motorul de tranzacționare nu este activat.', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+CREATE TABLE IF NOT EXISTS live_engine_control (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    state TEXT NOT NULL DEFAULT 'stopped' CHECK (state IN ('stopped','running','stopping','error')),
+    message TEXT NOT NULL DEFAULT 'LIVE engine is stopped.',
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO live_engine_control (id,state,message,updated_at_utc)
+VALUES (1,'stopped','LIVE engine is stopped.',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 CREATE TABLE IF NOT EXISTS bot_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     max_buy_price_cents INTEGER NOT NULL DEFAULT 85
         CHECK (max_buy_price_cents BETWEEN 60 AND 95),
+    max_buy_price_cents_x100 INTEGER NOT NULL DEFAULT 8500
+        CHECK (max_buy_price_cents_x100 BETWEEN 6000 AND 9500),
+    min_sell_price_cents_x100 INTEGER NOT NULL DEFAULT 9900
+        CHECK (min_sell_price_cents_x100 BETWEEN 8000 AND 9999),
+    stake_mode TEXT NOT NULL DEFAULT 'fixed'
+        CHECK (stake_mode IN ('fixed','unlimited')),
+    stake_amount_usdc INTEGER NOT NULL DEFAULT 100
+        CHECK (stake_amount_usdc BETWEEN 1 AND 5000),
     updated_at_utc TEXT NOT NULL
 );
 INSERT OR IGNORE INTO bot_settings (id, max_buy_price_cents, updated_at_utc)
@@ -47,6 +65,35 @@ CREATE TABLE IF NOT EXISTS orders (
     exchange_order_id TEXT UNIQUE, created_at_utc TEXT NOT NULL, updated_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, updated_at_utc);
+CREATE TABLE IF NOT EXISTS live_order_metadata (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    request_json TEXT NOT NULL DEFAULT '{}',
+    response_json TEXT,
+    trade_ids_json TEXT NOT NULL DEFAULT '[]',
+    reconcile_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (reconcile_status IN ('pending','complete','no_fill','reconciliation_required')),
+    last_error TEXT,
+    submitted_at_utc TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_position_metadata (
+    position_id TEXT PRIMARY KEY REFERENCES positions(id),
+    source_match_id TEXT NOT NULL UNIQUE,
+    market_id TEXT NOT NULL,
+    condition_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL,
+    match_payload_json TEXT NOT NULL DEFAULT '{}',
+    original_invested TEXT NOT NULL DEFAULT '0',
+    sold_shares TEXT NOT NULL DEFAULT '0',
+    sell_proceeds TEXT NOT NULL DEFAULT '0',
+    sell_fees TEXT NOT NULL DEFAULT '0',
+    redeem_status TEXT NOT NULL DEFAULT 'not_started'
+        CHECK (redeem_status IN ('not_started','submitting','redeemed','lost','reconciliation_required')),
+    redeem_tx_hash TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_position_metadata_source
+    ON live_position_metadata(source_match_id);
 CREATE TABLE IF NOT EXISTS order_fills (
     id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), exchange_fill_id TEXT NOT NULL UNIQUE,
     side TEXT NOT NULL CHECK (side IN ('BUY','SELL')), shares TEXT NOT NULL, price TEXT NOT NULL,
@@ -97,6 +144,15 @@ CREATE TABLE IF NOT EXISTS selected_matches (
     received_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_selected_matches_order ON selected_matches(selection_order, received_at_utc);
+CREATE TABLE IF NOT EXISTS live_queue_alert_state (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    armed INTEGER NOT NULL DEFAULT 1 CHECK (armed IN (0,1)),
+    cycle INTEGER NOT NULL DEFAULT 0,
+    last_remaining INTEGER,
+    updated_at_utc TEXT NOT NULL
+);
+INSERT OR IGNORE INTO live_queue_alert_state (id,armed,cycle,updated_at_utc)
+VALUES (1,1,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 CREATE TABLE IF NOT EXISTS match_eligibility (
     source_match_id TEXT PRIMARY KEY,
     state TEXT NOT NULL CHECK (state IN ('eligible','goal_pending','disqualified')),
@@ -104,6 +160,14 @@ CREATE TABLE IF NOT EXISTS match_eligibility (
     goal_detected_at_utc TEXT,
     updated_at_utc TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dashboard_sessions (
+    token_hash TEXT PRIMARY KEY,
+    created_at_utc TEXT NOT NULL,
+    expires_at_utc TEXT NOT NULL,
+    revoked_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_expiry
+    ON dashboard_sessions(expires_at_utc);
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, detail TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
@@ -182,12 +246,27 @@ class Database:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # WAL lets dashboard readers proceed while the ingestion and trading workers write.
+        with sqlite3.connect(self.path, timeout=10) as wal_conn:
+            journal_mode = str(wal_conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]).casefold()
+            if journal_mode != "wal":
+                raise RuntimeError(f"SQLite WAL mode could not be enabled (got {journal_mode!r}).")
         with self.connection() as conn:
             conn.executescript(SCHEMA)
             paper_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_positions)").fetchall()}
             if "match_payload_json" not in paper_columns:
                 conn.execute("ALTER TABLE paper_positions ADD COLUMN match_payload_json TEXT NOT NULL DEFAULT '{}'")
-            conn.execute("PRAGMA user_version = 6")
+            settings_columns = {row["name"] for row in conn.execute("PRAGMA table_info(bot_settings)").fetchall()}
+            if "max_buy_price_cents_x100" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN max_buy_price_cents_x100 INTEGER NOT NULL DEFAULT 8500 CHECK (max_buy_price_cents_x100 BETWEEN 6000 AND 9500)")
+                conn.execute("UPDATE bot_settings SET max_buy_price_cents_x100=max_buy_price_cents*100 WHERE id=1")
+            if "min_sell_price_cents_x100" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN min_sell_price_cents_x100 INTEGER NOT NULL DEFAULT 9900 CHECK (min_sell_price_cents_x100 BETWEEN 8000 AND 9999)")
+            if "stake_mode" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (stake_mode IN ('fixed','unlimited'))")
+            if "stake_amount_usdc" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
+            conn.execute("PRAGMA user_version = 11")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -204,6 +283,7 @@ class Database:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 10000")
+        conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
             conn.commit()
@@ -217,6 +297,7 @@ class Database:
         with self.connection() as conn:
             conn.execute("SELECT 1").fetchone()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            journal_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).casefold()
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
@@ -226,7 +307,7 @@ class Database:
                    detail=excluded.detail""",
                 (checked_at,),
             )
-        return {"status": "connected", "schema_version": version}
+        return {"status": "connected", "schema_version": version, "journal_mode": journal_mode}
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
         inserted = updated = duplicates = stale = 0
@@ -311,6 +392,7 @@ class Database:
                    detail=excluded.detail""",
                 (received_at, f"Authenticated AlohaScan batch accepted; matches={len(matches)}."),
             )
+        self.maybe_enqueue_live_queue_low_notification(received_at)
         return {"inserted": inserted, "updated": updated, "duplicates": duplicates, "stale": stale}
 
     def selected_matches(self) -> list[dict[str, Any]]:
@@ -332,8 +414,1111 @@ class Database:
             result.append(payload)
         return result
 
+    def eligible_selected_matches(self) -> list[dict[str, Any]]:
+        """Return only fixtures with an explicit eligible record; missing state is never tradable."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT s.payload_json,e.reason,e.goal_detected_at_utc
+                   FROM selected_matches s JOIN match_eligibility e
+                     ON e.source_match_id=s.source_match_id
+                   LEFT JOIN live_position_metadata pm
+                     ON pm.source_match_id=s.source_match_id
+                   WHERE e.state='eligible' AND pm.source_match_id IS NULL
+                   ORDER BY s.selection_order ASC,s.received_at_utc ASC"""
+            ).fetchall()
+        result = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict):
+                payload["eligibility_state"] = "eligible"
+                payload["eligibility_reason"] = row["reason"]
+                payload["goal_detected_at_utc"] = row["goal_detected_at_utc"]
+                payload["purchase_suspended"] = False
+                result.append(payload)
+        return result
+
+    def maybe_enqueue_live_queue_low_notification(self, now_utc: str) -> dict[str, Any]:
+        """Notify once when ten or fewer unprocessed, eligible fixtures remain.
+
+        The alert rearms only after the remaining queue rises above ten, so
+        repeated Aloha snapshots cannot flood Telegram with duplicate warnings.
+        """
+        try:
+            now = datetime.fromisoformat(now_utc.replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            raise ValueError("now_utc must be an ISO-8601 timestamp")
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        now = now.astimezone(timezone.utc)
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            bot = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+            if bot is None or str(bot["state"]) != "running":
+                return {"remaining": None, "notified": False, "reason": "live_engine_not_running"}
+            rows = conn.execute(
+                """SELECT s.source_match_id,s.payload_json,
+                          e.state AS eligibility_state
+                   FROM selected_matches s LEFT JOIN match_eligibility e
+                     ON e.source_match_id=s.source_match_id
+                   ORDER BY s.selection_order,s.received_at_utc"""
+            ).fetchall()
+            processed = {
+                str(row["source_match_id"]) for row in conn.execute(
+                    """SELECT DISTINCT p.source_match_id FROM positions p
+                       WHERE p.source_match_id IS NOT NULL
+                         AND (
+                             p.status IN ('pending_entry','open','partially_filled','closing')
+                             OR EXISTS (
+                                 SELECT 1 FROM orders o
+                                 JOIN order_fills f ON f.order_id=o.id
+                                 WHERE o.position_id=p.id AND o.side='BUY'
+                             )
+                             OR EXISTS (
+                                 SELECT 1 FROM live_position_metadata m
+                                 WHERE m.position_id=p.id
+                             )
+                         )"""
+                ).fetchall()
+            }
+            remaining = 0
+            for row in rows:
+                source_id = str(row["source_match_id"])
+                if source_id in processed or str(row["eligibility_state"]) not in {"eligible", "goal_pending"}:
+                    continue
+                try:
+                    match = json.loads(row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(match, dict) and within_selection_window(match, now):
+                    remaining += 1
+            state = conn.execute(
+                "SELECT armed,cycle FROM live_queue_alert_state WHERE id=1"
+            ).fetchone()
+            armed = bool(state["armed"]) if state else True
+            cycle = int(state["cycle"]) if state else 0
+            if remaining > 10:
+                conn.execute(
+                    """INSERT INTO live_queue_alert_state (id,armed,cycle,last_remaining,updated_at_utc)
+                       VALUES (1,1,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                       armed=1,last_remaining=excluded.last_remaining,updated_at_utc=excluded.updated_at_utc""",
+                    (cycle, remaining, now_utc),
+                )
+                return {"remaining": remaining, "notified": False, "reason": "queue_above_threshold"}
+            if not armed:
+                conn.execute(
+                    "UPDATE live_queue_alert_state SET last_remaining=?,updated_at_utc=? WHERE id=1",
+                    (remaining, now_utc),
+                )
+                return {"remaining": remaining, "notified": False, "reason": "already_notified"}
+            next_cycle = cycle + 1
+            event_id = f"live-queue-low:v1:{next_cycle}"
+            message = (
+                f"ALOHA-BOT — au rămas {remaining} meciuri neprocesate în lista curentă. "
+                "Pregătește următoarea listă de meciuri."
+            )
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?,'pending',0,?,?)""",
+                (event_id, message, now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_queue_alert_state (id,armed,cycle,last_remaining,updated_at_utc)
+                   VALUES (1,0,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                   armed=0,cycle=excluded.cycle,last_remaining=excluded.last_remaining,
+                   updated_at_utc=excluded.updated_at_utc""",
+                (next_cycle, remaining, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_queue_low_notification",
+                 json.dumps({"remaining": remaining, "cycle": next_cycle,
+                             "event_id": event_id}, separators=(",", ":")), now_utc),
+            )
+            return {"remaining": remaining, "notified": cursor.rowcount == 1,
+                    "event_id": event_id, "reason": "threshold_reached"}
+
+    def active_position_match_ids(self) -> set[str]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT source_match_id FROM positions
+                   WHERE source_match_id IS NOT NULL
+                     AND status IN ('pending_entry','open','partially_filled','closing')"""
+            ).fetchall()
+        return {str(row["source_match_id"]) for row in rows}
+
+    def record_live_order_fills(
+        self, order_id: str, fills: list[dict[str, Any]], recorded_at_utc: str,
+        *, terminal_status: str | None = None,
+    ) -> dict[str, Any]:
+        """Idempotently persist exchange fills and update order/position aggregates."""
+        from decimal import Decimal, InvalidOperation
+
+        if not isinstance(fills, list) or not recorded_at_utc:
+            raise ValueError("LIVE fills and recording timestamp are required")
+        if terminal_status not in {None, "filled", "partially_filled", "no_fill", "cancelled"}:
+            raise ValueError("invalid terminal LIVE order status")
+        normalized = []
+        for item in fills:
+            if not isinstance(item, dict):
+                raise ValueError("LIVE fill must be an object")
+            fill_id = str(item.get("trade_id") or item.get("id") or "")
+            side = str(item.get("side") or "").upper()
+            try:
+                shares, price, fee = (Decimal(str(item.get(k))) for k in ("shares", "price", "fee"))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("LIVE fill amounts are invalid")
+            if (not fill_id or side not in {"BUY", "SELL"} or
+                not shares.is_finite() or shares <= 0 or
+                not price.is_finite() or price <= 0 or price >= 1 or
+                not fee.is_finite() or fee < 0):
+                raise ValueError("LIVE fill fields are outside allowed bounds")
+            normalized.append((fill_id, side, shares, price, fee,
+                               str(item.get("filled_at_utc") or recorded_at_utc)))
+        inserted = 0
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            order = conn.execute(
+                "SELECT id,position_id,side,status FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if order is None or not order["position_id"]:
+                raise ValueError("LIVE order or its position does not exist")
+            order_side = str(order["side"])
+            position_name_row = conn.execute(
+                "SELECT match_name FROM positions WHERE id=?", (order["position_id"],)
+            ).fetchone()
+            position_name = str(position_name_row["match_name"]) if position_name_row else "Meci"
+            if any(item[1] != order_side for item in normalized):
+                raise ValueError("fill side does not match persisted order side")
+            for fill_id, side, shares, price, fee, filled_at in normalized:
+                cursor = conn.execute(
+                    """INSERT OR IGNORE INTO order_fills
+                       (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (str(uuid.uuid4()), order_id, fill_id, side, str(shares),
+                     str(price), str(fee), filled_at),
+                )
+                if cursor.rowcount:
+                    inserted += 1
+                    gross = shares * price
+                    if side == "BUY":
+                        event_id = f"live-buy:v1:{order_id}:{fill_id}"
+                        message = (
+                            f"ALOHA-BOT — BUY confirmat: {position_name}; "
+                            f"{shares} shares la {price} USDC. Cost cu fee: {gross + fee} USDC."
+                        )
+                    else:
+                        event_id = f"live-sell:v1:{order_id}:{fill_id}"
+                        message = (
+                            f"ALOHA-BOT — SELL confirmat: {position_name}; "
+                            f"{shares} shares la {price} USDC. Încasare netă: {gross - fee} USDC."
+                        )
+                    conn.execute(
+                        """INSERT OR IGNORE INTO telegram_outbox
+                           (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                           VALUES (?,?,'pending',0,?,?)""",
+                        (event_id, message, filled_at, filled_at),
+                    )
+                    if side == "BUY":
+                        conn.execute(
+                            """INSERT OR IGNORE INTO capital_ledger
+                               (event_type,amount,currency,order_id,external_ref,created_at_utc)
+                               VALUES ('buy_fill',?,'USDC',?,?,?)""",
+                            (str(-gross), order_id, "live-fill-buy:" + fill_id, filled_at),
+                        )
+                    else:
+                        conn.execute(
+                            """INSERT OR IGNORE INTO capital_ledger
+                               (event_type,amount,currency,order_id,external_ref,created_at_utc)
+                               VALUES ('sell_proceeds',?,'USDC',?,?,?)""",
+                            (str(gross), order_id, "live-fill-sell:" + fill_id, filled_at),
+                        )
+                    if fee > 0:
+                        conn.execute(
+                            """INSERT OR IGNORE INTO capital_ledger
+                               (event_type,amount,currency,order_id,external_ref,created_at_utc)
+                               VALUES ('fee',?,'USDC',?,?,?)""",
+                            (str(-fee), order_id, "live-fill-fee:" + fill_id, filled_at),
+                        )
+            order_fill_rows = conn.execute(
+                """SELECT exchange_fill_id,side,shares,price,fee
+                   FROM order_fills WHERE order_id=? ORDER BY filled_at_utc,exchange_fill_id""",
+                (order_id,),
+            ).fetchall()
+            order_shares = sum((Decimal(row["shares"]) for row in order_fill_rows), Decimal("0"))
+            order_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in order_fill_rows), Decimal("0"))
+            order_fees = sum((Decimal(row["fee"]) for row in order_fill_rows), Decimal("0"))
+            if order_fill_rows:
+                avg = order_gross / order_shares if order_shares else Decimal("0")
+                status = terminal_status or ("partially_filled" if order["status"] in
+                    {"pending_submit", "submitted", "submission_unknown"} else str(order["status"]))
+                conn.execute(
+                    """UPDATE orders SET status=?,filled_shares=?,average_price=?,fees=?,
+                       updated_at_utc=? WHERE id=?""",
+                    (status, str(order_shares), str(avg), str(order_fees), recorded_at_utc, order_id),
+                )
+                reconcile_status = (
+                    "complete" if terminal_status in {"filled", "no_fill", "cancelled"}
+                    else "pending"
+                )
+                conn.execute(
+                    """UPDATE live_order_metadata SET reconcile_status=?,
+                       trade_ids_json=?,last_error=NULL,updated_at_utc=? WHERE order_id=?""",
+                    (reconcile_status,
+                     json.dumps([row["exchange_fill_id"] for row in order_fill_rows], separators=(",", ":")),
+                     recorded_at_utc, order_id),
+                )
+            position_id = str(order["position_id"])
+            position_fill_rows = conn.execute(
+                """SELECT f.side,f.shares,f.price,f.fee
+                   FROM order_fills f JOIN orders o ON o.id=f.order_id
+                   WHERE o.position_id=? ORDER BY f.filled_at_utc,f.exchange_fill_id""",
+                (position_id,),
+            ).fetchall()
+            buy_rows = [row for row in position_fill_rows if row["side"] == "BUY"]
+            sell_rows = [row for row in position_fill_rows if row["side"] == "SELL"]
+            bought = sum((Decimal(row["shares"]) for row in buy_rows), Decimal("0"))
+            sold = sum((Decimal(row["shares"]) for row in sell_rows), Decimal("0"))
+            buy_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in buy_rows), Decimal("0"))
+            sell_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in sell_rows), Decimal("0"))
+            buy_fees = sum((Decimal(row["fee"]) for row in buy_rows), Decimal("0"))
+            sell_fees = sum((Decimal(row["fee"]) for row in sell_rows), Decimal("0"))
+            remaining = max(Decimal("0"), bought - sold)
+            avg_entry = buy_gross / bought if bought else Decimal("0")
+            invested = buy_gross + buy_fees
+            pos_status = "closed" if bought > 0 and remaining <= Decimal("0.0000001") else (
+                "open" if bought > 0 else "pending_entry"
+            )
+            conn.execute(
+                """UPDATE positions SET status=?,average_entry_price=?,filled_shares=?,
+                   invested=?,updated_at_utc=?,closed_at_utc=CASE WHEN ?='closed' THEN ? ELSE closed_at_utc END
+                   WHERE id=?""",
+                (pos_status, str(avg_entry), str(remaining), str(invested),
+                 recorded_at_utc, pos_status, recorded_at_utc, position_id),
+            )
+            conn.execute(
+                """UPDATE live_position_metadata SET original_invested=?,sold_shares=?,
+                   sell_proceeds=?,sell_fees=?,updated_at_utc=? WHERE position_id=?""",
+                (str(invested), str(sold), str(sell_gross), str(sell_fees),
+                 recorded_at_utc, position_id),
+            )
+        self.maybe_enqueue_live_queue_low_notification(recorded_at_utc)
+
+        def exact_amount(value: Decimal) -> str:
+            return format(value.normalize(), "f") if value else "0"
+
+        return {"inserted_fills": inserted, "order_side": order_side,
+                "position_id": position_id, "buy_shares": exact_amount(bought),
+                "sold_shares": exact_amount(sold), "remaining_shares": exact_amount(remaining),
+                "position_status": pos_status}
+
+    def prepare_live_external_sell_intent(
+        self, *, position_id: str, asset_id: str, fill: dict[str, Any],
+        now_utc: str,
+    ) -> dict[str, Any]:
+        """Persist a wallet-observed SELL fill made outside the LIVE engine exactly once."""
+        from decimal import Decimal, InvalidOperation
+
+        trade_id = str(fill.get("trade_id") or "")
+        if not position_id or not asset_id or not trade_id or not now_utc:
+            raise ValueError("external LIVE sell fill identity is incomplete")
+        if str(fill.get("side") or "").upper() != "SELL":
+            raise ValueError("external LIVE fill must be a SELL")
+        try:
+            shares = Decimal(str(fill.get("shares")))
+            price = Decimal(str(fill.get("price")))
+            fee = Decimal(str(fill.get("fee")))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("external LIVE sell fill amounts are invalid")
+        if (not shares.is_finite() or shares <= 0 or not price.is_finite()
+                or price <= 0 or price >= 1 or not fee.is_finite() or fee < 0):
+            raise ValueError("external LIVE sell fill amounts are outside allowed bounds")
+        idempotency_key = f"live-external-sell:v1:{position_id}:{trade_id}"
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing_fill = conn.execute(
+                "SELECT 1 FROM order_fills WHERE exchange_fill_id=? LIMIT 1", (trade_id,)
+            ).fetchone()
+            if existing_fill:
+                return {"created": False, "reason": "fill_already_recorded"}
+            existing_order = conn.execute(
+                "SELECT id,status FROM orders WHERE idempotency_key=?", (idempotency_key,)
+            ).fetchone()
+            if existing_order:
+                return {"created": False, "order_id": str(existing_order["id"]),
+                        "status": str(existing_order["status"])}
+            position = conn.execute(
+                """SELECT p.status,pm.asset_id FROM positions p
+                   JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if not position or str(position["status"]) not in {"open", "partially_filled"}:
+                raise RuntimeError("external SELL does not match an open LIVE position")
+            if str(position["asset_id"]) != asset_id:
+                raise ValueError("external SELL asset does not match the LIVE position")
+            order_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    requested_shares,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
+                (order_id, idempotency_key, position_id, None,
+                 "External account SELL", str(shares), now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?, 'pending', ?)""",
+                (order_id, json.dumps({
+                    "side": "SELL", "shares": str(shares), "asset_id": asset_id,
+                    "source": "wallet_observed_external_sale", "trade_id": trade_id,
+                }, separators=(",", ":"), sort_keys=True), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_external_sell_fill_observed",
+                 json.dumps({"position_id": position_id, "trade_id": trade_id,
+                             "shares": str(shares), "price": str(price)},
+                            separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
+    def mark_live_position_wallet_absent(self, position_id: str, at_utc: str) -> None:
+        """Close a local position only after a complete wallet-position read confirms zero shares."""
+        if not position_id or not at_utc:
+            raise ValueError("LIVE position and wallet-check timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?", (position_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE position does not exist")
+            if str(row["status"]) == "closed":
+                return
+            conn.execute(
+                """UPDATE positions SET status='closed',filled_shares='0',
+                   closed_at_utc=?,updated_at_utc=? WHERE id=?""",
+                (at_utc, at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_absent_from_wallet_after_stop",
+                 json.dumps({"position_id": position_id,
+                             "previous_shares": str(row["filled_shares"] or "0")},
+                            separators=(",", ":")), at_utc),
+            )
+
+    def live_orders_requiring_reconciliation(self) -> list[dict[str, Any]]:
+        """Return persisted LIVE orders that must be checked against the wallet before any retry."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT o.id,o.idempotency_key,o.position_id,o.match_id,o.market,o.side,
+                          o.status,o.exchange_order_id,o.created_at_utc,
+                          m.request_json,m.response_json,m.trade_ids_json,
+                          m.reconcile_status,m.last_error,m.submitted_at_utc,
+                          p.status AS position_status,pm.market_id,pm.condition_id,pm.asset_id
+                   FROM orders o
+                   JOIN live_order_metadata m ON m.order_id=o.id
+                   LEFT JOIN positions p ON p.id=o.position_id
+                   LEFT JOIN live_position_metadata pm ON pm.position_id=o.position_id
+                   WHERE m.reconcile_status IN ('pending','reconciliation_required')
+                      OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')
+                   ORDER BY o.created_at_utc"""
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            for key in ("request_json", "response_json", "trade_ids_json"):
+                raw = item.get(key)
+                if key == "request_json":
+                    try: item[key] = json.loads(raw or "{}")
+                    except (TypeError, ValueError): item[key] = {}
+                elif key == "response_json":
+                    try: item[key] = json.loads(raw) if raw else None
+                    except (TypeError, ValueError): item[key] = None
+                else:
+                    try: item[key] = json.loads(raw or "[]")
+                    except (TypeError, ValueError): item[key] = []
+            result.append(item)
+        return result
+
+    def mark_live_order_reconciled_without_fill(
+        self, order_id: str, *, final_status: str, reconciled_at_utc: str,
+    ) -> None:
+        """Close a confirmed no-fill/cancelled intent; callers must prove absence from wallet state."""
+        if final_status not in {"no_fill", "cancelled"}:
+            raise ValueError("final reconciliation status must be no_fill or cancelled")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT position_id FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE order does not exist")
+            conn.execute(
+                """UPDATE orders SET status=?,updated_at_utc=? WHERE id=?""",
+                (final_status, reconciled_at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET reconcile_status='no_fill',
+                   last_error=NULL,updated_at_utc=? WHERE order_id=?""",
+                (reconciled_at_utc, order_id),
+            )
+            position_id = row["position_id"]
+            if position_id:
+                remaining_orders = conn.execute(
+                    """SELECT COUNT(*) FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE o.position_id=?
+                         AND (m.reconcile_status IN ('pending','reconciliation_required')
+                              OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled'))
+                         AND o.id<>?""", (position_id, order_id)
+                ).fetchone()[0]
+                if not remaining_orders:
+                    fill_rows = conn.execute(
+                        """SELECT f.side,f.shares FROM order_fills f
+                           JOIN orders o ON o.id=f.order_id WHERE o.position_id=?""",
+                        (position_id,),
+                    ).fetchall()
+                    bought = sum(
+                        (Decimal(str(item["shares"])) for item in fill_rows if item["side"] == "BUY"),
+                        Decimal("0"),
+                    )
+                    sold = sum(
+                        (Decimal(str(item["shares"])) for item in fill_rows if item["side"] == "SELL"),
+                        Decimal("0"),
+                    )
+                    remaining = max(Decimal("0"), bought - sold)
+                    if bought > 0 and remaining <= Decimal("0.0000001"):
+                        conn.execute(
+                            """UPDATE positions SET status='closed',filled_shares='0',
+                               closed_at_utc=?,updated_at_utc=? WHERE id=?""",
+                            (reconciled_at_utc, reconciled_at_utc, position_id),
+                        )
+                    elif bought > 0:
+                        conn.execute(
+                            """UPDATE positions SET status='open',filled_shares=?,
+                               closed_at_utc=NULL,updated_at_utc=? WHERE id=?""",
+                            (format(remaining, 'f'), reconciled_at_utc, position_id),
+                        )
+                    else:
+                        conn.execute(
+                            """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                               WHERE id=? AND status='pending_entry'""",
+                            (reconciled_at_utc, reconciled_at_utc, position_id),
+                        )
+
+        self.maybe_enqueue_live_queue_low_notification(reconciled_at_utc)
+
+    def recover_live_redeem_submissions(self, recovered_at_utc: str) -> int:
+        """Convert interrupted relayer submissions into locked reconciliation state."""
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='reconciliation_required',
+                   updated_at_utc=? WHERE redeem_status='submitting'""",
+                (recovered_at_utc,),
+            )
+            if cursor.rowcount:
+                conn.execute(
+                    "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                    ("live_redeem_restart_recovery",
+                     json.dumps({"positions": cursor.rowcount}, separators=(",", ":")),
+                     recovered_at_utc),
+                )
+            return cursor.rowcount
+
+    def live_open_positions(self) -> list[dict[str, Any]]:
+        """Return persisted LIVE positions with their market and redemption state."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT p.id,p.source_match_id,p.match_name,p.market,p.status,
+                          p.filled_shares,p.average_entry_price,p.invested,p.created_at_utc,
+                          pm.market_id,pm.condition_id,pm.asset_id,pm.match_payload_json,
+                          pm.redeem_status,pm.redeem_tx_hash
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+                   ORDER BY p.created_at_utc"""
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["match_payload"] = json.loads(item.pop("match_payload_json") or "{}")
+            except (TypeError, ValueError):
+                item["match_payload"] = {}
+            result.append(item)
+        return result
+
+    def mark_live_redeem_started(self, position_id: str, started_at_utc: str) -> dict[str, str]:
+        """Persist a one-shot redemption boundary before calling the relayer."""
+        if not position_id or not started_at_utc:
+            raise ValueError("LIVE redemption position and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            if not live_state or str(live_state["state"]) != "running":
+                raise RuntimeError("LIVE redemption is blocked unless the engine is running")
+            row = conn.execute(
+                """SELECT p.status,pm.condition_id,pm.redeem_status
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["status"]) not in {"open", "partially_filled"}:
+                raise RuntimeError("LIVE position is not eligible for redemption")
+            if str(row["redeem_status"]) != "not_started":
+                raise RuntimeError("LIVE redemption is already submitted, unresolved, or terminal")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='submitting',
+                   updated_at_utc=? WHERE position_id=?""",
+                (started_at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_submission_started",
+                 json.dumps({"position_id": position_id}, separators=(",", ":")), started_at_utc),
+            )
+            return {"condition_id": str(row["condition_id"])}
+
+    def mark_live_redeem_unknown(self, position_id: str, at_utc: str, error: str) -> None:
+        if not position_id or not at_utc:
+            raise ValueError("LIVE redemption position and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["redeem_status"]) != "submitting":
+                raise RuntimeError("LIVE redemption is not in the submitting state")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='reconciliation_required',
+                   updated_at_utc=? WHERE position_id=?""",
+                (at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_outcome_unknown",
+                 json.dumps({"position_id": position_id, "error": error[:160]},
+                            separators=(",", ":")), at_utc),
+            )
+
+    def mark_live_redeem_completed(
+        self, position_id: str, tx_hash: str, completed_at_utc: str,
+    ) -> None:
+        if not position_id or not tx_hash or not completed_at_utc:
+            raise ValueError("LIVE redemption transaction hash and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["redeem_status"]) != "submitting":
+                raise RuntimeError("LIVE redemption is not in the submitting state")
+            position = conn.execute(
+                "SELECT filled_shares FROM positions WHERE id=?", (position_id,)
+            ).fetchone()
+            if position is None:
+                raise ValueError("LIVE redemption position is missing")
+            payout = Decimal(str(position["filled_shares"] or "0"))
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='redeemed',
+                   redeem_tx_hash=?,updated_at_utc=? WHERE position_id=?""",
+                (tx_hash, completed_at_utc, position_id),
+            )
+            conn.execute(
+                """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                   WHERE id=?""",
+                (completed_at_utc, completed_at_utc, position_id),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO capital_ledger
+                   (event_type,amount,currency,external_ref,created_at_utc)
+                   VALUES ('settlement',?,'USDC',?,?)""",
+                (str(payout), "live-redeem:" + position_id, completed_at_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_completed",
+                 json.dumps({"position_id": position_id, "tx_hash": tx_hash},
+                            separators=(",", ":")), completed_at_utc),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?, 'pending',0,?,?)""",
+                (f"live-redeem:v1:{position_id}",
+                 "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
+                 completed_at_utc, completed_at_utc),
+            )
+
+    def mark_live_redeem_reconciled(
+        self, position_id: str, outcome: str, reconciled_at_utc: str,
+        tx_hash: str | None = None,
+    ) -> None:
+        """Resolve an ambiguous relayer result only after external proof."""
+        if outcome not in {"redeemed", "not_started", "lost"}:
+            raise ValueError("invalid LIVE redemption reconciliation outcome")
+        if not position_id or not reconciled_at_utc or (outcome == "redeemed" and not tx_hash):
+            raise ValueError("LIVE redemption reconciliation evidence is incomplete")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE redemption position does not exist")
+            if str(row["redeem_status"]) != "reconciliation_required":
+                raise RuntimeError("LIVE redemption does not require reconciliation")
+            if outcome in {"redeemed", "lost"}:
+                position = conn.execute(
+                    "SELECT filled_shares FROM positions WHERE id=?", (position_id,)
+                ).fetchone()
+                if position is None:
+                    raise ValueError("LIVE redemption position is missing")
+                conn.execute(
+                    """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                       WHERE id=?""",
+                    (reconciled_at_utc, reconciled_at_utc, position_id),
+                )
+                if outcome == "redeemed":
+                    payout = Decimal(str(position["filled_shares"] or "0"))
+                    conn.execute(
+                        """INSERT OR IGNORE INTO capital_ledger
+                           (event_type,amount,currency,external_ref,created_at_utc)
+                           VALUES ('settlement',?,'USDC',?,?)""",
+                        (str(payout), "live-redeem:" + position_id, reconciled_at_utc),
+                    )
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status=?,redeem_tx_hash=?,
+                   updated_at_utc=? WHERE position_id=?""",
+                (outcome, tx_hash if outcome == "redeemed" else None,
+                 reconciled_at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_redeem_reconciled",
+                 json.dumps({"position_id": position_id, "outcome": outcome,
+                             "tx_hash": tx_hash}, separators=(",", ":")), reconciled_at_utc),
+            )
+            if outcome == "redeemed":
+                conn.execute(
+                    """INSERT OR IGNORE INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES (?,?, 'pending',0,?,?)""",
+                    (f"live-redeem:v1:{position_id}",
+                     "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
+                     reconciled_at_utc, reconciled_at_utc),
+                )
+
+    def mark_live_position_lost(self, position_id: str, at_utc: str) -> None:
+        if not position_id or not at_utc:
+            raise ValueError("LIVE position and timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT redeem_status FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE position does not exist")
+            if str(row["redeem_status"]) not in {"not_started", "lost"}:
+                raise RuntimeError("LIVE position redemption is already in progress or terminal")
+            conn.execute(
+                """UPDATE live_position_metadata SET redeem_status='lost',
+                   updated_at_utc=? WHERE position_id=?""",
+                (at_utc, position_id),
+            )
+            conn.execute(
+                """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                   WHERE id=?""",
+                (at_utc, at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_lost",
+                 json.dumps({"position_id": position_id}, separators=(",", ":")), at_utc),
+            )
+
+    def live_open_matches(self) -> list[dict[str, Any]]:
+        """Return persisted source snapshots for live positions, even after queue removal."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT
+                       COALESCE(
+                           (SELECT f.payload_json FROM match_feed_snapshots f
+                            WHERE f.source='aloha' AND f.source_match_id=m.source_match_id
+                            ORDER BY f.received_at_utc DESC LIMIT 1),
+                           m.match_payload_json
+                       ) AS match_payload_json,
+                       e.state AS eligibility_state,e.reason AS eligibility_reason,
+                       e.goal_detected_at_utc
+                   FROM live_position_metadata m
+                   JOIN positions p ON p.id=m.position_id
+                   LEFT JOIN match_eligibility e ON e.source_match_id=m.source_match_id
+                   WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+                   ORDER BY p.created_at_utc"""
+            ).fetchall()
+        matches: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                payload = json.loads(row["match_payload_json"])
+                if isinstance(payload, dict) and payload.get("source_match_id"):
+                    payload["eligibility_state"] = row["eligibility_state"] or "eligible"
+                    payload["eligibility_reason"] = row["eligibility_reason"]
+                    payload["goal_detected_at_utc"] = row["goal_detected_at_utc"]
+                    payload["purchase_suspended"] = payload["eligibility_state"] == "goal_pending"
+                    matches.append(payload)
+            except (TypeError, ValueError):
+                continue
+        return matches
+
+    def prepare_live_buy_intent(
+        self, *, idempotency_key: str, source_match_id: str, match_name: str,
+        market: str, market_id: str, condition_id: str, asset_id: str,
+        match_payload: dict[str, Any], request: dict[str, Any], now_utc: str,
+    ) -> dict[str, Any]:
+        """Atomically persist one LIVE BUY intent before any network submission."""
+        required = (idempotency_key, source_match_id, match_name, market,
+                    market_id, condition_id, asset_id, now_utc)
+        if any(not isinstance(value, str) or not value.strip() for value in required):
+            raise ValueError("LIVE buy intent is missing a required identifier")
+        if not isinstance(match_payload, dict) or not isinstance(request, dict):
+            raise ValueError("LIVE buy intent payloads must be objects")
+        position_id, order_id = str(uuid.uuid4()), str(uuid.uuid4())
+        payload_json = json.dumps(match_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        request_json = json.dumps(request, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT id,position_id,status FROM orders WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing:
+                return {"created": False, "order_id": str(existing["id"]),
+                        "position_id": str(existing["position_id"]), "status": str(existing["status"])}
+            previous_match = conn.execute(
+                "SELECT position_id FROM live_position_metadata WHERE source_match_id=?",
+                (source_match_id,),
+            ).fetchone()
+            if previous_match:
+                return {"created": False, "position_id": str(previous_match["position_id"]),
+                        "reason": "match_already_traded"}
+            bot = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+            if not bot or str(bot["state"]) != "running":
+                raise RuntimeError("LIVE engine is not explicitly armed")
+            active = conn.execute(
+                """SELECT id FROM positions
+                   WHERE status IN ('pending_entry','open','partially_filled','closing')
+                   LIMIT 1"""
+            ).fetchone()
+            if active:
+                raise RuntimeError("another LIVE position is already active")
+            eligibility = conn.execute(
+                "SELECT state FROM match_eligibility WHERE source_match_id=?",
+                (source_match_id,),
+            ).fetchone()
+            if eligibility is None or str(eligibility["state"]) != "eligible":
+                raise RuntimeError("match is not eligible for a new LIVE entry")
+            conn.execute(
+                """INSERT INTO positions
+                   (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?, 'pending_entry',?,?)""",
+                (position_id, source_match_id, match_name, market, now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_position_metadata
+                   (position_id,source_match_id,market_id,condition_id,asset_id,
+                    match_payload_json,updated_at_utc)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (position_id, source_match_id, market_id, condition_id, asset_id,
+                 payload_json, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'BUY','pending_submit',?,?)""",
+                (order_id, idempotency_key, position_id, source_match_id, market, now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?,'pending',?)""",
+                (order_id, request_json, now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_buy_intent_created", json.dumps(
+                    {"order_id": order_id, "position_id": position_id,
+                     "source_match_id": source_match_id, "idempotency_key": idempotency_key},
+                    separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
+    def prepare_live_sell_intent(
+        self, *, idempotency_key: str, position_id: str, request: dict[str, Any],
+        now_utc: str, allow_stopping: bool = False,
+    ) -> dict[str, Any]:
+        """Persist a SELL intent against an existing open position before posting it."""
+        from decimal import Decimal, InvalidOperation
+
+        if not idempotency_key or not position_id or not now_utc or not isinstance(request, dict):
+            raise ValueError("LIVE sell intent is missing required fields")
+        if str(request.get("side") or "").upper() != "SELL":
+            raise ValueError("LIVE sell request must have side SELL")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT id,position_id,status FROM orders WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing:
+                return {"created": False, "order_id": str(existing["id"]),
+                        "position_id": str(existing["position_id"]), "status": str(existing["status"])}
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            current_state = str(live_state["state"]) if live_state else "stopped"
+            if current_state != "running" and not (allow_stopping and current_state == "stopping"):
+                raise RuntimeError("LIVE SELL requires running state unless it is an explicit STOP exit")
+            position = conn.execute(
+                """SELECT p.status,p.filled_shares,pm.asset_id
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
+                   WHERE p.id=?""", (position_id,)
+            ).fetchone()
+            if not position or position["status"] not in {"open", "partially_filled"}:
+                raise RuntimeError("LIVE position is not open for a sell")
+            try:
+                available = Decimal(str(position["filled_shares"] or "0"))
+                requested = Decimal(str(request.get("shares")))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("LIVE sell shares are invalid")
+            if not available.is_finite() or not requested.is_finite() or requested <= 0 or requested > available:
+                raise ValueError("LIVE sell shares exceed available position")
+            if str(request.get("asset_id") or "") != str(position["asset_id"]):
+                raise ValueError("LIVE sell asset does not match the persisted position")
+            pending = conn.execute(
+                """SELECT COUNT(*) FROM orders WHERE position_id=? AND side='SELL'
+                   AND status IN ('pending_submit','submitted','submission_unknown','partially_filled')""",
+                (position_id,),
+            ).fetchone()[0]
+            if pending:
+                raise RuntimeError("a LIVE sell order is already pending for this position")
+            order_id = str(uuid.uuid4())
+            source_match_id = conn.execute(
+                "SELECT source_match_id FROM live_position_metadata WHERE position_id=?",
+                (position_id,),
+            ).fetchone()["source_match_id"]
+            conn.execute(
+                """INSERT INTO orders
+                   (id,idempotency_key,position_id,match_id,market,side,status,
+                    requested_shares,created_at_utc,updated_at_utc)
+                   VALUES (?,?,?,?,?,'SELL','pending_submit',?,?,?)""",
+                (order_id, idempotency_key, position_id, source_match_id,
+                 "Over 0.5 Goals YES", str(requested), now_utc, now_utc),
+            )
+            conn.execute(
+                """INSERT INTO live_order_metadata
+                   (order_id,request_json,reconcile_status,updated_at_utc)
+                   VALUES (?,?,'pending',?)""",
+                (order_id, json.dumps(request, separators=(",", ":"), sort_keys=True), now_utc),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_sell_intent_created", json.dumps(
+                    {"order_id": order_id, "position_id": position_id,
+                     "idempotency_key": idempotency_key}, separators=(",", ":")), now_utc),
+            )
+        return {"created": True, "order_id": order_id, "position_id": position_id,
+                "status": "pending_submit"}
+
+    def mark_live_order_submission_started(
+        self, order_id: str, started_at_utc: str, *, allow_stopping: bool = False,
+    ) -> None:
+        """Persist the transition immediately before POST; a crash afterward is ambiguous."""
+        if not order_id or not started_at_utc:
+            raise ValueError("LIVE order ID and submission timestamp are required")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status,side FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE order intent does not exist")
+            if str(row["status"]) != "pending_submit":
+                raise RuntimeError("LIVE order is not in the pending_submit state")
+            live_state = conn.execute(
+                "SELECT state FROM live_engine_control WHERE id=1"
+            ).fetchone()
+            live_state = str(live_state["state"]) if live_state else "stopped"
+            side = str(row["side"]).upper()
+            if side == "BUY" and live_state != "running":
+                raise RuntimeError("LIVE BUY blocked because explicit START is no longer active")
+            if side == "SELL" and live_state != "running" and not (
+                allow_stopping and live_state == "stopping"
+            ):
+                raise RuntimeError("LIVE SELL blocked outside running state unless it is a STOP exit")
+            if side == "BUY":
+                eligibility = conn.execute(
+                    """SELECT e.state FROM match_eligibility e
+                       JOIN orders o ON o.match_id=e.source_match_id
+                       WHERE o.id=?""",
+                    (order_id,),
+                ).fetchone()
+                if eligibility is None or str(eligibility["state"]) != "eligible":
+                    raise RuntimeError("LIVE BUY blocked because match eligibility changed before POST")
+                snapshot = conn.execute(
+                    """SELECT s.payload_json,o.match_id FROM selected_matches s
+                       JOIN orders o ON o.match_id=s.source_match_id WHERE o.id=?""",
+                    (order_id,),
+                ).fetchone()
+                if snapshot is None:
+                    raise RuntimeError("LIVE BUY blocked because the latest Aloha match snapshot is missing")
+                try:
+                    match = json.loads(snapshot["payload_json"])
+                    source = match.get("source") if isinstance(match, dict) else None
+                    score = match.get("score") if isinstance(match, dict) else None
+                    cards = match.get("cards") if isinstance(match, dict) else None
+                    source_id = str(match.get("source_match_id") or "")
+                    fixture_id = str((source or {}).get("fixture_id") or "")
+                    status = str(match.get("status") or "").strip().casefold().replace("-", "_")
+                    status_short = str(match.get("status_short") or "").strip().upper()
+                    home_score, away_score = int(score["home"]), int(score["away"])
+                    home_red, away_red = int(cards["home_red"]), int(cards["away_red"])
+                    minute = int(match.get("minute"))
+                    added_time = int(match.get("added_time") or 0)
+                    updated = datetime.fromisoformat(
+                        str(match.get("updated_at_utc") or "").replace("Z", "+00:00")
+                    )
+                    started = datetime.fromisoformat(started_at_utc.replace("Z", "+00:00"))
+                    if updated.tzinfo is None or started.tzinfo is None:
+                        raise ValueError("match timestamps must include a timezone")
+                    age_seconds = (
+                        started.astimezone(timezone.utc) - updated.astimezone(timezone.utc)
+                    ).total_seconds()
+                    from .paper import MAX_MATCH_AGE_SECONDS
+                    valid_snapshot = (
+                        source_id == str(snapshot["match_id"])
+                        and bool(source_id) and fixture_id == source_id
+                        and (status in {"live", "in_play", "inplay"}
+                             or status_short in {"1H", "2H", "ET", "LIVE"})
+                        and home_score == 0 and away_score == 0
+                        and home_red == 0 and away_red == 0
+                        and 0 <= minute + added_time < 60
+                        and -5 <= age_seconds <= MAX_MATCH_AGE_SECONDS
+                    )
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    valid_snapshot = False
+                if not valid_snapshot:
+                    raise RuntimeError(
+                        "LIVE BUY blocked because the latest match is no longer 0-0, "
+                        "red-card-free, before minute 60, live, and fresh"
+                    )
+            if side == "SELL" and live_state not in {"running", "stopping"}:
+                raise RuntimeError("LIVE SELL blocked because the engine is stopped")
+            conn.execute(
+                "UPDATE orders SET status='submitting',updated_at_utc=? WHERE id=?",
+                (started_at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET reconcile_status='reconciliation_required',
+                   submitted_at_utc=?,updated_at_utc=? WHERE order_id=?""",
+                (started_at_utc, started_at_utc, order_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_order_submission_started",
+                 json.dumps({"order_id": order_id}, separators=(",", ":")), started_at_utc),
+            )
+
+    def mark_live_order_submission(
+        self, order_id: str, *, status: str, exchange_order_id: str | None,
+        response: dict[str, Any] | None, submitted_at_utc: str,
+        error: str | None = None, outcome_unknown: bool = False,
+    ) -> None:
+        """Persist post_order outcome; unknown outcomes require reconciliation, never retry."""
+        if status not in {"submitted", "rejected", "submission_unknown"}:
+            raise ValueError("invalid LIVE order submission status")
+        response_json = json.dumps(response, separators=(",", ":"), sort_keys=True) if response is not None else None
+        reconcile = "reconciliation_required" if outcome_unknown else (
+            "no_fill" if status == "rejected" else "pending"
+        )
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT position_id,side FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("LIVE order intent does not exist")
+            conn.execute(
+                """UPDATE orders SET status=?,exchange_order_id=COALESCE(?,exchange_order_id),
+                   updated_at_utc=? WHERE id=?""",
+                (status, exchange_order_id, submitted_at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET response_json=?,reconcile_status=?,
+                   last_error=?,submitted_at_utc=?,updated_at_utc=? WHERE order_id=?""",
+                (response_json, reconcile, error[:500] if error else None,
+                 submitted_at_utc, submitted_at_utc, order_id),
+            )
+            if outcome_unknown and str(row["side"]) == "BUY" and row["position_id"]:
+                conn.execute(
+                    "UPDATE positions SET status='pending_entry',updated_at_utc=? WHERE id=?",
+                    (submitted_at_utc, row["position_id"]),
+                )
+            elif status == "rejected" and str(row["side"]) == "BUY" and row["position_id"]:
+                position_id = str(row["position_id"])
+                other_pending = conn.execute(
+                    """SELECT COUNT(*) FROM orders o
+                       JOIN live_order_metadata m ON m.order_id=o.id
+                       WHERE o.position_id=? AND o.id<>?
+                         AND (m.reconcile_status IN ('pending','reconciliation_required')
+                              OR o.status IN ('pending_submit','submitted','submission_unknown','partially_filled'))""",
+                    (position_id, order_id),
+                ).fetchone()[0]
+                any_fills = conn.execute(
+                    "SELECT COUNT(*) FROM order_fills WHERE order_id IN (SELECT id FROM orders WHERE position_id=?)",
+                    (position_id,),
+                ).fetchone()[0]
+                if not other_pending and not any_fills:
+                    conn.execute(
+                        """UPDATE positions SET status='closed',closed_at_utc=?,updated_at_utc=?
+                           WHERE id=? AND status='pending_entry'""",
+                        (submitted_at_utc, submitted_at_utc, position_id),
+                    )
+            if status in {"rejected", "submission_unknown"}:
+                event_id = f"live-error:v1:{order_id}:{status}"
+                message = (
+                    "ALOHA-BOT — ordinul LIVE a fost respins."
+                    if status == "rejected" else
+                    "ALOHA-BOT — rezultatul trimiterii ordinului LIVE este incert; "
+                    "ordinul rămâne blocat până la reconciliere."
+                )
+                conn.execute(
+                    """INSERT OR IGNORE INTO telegram_outbox
+                       (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                       VALUES (?,?,'pending',0,?,?)""",
+                    (event_id, message, submitted_at_utc, submitted_at_utc),
+                )
+
     def paper_open_matches(self) -> list[dict[str, Any]]:
-        """Return original match snapshots needed to manage open paper positions."""
+        """Return persisted entry snapshots for open PAPER positions."""
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT match_payload_json FROM paper_positions WHERE status='open' ORDER BY created_at_utc"
@@ -351,13 +1536,16 @@ class Database:
     def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
-            if cursor.rowcount:
+            removed = cursor.rowcount > 0
+            if removed:
                 conn.execute("DELETE FROM match_eligibility WHERE source_match_id=?", (source_match_id,))
                 conn.execute(
                     "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
                     ("aloha_match_removed", source_match_id, removed_at),
                 )
-            return cursor.rowcount > 0
+        if removed:
+            self.maybe_enqueue_live_queue_low_notification(removed_at)
+        return removed
 
     def get_telegram_update_offset(self) -> int:
         with self.connection() as conn:
@@ -382,8 +1570,13 @@ class Database:
             )
 
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
-        # Explicit allowlist: standard PAPER transactions plus isolated Synthetic PAPER buys/closes.
-        allowed_prefixes = ("paper-buy:v2:", "paper-sell:v2:", "synthetic-paper-buy:", "synthetic-paper-sell:")
+        # Explicit allowlist: PAPER events and narrowly scoped LIVE transaction/control events.
+        allowed_prefixes = (
+            "paper-buy:v2:", "paper-sell:v2:",
+            "synthetic-paper-buy:", "synthetic-paper-sell:",
+            "live-buy:v1:", "live-sell:v1:", "live-redeem:v1:",
+            "live-error:v1:", "live-stop:v1:", "live-queue-low:v1:",
+        )
         if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
         with self.connection() as conn:
@@ -413,7 +1606,12 @@ class Database:
                      AND event_id NOT LIKE 'paper-buy:v2:%'
                      AND event_id NOT LIKE 'paper-sell:v2:%'
                      AND event_id NOT LIKE 'synthetic-paper-buy:%'
-                     AND event_id NOT LIKE 'synthetic-paper-sell:%'"""
+                     AND event_id NOT LIKE 'synthetic-paper-sell:%'
+                     AND event_id NOT LIKE 'live-buy:v1:%'
+                     AND event_id NOT LIKE 'live-sell:v1:%'
+                     AND event_id NOT LIKE 'live-redeem:v1:%'
+                     AND event_id NOT LIKE 'live-error:v1:%'
+                     AND event_id NOT LIKE 'live-stop:v1:%'"""
             )
             rows = conn.execute(
                 """SELECT id,event_id,message,attempts FROM telegram_outbox
@@ -421,7 +1619,12 @@ class Database:
                      AND (event_id LIKE 'paper-buy:v2:%'
                           OR event_id LIKE 'paper-sell:v2:%'
                           OR event_id LIKE 'synthetic-paper-buy:%'
-                          OR event_id LIKE 'synthetic-paper-sell:%')
+                          OR event_id LIKE 'synthetic-paper-sell:%'
+                          OR event_id LIKE 'live-buy:v1:%'
+                          OR event_id LIKE 'live-sell:v1:%'
+                          OR event_id LIKE 'live-redeem:v1:%'
+                          OR event_id LIKE 'live-error:v1:%'
+                          OR event_id LIKE 'live-stop:v1:%')
                    ORDER BY id LIMIT ?""",
                 (now_utc, max(1, min(int(limit), 50))),
             ).fetchall()
@@ -470,24 +1673,78 @@ class Database:
 
     def get_bot_settings(self) -> dict[str, Any]:
         with self.connection() as conn:
-            row = conn.execute("SELECT max_buy_price_cents, updated_at_utc FROM bot_settings WHERE id=1").fetchone()
+            row = conn.execute(
+                """SELECT max_buy_price_cents,max_buy_price_cents_x100,
+                          min_sell_price_cents_x100,stake_mode,stake_amount_usdc,updated_at_utc
+                   FROM bot_settings WHERE id=1"""
+            ).fetchone()
         if row is None:
-            return {"max_buy_price_cents": 85, "updated_at_utc": None}
-        return {"max_buy_price_cents": int(row["max_buy_price_cents"]), "updated_at_utc": row["updated_at_utc"]}
+            return {
+                "max_buy_price_cents": 85, "max_buy_price_cents_x100": 8500,
+                "max_buy_price_cents_exact": "85.00",
+                "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00",
+                "stake_mode": "fixed", "stake_amount_usdc": 100, "updated_at_utc": None,
+            }
+        buy_x100 = int(row["max_buy_price_cents_x100"])
+        sell_x100 = int(row["min_sell_price_cents_x100"])
+        return {
+            # Legacy integer key remains available for older clients; exact keys are canonical.
+            "max_buy_price_cents": buy_x100 // 100,
+            "max_buy_price_cents_x100": buy_x100,
+            "max_buy_price_cents_exact": f"{buy_x100 // 100}.{buy_x100 % 100:02d}",
+            "min_sell_price_cents_x100": sell_x100,
+            "min_sell_price_cents_exact": f"{sell_x100 // 100}.{sell_x100 % 100:02d}",
+            "stake_mode": str(row["stake_mode"]),
+            "stake_amount_usdc": int(row["stake_amount_usdc"]),
+            "updated_at_utc": row["updated_at_utc"],
+        }
 
-    def update_bot_settings(self, max_buy_price_cents: int, updated_at_utc: str) -> dict[str, Any]:
-        if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
-            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
-        value = max_buy_price_cents
-        if value < 60 or value > 95:
-            raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+    def update_bot_settings(
+        self, max_buy_price_cents: int, updated_at_utc: str,
+        stake_mode: str | None = None, stake_amount_usdc: int | None = None,
+        max_buy_price_cents_x100: int | None = None,
+        min_sell_price_cents_x100: int | None = None,
+    ) -> dict[str, Any]:
+        if max_buy_price_cents_x100 is None:
+            if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
+                raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
+            max_buy_x100 = max_buy_price_cents * 100
+        else:
+            max_buy_x100 = max_buy_price_cents_x100
+        if isinstance(max_buy_x100, bool) or not isinstance(max_buy_x100, int) or not 6000 <= max_buy_x100 <= 9500:
+            raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500.")
+        current = self.get_bot_settings()
+        min_sell_x100 = current["min_sell_price_cents_x100"] if min_sell_price_cents_x100 is None else min_sell_price_cents_x100
+        if isinstance(min_sell_x100, bool) or not isinstance(min_sell_x100, int) or not 8000 <= min_sell_x100 <= 9999:
+            raise ValueError("min_sell_price_cents_x100 must be between 8000 and 9999.")
+        mode = current["stake_mode"] if stake_mode is None else stake_mode
+        amount = current["stake_amount_usdc"] if stake_amount_usdc is None else stake_amount_usdc
+        if mode not in ("fixed", "unlimited"):
+            raise ValueError("stake_mode must be fixed or unlimited.")
+        if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 5000:
+            raise ValueError("stake_amount_usdc must be an integer between 1 and 5000.")
+        legacy_buy = max_buy_x100 // 100
         with self.connection() as conn:
-            conn.execute("UPDATE bot_settings SET max_buy_price_cents=?, updated_at_utc=? WHERE id=1", (value, updated_at_utc))
+            conn.execute(
+                """UPDATE bot_settings SET max_buy_price_cents=?,max_buy_price_cents_x100=?,
+                   min_sell_price_cents_x100=?,stake_mode=?,stake_amount_usdc=?,updated_at_utc=?
+                   WHERE id=1""",
+                (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, updated_at_utc),
+            )
+            detail = {
+                "max_buy_price_cents": legacy_buy,
+                "max_buy_price_cents_x100": max_buy_x100,
+                "max_buy_price_cents_exact": f"{max_buy_x100 // 100}.{max_buy_x100 % 100:02d}",
+                "min_sell_price_cents_x100": min_sell_x100,
+                "min_sell_price_cents_exact": f"{min_sell_x100 // 100}.{min_sell_x100 % 100:02d}",
+                "stake_mode": mode,
+                "stake_amount_usdc": amount,
+            }
             conn.execute(
                 "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
-                ("bot_setting_updated", json.dumps({"max_buy_price_cents": value}, separators=(",", ":")), updated_at_utc),
+                ("bot_setting_updated", json.dumps(detail, separators=(",", ":")), updated_at_utc),
             )
-        return {"max_buy_price_cents": value, "updated_at_utc": updated_at_utc}
+        return {**detail, "updated_at_utc": updated_at_utc}
 
     @staticmethod
     def _dashboard_match(
@@ -561,7 +1818,7 @@ class Database:
             position = conn.execute(
                 """SELECT source_match_id, status, match_name, market, average_entry_price, filled_shares,
                           invested, entry_minute
-                   FROM positions WHERE status IN ('open','partially_filled','closing')
+                   FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing')
                    ORDER BY updated_at_utc DESC LIMIT 1"""
             ).fetchone()
             operations = conn.execute(
@@ -581,7 +1838,6 @@ class Database:
 
         services = {}
         defaults = {
-            "polymarket": "waiting",  # No market can be checked until Aloha supplies a selected fixture.
             "aloha_api": "waiting",   # Becomes connected only after the first authenticated batch is accepted.
             "telegram": "not_configured",
         }

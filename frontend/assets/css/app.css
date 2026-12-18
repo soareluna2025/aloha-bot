@@ -199,26 +199,47 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-price-updated{display:block;margin-top:5px;text-align:center;color:var(--mu2,#8b95a7);font-size:9px;line-height:1.25;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 
-/* Polymarket authenticated-account area: deliberately separate from local/PAPER ledgers. */
+/* Polymarket account: compact user-facing view; private integration details stay hidden. */
 .polymarket-account-card{padding:15px;border-color:rgba(0,212,168,.2)}
-.account-identity{display:grid;gap:12px;padding:12px;background:rgba(22,32,53,.62);border:1px solid var(--bor);border-radius:11px}
-.account-username strong{display:block;margin-top:6px;font-size:19px;font-weight:900;color:var(--tx)}
-.account-address{display:grid;gap:6px;min-width:0}
-.account-address code{display:block;overflow-wrap:anywhere;color:var(--mu2);font-size:10px;line-height:1.5}
-.account-warning{color:#ffcf80;font-size:10px;line-height:1.5}
-.account-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
-.account-stats>div,.account-data-grid>div{min-width:0;padding:11px 8px;text-align:center;background:rgba(15,23,41,.72);border:1px solid var(--bor);border-radius:10px}
-.account-stats strong{display:block;margin-top:7px;overflow-wrap:anywhere;font-size:clamp(13px,3.7vw,18px);font-weight:900;color:var(--mu2)}
-.account-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
-.account-detail-grid>div{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:10px;background:rgba(15,23,41,.48);border:1px solid var(--bor);border-radius:9px}
-.account-detail-grid span,.account-data-grid span{color:var(--mu);font-size:9px;font-weight:800;letter-spacing:.3px}
-.account-detail-grid strong{max-width:58%;overflow-wrap:anywhere;text-align:right;color:var(--mu2);font-size:9px;font-weight:900}
-.account-data-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
-.account-data-grid strong{display:block;margin-top:7px;color:var(--mu2);font-size:16px;font-weight:900}
-.account-note{margin-top:12px;padding:10px 11px;background:rgba(138,155,184,.06);border-radius:9px;color:var(--mu2);font-size:10px;line-height:1.5}
-@media(max-width:420px){.account-detail-grid{grid-template-columns:1fr}.account-detail-grid strong{max-width:62%}.account-stats>div,.account-data-grid>div{padding:10px 5px}}
-
-
+.account-title-row h2{display:flex;flex-wrap:wrap;gap:5px;align-items:baseline}
+.account-title-row h2 span{color:var(--ac)}
+.account-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.account-stats>div{min-width:0;padding:13px 10px;background:rgba(15,23,41,.72);border:1px solid var(--bor);border-radius:10px;text-align:left}
+.account-stats strong{display:block;margin-top:7px;overflow-wrap:anywhere;font-size:clamp(15px,4vw,20px);font-weight:900;color:var(--tx)}
+.account-open-position{margin-top:14px;padding:13px;background:rgba(22,32,53,.52);border:1px solid var(--bor);border-radius:11px}
+.account-open-position-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.account-open-position-heading h3{font-size:13px;font-weight:850}
+.account-position-status{font-size:9px;font-weight:900;letter-spacing:.5px;color:var(--mu2)}
+.account-position-status.online{color:var(--ac)}
+.account-position-content{display:grid;gap:8px;min-width:0}
+.account-position-title{font-size:14px;font-weight:850;overflow-wrap:anywhere}
+.account-position-meta{font-size:10px;color:var(--mu2)}
+.account-position-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:4px}
+.account-position-metrics>div{display:grid;gap:5px;min-width:0}
+.account-position-metrics span{font-size:8px;font-weight:850;letter-spacing:.6px;color:var(--mu)}
+.account-position-metrics strong{font-size:12px;overflow-wrap:anywhere}
+.account-position-delta{font-size:11px;font-weight:850}
+.account-position-delta.positive,.account-history-value.positive{color:var(--ac)}
+.account-position-delta.negative,.account-history-value.negative{color:var(--red)}
+.account-position-delta.neutral,.account-history-value.neutral{color:var(--mu2)}
+.account-empty{font-size:10px;line-height:1.5;color:var(--mu2)}
+.account-history-block{display:grid;gap:0;margin-top:13px;border-top:1px solid var(--bor)}
+.account-disclosure{border-bottom:1px solid var(--bor)}
+.account-disclosure summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:47px;list-style:none;cursor:pointer;font-size:12px;font-weight:850}
+.account-disclosure summary::-webkit-details-marker{display:none}
+.account-disclosure summary::after{content:"";width:8px;height:8px;flex:0 0 8px;border-right:1.7px solid var(--mu2);border-bottom:1.7px solid var(--mu2);transform:rotate(45deg);margin:0 4px 4px 0;transition:transform .16s ease}
+.account-disclosure[open] summary::after{transform:rotate(225deg);margin-top:7px}
+.account-history-list{display:grid;gap:6px;min-width:0;padding:0 0 11px}
+.account-history-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--bor);font-size:12px}
+.account-history-row:last-child{border-bottom:0}
+.account-history-main{display:grid;gap:4px;min-width:0}
+.account-history-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.account-history-main span{color:var(--mu2);font-size:9px;line-height:1.4}
+.account-history-value{flex:0 0 auto;max-width:42%;font-size:11px;font-weight:850;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.account-connect-row{margin-top:12px}
+.account-connect-button{width:100%;min-height:42px;padding:11px 14px;border:1px solid rgba(0,212,168,.38);border-radius:10px;background:rgba(0,212,168,.10);color:var(--ac);font-family:inherit;font-size:11px;font-weight:900;line-height:1.2;letter-spacing:.5px;cursor:pointer}
+.account-connect-button:disabled{opacity:.62;cursor:wait}
+@media(max-width:390px){.account-stats{gap:7px}.account-stats>div{padding:11px 8px}.account-position-metrics{gap:6px}}
 /* Main Aloha-Bot controls: fail-closed START/STOP panel. */
 .control-card{padding:16px;border-color:var(--ac3)}
 .control-card .section-top{align-items:center}
@@ -267,3 +288,30 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .account-connect-button{width:100%;min-height:42px;padding:11px 14px;border:1px solid rgba(0,212,168,.38);border-radius:10px;background:rgba(0,212,168,.10);color:var(--ac);font-family:inherit;font-size:11px;font-weight:900;line-height:1.2;letter-spacing:.5px;cursor:pointer}
 .account-connect-button:disabled{opacity:.62;cursor:wait}
 .account-connect-hint{color:var(--mu2);font-size:10px;line-height:1.45}
+
+
+/* Fixed / unlimited stake panel reuses the maximum BUY price visual system. */
+#stakeSlider{accent-color:var(--ac)}
+#stakeInput:disabled{opacity:.55}
+#stakeUnit.is-unlimited{color:var(--ac)}
+
+/* Local ledger stays available to backend reconciliation, not on the user-facing dashboard. */
+.legacy-local-position{display:none!important}
+
+/* Password-based dashboard login and persistent session controls. */
+.login-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.88);backdrop-filter:blur(8px)}
+.login-overlay[hidden]{display:none}
+.login-card{display:grid;gap:12px;width:min(100%,360px);padding:24px;border:1px solid var(--bor);border-radius:16px;background:var(--sur);box-shadow:0 24px 80px rgba(0,0,0,.45)}
+.login-brand{font-size:16px}.login-card h1{margin:8px 0 0;font-size:22px}.login-card p{margin:0;color:var(--mu2);font-size:12px;line-height:1.5}
+.login-card label{margin-top:8px;color:var(--mu2);font-size:10px;font-weight:850}
+.login-card input{width:100%;min-height:46px;padding:12px;border:1px solid var(--bor);border-radius:9px;background:var(--sur2);color:var(--tx);font:inherit}
+.login-card button{min-height:44px;border:1px solid var(--ac3);border-radius:9px;background:var(--ac2);color:var(--ac);font-weight:900;cursor:pointer}
+.login-card button:disabled{opacity:.55}.login-card .login-error{min-height:18px;color:var(--red)}
+.header-logout{margin-left:10px;padding:6px 9px;border:1px solid var(--bor);border-radius:7px;background:transparent;color:var(--mu2);font-size:9px;font-weight:800;cursor:pointer}
+
+
+/* Precise SELL threshold card shares the BUY card's control geometry. */
+.sell-price-card{border-color:rgba(255,190,92,.28)}
+.sell-price-card .buy-price-current,.sell-price-card .buy-price-input-wrap span{color:#f4bd69}
+.sell-price-card .buy-price-slider{accent-color:#f4bd69}
+.sell-price-card .buy-price-input-wrap input:focus-visible,.sell-price-card .buy-price-slider:focus-visible,.sell-price-card .buy-price-save:focus-visible{outline-color:#f4bd69}

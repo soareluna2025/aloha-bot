@@ -6,15 +6,16 @@
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=buy-price-settings-v1">
-  <script src="/assets/js/app.js?v=buy-price-settings-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=precise-price-controls-v1">
+  <script src="/assets/js/app.js?v=precise-price-controls-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
     <div class="brand" aria-label="Aloha-Bot">ALOHA<span>-BOT</span></div>
     <div class="header-state">
       <span class="state-dot" id="headerDot"></span>
-      <span id="headerState">API NEVERIFICAT</span>
+      <span id="headerState">AUTENTIFICARE NECESARĂ</span>
+      <button class="header-logout" id="logoutButton" type="button">Deconectare</button>
     </div>
   </header>
 
@@ -34,15 +35,40 @@
     <section class="card buy-price-card" aria-labelledby="buyPriceTitle">
       <div class="section-top compact">
         <h2 id="buyPriceTitle">Preț maxim de cumpărare</h2>
-        <strong class="buy-price-current" id="maxBuyPriceValue">85¢</strong>
+        <strong class="buy-price-current" id="maxBuyPriceValue">85,00¢</strong>
       </div>
-      <label class="buy-price-label" for="maxBuyPriceSlider">LIMITĂ BUY · 60–95 CENTI</label>
-      <input class="buy-price-slider" id="maxBuyPriceSlider" type="range" min="60" max="95" step="1" value="85" list="buyPricePresets">
-      <datalist id="buyPricePresets"><option value="60"></option><option value="65"></option><option value="70"></option><option value="75"></option><option value="80"></option><option value="85"></option><option value="90"></option><option value="91"></option><option value="92"></option><option value="93"></option><option value="94"></option><option value="95"></option></datalist>
-      <div class="buy-price-manual-row"><label for="maxBuyPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="number" inputmode="numeric" min="60" max="95" step="1" value="85" aria-describedby="buyPriceHelp"><span>¢</span></div></div>
-      <p class="buy-price-help" id="buyPriceHelp">Preț maxim acceptat pentru ordine BUY viitoare. Ordinele deja plasate nu sunt modificate.</p>
+      <label class="buy-price-label" for="maxBuyPriceSlider">LIMITĂ BUY · 60,00–95,00 CENTI</label>
+      <input class="buy-price-slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-describedby="buyPriceHelp">
+      <div class="buy-price-manual-row"><label for="maxBuyPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00" aria-describedby="buyPriceHelp"><span>¢</span></div></div>
+      <p class="buy-price-help" id="buyPriceHelp">Preț maxim acceptat pentru ordine BUY viitoare. Precizie de 0,01 cenți. Ordinele deja plasate nu sunt modificate.</p>
       <button class="buy-price-save" id="saveBuyPriceButton" type="button" disabled>Salvează prețul maxim</button>
-      <p class="buy-price-status" id="buyPriceStatus" role="status" aria-live="polite">Setare salvată: 85¢</p>
+      <p class="buy-price-status" id="buyPriceStatus" role="status" aria-live="polite">Setare salvată: 85,00¢</p>
+    </section>
+
+    <section class="card buy-price-card sell-price-card" aria-labelledby="sellPriceTitle">
+      <div class="section-top compact">
+        <h2 id="sellPriceTitle">Preț minim de vânzare</h2>
+        <strong class="buy-price-current" id="minSellPriceValue">99,00¢</strong>
+      </div>
+      <label class="buy-price-label" for="minSellPriceSlider">LIMITĂ SELL · 80,00–99,99 CENTI</label>
+      <input class="buy-price-slider" id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900" aria-describedby="sellPriceHelp">
+      <div class="buy-price-manual-row"><label for="minSellPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div></div>
+      <p class="buy-price-help" id="sellPriceHelp">Preț minim acceptat pentru ordine SELL. Dacă prețul este sub prag, botul așteaptă și reîncearcă; poziția rămâne activă până la vânzarea integrală confirmată.</p>
+      <button class="buy-price-save" id="saveSellPriceButton" type="button" disabled>Salvează prețul minim</button>
+      <p class="buy-price-status" id="sellPriceStatus" role="status" aria-live="polite">Setare salvată: 99,00¢</p>
+    </section>
+
+    <section class="card buy-price-card" aria-labelledby="stakeTitle">
+      <div class="section-top compact">
+        <h2 id="stakeTitle">Sumă per cumpărare</h2>
+        <strong class="buy-price-current" id="stakeCurrentValue">100 USDC</strong>
+      </div>
+      <label class="buy-price-label" for="stakeSlider">SUMĂ BUY · 1–5.000 USDC · NELIMITAT</label>
+      <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
+      <div class="buy-price-manual-row"><label for="stakeInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div></div>
+      <p class="buy-price-help" id="stakeHelp">Sumă fixă la fiecare eveniment. La capătul sliderului, Nelimitat folosește întregul bankroll disponibil, inclusiv profitul reinvestit, la fiecare eveniment eligibil.</p>
+      <button class="buy-price-save" id="saveStakeButton" type="button" disabled>Salvează suma per cumpărare</button>
+      <p class="buy-price-status" id="stakeStatus" role="status" aria-live="polite">Se încarcă setarea salvată.</p>
     </section>
 
     <section class="card content-card collapsible-card" aria-labelledby="botStatusTitle">
@@ -62,54 +88,39 @@
       </div>
     </section>
     <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
-      <div class="section-top compact">
-        <h2 id="polymarketAccountTitle">Cont Polymarket</h2>
+      <div class="section-top compact account-title-row">
+        <h2 id="polymarketAccountTitle">Cont Polymarket <span id="polymarketAccountUsername">Laganenze</span></h2>
         <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
       </div>
-      <div class="account-identity">
-        <div class="account-username">
-          <span class="metric-label">CONT EXISTENT</span>
-          <strong id="polymarketAccountUsername">Laganenze</strong>
-        </div>
-        <div class="account-address">
-          <span class="metric-label">ADRESĂ ASOCIATĂ PROFILULUI · API</span>
-          <code id="polymarketProfileWallet">0xe3de7d713fac453f61ff4cd6a82292d17ff33aca</code>
-        </div>
-        <p class="account-warning">Aceasta este adresa asociată profilului pentru utilizare API, nu o adresă de depunere. Nu trimite fonduri la această adresă.</p>
-      <div class="account-connect-row">
+      <div class="account-connect-row" id="polymarketConnectRow" hidden>
         <button class="account-connect-button" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button>
-        <p class="account-connect-hint" id="polymarketAuthHint">Semnătura se face în MetaMask. Cheia privată nu părăsește portofelul.</p>
-      </div>
       </div>
       <div class="account-stats">
         <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
-        <div><span class="metric-label">DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
-        <div><span class="metric-label">ALLOWANCE</span><strong id="polymarketBalanceAllowance">—</strong></div>
-        <div><span class="metric-label">VALOARE POZIȚII</span><strong id="polymarketPortfolioValue">—</strong></div>
+        <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
       </div>
-      <div class="account-detail-grid">
-        <div><span>Signer address</span><strong id="polymarketSignerAddress">NEIDENTIFICAT</strong></div>
-        <div><span>Tip portofel</span><strong id="polymarketWalletType">NEVERIFICAT</strong></div>
-        <div><span>Autentificare CLOB</span><strong id="polymarketClobStatus">NECONFIGURATĂ</strong></div>
-        <div><span>Relayer API</span><strong id="polymarketRelayerStatus">NECONFIGURAT</strong></div>
-        <div><span>Session Key</span><strong id="polymarketSessionStatus">NECONFIGURATĂ</strong></div>
-      </div>
-      <div class="account-data-grid">
-        <div><span>Poziții</span><strong id="polymarketPositionsCount">—</strong></div>
-        <div><span>Ordine deschise</span><strong id="polymarketOrdersCount">—</strong></div>
-        <div><span>Tranzacții</span><strong id="polymarketTradesCount">—</strong></div>
-        <div><span>Activitate</span><strong id="polymarketActivityCount">—</strong></div>
+      <div class="account-open-position">
+        <div class="account-open-position-heading">
+          <h3>Poziție deschisă</h3>
+          <span class="account-position-status" id="polymarketPositionStatus">—</span>
+        </div>
+        <div id="polymarketOpenPosition" class="account-position-content">
+          <span class="account-empty">Se așteaptă sincronizarea poziției.</span>
+        </div>
       </div>
       <div class="account-history-block">
-        <div class="account-history-heading">ISTORIC PNL · DATE POLYMARKET</div>
-        <div class="account-history-list" id="polymarketPnlHistory"><span>Se așteaptă sincronizarea.</span></div>
-        <div class="account-history-heading">TRANZACȚII RECENTE</div>
-        <div class="account-history-list" id="polymarketRecentTrades"><span>Se așteaptă sincronizarea.</span></div>
+        <details class="account-disclosure" id="polymarketTradesDisclosure">
+          <summary>Tranzacții recente</summary>
+          <div class="account-history-list" id="polymarketRecentTrades"><span>Se așteaptă sincronizarea.</span></div>
+        </details>
+        <details class="account-disclosure" id="polymarketPnlDisclosure">
+          <summary>Istoric PNL</summary>
+          <div class="account-history-list" id="polymarketPnlHistory"><span>Se așteaptă sincronizarea.</span></div>
+        </details>
       </div>
-      <p class="account-note" id="polymarketAccountNote">Mediul este pregătit structural. Contul nu este conectat; nu există sincronizare de sold, poziții sau ordine și execuția reală este dezactivată.</p>
     </section>
 
-    <section class="card content-card" aria-labelledby="positionTitle">
+    <section class="card content-card legacy-local-position" aria-labelledby="positionTitle">
       <div class="section-top compact">
         <h2 id="positionTitle">Poziție · ledger local</h2>
         <span class="section-meta" id="positionMeta">—</span>
@@ -176,7 +187,6 @@
       </button>
       <div class="next-match-content" id="connectivityContent" hidden>
         <div class="connection-list">
-          <div class="connection-row"><span class="connection-name"><span class="service-mark polymarket">P</span>Polymarket</span><span class="connection-status" id="connectionPolymarket">NEVERIFICAT</span></div>
           <div class="connection-row"><span class="connection-name"><span class="service-mark aloha">A</span>Aloha API</span><span class="connection-status" id="connectionAloha">NEVERIFICAT</span></div>
           <div class="connection-row"><span class="connection-name"><span class="service-mark telegram">T</span>Telegram</span><span class="connection-status" id="connectionTelegram">NEVERIFICAT</span></div>
           <div class="connection-row"><span class="connection-name"><span class="service-mark sqlite">S</span>SQLite</span><span class="connection-status" id="connectionSqlite">NEVERIFICAT</span></div>
@@ -188,6 +198,14 @@
     <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
   </main>
 
+  <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>
+    <form class="login-card" id="loginForm">
+      <div class="brand login-brand">ALOHA<span>-BOT</span></div>
+      <h1 id="loginTitle">Autentificare</h1><p>Introdu parola pentru acces la dashboard.</p>
+      <label for="loginPassword">Parolă</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+      <button id="loginButton" type="submit">Intră în dashboard</button><p class="login-error" id="loginError" role="alert" aria-live="polite"></p>
+    </form>
+  </section>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

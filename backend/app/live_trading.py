@@ -1,0 +1,356 @@
+"""Fail-closed LIVE trading primitives.
+
+This module contains deterministic planning and SDK response reconciliation helpers.
+It deliberately does not start a worker or submit orders on import.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_DOWN, ROUND_HALF_UP
+from typing import Any, Literal
+
+from .paper import (
+    EntryDecision,
+    PaperFill,
+    evaluate_entry_candidate,
+    polymarket_fee_calculator,
+)
+
+LIVE_MAX_ENTRY_MINUTE = 60
+LIVE_MAX_QUOTE_AGE_SECONDS = 15
+LIVE_TAKE_PROFIT_PRICE = Decimal("0.99")
+USDC_BASE_UNITS = Decimal("1000000")
+
+
+@dataclass(frozen=True)
+class LiveEntryPlan:
+    decision: EntryDecision
+    stake_mode: str
+    bankroll_budget: Decimal
+    gross_order_amount: Decimal
+    estimated_fees: Decimal
+    estimated_total: Decimal
+    max_price: Decimal
+    asset_id: str
+
+
+@dataclass(frozen=True)
+class LiveFill:
+    trade_id: str
+    side: Literal["BUY", "SELL"]
+    shares: Decimal
+    price: Decimal
+    fee: Decimal
+    filled_at: str
+
+
+def _decimal(value: Any) -> Decimal | None:
+    try:
+        result = Decimal(str(value))
+        return result if result.is_finite() else None
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def collateral_usdc_from_base_units(value: Any) -> Decimal:
+    """SDK collateral balance is an integer base-unit amount (six decimals)."""
+    if isinstance(value, bool):
+        raise ValueError("collateral balance must be integer base units")
+    try:
+        raw = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("collateral balance must be integer base units") from exc
+    if raw < 0:
+        raise ValueError("collateral balance cannot be negative")
+    return Decimal(raw) / USDC_BASE_UNITS
+
+
+def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -> Decimal:
+    """FIXED never scales down; UNLIMITED uses all available collateral to cents."""
+    if not available_balance.is_finite() or available_balance <= 0:
+        raise ValueError("available collateral must be positive")
+    mode = settings.get("stake_mode")
+    if mode == "fixed":
+        amount = _decimal(settings.get("stake_amount_usdc"))
+        if amount is None or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
+            raise ValueError("fixed stake must be an integer from 1 to 5000 USDC")
+        if available_balance < amount:
+            raise ValueError("available collateral is below the saved fixed stake")
+        return amount
+    if mode == "unlimited":
+        # The SDK order amount is cent-precision; retain sub-cent dust rather than
+        # rounding up and risking an overdraft.
+        budget = available_balance.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        if budget <= 0:
+            raise ValueError("available collateral is below one cent")
+        return budget
+    raise ValueError("unknown stake mode")
+
+
+def simulate_fak_buy_budget(
+    budget: Decimal,
+    asks: list[dict[str, Any]],
+    fee_calculator: Any,
+    max_price: Decimal,
+) -> PaperFill:
+    """Estimate a FAK BUY: consume available depth up to the budget and allow partial fills."""
+    if not budget.is_finite() or budget <= 0:
+        return PaperFill(False, "available_balance_must_be_positive")
+    if fee_calculator is None:
+        return PaperFill(False, "fee_model_unverified")
+    levels: list[tuple[Decimal, Decimal]] = []
+    try:
+        for level in asks:
+            price, size = _decimal(level.get("price")), _decimal(level.get("size"))
+            if price is None or size is None or price <= 0 or price > 1 or size <= 0:
+                return PaperFill(False, "order_book_level_invalid")
+            levels.append((price, size))
+    except (AttributeError, TypeError):
+        return PaperFill(False, "order_book_invalid")
+    levels.sort(key=lambda item: item[0])
+
+    remaining = budget
+    gross = Decimal("0")
+    fees = Decimal("0")
+    fills: list[dict[str, Decimal]] = []
+    share_unit = Decimal("0.000001")
+    dust_limit = Decimal("0.00001")
+
+    for price, size in levels:
+        if remaining <= dust_limit or price > max_price:
+            break
+        max_units = int((min(size, remaining / price) / share_unit).to_integral_value(rounding=ROUND_DOWN))
+        low, high, best = 0, max_units, 0
+        while low <= high:
+            mid = (low + high) // 2
+            quantity = share_unit * mid
+            try:
+                fee = _decimal(fee_calculator(price, quantity))
+            except Exception:
+                return PaperFill(False, "fee_calculation_failed")
+            if fee is None or fee < 0:
+                return PaperFill(False, "fee_calculation_invalid")
+            if price * quantity + fee <= remaining:
+                best, low = mid, mid + 1
+            else:
+                high = mid - 1
+        if best == 0:
+            continue
+        quantity = share_unit * best
+        fee = _decimal(fee_calculator(price, quantity))
+        if fee is None or fee < 0:
+            return PaperFill(False, "fee_calculation_invalid")
+        fills.append({"price": price, "shares": quantity, "fee": fee})
+        gross += price * quantity
+        fees += fee
+        remaining -= price * quantity + fee
+
+    if not fills:
+        return PaperFill(False, "fak_no_fill_available")
+    return PaperFill(True, "fak_fillable", tuple(fills), gross, fees, gross + fees)
+
+
+def plan_live_entry(
+    match: dict[str, Any],
+    market: dict[str, Any] | None,
+    settings: dict[str, Any],
+    available_balance: Decimal,
+    fee_info: dict[str, Any],
+    now: Any = None,
+) -> LiveEntryPlan:
+    """Build a bounded FAK BUY plan; no SDK calls or side effects occur here."""
+    max_price_x100 = settings.get("max_buy_price_cents_x100")
+    if max_price_x100 is None:
+        legacy = settings.get("max_buy_price_cents")
+        if isinstance(legacy, bool) or not isinstance(legacy, int):
+            raise ValueError("max_buy_price_cents must be a valid price")
+        max_price_x100 = legacy * 100
+    if isinstance(max_price_x100, bool) or not isinstance(max_price_x100, int) or not 6000 <= max_price_x100 <= 9500:
+        raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
+    if not isinstance(market, dict):
+        raise ValueError("matched market data is required")
+    configured_max_price = Decimal(max_price_x100) / Decimal("10000")
+    book = market.get("book") if isinstance(market.get("book"), dict) else {}
+    tick_size = _decimal(book.get("tick_size"))
+    if tick_size is None or tick_size <= 0 or tick_size >= 1:
+        raise ValueError("authoritative market tick size is missing or invalid")
+    # BUY ceilings are rounded DOWN to the market's valid price grid; never exceed the saved cap.
+    max_price = (configured_max_price / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
+    if max_price < tick_size:
+        raise ValueError("saved BUY ceiling is below the market minimum tick")
+    decision = evaluate_entry_candidate(
+        match,
+        market,
+        now,
+        max_live_minute=LIVE_MAX_ENTRY_MINUTE,
+        max_entry_price=max_price,
+        max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
+    )
+    if not decision.eligible:
+        return LiveEntryPlan(decision, str(settings.get("stake_mode")), Decimal("0"),
+                             Decimal("0"), Decimal("0"), Decimal("0"), max_price, "")
+    asset_id = str(market.get("yes_asset_id") or "")
+    if not asset_id:
+        raise ValueError("authorized YES asset ID is missing")
+    if not isinstance(fee_info, dict) or fee_info.get("supported") is not True:
+        raise ValueError("authoritative market fee schedule is not verified")
+    rate = _decimal(fee_info.get("rate"))
+    exponent = _decimal(fee_info.get("exponent"))
+    if rate is None or exponent is None or rate < 0 or exponent < 0:
+        raise ValueError("authoritative market fee schedule is invalid")
+    budget = resolve_stake_budget(settings, available_balance)
+    fee_calculator = polymarket_fee_calculator(rate, exponent)
+    fill: PaperFill = simulate_fak_buy_budget(
+        budget,
+        book.get("asks") if isinstance(book.get("asks"), list) else [],
+        fee_calculator,
+        max_price,
+    )
+    if not fill.accepted:
+        rejected = EntryDecision(
+            decision.source_match_id, False, fill.reason,
+            decision.kickoff_utc, decision.fixture_id, decision.best_ask,
+        )
+        return LiveEntryPlan(rejected, str(settings.get("stake_mode")), budget,
+                             Decimal("0"), Decimal("0"), Decimal("0"), max_price, asset_id)
+    return LiveEntryPlan(
+        decision, str(settings.get("stake_mode")), budget,
+        budget, fill.fees, fill.total_amount, max_price, asset_id,
+    )
+
+
+def build_fak_buy_arguments(plan: LiveEntryPlan) -> dict[str, Any]:
+    if not plan.decision.eligible or not plan.asset_id or plan.gross_order_amount <= 0:
+        raise ValueError("cannot create an order from a rejected entry plan")
+    return {
+        "asset_id": plan.asset_id,
+        "side": "BUY",
+        "amount": str(plan.gross_order_amount),
+        "max_spend": str(plan.bankroll_budget),
+        "max_price": str(plan.max_price),
+        "order_type": "FAK",
+    }
+
+
+def resolve_sell_minimum_price(configured_min_price: Decimal, tick_size: Decimal) -> Decimal | None:
+    """Round a SELL floor UP to the market tick; None means no valid price can honor it."""
+    if (not isinstance(configured_min_price, Decimal) or not configured_min_price.is_finite()
+            or not Decimal("0") < configured_min_price < Decimal("1")
+            or not isinstance(tick_size, Decimal) or not tick_size.is_finite()
+            or not Decimal("0") < tick_size < Decimal("1")):
+        raise ValueError("configured SELL price and market tick size must be finite and positive")
+    effective = (configured_min_price / tick_size).to_integral_value(rounding=ROUND_CEILING) * tick_size
+    maximum_valid = Decimal("1") - tick_size
+    return effective if effective <= maximum_valid else None
+
+
+def build_fak_sell_arguments(
+    asset_id: str, shares: Decimal, min_price: Decimal = LIVE_TAKE_PROFIT_PRICE,
+) -> dict[str, Any]:
+    if not asset_id or not shares.is_finite() or shares <= 0:
+        raise ValueError("asset ID and positive share amount are required")
+    if not isinstance(min_price, Decimal) or not min_price.is_finite() or not Decimal("0") < min_price < Decimal("1"):
+        raise ValueError("minimum SELL price must be a finite value between zero and one")
+    return {
+        "asset_id": asset_id,
+        "side": "SELL",
+        "shares": str(shares),
+        "min_price": str(min_price),
+        "order_type": "FAK",
+    }
+
+
+def parse_order_response(response: Any, side: Literal["BUY", "SELL"]) -> dict[str, Any]:
+    """Normalize SDK AcceptedOrder/RejectedOrder without assuming raw wire casing."""
+    if hasattr(response, "model_dump"):
+        data = response.model_dump(mode="json")
+    elif isinstance(response, dict):
+        data = dict(response)
+    else:
+        data = {
+            "ok": getattr(response, "ok", None),
+            "order_id": getattr(response, "order_id", None),
+            "status": getattr(response, "status", None),
+            "making_amount": getattr(response, "making_amount", None),
+            "taking_amount": getattr(response, "taking_amount", None),
+            "trade_ids": getattr(response, "trade_ids", ()),
+            "code": getattr(response, "code", None),
+            "message": getattr(response, "message", None),
+        }
+    if data.get("ok") is not True:
+        return {"accepted": False, "code": data.get("code", "unknown"),
+                "message": data.get("message", "Order rejected")}
+    making = _decimal(data.get("making_amount"))
+    taking = _decimal(data.get("taking_amount"))
+    if making is None or taking is None or making < 0 or taking < 0:
+        raise ValueError("SDK accepted order returned invalid matched amounts")
+    if side == "BUY":
+        spend, shares = making, taking
+    else:
+        shares, spend = making, taking
+    price = spend / shares if shares > 0 else Decimal("0")
+    trade_ids = data.get("trade_ids") or ()
+    return {
+        "accepted": True,
+        "order_id": str(data.get("order_id") or ""),
+        "status": str(data.get("status") or ""),
+        "shares": shares,
+        "gross_collateral": spend,
+        "average_price": price,
+        "trade_ids": tuple(str(item) for item in trade_ids),
+    }
+
+
+def parse_account_trade(trade: Any) -> LiveFill:
+    data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
+    trade_id = str(data.get("id") or "")
+    side = str(data.get("side") or "").upper()
+    shares = _decimal(data.get("size"))
+    price = _decimal(data.get("price"))
+    fee_bps = _decimal(data.get("fee_rate_bps"))
+    trader_side = str(data.get("trader_side") or "").upper()
+    matched_at = data.get("matched_at") or data.get("match_time")
+    if not trade_id or side not in {"BUY", "SELL"} or shares is None or shares <= 0:
+        raise ValueError("account trade record is incomplete")
+    if price is None or price <= 0 or price >= 1 or fee_bps is None or fee_bps < 0:
+        raise ValueError("account trade price or fee is invalid")
+    if trader_side not in {"MAKER", "TAKER"}:
+        raise ValueError("account trade liquidity role is missing or invalid")
+    # Polymarket CLOB fees are share-count based: C * rate * p * (1-p).
+    # fee_rate_bps is the per-fill rate in basis points. Makers pay no fee.
+    fee = Decimal("0")
+    if trader_side == "TAKER":
+        fee = (
+            shares * (fee_bps / Decimal("10000")) * price * (Decimal("1") - price)
+        ).quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
+    return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
+
+
+def collect_fills_for_order(
+    trades: list[Any], order_id: str, expected_side: Literal["BUY", "SELL"],
+) -> list[LiveFill]:
+    """Select only authenticated account fills provably linked to one exchange order."""
+    if not order_id or expected_side not in {"BUY", "SELL"}:
+        raise ValueError("exchange order ID and expected side are required")
+    selected: dict[str, LiveFill] = {}
+    for trade in trades:
+        if not is_trade_for_order(trade, order_id):
+            continue
+        fill = parse_account_trade(trade)
+        if fill.side != expected_side:
+            raise ValueError("exchange fill side does not match persisted order")
+        previous = selected.get(fill.trade_id)
+        if previous is not None and previous != fill:
+            raise ValueError("conflicting duplicate account trade records")
+        selected[fill.trade_id] = fill
+    return sorted(selected.values(), key=lambda fill: (fill.filled_at, fill.trade_id))
+
+
+def is_trade_for_order(trade: Any, order_id: str) -> bool:
+    data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
+    if str(data.get("taker_order_id") or "") == order_id:
+        return True
+    for maker in data.get("maker_orders") or ():
+        if str(maker.get("order_id") if isinstance(maker, dict) else getattr(maker, "order_id", "")) == order_id:
+            return True
+    return False
