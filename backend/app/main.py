@@ -52,7 +52,6 @@ PAPER = PaperEngine(DB)
 LIVE_ENGINE = LiveTradingEngine(DB, POLYMARKET, TELEGRAM)
 LIVE_CONTROL_LOCK = asyncio.Lock()
 LIVE_START_IN_PROGRESS = False
-LIVE_START_CANCEL_REQUESTED = False
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
@@ -1061,7 +1060,7 @@ def update_bot_price_settings(payload: dict) -> dict:
 
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
-    global LIVE_START_IN_PROGRESS, LIVE_START_CANCEL_REQUESTED
+    global LIVE_START_IN_PROGRESS
     async with LIVE_CONTROL_LOCK:
         if LIVE_START_IN_PROGRESS:
             raise HTTPException(
@@ -1069,7 +1068,6 @@ async def start_bot() -> dict:
                 detail={"code": "live_start_in_progress", "message": "START este deja în curs de verificare."},
             )
         LIVE_START_IN_PROGRESS = True
-        LIVE_START_CANCEL_REQUESTED = False
         try:
             try:
                 await sockets.request_dashboard_update()
@@ -1078,7 +1076,6 @@ async def start_bot() -> dict:
             return await _start_bot_impl()
         finally:
             LIVE_START_IN_PROGRESS = False
-            LIVE_START_CANCEL_REQUESTED = False
 
 
 async def _start_bot_impl() -> dict:
@@ -1115,11 +1112,6 @@ async def _start_bot_impl() -> dict:
                 "blockers": blockers,
             },
         )
-    if LIVE_START_CANCEL_REQUESTED:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
-        )
     try:
         preflight = await LIVE_ENGINE.preflight()
         preflight["resume_sync"] = resume_sync
@@ -1135,12 +1127,6 @@ async def _start_bot_impl() -> dict:
             detail={"code": "live_preflight_failed",
                     "message": "Verificarea LIVE read-only nu a putut fi finalizată."},
         ) from exc
-
-    if LIVE_START_CANCEL_REQUESTED:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "start_cancelled_by_stop", "message": "START a fost anulat de comanda STOP."},
-        )
 
     now = iso_utc(utc_now())
     with DB.connection() as conn:
