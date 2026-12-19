@@ -266,6 +266,21 @@ class PolymarketDepositWalletSDK:
         state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)
         return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
 
+    # Read-only market data through the same authenticated client (no public endpoints).
+    def get_sports(self, **filters: Any) -> Any:
+        return self._client.get_sports(**filters)
+
+    def list_events(self, **filters: Any) -> Any:
+        return self._client.list_events(**filters)
+
+    async def get_market(self, **kwargs: Any) -> Any:
+        """Keyword-only like the SDK: id=..., slug=... or url=..."""
+        return await self._client.get_market(**kwargs)
+
+    async def get_order_book(self, **kwargs: Any) -> Any:
+        """Keyword-only like the SDK: asset_id=... (or token_id=...)."""
+        return await self._client.get_order_book(**kwargs)
+
     async def get_closed_only_mode(self) -> bool:
         value = await self._client.get_closed_only_mode()
         if not isinstance(value, bool):
