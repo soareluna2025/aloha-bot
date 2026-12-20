@@ -29,6 +29,7 @@ from .telegram import TelegramService
 from .match_eligibility import within_selection_window
 from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
 from .polymarket_private_auth import run_private_account_sync, sync_private_account
+from .market_prices import attach_quotes, market_prices_enabled, run_market_price_monitor
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -374,10 +375,16 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(monitor_synthetic_paper(), name="synthetic-paper-monitor")
         if SYNTHETIC_PAPER_ENABLED else None
     )
+    market_price_monitor = (
+        asyncio.create_task(run_market_price_monitor(DB), name="polymarket-market-prices")
+        if market_prices_enabled() else None
+    )
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
+        if market_price_monitor is not None:
+            market_price_monitor.cancel()
         aloha_monitor.cancel()
         private_account_sync_worker.cancel()
         if synthetic_paper_monitor is not None:
@@ -395,6 +402,11 @@ async def lifespan(_: FastAPI):
         if synthetic_paper_monitor is not None:
             try:
                 await synthetic_paper_monitor
+            except asyncio.CancelledError:
+                pass
+        if market_price_monitor is not None:
+            try:
+                await market_price_monitor
             except asyncio.CancelledError:
                 pass
         try:
@@ -497,6 +509,7 @@ def dashboard_snapshot() -> dict:
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
+    attach_quotes(data, now)
     aloha_check = data.get("connectivity", {}).get("aloha_api", {})
     checked_at = aloha_check.get("checked_at_utc")
     if checked_at and aloha_check.get("status") == "connected":
