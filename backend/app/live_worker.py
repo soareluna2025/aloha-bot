@@ -21,7 +21,7 @@ from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
     fetch_geoblock_state,
 )
-from .private_market_data import PrivateMarketData
+from .private_market_data import PrivateMarketData, default_market_data
 
 LOGGER = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ class LiveTradingEngine:
         # Real order submission is OFF unless a caller opts in explicitly. With it off the
         # worker still plans entries from private market data, but only records the decision.
         self.execution_enabled = execution_enabled is True
-        self.market_data_factory = market_data_factory or PrivateMarketData
+        self.market_data_factory = market_data_factory or default_market_data
         self.last_entry_decisions: dict[str, dict[str, Any]] = {}
         self.telegram = telegram
         self.sdk_factory = sdk_factory or PolymarketDepositWalletSDK.connect_from_server_credentials

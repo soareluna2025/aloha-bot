@@ -135,7 +135,9 @@ async def _collect(result: Any) -> list[Any]:
 def normalize_team(name: Any) -> frozenset[str]:
     text = unicodedata.normalize("NFKD", str(name or ""))
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
+    text = _APOSTROPHES.sub("", text)
     tokens = [token for token in re.split(r"[^a-z0-9]+", text) if token]
+    tokens = [_TEAM_ALIASES.get(token, token) for token in tokens]
     meaningful = [token for token in tokens if token not in _TEAM_NOISE]
     return frozenset(meaningful or tokens)
 
@@ -146,14 +148,54 @@ def _text_tokens(text: str) -> frozenset[str]:
 
 # --------------------------------------------------------------------------- event matching
 
-def _event_start(event: dict[str, Any]) -> datetime | None:
-    return _timestamp(_deep(
-        event, "start_time", "startTime", "game_start_time", "gameStartTime",
-        "start_date", "startDate",
-    ))
+_SLUG_BASE = re.compile(r"^(.*?\d{4}-\d{2}-\d{2})")
+_SIDE_SPLIT = re.compile(r"\s+(?:vs\.?|v)\s+", re.IGNORECASE)
 
+def _token_equal(a, b):
+    # Fuzzy only for letter-only tokens (plural, Brest/Brestois): digits stay exact (Home1 != Home10).
+    if a == b:
+        return True
+    if not (a.isalpha() and b.isalpha()):
+        return False
+    short, longer = (a, b) if len(a) <= len(b) else (b, a)
+    return len(short) >= 4 and longer.startswith(short) and len(longer) - len(short) <= 3
 
-def _event_text(event: dict[str, Any]) -> str:
+def _sets_match(a, b):
+    """The shorter token set must be covered by the longer one (prefix match, min 4 letters)."""
+    if not a or not b:
+        return False
+    a, b = _drop_unshared_year(a, b)
+    small, large = (a, b) if len(a) <= len(b) else (b, a)
+    return all(any(_token_equal(x, y) for y in large) for x in small)
+
+def _sides(text):
+    head = re.split(r"\s*:\s*|\s+[-\u2013]\s+", str(text or ""), maxsplit=1)[0]
+    parts = _SIDE_SPLIT.split(head)
+    if len(parts) != 2:
+        return None
+    left, right = normalize_team(parts[0]), normalize_team(parts[1])
+    return (left, right) if left and right else None
+
+def _event_sides(event):
+    sides = _sides(_first(event, "title", "name"))
+    if sides:
+        return sides
+    home = normalize_team(_deep(event, "home_team_name"))
+    away = normalize_team(_deep(event, "away_team_name"))
+    return (home, away) if home and away else None
+
+def _teams_match_sides(home, away, sides):
+    return ((_sets_match(home, sides[0]) and _sets_match(away, sides[1]))
+            or (_sets_match(home, sides[1]) and _sets_match(away, sides[0])))
+
+def _event_start(event):
+    for keys in (("start_time", "startTime", "game_start_time", "gameStartTime"), ("start_date", "startDate")):
+        value = _timestamp(_deep(event, *keys))
+        if value is not None:
+            return value
+    return None
+
+def _event_text(event):
     parts = [str(_first(event, "title", "name", "slug") or "")]
     for key in ("home_team_name", "away_team_name"):
         parts.append(str(_deep(event, key) or ""))
@@ -163,29 +205,52 @@ def _event_text(event: dict[str, Any]) -> str:
             parts.append(str(team.get("name") if isinstance(team, dict) else team))
     return " ".join(parts)
 
+def _slug_base(event):
+    slug = str(_first(event, "slug") or "")
+    if not slug:
+        return "id:" + str(_first(event, "id") or id(event))
+    found = _SLUG_BASE.match(slug)
+    return found.group(1) if found else slug
 
-def find_event_for_match(
-    match: dict[str, Any], events: list[dict[str, Any]],
-) -> tuple[dict[str, Any] | None, str]:
-    """Both team names and the start time must agree; ambiguity fails closed."""
+def _merge_group(group):
+    group = sorted(group, key=lambda e: 0 if str(_first(e, "slug") or "").endswith("-more-markets") else 1)
+    merged, seen = dict(group[0]), set()
+    markets = []
+    for event in group:
+        for market in (_deep(event, "markets") or []):
+            key = str(market.get("id") or market.get("slug") or id(market)) if isinstance(market, dict) else None
+            if key is None or key in seen:
+                continue
+            seen.add(key)
+            markets.append(market)
+    merged["markets"] = markets
+    return merged
+
+def find_event_for_match(match, events):
     home = normalize_team((match.get("home_team") or {}).get("name"))
     away = normalize_team((match.get("away_team") or {}).get("name"))
     kickoff = _timestamp(match.get("kickoff_utc"))
     if not home or not away or kickoff is None:
         return None, "match_identity_incomplete"
-    candidates = []
+    groups = {}
     for event in events:
         start = _event_start(event)
         if start is None or abs(start - kickoff) > EVENT_START_TOLERANCE:
             continue
-        tokens = _text_tokens(_event_text(event))
-        if home <= tokens and away <= tokens:
-            candidates.append(event)
-    if not candidates:
+        sides = _event_sides(event)
+        if sides is not None:
+            ok = _teams_match_sides(home, away, sides)
+        else:
+            tokens = _text_tokens(_event_text(event))
+            ok = _sets_match(home, tokens) and _sets_match(away, tokens)
+        if ok:
+            groups.setdefault(_slug_base(event), []).append(event)
+    if not groups:
         return None, "event_not_found"
-    if len(candidates) > 1:
+    if len(groups) > 1:
         return None, "event_ambiguous"
-    return candidates[0], "event_matched"
+    group = next(iter(groups.values()))
+    return (group[0] if len(group) == 1 else _merge_group(group)), "event_matched"
 
 
 # --------------------------------------------------------------------------- market selection
@@ -213,9 +278,12 @@ def _is_match_total_over_0_5(market: dict[str, Any], team_tokens: list[frozenset
         return False
     if any(marker in text for marker in _HALF_MARKERS):
         return False
-    # A team total names exactly one team; a match total names both teams or neither.
+    # A match total names both teams (one per side of "A vs. B"); a team total names one.
+    sides = _sides(_first(market, "question", "title"))
+    if sides is not None:
+        return _teams_match_sides(team_tokens[0], team_tokens[1], sides)
     text_tokens = _text_tokens(text)
-    named = sum(1 for tokens in team_tokens if tokens and tokens <= text_tokens)
+    named = sum(1 for tokens in team_tokens if tokens and _sets_match(tokens, text_tokens))
     return named != 1
 
 
@@ -376,7 +444,7 @@ class PrivateMarketData:
 
     async def refresh_events(self) -> list[dict[str, Any]]:
         """One discovery pass; the result is reused for every match in the cycle."""
-        events = await _collect(self._client.list_events(**self._event_filters))
+        events = await _collect(self._client.list_events(**_with_event_window(self._event_filters, self._clock())))
         return [item for item in (to_plain(event) for event in events) if isinstance(item, dict)]
 
     async def resolve_market(self, match: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -484,3 +552,45 @@ class PrivateMarketData:
         results = await asyncio.gather(*(self.resolve_market(match, events) for match in matches))
         return {str(match.get("source_match_id") or ""): result
                 for match, result in zip(matches, results)}
+
+
+# Football only (Gamma tag 100350, confirmed on real calls); closed events are never traded.
+DEFAULT_EVENT_FILTERS: dict[str, Any] = {"tag_ids": 100350, "closed": False}
+
+
+def default_market_data(client: Any) -> "PrivateMarketData":
+    # Factory used by the LIVE worker: same read-only client, football-only discovery.
+    return PrivateMarketData(client, event_filters=dict(DEFAULT_EVENT_FILTERS))
+
+
+_TEAM_NOISE = frozenset(_TEAM_NOISE) | frozenset({"bsc", "rc", "la", "a"})
+_TEAM_ALIASES = {"lyonnais": "lyon", "st": "saint"}
+_APOSTROPHES = re.compile(r"[`\x27\u2019\u02bc]")
+_FOUNDING_YEAR = re.compile(r"^(18[5-9][0-9]|19[0-9]{2})$")
+
+
+def _drop_unshared_year(a, b):
+    """A founding year (1850-1999) is optional when the other name has no number."""
+    years_a = frozenset(t for t in a if _FOUNDING_YEAR.match(t))
+    years_b = frozenset(t for t in b if _FOUNDING_YEAR.match(t))
+    if years_a and not years_b and not any(t.isdigit() for t in b) and a - years_a:
+        return a - years_a, b
+    if years_b and not years_a and not any(t.isdigit() for t in a) and b - years_b:
+        return a, b - years_b
+    return a, b
+
+
+from datetime import timedelta as _timedelta
+
+EVENT_PAGE_SIZE = 100
+EVENT_WINDOW_BEHIND = _timedelta(hours=3)
+EVENT_WINDOW_AHEAD = _timedelta(hours=72)
+
+
+def _with_event_window(filters, now):
+    """Discovery filters plus the kickoff window; explicit filters win."""
+    out = {"page_size": EVENT_PAGE_SIZE}
+    out.update(filters)
+    out.setdefault("start_time_min", (now - EVENT_WINDOW_BEHIND).isoformat())
+    out.setdefault("start_time_max", (now + EVENT_WINDOW_AHEAD).isoformat())
+    return out
