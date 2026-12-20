@@ -241,6 +241,17 @@
       return sourceLabel + " · " + time + " · " + age.toFixed(1).replace(".", ",") + " s";
     };
 
+    const quoteReasonLabel = (reason) => {
+      const code = String(reason || "");
+      if (code === "event_not_found") return "FĂRĂ EVENIMENT POLYMARKET";
+      if (code === "over_0_5_market_not_found") return "FĂRĂ PIAȚĂ OVER 0.5";
+      if (code === "event_ambiguous") return "EVENIMENT AMBIGUU";
+      if (code === "market_not_accepting_orders" || code === "market_closed_or_status_unknown") return "PIAȚĂ ÎNCHISĂ";
+      if (code === "order_book_not_valid") return "CARNET INVALID";
+      if (code.startsWith("event_discovery_unavailable") || code.startsWith("market_data_unavailable")) return "POLYMARKET INDISPONIBIL";
+      return "COTAȚIE INDISPONIBILĂ";
+    };
+
     const createCard = () => {
       const card = make("article", "next-match");
       const meta = make("div", "match-meta");
@@ -283,12 +294,25 @@
       const competitionName = String(item.competition || "").trim();
       els.competition.textContent =
         [country.toUpperCase(), competitionName].filter(Boolean).join(" · ") || "COMPETIȚIE NECUNOSCUTĂ";
-      els.price.textContent = "—";
-      els.priceUpdated.textContent = "COTAȚIE PRIVATĂ ÎN AȘTEPTARE";
-      els.priceUpdated.dataset.quoteTimestamp = "";
-      els.priceUpdated.dataset.quoteSource = "";
-      els.priceUpdated.title = "Cotațiile vor fi furnizate de integrarea privată Deposit Wallet.";
-      els.price.title = "Cotație indisponibilă până la integrarea privată.";
+      const quote = item.market_quote && typeof item.market_quote === "object" ? item.market_quote : null;
+      const askCents = quote && quote.quoted && quote.best_ask != null ? Number(quote.best_ask) * 100 : NaN;
+      if (Number.isFinite(askCents)) {
+        els.price.textContent = askCents.toFixed(1).replace(".", ",") + "¢";
+        els.price.title = "Best ask OVER 0.5 YES pe Polymarket (citire privată read-only).";
+        els.priceUpdated.dataset.quoteTimestamp = quote.quote_at_utc || "";
+        els.priceUpdated.dataset.quoteSource = quote.source || "";
+        els.priceUpdated.textContent = formatQuoteAge(quote.quote_at_utc, quote.source);
+        els.priceUpdated.title = "Cotație doar pentru afișare. Nu se plasează ordine.";
+      } else {
+        els.price.textContent = "—";
+        els.priceUpdated.dataset.quoteTimestamp = "";
+        els.priceUpdated.dataset.quoteSource = "";
+        els.priceUpdated.textContent = quote ? quoteReasonLabel(quote.reason) : "COTAȚIE PRIVATĂ ÎN AȘTEPTARE";
+        els.priceUpdated.title = quote
+          ? "Motiv tehnic: " + String(quote.reason || "necunoscut")
+          : "Prima citire a cotațiilor private nu a rulat încă.";
+        els.price.title = "Cotație indisponibilă.";
+      }
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";

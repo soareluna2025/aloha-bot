@@ -1,0 +1,193 @@
+"""Read-only Polymarket Over 0.5 quotes for the dashboard queue (launch 1).
+
+This module never trades. It reads through ``PrivateMarketData`` (which exposes no way to place
+or change orders or to move funds) and keeps the latest result in memory for the dashboard. It
+does not start the LIVE engine and does not touch wallet orders, positions or balances.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+
+from .match_eligibility import within_selection_window
+from .private_market_data import default_market_data
+
+LOGGER = logging.getLogger(__name__)
+
+DEFAULT_INTERVAL_SECONDS = 30
+# A quote older than this many intervals is shown as stale instead of as a live price.
+STALE_AFTER_INTERVALS = 4
+
+MARKET_PRICES_SNAPSHOT: dict[str, Any] = {
+    "status": "starting",
+    "message": "Prima citire a cotațiilor private nu a rulat încă.",
+    "checked_at_utc": None,
+    "interval_seconds": DEFAULT_INTERVAL_SECONDS,
+    "items": {},
+    "summary": {"matches": 0, "quoted": 0, "unavailable": 0},
+}
+
+
+def market_prices_enabled(environ: dict[str, str] | None = None) -> bool:
+    value = (environ if environ is not None else os.environ).get("ALOHABOT_MARKET_PRICES_ENABLED", "1")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _parse(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def build_items(matches: list[dict[str, Any]], results: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """One display record per match; a price appears only when the order book is valid."""
+    items: dict[str, dict[str, Any]] = {}
+    for match in matches:
+        source_id = str(match.get("source_match_id") or "")
+        if not source_id:
+            continue
+        result = results.get(source_id) or {}
+        book = result.get("book") if isinstance(result.get("book"), dict) else {}
+        quoted = result.get("status") == "matched" and result.get("quote_valid") is True \
+            and book.get("best_ask") is not None
+        items[source_id] = {
+            "quoted": quoted,
+            "reason": str(result.get("reason") or "market_not_resolved"),
+            "best_ask": str(book["best_ask"]) if quoted else None,
+            "quote_at_utc": result.get("quote_confirmed_at_utc") if quoted else None,
+            "source": "rest" if quoted else None,
+        }
+    return items
+
+
+def _summary(items: dict[str, dict[str, Any]]) -> dict[str, int]:
+    quoted = sum(1 for item in items.values() if item["quoted"])
+    return {"matches": len(items), "quoted": quoted, "unavailable": len(items) - quoted}
+
+
+async def refresh_once(
+    database: Any,
+    sdk: Any,
+    *,
+    market_data_factory: Callable[[Any], Any] = default_market_data,
+    clock: Callable[[], datetime] = _utc_now,
+    snapshot: dict[str, Any] | None = None,
+    interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
+) -> dict[str, Any]:
+    """One read-only pass over the selected matches in the 36-hour window."""
+    target = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
+    now = clock()
+    all_matches = await asyncio.to_thread(database.selected_matches)
+    matches = [item for item in all_matches if within_selection_window(item, now)]
+    results = await market_data_factory(sdk).resolve_markets(matches) if matches else {}
+    items = build_items(matches, results)
+    target.update(
+        status="ok",
+        message="Cotații private read-only.",
+        checked_at_utc=_iso(now),
+        interval_seconds=interval_seconds,
+        items=items,
+        summary=_summary(items),
+    )
+    return target
+
+
+def _mark_failed(target: dict[str, Any], exc: Exception, clock: Callable[[], datetime]) -> None:
+    # Keep the previous items: they age into "stale" instead of vanishing or being invented.
+    target.update(status="error", message="Citirea cotațiilor a eșuat: " + type(exc).__name__,
+                  failed_at_utc=_iso(clock()))
+
+
+async def run_market_price_monitor(
+    database: Any,
+    *,
+    sdk_factory: Callable[[], Awaitable[Any]] | None = None,
+    market_data_factory: Callable[[Any], Any] = default_market_data,
+    interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
+    clock: Callable[[], datetime] = _utc_now,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+    snapshot: dict[str, Any] | None = None,
+    max_cycles: int | None = None,
+) -> None:
+    """Background loop; a failing cycle is logged and retried, never raised."""
+    target = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
+    if sdk_factory is None:
+        from .polymarket_deposit_wallet import PolymarketDepositWalletSDK
+        sdk_factory = PolymarketDepositWalletSDK.connect_from_server_credentials
+    sdk: Any = None
+    cycles = 0
+    try:
+        while max_cycles is None or cycles < max_cycles:
+            cycles += 1
+            try:
+                if sdk is None:
+                    sdk = await sdk_factory()
+                await refresh_once(
+                    database, sdk, market_data_factory=market_data_factory, clock=clock,
+                    snapshot=target, interval_seconds=interval_seconds,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOGGER.warning("Polymarket market price cycle failed: %s", type(exc).__name__)
+                _mark_failed(target, exc, clock)
+                stale, sdk = sdk, None
+                if stale is not None:
+                    try:
+                        await stale.close()
+                    except Exception:
+                        LOGGER.debug("Could not close the market price SDK", exc_info=True)
+            if max_cycles is None or cycles < max_cycles:
+                await sleep(interval_seconds)
+    finally:
+        if sdk is not None:
+            try:
+                await sdk.close()
+            except Exception:
+                LOGGER.debug("Could not close the market price SDK", exc_info=True)
+
+
+def quote_for_dashboard(
+    source_match_id: str, now: datetime | None = None, snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Display record for one match; ``source`` becomes ``stale`` when the data is too old."""
+    source = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
+    item = (source.get("items") or {}).get(str(source_match_id))
+    if item is None:
+        return None
+    result = dict(item)
+    checked = _parse(source.get("checked_at_utc"))
+    limit = int(source.get("interval_seconds") or DEFAULT_INTERVAL_SECONDS) * STALE_AFTER_INTERVALS
+    current = now or _utc_now()
+    if result["quoted"] and (checked is None or (current - checked).total_seconds() > limit):
+        result["source"] = "stale"
+    return result
+
+
+def attach_quotes(data: dict[str, Any], now: datetime | None = None, snapshot: dict[str, Any] | None = None) -> None:
+    """Add ``market_quote`` to every queued match and a small ``market_prices`` status block."""
+    source = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
+    for match in [*(data.get("selected_matches") or []), data.get("next_match")]:
+        if isinstance(match, dict):
+            quote = quote_for_dashboard(str(match.get("source_match_id") or ""), now, source)
+            if quote is not None:
+                match["market_quote"] = quote
+    data["market_prices"] = {
+        "status": source.get("status"),
+        "message": source.get("message"),
+        "checked_at_utc": source.get("checked_at_utc"),
+        "summary": dict(source.get("summary") or {}),
+    }
