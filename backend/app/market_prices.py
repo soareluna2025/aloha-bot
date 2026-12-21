@@ -69,6 +69,9 @@ def build_items(matches: list[dict[str, Any]], results: dict[str, dict[str, Any]
             "best_ask": str(book["best_ask"]) if quoted else None,
             "quote_at_utc": result.get("quote_confirmed_at_utc") if quoted else None,
             "source": "rest" if quoted else None,
+            # Why an order book was rejected (no_asks, stale, tick_size, bad_level) and how old it was.
+            "detail": None if quoted else book.get("invalid_reason"),
+            "book_age_seconds": None if quoted else book.get("book_age_seconds"),
         }
     return items
 

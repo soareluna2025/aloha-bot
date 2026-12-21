@@ -360,11 +360,14 @@ def parse_order_book(book: Any, now: datetime) -> dict[str, Any]:
     result: dict[str, Any] = {
         "depth_valid": False, "tick_size": str(tick) if tick is not None else None,
         "best_ask": None, "asks": [], "book_timestamp_utc": None,
+        "invalid_reason": None, "book_age_seconds": None,
     }
     if tick is None or not Decimal("0") < tick < Decimal("1"):
         result["tick_size"] = None
+        result["invalid_reason"] = "tick_size"
         return result
     if not isinstance(asks_raw, list) or not asks_raw:
+        result["invalid_reason"] = "no_asks"
         return result
     levels: list[dict[str, str]] = []
     for level in asks_raw:
@@ -372,14 +375,18 @@ def parse_order_book(book: Any, now: datetime) -> dict[str, Any]:
         price = _decimal(level.get("price")) if isinstance(level, dict) else None
         size = _decimal(level.get("size")) if isinstance(level, dict) else None
         if price is None or size is None or not Decimal("0") < price <= Decimal("1") or size <= 0:
+            result["invalid_reason"] = "bad_level"
             return result
         levels.append({"price": str(price), "size": str(size)})
     levels.sort(key=lambda item: Decimal(item["price"]))
     stamp = _timestamp(data.get("timestamp"))
     if stamp is not None:
         result["book_timestamp_utc"] = _iso(stamp)
-        if (now - stamp).total_seconds() > MAX_BOOK_AGE_SECONDS:
+        age = (now - stamp).total_seconds()
+        result["book_age_seconds"] = int(age)
+        if age > MAX_BOOK_AGE_SECONDS:
             result["asks"] = levels
+            result["invalid_reason"] = "stale"
             return result
     result.update(depth_valid=True, best_ask=levels[0]["price"], asks=levels)
     return result

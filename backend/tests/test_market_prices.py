@@ -81,6 +81,13 @@ class BuildItemsTests(unittest.TestCase):
         self.assertEqual(items["2"]["reason"], "over_0_5_market_not_found")
         self.assertEqual((items["3"]["quoted"], items["3"]["best_ask"]), (False, None))
 
+    def test_invalid_book_exposes_detail_and_age(self):
+        items = build_items(
+            [match("3")],
+            {"3": {"status": "matched", "reason": "order_book_not_valid", "quote_valid": False,
+                   "book": {"best_ask": "0.50", "invalid_reason": "stale", "book_age_seconds": 42}}})
+        self.assertEqual((items["3"]["detail"], items["3"]["book_age_seconds"]), ("stale", 42))
+
     def test_missing_result_is_not_resolved(self):
         items = build_items([match("9")], {})
         self.assertEqual(items["9"]["reason"], "market_not_resolved")

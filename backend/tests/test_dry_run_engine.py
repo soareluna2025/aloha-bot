@@ -126,6 +126,24 @@ class DryRunEngineTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LiveTradingPreflightError):
             await self.engine().preflight()
 
+    async def test_foreign_redeemable_position_does_not_block_preflight(self):
+        self.sdk.positions = [{"condition_id": "c", "asset_id": "a", "current_size": "82.5",
+                               "redeemable": True, "status": "REDEEMABLE"}]
+        result = await self.engine().preflight()
+        self.assertFalse(result["execution_enabled"])
+
+    async def test_foreign_status_only_terminal_position_does_not_block(self):
+        self.sdk.positions = [{"condition_id": "c", "asset_id": "a", "current_size": "3",
+                               "status": "resolved"}]
+        self.assertFalse(self.engine()._has_untracked_wallet_positions(self.sdk.positions))
+
+    async def test_engine_owned_redeemable_position_stays_compared(self):
+        wallet = [{"condition_id": "c", "asset_id": "a", "current_size": "5", "redeemable": True}]
+        engine = self.engine()
+        with patch.object(self.db, "live_open_positions",
+                          return_value=[{"condition_id": "c", "asset_id": "a", "filled_shares": "2"}]):
+            self.assertTrue(engine._has_untracked_wallet_positions(wallet))
+
     async def test_preflight_with_execution_off_still_requires_closed_only_false(self):
         from backend.app.live_worker import LiveTradingPreflightError
 

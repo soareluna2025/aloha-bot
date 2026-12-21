@@ -243,8 +243,15 @@
       return sourceLabel + " · " + time + " · " + age.toFixed(1).replace(".", ",") + " s";
     };
 
-    const quoteReasonLabel = (reason) => {
+    const quoteReasonLabel = (reason, detail, ageSeconds) => {
       const code = String(reason || "");
+      if (code === "order_book_not_valid") {
+        if (detail === "no_asks") return "FĂRĂ OFERTE DE VÂNZARE";
+        if (detail === "stale") {
+          const age = Number(ageSeconds);
+          return Number.isFinite(age) && age >= 0 ? "CARNET VECHI · " + age + " s" : "CARNET VECHI";
+        }
+      }
       if (code === "event_not_found") return "FĂRĂ EVENIMENT POLYMARKET";
       if (code === "over_0_5_market_not_found") return "FĂRĂ PIAȚĂ OVER 0.5";
       if (code === "event_ambiguous") return "EVENIMENT AMBIGUU";
@@ -309,9 +316,11 @@
         els.price.textContent = "—";
         els.priceUpdated.dataset.quoteTimestamp = "";
         els.priceUpdated.dataset.quoteSource = "";
-        els.priceUpdated.textContent = quote ? quoteReasonLabel(quote.reason) : "COTAȚIE PRIVATĂ ÎN AȘTEPTARE";
+        els.priceUpdated.textContent = quote
+          ? quoteReasonLabel(quote.reason, quote.detail, quote.book_age_seconds)
+          : "COTAȚIE PRIVATĂ ÎN AȘTEPTARE";
         els.priceUpdated.title = quote
-          ? "Motiv tehnic: " + String(quote.reason || "necunoscut")
+          ? "Motiv tehnic: " + String(quote.reason || "necunoscut") + (quote.detail ? " / " + quote.detail : "")
           : "Prima citire a cotațiilor private nu a rulat încă.";
         els.price.title = "Cotație indisponibilă.";
       }

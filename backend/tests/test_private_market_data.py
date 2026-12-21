@@ -282,6 +282,16 @@ class OrderBookTests(unittest.TestCase):
                                    "asks": [{"price": "0.8", "size": "10"}]}, NOW)
         self.assertFalse(parsed["depth_valid"])
 
+    def test_invalid_reason_and_age_are_reported(self):
+        self.assertEqual(parse_order_book({"asks": [{"price": "0.8", "size": "10"}]}, NOW)["invalid_reason"], "tick_size")
+        self.assertEqual(parse_order_book({"tick_size": "0.01", "asks": []}, NOW)["invalid_reason"], "no_asks")
+        self.assertEqual(parse_order_book({"tick_size": "0.01", "asks": [{"price": "1.2", "size": "5"}]}, NOW)["invalid_reason"], "bad_level")
+        old = (NOW - timedelta(seconds=60)).isoformat()
+        stale = parse_order_book({"tick_size": "0.01", "timestamp": old,
+                                  "asks": [{"price": "0.8", "size": "10"}]}, NOW)
+        self.assertEqual(stale["invalid_reason"], "stale")
+        self.assertEqual(stale["book_age_seconds"], 60)
+
     def test_descending_sdk_asks_are_sorted_and_best_ask_is_the_minimum(self):
         parsed = parse_order_book({"tick_size": "0.01", "asks": [
             {"price": "0.9", "size": "1"}, {"price": "0.8", "size": "2"}]}, NOW)

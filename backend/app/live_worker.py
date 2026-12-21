@@ -42,6 +42,18 @@ def _field(value: Any, name: str, default: Any = None) -> Any:
     return getattr(value, name, default)
 
 
+_TERMINAL_POSITION_STATUSES = {
+    "REDEEMABLE", "REDEEMED", "RESOLVED", "SETTLED", "CLOSED", "ARCHIVED", "CANCELLED", "CANCELED",
+}
+
+
+def _is_terminal_position(item: Any) -> bool:
+    """True for a wallet position whose market is already resolved (nothing left to trade)."""
+    if _field(item, "redeemable", False) is True or _field(item, "archived", False) is True:
+        return True
+    return str(_field(item, "status", "") or "").strip().upper() in _TERMINAL_POSITION_STATUSES
+
+
 def _balance_data(value: Any) -> dict[str, Any]:
     if hasattr(value, "model_dump"):
         data = value.model_dump(mode="json", by_alias=True)
@@ -224,6 +236,11 @@ class LiveTradingEngine:
                     str(_field(item, "condition_id", "") or ""),
                     str(_field(item, "asset_id", "") or ""),
                 )
+                # A resolved or redeemable position that the engine does not own cannot interfere
+                # with new entries, so it must not block START or the entry scan. Positions the
+                # engine owns stay in the comparison so its own redeem flow keeps working.
+                if identity not in expected and _is_terminal_position(item):
+                    continue
                 observed[identity] = observed.get(identity, Decimal("0")) + size
 
         tolerance = Decimal("0.000001")
