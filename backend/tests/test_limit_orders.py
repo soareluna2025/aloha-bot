@@ -149,6 +149,37 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
+    async def test_fractional_slider_price_does_not_loop_on_a_one_cent_market(self):
+        engine = self.start()
+        self.db.update_bot_settings(85, self.stamp, max_buy_price_cents_x100=8550)
+        for _ in range(4):
+            await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(len(self.sdk.post_calls), 1)
+
+    async def test_lower_buy_slider_cancels_unfilled_buy(self):
+        engine = self.start()
+        await self.cycle(engine)
+        self.db.update_bot_settings(80, self.stamp)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
+    async def test_lower_buy_slider_cancels_rest_of_partial_buy(self):
+        engine = self.start()
+        await self.cycle(engine)
+        self.sdk.fill("order-1", "20")
+        await self.cycle(engine)
+        self.db.update_bot_settings(80, self.stamp)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
+    async def test_stake_change_cancels_unfilled_buy(self):
+        engine = self.start()
+        await self.cycle(engine)
+        self.db.update_bot_settings(85, self.stamp, stake_amount_usdc=50)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
     async def test_stop_cancels_buy_and_leaves_sell(self):
         engine = self.start()
         await self.cycle(engine)

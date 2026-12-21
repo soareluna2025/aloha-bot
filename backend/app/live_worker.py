@@ -12,6 +12,8 @@ from .live_trading import (
     build_limit_arguments,
     limit_buy_price,
     plan_limit_entry,
+    resolve_stake_budget,
+    SHARE_STEP,
     resolve_sell_minimum_price,
     collateral_usdc_from_base_units,
     parse_account_trade,
@@ -726,21 +728,45 @@ class LiveTradingEngine:
                 return "match_data_stale"
         except (KeyError, TypeError, ValueError):
             return "match_data_invalid"
+        return None
+
+    async def _buy_settings_mismatch(self, sdk: Any, order: dict[str, Any]) -> str | None:
+        """Why a resting BUY no longer matches the BUY / STAKE sliders; None keeps it."""
+        settings = self.database.get_bot_settings()
         request = order.get("request_json") or {}
         price = Decimal(str(request.get("price") or "0"))
-        unfilled = str(order.get("status")) != "partially_filled"
-        # The slider was moved: replace the order, unless part of it is already bought.
-        wanted = limit_buy_price(self.database.get_bot_settings(), Decimal("0.001"))
-        if unfilled and abs(price - wanted) >= Decimal("0.005"):
+        # Never leave a bid above the slider, not even the unfilled rest of a partial fill.
+        if price > Decimal(int(settings["max_buy_price_cents_x100"])) / Decimal("10000"):
             return "buy_price_changed"
-        return None
+        if str(order.get("status")) == "partially_filled":
+            return None
+        try:
+            book = parse_order_book_meta(
+                await sdk.get_order_book(asset_id=str(request.get("asset_id") or "")))
+            if book is None:
+                return None
+            # Compare on this market's own price grid, or a replaced order is cancelled forever.
+            if price != limit_buy_price(settings, book[0]):
+                return "buy_price_changed"
+            available = collateral_usdc_from_base_units(
+                _balance_data(await sdk.get_collateral_balance_allowance()).get("balance"))
+        except Exception:
+            LOGGER.exception("Could not verify the resting BUY against the saved settings")
+            return None
+        try:
+            budget = resolve_stake_budget(settings, available)
+        except ValueError:
+            return "stake_not_funded"
+        size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
+        return None if size == Decimal(str(request.get("size") or "0")) else "stake_changed"
 
     async def _watch_resting_buys(self, sdk: Any, now: datetime) -> None:
         for order in self._pending_buys():
             order_id = str(order.get("exchange_order_id") or "")
             if not order_id:
                 continue
-            reason = self._buy_cancel_reason(order, now)
+            reason = (self._buy_cancel_reason(order, now)
+                      or await self._buy_settings_mismatch(sdk, order))
             if reason is None or not self._may_attempt("cancel:" + order_id, now):
                 continue
             LOGGER.info("Cancelling resting BUY %s: %s", order.get("id"), reason)
