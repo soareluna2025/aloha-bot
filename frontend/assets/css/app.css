@@ -4,14 +4,14 @@
 html{min-height:100%;background:var(--bg)}
 body{min-height:100vh;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,Inter,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
 button{font:inherit;color:inherit}
-.app-header{height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,calc((100vw - 940px)/2)) 0;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:5;background:rgba(8,13,24,.94);backdrop-filter:blur(20px);border-bottom:1px solid var(--bor)}
+.app-header{height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,calc((100vw - 940px)/2)) 0;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:5;background:#000;backdrop-filter:none;border-bottom:1px solid var(--bor)}
 .brand{display:flex;align-items:center;gap:9px;min-width:0}.brand-logo{display:block;width:38px;height:38px;flex:0 0 38px;object-fit:cover;border-radius:9px}.brand strong{font-size:17px;font-weight:900;letter-spacing:.25px;white-space:nowrap;color:var(--tx)}.brand span{color:var(--ac)}
 .header-state{display:flex;align-items:center;gap:7px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
 .state-dot{width:7px;height:7px;border-radius:50%;background:var(--mu);box-shadow:0 0 0 3px rgba(138,155,184,.1)}
 .state-dot.online{background:var(--ac);box-shadow:0 0 0 3px var(--ac2)}
 .state-dot.offline{background:var(--red);box-shadow:0 0 0 3px rgba(255,102,114,.12)}
 .dashboard{width:min(100% - 24px,940px);margin:0 auto;padding:16px 0 calc(30px + env(safe-area-inset-bottom))}
-.card{background:linear-gradient(180deg,#12171f,#0c1016);border:1px solid var(--bor);border-radius:17px;margin-bottom:12px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.card{background:#000;border:1px solid rgba(0,212,168,.2);border-radius:17px;margin-bottom:12px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.28)}
 .control-card{padding:17px 16px 14px;border-color:var(--ac3)}
 .section-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .section-top.compact{padding:0 0 12px}
@@ -138,7 +138,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 
 /* Visual polish aligned with the Cartelinho / Lambda interface. */
 :root{--bor:rgba(255,255,255,.06)}
-.app-header{background:rgba(8,13,24,.92)}
+.app-header{background:#000;backdrop-filter:none}
 .card{border-radius:18px;box-shadow:0 8px 24px rgba(0,0,0,.34)}
 .next-match-toggle{min-height:40px;padding:2px 0;border-radius:10px;transition:background .16s ease}
 .next-match-toggle:active{background:rgba(0,212,168,.06)}
@@ -241,7 +241,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .account-connect-button:disabled{opacity:.62;cursor:wait}
 @media(max-width:390px){.account-stats{gap:7px}.account-stats>div{padding:11px 8px}.account-position-metrics{gap:6px}}
 /* Main Aloha-Bot controls: fail-closed START/STOP panel. */
-.control-card{padding:16px;border-color:var(--ac3)}
+.control-card{padding:16px;background:#000;border-color:var(--ac3)}
 .control-card .section-top{align-items:center}
 .bot-status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:13px}
 .bot-status-grid>div{min-width:0;padding:10px 7px;background:rgba(15,23,41,.72);border:1px solid var(--bor);border-radius:9px}
@@ -311,7 +311,65 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 
 
 /* Precise SELL threshold card shares the BUY card's control geometry. */
-.sell-price-card{border-color:rgba(255,190,92,.28)}
-.sell-price-card .buy-price-current,.sell-price-card .buy-price-input-wrap span{color:#f4bd69}
-.sell-price-card .buy-price-slider{accent-color:#f4bd69}
-.sell-price-card .buy-price-input-wrap input:focus-visible,.sell-price-card .buy-price-slider:focus-visible,.sell-price-card .buy-price-save:focus-visible{outline-color:#f4bd69}
+.sell-price-card{border-color:rgba(0,212,168,.2)}
+.sell-price-card .buy-price-current,.sell-price-card .buy-price-input-wrap span{color:var(--ac)}
+.sell-price-card .buy-price-slider{accent-color:var(--ac)}
+.sell-price-card .buy-price-input-wrap input:focus-visible,.sell-price-card .buy-price-slider:focus-visible,.sell-price-card .buy-price-save:focus-visible{outline-color:var(--ac)}
+
+/* NEXT MATCH: black surfaces and turquoise separators */
+.content-card[aria-labelledby="nextMatchTitle"] .next-match-list{border-top-color:#00d4a8}
+.content-card[aria-labelledby="nextMatchTitle"] .next-match{border-bottom:1px solid #00d4a8}
+.content-card[aria-labelledby="nextMatchTitle"] .next-match:last-child{border-bottom:0}
+.content-card[aria-labelledby="nextMatchTitle"] .match-teams,.content-card[aria-labelledby="nextMatchTitle"] .match-card-counts{background:#000}
+
+/* INPUTS: black background, turquoise outline, left alignment */
+.buy-price-input-wrap{gap:8px}
+.buy-price-input-wrap input{background:#000;border:1px solid #00d4a8;text-align:left}
+.buy-price-input-wrap span{order:-1}
+ /* ALOHA-BOT Liquid Glass dual-action switch */ .control-card .control-actions{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:5px;min-height:76px;border:1px solid rgba(0,212,168,.48);border-radius:22px;background:linear-gradient(145deg,#101817,#030706);box-shadow:inset 0 2px 8px rgba(0,0,0,.8),0 0 18px rgba(0,212,168,.08);overflow:hidden;isolation:isolate} .control-card .control-actions:before{content:"";position:absolute;z-index:0;top:5px;bottom:5px;left:5px;width:calc(50% - 7.5px);border-radius:17px;background:linear-gradient(145deg,rgba(0,255,190,.48),rgba(0,150,110,.2));border:1px solid rgba(0,255,190,.85);box-shadow:inset 0 1px 2px rgba(255,255,255,.42),inset 0 -5px 12px rgba(0,0,0,.18),0 0 18px rgba(0,255,190,.28);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:transform .38s cubic-bezier(.2,.85,.25,1),background .3s,border-color .3s,box-shadow .3s} .control-card .control-actions .action{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;margin:0;border:0;border-radius:16px;background:transparent;font-size:15px;font-weight:950;letter-spacing:1px;text-shadow:0 1px 8px rgba(0,0,0,.35);transition:color .25s,opacity .25s} .control-card .control-actions .action-start{color:#001d14} .control-card .control-actions .action-stop{color:#ff6874} .control-card .control-actions .action:disabled{opacity:1;cursor:not-allowed} .control-card.is-running .control-actions:before{transform:translateX(calc(100% + 5px));background:linear-gradient(145deg,rgba(255,75,91,.48),rgba(150,12,28,.24));border-color:rgba(255,85,100,.9);box-shadow:inset 0 1px 2px rgba(255,255,255,.4),inset 0 -5px 12px rgba(0,0,0,.2),0 0 18px rgba(255,45,65,.28)} .control-card.is-running .control-actions .action-start{color:#00d4a8} .control-card.is-running .control-actions .action-stop{color:#260006} .control-card .control-actions .action:focus-visible{outline:2px solid #fff;outline-offset:-4px} @media(prefers-reduced-motion:reduce){.control-card .control-actions:before{transition:none}}
+/* Liquid Glass: remove only the outer green frame */
+.control-card .control-actions{border-color:transparent;box-shadow:inset 0 2px 8px rgba(0,0,0,.8)}
+
+/* Simple bot state below START/STOP */
+.bot-simple-status{margin:12px 0 0;text-align:center;font-size:11px;font-weight:900;letter-spacing:1.4px;color:var(--mu2)}
+.control-card.is-running .bot-simple-status{color:#00d084}
+
+/* Remove outer frame from START/STOP card */
+.dashboard>.control-card{border:0;box-shadow:none;background:#000}
+
+/* Saved value left, manual input flush right */
+.buy-price-manual-row{width:100%;justify-content:space-between;gap:10px}
+.buy-price-status{flex:1;min-width:0;margin:0;text-align:left;font-size:11px}
+.buy-price-input-wrap{flex-shrink:0;margin-left:auto}
+
+/* Compact BUY / SELL / STAKE controls */
+.buy-price-manual-row{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%}
+.buy-price-input-wrap{flex:0 0 auto;margin:0;gap:7px}
+.buy-price-input-wrap span{order:0}
+.buy-price-save{width:38%;max-width:150px;min-height:38px;margin:0;flex:0 0 38%;padding:0 6px}
+
+/* Align save buttons to the right edge */
+.buy-price-manual-row{justify-content:space-between}
+
+/* Polymarket account fields: black surface with turquoise outline */
+.polymarket-account-card .account-stats>div,.polymarket-account-card .account-open-position{background:#000;border:1px solid #00d4a8}
+
+/* Polymarket separators and matching expand arrows */
+.polymarket-account-card .account-history-block{margin-top:14px;padding-top:12px;border-top:1px solid var(--ac3)}
+.polymarket-account-card .account-disclosure{border-bottom:1px solid var(--bor)}
+.polymarket-account-card .account-disclosure summary::after{width:10px;height:10px;border-right:2px solid var(--ac);border-bottom:2px solid var(--ac);transition:transform .18s ease,color .18s ease}
+.polymarket-account-card .account-disclosure[open] summary::after{transform:rotate(225deg);margin-top:7px}
+/* Subtle neon glass disconnect button */
+.header-logout{border:1px solid rgba(0,255,190,.42);border-radius:9px;background:linear-gradient(145deg,rgba(0,255,190,.09),rgba(0,150,110,.025));box-shadow:inset 0 1px 1px rgba(255,255,255,.12),0 0 9px rgba(0,255,190,.07);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:border-color .2s,box-shadow .2s}
+.header-logout:active{border-color:rgba(0,255,190,.7);box-shadow:inset 0 1px 3px rgba(0,255,190,.12),0 0 12px rgba(0,255,190,.12)}
+
+/* Match Polymarket disclosure arrows to Next Match */
+.polymarket-account-card .account-disclosure summary::after{content:"▾";display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;border:0;background:transparent;color:var(--ac);font-size:22px;font-weight:800;line-height:1;transform:rotate(0deg);margin:0;transition:transform .18s ease,color .18s ease}
+.polymarket-account-card .account-disclosure[open] summary::after{transform:rotate(180deg);margin:0}
+.polymarket-account-card .account-history-block{border-top:1px solid #00d4a8}
+
+/* Turquoise Polymarket history headings */
+.polymarket-account-card .account-disclosure summary{color:#00d4a8}
+
+/* Remove only outer dashboard card borders */
+.dashboard>.card{border:0}

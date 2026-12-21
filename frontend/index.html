@@ -11,8 +11,8 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot.png">
   <link rel="apple-touch-icon" href="/assets/icons/aloha-bot.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=logo-v4">
-  <script src="/assets/js/app.js?v=logo-v4" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=ui-v5">
+  <script src="/assets/js/app.js?v=ui-v5" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -34,67 +34,38 @@
           <span class="action-icon" aria-hidden="true">■</span> STOP
         </button>
       </div>
-      <p class="control-note" id="botControlNote">Se verifică disponibilitatea contului Polymarket.</p>
+      <div class="bot-simple-status" id="botControlStatus" role="status" aria-live="polite">INACTIV</div>
     </section>
 
     <section class="card buy-price-card" aria-labelledby="buyPriceTitle">
       <div class="section-top compact">
-        <h2 id="buyPriceTitle">Preț maxim de cumpărare</h2>
+        <h2 id="buyPriceTitle">BUY</h2>
         <strong class="buy-price-current" id="maxBuyPriceValue">85,00¢</strong>
       </div>
-      <label class="buy-price-label" for="maxBuyPriceSlider">LIMITĂ BUY · 60,00–95,00 CENTI</label>
       <input class="buy-price-slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-describedby="buyPriceHelp">
-      <div class="buy-price-manual-row"><label for="maxBuyPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00" aria-describedby="buyPriceHelp"><span>¢</span></div></div>
-      <p class="buy-price-help" id="buyPriceHelp">Preț maxim acceptat pentru ordine BUY viitoare. Precizie de 0,01 cenți. Ordinele deja plasate nu sunt modificate.</p>
-      <button class="buy-price-save" id="saveBuyPriceButton" type="button" disabled>Salvează prețul maxim</button>
-      <p class="buy-price-status" id="buyPriceStatus" role="status" aria-live="polite">Setare salvată: 85,00¢</p>
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00" aria-describedby="buyPriceHelp"><span>¢</span></div><button class="buy-price-save" id="saveBuyPriceButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
 
     <section class="card buy-price-card sell-price-card" aria-labelledby="sellPriceTitle">
       <div class="section-top compact">
-        <h2 id="sellPriceTitle">Preț minim de vânzare</h2>
+        <h2 id="sellPriceTitle">SELL</h2>
         <strong class="buy-price-current" id="minSellPriceValue">99,00¢</strong>
       </div>
-      <label class="buy-price-label" for="minSellPriceSlider">LIMITĂ SELL · 80,00–99,99 CENTI</label>
       <input class="buy-price-slider" id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900" aria-describedby="sellPriceHelp">
-      <div class="buy-price-manual-row"><label for="minSellPriceInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div></div>
-      <p class="buy-price-help" id="sellPriceHelp">Preț minim acceptat pentru ordine SELL. Dacă prețul este sub prag, botul așteaptă și reîncearcă; poziția rămâne activă până la vânzarea integrală confirmată.</p>
-      <button class="buy-price-save" id="saveSellPriceButton" type="button" disabled>Salvează prețul minim</button>
-      <p class="buy-price-status" id="sellPriceStatus" role="status" aria-live="polite">Setare salvată: 99,00¢</p>
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div><button class="buy-price-save" id="saveSellPriceButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
 
     <section class="card buy-price-card" aria-labelledby="stakeTitle">
       <div class="section-top compact">
-        <h2 id="stakeTitle">Sumă per cumpărare</h2>
+        <h2 id="stakeTitle">STAKE</h2>
         <strong class="buy-price-current" id="stakeCurrentValue">100 USDC</strong>
       </div>
-      <label class="buy-price-label" for="stakeSlider">SUMĂ BUY · 1–5.000 USDC · NELIMITAT</label>
       <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
-      <div class="buy-price-manual-row"><label for="stakeInput">Introducere exactă</label><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div></div>
-      <p class="buy-price-help" id="stakeHelp">Sumă fixă la fiecare eveniment. La capătul sliderului, Nelimitat folosește întregul bankroll disponibil, inclusiv profitul reinvestit, la fiecare eveniment eligibil.</p>
-      <button class="buy-price-save" id="saveStakeButton" type="button" disabled>Salvează suma per cumpărare</button>
-      <p class="buy-price-status" id="stakeStatus" role="status" aria-live="polite">Se încarcă setarea salvată.</p>
-    </section>
-
-    <section class="card content-card collapsible-card" aria-labelledby="botStatusTitle">
-      <button class="next-match-toggle" id="botStatusToggle" type="button" aria-expanded="false" aria-controls="botStatusContent">
-        <span class="next-match-heading">
-          <span class="next-match-title" id="botStatusTitle">Starea botului</span>
-        </span>
-        <span class="status-pill" id="botStateBadge">OPRIT</span>
-        <span class="next-match-chevron" aria-hidden="true">▾</span>
-      </button>
-      <div class="next-match-content" id="botStatusContent" hidden>
-        <div class="bot-status-grid">
-          <div><span class="metric-label">MOTOR TRANZACȚIONARE</span><strong id="botEngineStatus">INACTIV</strong></div>
-          <div><span class="metric-label">MONITORIZARE MECIURI</span><strong id="botMatchMonitoring">INACTIVĂ</strong></div>
-          <div><span class="metric-label">POZIȚIE DESCHISĂ</span><strong id="botPositionStatus">NU</strong></div>
-        </div>
-      </div>
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div><button class="buy-price-save" id="saveStakeButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
     <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
       <div class="section-top compact account-title-row">
-        <h2 id="polymarketAccountTitle">Cont Polymarket <span id="polymarketAccountUsername">Laganenze</span></h2>
+        <h2 id="polymarketAccountTitle">Polymarket</h2>
         <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
       </div>
       <div class="account-connect-row" id="polymarketConnectRow" hidden>
