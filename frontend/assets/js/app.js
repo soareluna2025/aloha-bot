@@ -1000,6 +1000,11 @@
   $("minSellPriceInput").addEventListener("input", event => updateSellPriceDraft(event.target.value, "input"));
   $("saveSellPriceButton").addEventListener("click", saveSellPriceSettings);
   $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
+  const minuteSlider = $("minuteSlider");
+  const minuteCurrentValue = $("minuteCurrentValue");
+  const updateMinuteHeader = () => { minuteCurrentValue.textContent = minuteSlider.value + " MIN"; };
+  minuteSlider.addEventListener("input", updateMinuteHeader);
+  updateMinuteHeader();
   $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
   $("saveStakeButton").addEventListener("click", saveStakeSettings);
   $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
