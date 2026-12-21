@@ -5,6 +5,7 @@ import httpx
 from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Depends, HTTPException
 
+from .account_positions import fresh_positions_and_activity
 from .api_auth import require_api_token
 from .polymarket_secret_store import credential_status
 from .polymarket_private_auth import (
@@ -44,8 +45,9 @@ def account_status() -> dict:
     raw_balance = private.get("balance") if isinstance(private.get("balance"), dict) else None
     raw_orders = private.get("open_orders") if isinstance(private.get("open_orders"), list) else None
     raw_trades = private.get("trades") if isinstance(private.get("trades"), list) else None
-    positions = private.get("positions") if isinstance(private.get("positions"), list) else None
-    activity = private.get("activity") if isinstance(private.get("activity"), list) else None
+    fresh_positions, fresh_activity = fresh_positions_and_activity()
+    positions = private.get("positions") if isinstance(private.get("positions"), list) else fresh_positions
+    activity = private.get("activity") if isinstance(private.get("activity"), list) else fresh_activity
     total = _micro_units(raw_balance.get("balance")) if raw_balance else None
     allowance_values = raw_balance.get("allowances") if raw_balance else None
     allowance = None

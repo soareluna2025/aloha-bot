@@ -261,6 +261,15 @@ class PolymarketDepositWalletSDK:
     async def list_activity_all(self) -> list[Any]:
         return await self._collect(self._client.list_activity(user=self.wallet_address, full_history=True))
 
+    async def list_recent_activity(self, limit: int = 50) -> list[Any]:
+        """Newest activity only, for the dashboard; stops early instead of reading the full history."""
+        items: list[Any] = []
+        async for item in self._client.list_activity(user=self.wallet_address, full_history=True).iter_items():
+            items.append(item)
+            if len(items) >= limit:
+                break
+        return items
+
     async def get_trading_approvals_state(self) -> Any:
         """Read current approvals only; this method never submits approval transactions."""
         state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)

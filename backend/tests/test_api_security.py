@@ -286,14 +286,53 @@ class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.call_count, 2)
         self.assertEqual(broadcast.await_count, 2)
 
-    async def test_live_start_fails_closed_until_private_market_data_is_integrated(self):
+    async def test_live_start_runs_the_checked_start_and_clears_the_in_progress_flag(self):
+        from unittest.mock import AsyncMock
+
         from backend.app import main as main_module
 
-        with self.assertRaises(HTTPException) as raised:
-            await main_module.start_bot()
+        impl = AsyncMock(return_value={"state": "running"})
+        with (
+            patch.object(main_module, "_start_bot_impl", impl),
+            patch.object(main_module.sockets, "request_dashboard_update", AsyncMock()),
+        ):
+            result = await main_module.start_bot()
 
-        self.assertEqual(raised.exception.status_code, 503)
-        self.assertEqual(raised.exception.detail["code"], "private_market_data_not_integrated")
+        self.assertEqual(result, {"state": "running"})
+        impl.assert_awaited_once()
+        self.assertFalse(main_module.LIVE_START_IN_PROGRESS)
+        self.assertFalse(main_module.LIVE_START_CANCEL_REQUESTED)
+
+    async def test_live_start_refusal_is_returned_and_clears_the_in_progress_flag(self):
+        from unittest.mock import AsyncMock
+
+        from backend.app import main as main_module
+
+        refusal = HTTPException(status_code=409, detail={"code": "polymarket_account_not_ready"})
+        with (
+            patch.object(main_module, "_start_bot_impl", AsyncMock(side_effect=refusal)),
+            patch.object(main_module.sockets, "request_dashboard_update", AsyncMock()),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await main_module.start_bot()
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertFalse(main_module.LIVE_START_IN_PROGRESS)
+
+    async def test_second_live_start_while_one_is_in_progress_is_refused(self):
+        from backend.app import main as main_module
+
+        with patch.object(main_module, "LIVE_START_IN_PROGRESS", True):
+            with self.assertRaises(HTTPException) as raised:
+                await main_module.start_bot()
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(raised.exception.detail["code"], "live_start_in_progress")
+
+    def test_live_engine_execution_is_off_by_default(self):
+        from backend.app import main as main_module
+
+        self.assertFalse(main_module.LIVE_ENGINE.execution_enabled)
 
 
 if __name__ == "__main__":

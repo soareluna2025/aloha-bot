@@ -121,6 +121,9 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.db, None, self.telegram,
             sdk_factory=lambda: self._sdk_factory(),
             geoblock_checker=lambda: self._geoblock(),
+            # These tests cover the strict execution path (gate, preflight, funding checks).
+            # The execution-off behavior is covered in test_dry_run_engine.py.
+            execution_enabled=True,
         )
 
     async def asyncTearDown(self):

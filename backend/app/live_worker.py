@@ -24,6 +24,8 @@ from .polymarket_deposit_wallet import (
 from .private_market_data import PrivateMarketData, default_market_data
 
 LOGGER = logging.getLogger(__name__)
+# With execution off the entry scan resolves every queued market; keep it well below CLOB rate limits.
+DRY_RUN_SCAN_SECONDS = 15
 
 
 def _utc_now() -> datetime:
@@ -252,7 +254,9 @@ class LiveTradingEngine:
             if isinstance(approvals, dict)
             else getattr(approvals, "is_fully_approved", False) is True
         )
-        if not fully_approved:
+        # Approvals and funding only matter when real orders can be sent. With execution off the
+        # engine plans entries and records decisions without spending anything.
+        if self.execution_enabled and not fully_approved:
             raise LiveTradingPreflightError(
                 "polymarket_trading_approvals_missing",
                 "Required Polymarket trading approvals are not confirmed. No approval was submitted.",
@@ -264,13 +268,14 @@ class LiveTradingEngine:
             or self.database.live_orders_requiring_reconciliation()
         )
         settings = self.database.get_bot_settings()
-        if not live_work_pending and available <= 0:
+        if self.execution_enabled and not live_work_pending and available <= 0:
             raise LiveTradingPreflightError(
                 "polymarket_collateral_empty",
                 "Deposit Wallet has no available USDC collateral for a new LIVE entry.",
             )
         if (
-            not live_work_pending
+            self.execution_enabled
+            and not live_work_pending
             and settings.get("stake_mode") == "fixed"
             and available < Decimal(str(settings.get("stake_amount_usdc") or "0"))
         ):
@@ -318,8 +323,9 @@ class LiveTradingEngine:
                 )
             ),
             "open_orders": len(open_orders),
-            "approvals_confirmed": True,
+            "approvals_confirmed": fully_approved,
             "closed_only_mode": False,
+            "execution_enabled": self.execution_enabled,
         }
 
     async def preflight(self) -> dict[str, Any]:
@@ -462,6 +468,12 @@ class LiveTradingEngine:
 
     async def _run_stop_cycle(self, sdk: Any, now: datetime, now_text: str) -> None:
         """STOP mode: cancel pending BUYs, reconcile fills, and only sell remaining shares at 99c."""
+        if not self.execution_enabled:
+            # Execution is off: STOP must not cancel or sell anything, it only halts the engine.
+            self._set_bot_state(
+                "stopped", "Botul este oprit (execuția reală este dezactivată).", now_text,
+            )
+            return
         if (
             self._last_stop_cancel_at is None
             or (now - self._last_stop_cancel_at).total_seconds() >= 5
@@ -639,6 +651,12 @@ class LiveTradingEngine:
             await self._run_stop_cycle(sdk, now, now_text)
             return
 
+        if not self.execution_enabled:
+            # Dry run: the engine only plans entries and records decisions. It never reconciles,
+            # manages positions or checks the execution gate, because nothing is sent.
+            await self._maybe_buy(sdk, now, now_text)
+            return
+
         await self._refresh_execution_gate(sdk, now)
         state_after_gate = self._bot_state()
         if state_after_gate == "stopping":
@@ -704,9 +722,10 @@ class LiveTradingEngine:
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
         if self._bot_state() != "running":
             return
+        scan_interval = 3 if self.execution_enabled else DRY_RUN_SCAN_SECONDS
         if (
             self._last_entry_scan_at is not None
-            and (now - self._last_entry_scan_at).total_seconds() < 3
+            and (now - self._last_entry_scan_at).total_seconds() < scan_interval
         ):
             return
         self._last_entry_scan_at = now
@@ -767,7 +786,8 @@ class LiveTradingEngine:
                     "eligible": False, "reason": "entry_plan_" + type(exc).__name__,
                     "at_utc": now_text,
                 }
-                self._enqueue_error(source_id, "entry_plan_" + type(exc).__name__)
+                if self.execution_enabled:
+                    self._enqueue_error(source_id, "entry_plan_" + type(exc).__name__)
                 continue
             self.last_entry_decisions[source_id] = {
                 "eligible": bool(plan.decision.eligible),
@@ -780,7 +800,8 @@ class LiveTradingEngine:
             if not self.execution_enabled:
                 LOGGER.info("LIVE entry would be placed for %s (execution disabled)", source_id)
                 self.last_entry_decisions[source_id]["reason"] = "execution_disabled_dry_run"
-                return
+                # Dry run: record a decision for every eligible match, not only the first one.
+                continue
             if not await self._refresh_execution_gate(sdk, now, force=True):
                 return
             if self._bot_state() != "running":

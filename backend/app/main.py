@@ -29,6 +29,7 @@ from .telegram import TelegramService
 from .match_eligibility import within_selection_window
 from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
 from .polymarket_private_auth import run_private_account_sync, sync_private_account
+from .account_positions import run_account_positions_monitor
 from .market_prices import attach_quotes, market_prices_enabled, run_market_price_monitor
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
@@ -379,10 +380,18 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(run_market_price_monitor(DB), name="polymarket-market-prices")
         if market_prices_enabled() else None
     )
+    account_positions_monitor = asyncio.create_task(
+        run_account_positions_monitor(), name="polymarket-account-positions",
+    )
+    # The engine loop idles while the bot is stopped. With execution off (the default) it only
+    # plans entries after START and never sends an order.
+    live_engine_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-engine")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     try:
         yield
     finally:
+        live_engine_worker.cancel()
+        account_positions_monitor.cancel()
         if market_price_monitor is not None:
             market_price_monitor.cancel()
         aloha_monitor.cancel()
@@ -407,6 +416,11 @@ async def lifespan(_: FastAPI):
         if market_price_monitor is not None:
             try:
                 await market_price_monitor
+            except asyncio.CancelledError:
+                pass
+        for worker in (live_engine_worker, account_positions_monitor):
+            try:
+                await worker
             except asyncio.CancelledError:
                 pass
         try:
@@ -523,7 +537,11 @@ def dashboard_snapshot() -> dict:
             aloha_check["status"] = "unknown"
     account_status = polymarket_account_status()
     data["polymarket_account"] = account_status
-    bot_status = bot_dashboard_status(DB, account_status, engine_available=False)
+    bot_status = bot_dashboard_status(DB, account_status, engine_available=True)
+    bot_status["execution_enabled"] = LIVE_ENGINE.execution_enabled
+    bot_status["entry_decisions"] = {
+        key: dict(value) for key, value in list(LIVE_ENGINE.last_entry_decisions.items())
+    }
     if LIVE_START_IN_PROGRESS:
         bot_status["state"] = "starting"
         bot_status["can_start"] = False
@@ -858,10 +876,23 @@ def update_bot_price_settings(payload: dict) -> dict:
 
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
-    raise HTTPException(
-        status_code=503,
-        detail={"code": "private_market_data_not_integrated", "message": "LIVE este suspendat până când cotațiile, comisioanele și rezoluțiile sunt conectate prin contul privat Deposit Wallet."},
-    )
+    global LIVE_START_IN_PROGRESS, LIVE_START_CANCEL_REQUESTED
+    if LIVE_START_IN_PROGRESS:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "live_start_in_progress", "message": "START este deja în curs de verificare."},
+        )
+    LIVE_START_IN_PROGRESS = True
+    LIVE_START_CANCEL_REQUESTED = False
+    try:
+        try:
+            await sockets.request_dashboard_update()
+        except Exception:
+            LOGGER.exception("Could not broadcast LIVE start-preflight state")
+        return await _start_bot_impl()
+    finally:
+        LIVE_START_IN_PROGRESS = False
+        LIVE_START_CANCEL_REQUESTED = False
 
 
 async def _start_bot_impl() -> dict:
