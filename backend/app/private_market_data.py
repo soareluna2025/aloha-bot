@@ -29,7 +29,6 @@ from typing import Any, Awaitable, Callable
 
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 EVENT_START_TOLERANCE = timedelta(hours=3)
-MAX_BOOK_AGE_SECONDS = 15
 DEFAULT_CONCURRENCY = 8
 NO_PRICE_DISPLAY = "—"
 
@@ -384,10 +383,8 @@ def parse_order_book(book: Any, now: datetime) -> dict[str, Any]:
         result["book_timestamp_utc"] = _iso(stamp)
         age = (now - stamp).total_seconds()
         result["book_age_seconds"] = int(age)
-        if age > MAX_BOOK_AGE_SECONDS:
-            result["asks"] = levels
-            result["invalid_reason"] = "stale"
-            return result
+        # The book timestamp is the time of the LAST CHANGE, so quiet markets legitimately carry old
+        # timestamps. Freshness is enforced on the fetch time (quote_confirmed_at_utc, 15 s in live_trading).
     result.update(depth_valid=True, best_ask=levels[0]["price"], asks=levels)
     return result
 
