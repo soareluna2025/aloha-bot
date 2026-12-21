@@ -180,6 +180,20 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
+    async def test_exclusion_minute_applies_on_save_in_both_directions(self):
+        self.start()
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=20)
+        self.assertEqual(self.db.eligible_selected_matches(), [])
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=80)
+        self.assertEqual(len(self.db.eligible_selected_matches()), 1)
+
+    async def test_raising_the_minute_does_not_revive_a_red_card_match(self):
+        self.start()
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=20)
+        self.set_match(cards={"home_red": 1, "away_red": 0})
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=80)
+        self.assertEqual(self.db.eligible_selected_matches(), [])
+
     async def test_stop_cancels_buy_and_leaves_sell(self):
         engine = self.start()
         await self.cycle(engine)

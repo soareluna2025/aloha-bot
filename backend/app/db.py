@@ -1780,6 +1780,8 @@ class Database:
                    exclude_minute=?,updated_at_utc=? WHERE id=1""",
                 (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, minute_limit, updated_at_utc),
             )
+            if minute_limit != current["exclude_minute"]:
+                self._apply_exclude_minute(conn, minute_limit, updated_at_utc)
             detail = {
                 "max_buy_price_cents": legacy_buy,
                 "max_buy_price_cents_x100": max_buy_x100,
@@ -1795,6 +1797,34 @@ class Database:
                 ("bot_setting_updated", json.dumps(detail, separators=(",", ":")), updated_at_utc),
             )
         return {**detail, "updated_at_utc": updated_at_utc}
+
+    @staticmethod
+    def _apply_exclude_minute(conn: Any, minute_limit: int, now_utc: str) -> None:
+        """Apply a new exclusion minute to the queue at once, in both directions.
+
+        A lower minute drops eligible fixtures. A higher one brings back only those
+        dropped for the minute alone, and only if they are eligible on their latest data.
+        """
+        rows = conn.execute(
+            """SELECT s.source_match_id,s.payload_json,e.state,e.reason,e.goal_detected_at_utc
+               FROM selected_matches s JOIN match_eligibility e ON e.source_match_id=s.source_match_id
+               WHERE e.state='eligible' OR (e.state='disqualified' AND e.reason='minute_limit_exceeded')"""
+        ).fetchall()
+        for row in rows:
+            previous = dict(row) if row["state"] == "eligible" else None
+            result = advance_eligibility(
+                json.loads(row["payload_json"]), previous, now_utc, max_match_minute=minute_limit,
+            )
+            if previous is None and result["state"] != "eligible":
+                continue
+            if previous is not None and result.get("reason") != "minute_limit_exceeded":
+                continue
+            conn.execute(
+                """UPDATE match_eligibility SET state=?,reason=?,goal_detected_at_utc=?,updated_at_utc=?
+                   WHERE source_match_id=?""",
+                (result["state"], result.get("reason"), result.get("goal_detected_at_utc"),
+                 now_utc, row["source_match_id"]),
+            )
 
     @staticmethod
     def _dashboard_match(
