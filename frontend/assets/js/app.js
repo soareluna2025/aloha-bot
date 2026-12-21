@@ -48,7 +48,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85 };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, minuteDirty: false, minuteSavePending: false, excludeMinute: 70 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -834,6 +834,62 @@
     }
   }
 
+  function parseMinute(rawValue) {
+    const minute = Number(rawValue);
+    return Number.isInteger(minute) && minute >= 1 && minute <= 90 ? minute : null;
+  }
+
+  function renderMinuteSettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const minute = parseMinute(settings.exclude_minute);
+    if (minute === null) return;
+    state.excludeMinute = minute;
+    if (!state.minuteDirty) {
+      $("minuteSlider").value = String(minute);
+      $("minuteInput").value = String(minute);
+      text("minuteCurrentValue", minute + " MIN");
+    }
+    const valid = parseMinute($("minuteInput").value) !== null;
+    $("saveMinuteButton").disabled = !(state.connected && state.minuteDirty && valid && !state.minuteSavePending);
+  }
+
+  function updateMinuteDraft(rawValue, source) {
+    const minute = parseMinute(rawValue);
+    state.minuteDirty = true;
+    if (minute !== null && source !== "slider") $("minuteSlider").value = String(minute);
+    if (minute !== null && source !== "input") $("minuteInput").value = String(minute);
+    text("minuteCurrentValue", minute === null ? "—" : minute + " MIN");
+    $("saveMinuteButton").disabled = !(state.connected && minute !== null && !state.minuteSavePending);
+  }
+
+  async function saveMinuteSettings() {
+    if (!state.connected || state.minuteSavePending) return;
+    const minute = parseMinute($("minuteInput").value);
+    if (minute === null) {
+      toast("Introdu un minut întreg între 1 și 90.");
+      return;
+    }
+    state.minuteSavePending = true;
+    $("saveMinuteButton").disabled = true;
+    try {
+      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
+        method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store", body: JSON.stringify({ exclude_minute: minute })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
+      state.excludeMinute = minute;
+      state.minuteDirty = false;
+      toast("Minutul de excludere a fost salvat.");
+      await refresh();
+    } catch (error) {
+      toast(error.message || "Setarea nu a putut fi salvată.");
+    } finally {
+      state.minuteSavePending = false;
+      renderMinuteSettings({ exclude_minute: state.excludeMinute });
+    }
+  }
+
   function renderBot(bot) {
     const current = bot || {};
     const stateName = String(current.state || "stopped");
@@ -909,6 +965,7 @@
     renderBuyPriceSettings(snapshot.bot_settings);
     renderSellPriceSettings(snapshot.bot_settings);
     renderStakeSettings(snapshot.bot_settings);
+    renderMinuteSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
   }
 
@@ -1000,13 +1057,11 @@
   $("minSellPriceInput").addEventListener("input", event => updateSellPriceDraft(event.target.value, "input"));
   $("saveSellPriceButton").addEventListener("click", saveSellPriceSettings);
   $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
-  const minuteSlider = $("minuteSlider");
-  const minuteCurrentValue = $("minuteCurrentValue");
-  const updateMinuteHeader = () => { minuteCurrentValue.textContent = minuteSlider.value + " MIN"; };
-  minuteSlider.addEventListener("input", updateMinuteHeader);
-  updateMinuteHeader();
   $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
   $("saveStakeButton").addEventListener("click", saveStakeSettings);
+  $("minuteSlider").addEventListener("input", event => updateMinuteDraft(event.target.value, "slider"));
+  $("minuteInput").addEventListener("input", event => updateMinuteDraft(event.target.value, "input"));
+  $("saveMinuteButton").addEventListener("click", saveMinuteSettings);
   $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("stopButton").addEventListener("click", () => requestBotAction("stop"));

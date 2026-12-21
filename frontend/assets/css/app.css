@@ -376,6 +376,5 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 
 .service-mark img{width:16px;height:16px;display:block;object-fit:contain}
 
-/* MINUTE: visual-only card, reuses STAKE styling */
+/* MINUTE: reuses STAKE styling */
 .minute-card .buy-price-slider{accent-color:var(--ac)}
-.minute-card .minute-save-visual{display:flex;align-items:center;justify-content:center;cursor:default}

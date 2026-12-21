@@ -11,8 +11,8 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot.png">
   <link rel="apple-touch-icon" href="/assets/icons/aloha-bot.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=ui-v5">
-  <script src="/assets/js/app.js?v=ui-v5" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=ui-v6">
+  <script src="/assets/js/app.js?v=ui-v6" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -63,7 +63,16 @@
       <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
       <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div><button class="buy-price-save" id="saveStakeButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
-    <section class="card buy-price-card minute-card" aria-labelledby="minuteTitle">       <div class="section-top compact">         <h2 id="minuteTitle">MINUTE</h2>         <strong class="buy-price-current" id="minuteCurrentValue">45 MIN</strong>       </div>       <input class="buy-price-slider" id="minuteSlider" type="range" min="20" max="75" step="1" value="45">       <div class="buy-price-manual-row">         <div class="buy-price-input-wrap"><input id="minuteInput" type="number" inputmode="numeric" min="20" max="75" step="1" value="45"><span>min</span></div>         <div class="buy-price-save minute-save-visual">SALVEAZĂ</div>       </div>     </section>     <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
+    <section class="card buy-price-card minute-card" aria-labelledby="minuteTitle">
+      <div class="section-top compact">
+        <h2 id="minuteTitle">MINUTE</h2>
+        <strong class="buy-price-current" id="minuteCurrentValue">70 MIN</strong>
+      </div>
+      <input class="buy-price-slider" id="minuteSlider" type="range" min="1" max="90" step="1" value="70">
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minuteInput" type="number" inputmode="numeric" min="1" max="90" step="1" value="70"><span>min</span></div><button class="buy-price-save" id="saveMinuteButton" type="button" disabled>SALVEAZĂ</button></div>
+    </section>
+
+    <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
       <div class="section-top compact account-title-row">
         <h2 id="polymarketAccountTitle">Polymarket</h2>
         <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
