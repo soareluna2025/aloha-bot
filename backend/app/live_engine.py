@@ -63,7 +63,8 @@ async def submit_persisted_order(
     if side not in {"BUY", "SELL"}:
         raise ValueError("LIVE order side must be BUY or SELL")
     try:
-        signed_order = await sdk.create_market_order(**order_arguments)
+        create = sdk.create_limit_order if "price" in order_arguments else sdk.create_market_order
+        signed_order = await create(**order_arguments)
     except Exception as exc:
         database.mark_live_order_submission(
             order_id, status="rejected", exchange_order_id=None,
@@ -204,6 +205,18 @@ async def reconcile_persisted_order(
         }
         observed_trade_ids = {str(item.trade_id) for item in fills}
         grace_elapsed = _reconciliation_grace_elapsed(order, reconciled_at_utc)
+        requested = order.get("request_json") or {}
+        complete = "size" in requested and total_filled >= Decimal(str(requested["size"]))
+        if "size" in requested and fill_rows and (complete or grace_elapsed):
+            terminal = "filled" if complete else "cancelled"
+            database.record_live_order_fills(
+                order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
+            )
+            return {"status": "reconciled", "reason": terminal, "filled_shares": str(total_filled)}
+        if "size" in requested and fill_rows:
+            database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
+            return {"status": "pending", "reason": "resting_order_fills_settling",
+                    "filled_shares": str(total_filled)}
         if fill_rows:
             # Persist every authenticated fill even when the response/trade index disagrees.
             # The order remains locked until the complete fill set is proven.
@@ -259,7 +272,7 @@ async def reconcile_persisted_order(
         return {"status": "unresolved", "reason": "account_trades_exceed_order_matched_amount"}
     if matched == 0:
         terminal_status = str(getattr(exchange_order, "status", "") or "").upper()
-        if terminal_status not in {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "FAILED"}:
+        if not any(word in terminal_status for word in ("CANCEL", "EXPIRED", "REJECTED", "FAILED", "UNMATCHED")):
             return {"status": "pending", "reason": "zero_fill_order_not_confirmed_terminal"}
         database.mark_live_order_reconciled_without_fill(
             order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,

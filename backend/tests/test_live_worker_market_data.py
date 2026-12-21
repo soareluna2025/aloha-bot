@@ -11,13 +11,13 @@ from backend.app.live_worker import LiveTradingEngine
 from backend.tests.test_live_worker import FakeSDK, FakeTelegram
 
 
-def matched_market(now_text: str, *, ask: str = "0.80", reason: str = "matched") -> dict:
+def matched_market(now_text: str, *, ask: str = "0.86", reason: str = "matched") -> dict:
     return {
         "status": "matched", "reason": reason, "market_scope": "over_0_5_goals_yes",
         "market_id": "m-1", "condition_id": "0xcond", "yes_asset_id": "111",
         "quote_valid": True, "quote_connection": "rest",
         "quote_confirmed_at_utc": now_text,
-        "book": {"depth_valid": True, "tick_size": "0.01", "best_ask": ask,
+        "book": {"depth_valid": True, "tick_size": "0.01", "best_ask": ask, "min_order_size": "5",
                  "asks": [{"price": ask, "size": "500"}]},
         "fee_info": {"supported": True, "rate": "0.03", "exponent": "1"},
     }

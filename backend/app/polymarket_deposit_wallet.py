@@ -300,6 +300,10 @@ class PolymarketDepositWalletSDK:
         """Sign an order only. Posting is a separate explicit operation."""
         return await self._client.create_market_order(**kwargs)
 
+    async def create_limit_order(self, **kwargs: Any) -> Any:
+        """Sign a limit order only. Posting is a separate explicit operation."""
+        return await self._client.create_limit_order(**kwargs)
+
     async def post_order(self, signed_order: Any) -> Any:
         return await self._client.post_order(signed_order)
 

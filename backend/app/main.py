@@ -877,8 +877,16 @@ def update_bot_price_settings(payload: dict) -> dict:
         raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
     if not amount.is_finite() or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
         raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
+    raw_minute = payload.get("exclude_minute", current["exclude_minute"])
+    try:
+        minute = None if isinstance(raw_minute, bool) else Decimal(str(raw_minute))
+    except (InvalidOperation, TypeError, ValueError):
+        minute = None
+    if minute is None or not minute.is_finite() or minute != minute.to_integral_value() or not 1 <= minute <= 90:
+        raise HTTPException(status_code=422, detail="exclude_minute must be an integer from 1 to 90.")
     return DB.update_bot_settings(
         buy_x100 // 100, iso_utc(utc_now()), mode, int(amount),
+        exclude_minute=int(minute),
         max_buy_price_cents_x100=buy_x100,
         min_sell_price_cents_x100=sell_x100,
     )

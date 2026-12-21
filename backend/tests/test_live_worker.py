@@ -55,6 +55,10 @@ class FakeSDK:
         self.create_calls.append(kwargs)
         return {"signed": True}
 
+    async def create_limit_order(self, **kwargs):
+        self.create_calls.append(kwargs)
+        return {"signed": True}
+
     async def post_order(self, signed):
         self.post_calls.append(signed)
         self.posted_event.set()

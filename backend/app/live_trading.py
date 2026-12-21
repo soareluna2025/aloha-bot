@@ -219,6 +219,105 @@ def plan_live_entry(
     )
 
 
+# The resting BUY is placed once the best ask is within this distance above the limit.
+LIMIT_BUY_TRIGGER_OFFSET = Decimal("0.01")
+SHARE_STEP = Decimal("0.01")
+
+
+@dataclass(frozen=True)
+class LimitEntryPlan:
+    decision: EntryDecision
+    price: Decimal
+    size: Decimal
+    asset_id: str
+
+
+def limit_buy_price(settings: dict[str, Any], tick_size: Decimal) -> Decimal:
+    """The buy slider, rounded DOWN to the market price grid."""
+    cents_x100 = settings.get("max_buy_price_cents_x100")
+    if isinstance(cents_x100, bool) or not isinstance(cents_x100, int) or not 6000 <= cents_x100 <= 9500:
+        raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
+    configured = Decimal(cents_x100) / Decimal("10000")
+    return (configured / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
+
+
+def plan_limit_entry(
+    match: dict[str, Any], market: dict[str, Any] | None, settings: dict[str, Any],
+    available_balance: Decimal, now: Any = None,
+) -> LimitEntryPlan:
+    """Post-only resting BUY at the slider price, armed when the ask is one cent above it."""
+    if not isinstance(market, dict):
+        raise ValueError("matched market data is required")
+    book = market.get("book") if isinstance(market.get("book"), dict) else {}
+    tick = _decimal(book.get("tick_size"))
+    if tick is None or not Decimal("0") < tick < Decimal("1"):
+        raise ValueError("authoritative market tick size is missing or invalid")
+    price = limit_buy_price(settings, tick)
+    decision = evaluate_entry_candidate(
+        match, market, now, max_live_minute=int(settings["exclude_minute"]),
+        max_entry_price=price + LIMIT_BUY_TRIGGER_OFFSET,
+        max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
+    )
+
+    def rejected(reason: str) -> LimitEntryPlan:
+        return LimitEntryPlan(EntryDecision(
+            decision.source_match_id, False, reason, decision.kickoff_utc,
+            decision.fixture_id, decision.best_ask), price, Decimal("0"), "")
+
+    if not decision.eligible:
+        return LimitEntryPlan(decision, price, Decimal("0"), "")
+    if decision.best_ask <= price:
+        # A bid here would take liquidity (and pay the fee); wait for the ask to be above the limit.
+        return rejected("ask_already_at_or_below_limit")
+    asset_id = str(market.get("yes_asset_id") or "")
+    if not asset_id:
+        raise ValueError("authorized YES asset ID is missing")
+    budget = resolve_stake_budget(settings, available_balance)
+    size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
+    minimum = _decimal(book.get("min_order_size"))
+    if minimum is None or minimum <= 0:
+        return rejected("minimum_order_size_unknown")
+    if size < minimum:
+        return rejected("stake_below_polymarket_minimum")
+    return LimitEntryPlan(decision, price, size, asset_id)
+
+
+def build_limit_arguments(
+    asset_id: str, side: Literal["BUY", "SELL"], price: Decimal, size: Decimal,
+) -> dict[str, Any]:
+    if not asset_id or side not in {"BUY", "SELL"} or not Decimal("0") < price < Decimal("1") or size <= 0:
+        raise ValueError("invalid limit order")
+    return {"asset_id": asset_id, "side": side, "price": str(price), "size": str(size),
+            "post_only": side == "BUY"}
+
+
+def parse_order_fill(trade: Any, order_id: str) -> LiveFill | None:
+    """Our part of one account trade.
+
+    As TAKER the trade-level fields are ours. As MAKER (a resting order) they describe the other
+    party, so our side, price and amount come from the matching ``maker_orders`` entry.
+    """
+    data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
+    if str(data.get("status") or "").upper().endswith("FAILED"):
+        return None
+    if str(data.get("taker_order_id") or "") == order_id:
+        return parse_account_trade(trade)
+    for maker in data.get("maker_orders") or ():
+        if not isinstance(maker, dict):
+            maker = maker.model_dump(mode="json") if hasattr(maker, "model_dump") else vars(maker)
+        if str(maker.get("order_id") or "") != order_id:
+            continue
+        trade_id = str(data.get("id") or "")
+        side = str(maker.get("side") or "").upper()
+        shares, price = _decimal(maker.get("matched_amount")), _decimal(maker.get("price"))
+        if (not trade_id or side not in {"BUY", "SELL"} or shares is None or shares <= 0
+                or price is None or not Decimal("0") < price < Decimal("1")):
+            raise ValueError("maker trade record is incomplete")
+        matched_at = data.get("matched_at") or data.get("match_time")
+        return LiveFill(trade_id, side, shares, price, Decimal("0"), str(matched_at or ""))
+    return None
+
+
 def build_fak_buy_arguments(plan: LiveEntryPlan) -> dict[str, Any]:
     if not plan.decision.eligible or not plan.asset_id or plan.gross_order_amount <= 0:
         raise ValueError("cannot create an order from a rejected entry plan")
@@ -336,7 +435,9 @@ def collect_fills_for_order(
     for trade in trades:
         if not is_trade_for_order(trade, order_id):
             continue
-        fill = parse_account_trade(trade)
+        fill = parse_order_fill(trade, order_id)
+        if fill is None:
+            continue
         if fill.side != expected_side:
             raise ValueError("exchange fill side does not match persisted order")
         previous = selected.get(fill.trade_id)

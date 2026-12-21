@@ -594,9 +594,9 @@ class DatabaseFoundationTests(unittest.TestCase):
                 ).fetchone()
             self.assertEqual(row["status"], "pending_submit")
 
-    def test_minute_60_or_red_card_update_blocks_buy_at_pre_post_boundary(self):
+    def test_exclusion_minute_or_red_card_update_blocks_buy_at_pre_post_boundary(self):
         for changed_field, changed_value in (
-            ("minute", 60),
+            ("minute", 70),
             ("cards", {"home_red": 1, "away_red": 0}),
         ):
             with self.subTest(changed_field=changed_field), tempfile.TemporaryDirectory() as tmp:
@@ -893,7 +893,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             self.assertEqual(db.dashboard()["bot_settings"]["max_buy_price_cents"], 91)
             with db.connection() as conn:
                 event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
-            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "max_buy_price_cents_x100": 9100, "max_buy_price_cents_exact": "91.00", "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100})
+            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "max_buy_price_cents_x100": 9100, "max_buy_price_cents_exact": "91.00", "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100, "exclude_minute": 70})
 
     def test_schema_v10_migration_preserves_legacy_settings_and_adds_sell_default(self):
         with tempfile.TemporaryDirectory() as tmp:

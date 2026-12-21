@@ -359,8 +359,11 @@ def parse_order_book(book: Any, now: datetime) -> dict[str, Any]:
     result: dict[str, Any] = {
         "depth_valid": False, "tick_size": str(tick) if tick is not None else None,
         "best_ask": None, "asks": [], "book_timestamp_utc": None,
-        "invalid_reason": None, "book_age_seconds": None,
+        "invalid_reason": None, "book_age_seconds": None, "min_order_size": None,
     }
+    minimum = _decimal(data.get("min_order_size"))
+    if minimum is not None and minimum > 0:
+        result["min_order_size"] = str(minimum)
     if tick is None or not Decimal("0") < tick < Decimal("1"):
         result["tick_size"] = None
         result["invalid_reason"] = "tick_size"
