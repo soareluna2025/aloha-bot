@@ -160,6 +160,25 @@ async def run_market_price_monitor(
                 LOGGER.debug("Could not close the market price SDK", exc_info=True)
 
 
+def connectivity_status(
+    now: datetime | None = None, snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Dashboard connectivity row for the private quote reader."""
+    source = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
+    status = source.get("status")
+    checked = _parse(source.get("checked_at_utc"))
+    limit = int(source.get("interval_seconds") or DEFAULT_INTERVAL_SECONDS) * STALE_AFTER_INTERVALS
+    if status == "error":
+        state = "error"
+    elif status != "ok" or checked is None:
+        state = "degraded"
+    elif ((now or _utc_now()) - checked).total_seconds() > limit:
+        state = "stale"
+    else:
+        state = "connected"
+    return {"status": state, "checked_at_utc": source.get("checked_at_utc")}
+
+
 def quote_for_dashboard(
     source_match_id: str, now: datetime | None = None, snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:

@@ -27,10 +27,17 @@ from .db import Database
 from .paper import PaperEngine
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
-from .polymarket_account import account_status as polymarket_account_status, router as polymarket_account_router
+from .polymarket_account import (
+    account_status as polymarket_account_status,
+    connectivity_status as polymarket_connectivity_status,
+    router as polymarket_account_router,
+)
 from .polymarket_private_auth import run_private_account_sync, sync_private_account
 from .account_positions import run_account_positions_monitor
-from .market_prices import attach_quotes, market_prices_enabled, run_market_price_monitor
+from .market_prices import (
+    attach_quotes, connectivity_status as market_prices_connectivity_status,
+    market_prices_enabled, run_market_price_monitor,
+)
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -537,6 +544,9 @@ def dashboard_snapshot() -> dict:
             aloha_check["status"] = "unknown"
     account_status = polymarket_account_status()
     data["polymarket_account"] = account_status
+    connectivity = data.setdefault("connectivity", {})
+    connectivity["polymarket"] = polymarket_connectivity_status(account_status)
+    connectivity["market_prices"] = market_prices_connectivity_status(now)
     bot_status = bot_dashboard_status(DB, account_status, engine_available=True)
     bot_status["execution_enabled"] = LIVE_ENGINE.execution_enabled
     bot_status["entry_decisions"] = {

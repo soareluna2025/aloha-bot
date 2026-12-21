@@ -25,6 +25,21 @@ DEFAULT_SIGNER_ADDRESS = "0xC9a322421D9107986A6Da226214D4e541ED9741C"
 def _real_order_execution_configured() -> bool:
     value = os.getenv("ALOHABOT_REAL_ORDER_EXECUTION_ENABLED", "1").strip().lower()
     return value in {"1", "true", "yes", "on"}
+def connectivity_status(account: dict) -> dict:
+    """Dashboard connectivity row for the private Polymarket account (CLOB sync)."""
+    connection = account.get("connection") or {}
+    status = str(connection.get("status") or "")
+    if connection.get("authenticated") is not True:
+        state = "disconnected"
+    elif status == "connected":
+        state = "connected"
+    elif status == "partial":
+        state = "degraded"
+    else:
+        state = "error"
+    return {"status": state, "checked_at_utc": connection.get("checked_at_utc")}
+
+
 def _micro_units(value: object) -> float | None:
     try:
         number = Decimal(str(value)) / Decimal("1000000")

@@ -88,7 +88,9 @@
     const map = [
       ["aloha_api", "connectionAloha"],
       ["telegram", "connectionTelegram"],
-      ["sqlite", "connectionSqlite"]
+      ["sqlite", "connectionSqlite"],
+      ["polymarket", "connectionPolymarket"],
+      ["market_prices", "connectionPrices"]
     ];
     let online = 0;
     for (const [key, id] of map) {
@@ -99,7 +101,7 @@
       $(id).className = "connection-status " + statusClass(status);
       if (statusClass(status) === "online") online++;
     }
-    text("connectivitySummary", online + " DIN 3 ACTIVE");
+    text("connectivitySummary", online + " DIN " + map.length + " ACTIVE");
     $("connectivityContent").hidden = !state.connectivityExpanded;
     $("connectivityToggle").setAttribute("aria-expanded", String(state.connectivityExpanded));
     $("connectivityToggle").classList.toggle("is-expanded", state.connectivityExpanded);
