@@ -1200,6 +1200,47 @@
     state.connectivityExpanded = !state.connectivityExpanded;
     if (state.snapshot) renderConnections(state.snapshot.connectivity || {});
   });
+  // WITHDRAWAL: local UI interactions only; no API or trading actions.
+  const withdrawalToggle = $("withdrawalToggle");
+  const withdrawalContent = $("withdrawalContent");
+  const withdrawalReserve = $("withdrawalReserve");
+  const withdrawalFrequency = $("withdrawalFrequency");
+  const withdrawalNotice = $("withdrawalNotice");
+  const formatWithdrawalAmount = value => {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount < 0) return "— USDC";
+    return new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 2 }).format(amount) + " USDC";
+  };
+  const withdrawalIntervals = [1, 2, 3, 4, 5, 6, 12, 24];
+  const withdrawalFrequencyValue = $("withdrawalFrequencyValue");
+  const updateWithdrawalSummary = () => {
+    const hours = withdrawalIntervals[Number(withdrawalFrequency.value)];
+    const intervalLabel = "La fiecare " + hours + (hours === 1 ? " oră" : " ore");
+    $("withdrawalReserveSummary").textContent = formatWithdrawalAmount(withdrawalReserve.value);
+    $("withdrawalFrequencySummary").textContent = intervalLabel;
+    withdrawalFrequencyValue.textContent = intervalLabel;
+    withdrawalFrequency.setAttribute("aria-valuetext", hours + (hours === 1 ? " oră" : " ore"));
+  };
+  withdrawalToggle.addEventListener("click", () => {
+    const expanded = withdrawalToggle.getAttribute("aria-expanded") !== "true";
+    withdrawalContent.hidden = !expanded;
+    withdrawalToggle.setAttribute("aria-expanded", String(expanded));
+    withdrawalToggle.classList.toggle("is-expanded", expanded);
+  });
+  withdrawalReserve.addEventListener("input", updateWithdrawalSummary);
+  withdrawalFrequency.addEventListener("input", updateWithdrawalSummary);
+  document.querySelectorAll(".withdrawal-wallet").forEach(button => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll(".withdrawal-wallet").forEach(item => {
+        item.setAttribute("aria-pressed", String(item === button));
+      });
+      $("withdrawalWalletSummary").textContent = button.dataset.wallet;
+    });
+  });
+  $("withdrawalActivate").addEventListener("click", () => {
+    withdrawalNotice.textContent = "Backend-ul nu este conectat. Automatizarea nu a fost salvată sau activată.";
+  });
+  updateWithdrawalSummary();
   $("loginForm").addEventListener("submit", event => {
     event.preventDefault();
     loginWithPassword($("loginPassword").value || "");
