@@ -1076,6 +1076,7 @@
     renderPosition(snapshot.active_position || null, currency);
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
+    renderWithdrawal(snapshot.withdrawal);
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
     renderPendingOrders(snapshot.pending_orders);
@@ -1237,9 +1238,63 @@
       $("withdrawalWalletSummary").textContent = button.dataset.wallet;
     });
   });
-  $("withdrawalActivate").addEventListener("click", () => {
-    withdrawalNotice.textContent = "Backend-ul nu este conectat. Automatizarea nu a fost salvată sau activată.";
-  });
+  let withdrawalDirty = false;
+  let withdrawalPending = false;
+  const selectedWithdrawalWallet = () => {
+    const button = document.querySelector('.withdrawal-wallet[aria-pressed="true"]');
+    return button ? button.dataset.wallet : null;
+  };
+  const markWithdrawalDirty = () => { withdrawalDirty = true; };
+  withdrawalReserve.addEventListener("input", markWithdrawalDirty);
+  withdrawalFrequency.addEventListener("input", markWithdrawalDirty);
+  document.querySelectorAll(".withdrawal-wallet").forEach(button => button.addEventListener("click", markWithdrawalDirty));
+  function renderWithdrawal(data) {
+    if (!data) return;
+    if (!withdrawalDirty && !withdrawalPending) {
+      withdrawalReserve.value = data.reserve_usdc;
+      withdrawalFrequency.value = String(withdrawalIntervals.indexOf(Number(data.interval_hours)));
+      document.querySelectorAll(".withdrawal-wallet").forEach(button => {
+        button.setAttribute("aria-pressed", String(button.dataset.wallet === data.wallet));
+      });
+      text("withdrawalWalletSummary", data.wallet || "Neselectată");
+      updateWithdrawalSummary();
+    }
+    text("withdrawalSummary", "SIMULARE · " + (data.enabled
+      ? formatWithdrawalAmount(data.reserve_usdc) + " · " + data.interval_hours + "h · " + data.wallet
+      : "OPRITĂ"));
+    text("withdrawalAddress", data.address_masked || "Neconfigurată");
+    text("withdrawalNetwork", data.network + " · " + data.token);
+    withdrawalNotice.textContent = "SIMULARE: nu se mută bani. " + (data.last_result
+      ? "Ultima verificare: " + data.last_result
+      : (data.enabled ? "Prima verificare după intervalul ales." : ""));
+    $("withdrawalStop").disabled = !data.enabled || withdrawalPending;
+    $("withdrawalActivate").disabled = withdrawalPending;
+  }
+  async function sendWithdrawal(path, method, body, done) {
+    if (withdrawalPending) return;
+    withdrawalPending = true;
+    try {
+      const response = await fetchWithTimeout(API_BASE + path, {
+        method, headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        cache: "no-store", body
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
+      withdrawalDirty = false;
+      toast(done);
+    } catch (error) {
+      toast(error.message || "Setarea nu a putut fi salvată.");
+    } finally {
+      withdrawalPending = false;
+      await refresh();
+    }
+  }
+  $("withdrawalActivate").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal", "PUT", JSON.stringify({
+    reserve_usdc: withdrawalReserve.value,
+    interval_hours: withdrawalIntervals[Number(withdrawalFrequency.value)],
+    wallet: selectedWithdrawalWallet()
+  }), "Salvat. Simularea este activă."));
+  $("withdrawalStop").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal/stop", "POST", undefined, "Automatizarea a fost oprită."));
   updateWithdrawalSummary();
   $("loginForm").addEventListener("submit", event => {
     event.preventDefault();

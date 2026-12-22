@@ -40,6 +40,7 @@ from .market_prices import (
     market_prices_enabled, run_market_price_monitor,
 )
 from .bot_note import bot_note
+from . import withdrawal
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -402,6 +403,10 @@ async def lifespan(_: FastAPI):
     account_positions_monitor = asyncio.create_task(
         run_account_positions_monitor(), name="polymarket-account-positions",
     )
+    withdrawal_monitor = asyncio.create_task(
+        withdrawal.run_withdrawal_monitor(DB, notify=TELEGRAM.enqueue, on_change=broadcast_market_update),
+        name="withdrawal-simulation",
+    )
     # The engine loop idles while the bot is stopped. With execution off (the default) it only
     # plans entries after START and never sends an order.
     live_engine_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-engine")
@@ -411,6 +416,7 @@ async def lifespan(_: FastAPI):
     finally:
         live_engine_worker.cancel()
         account_positions_monitor.cancel()
+        withdrawal_monitor.cancel()
         if market_price_monitor is not None:
             market_price_monitor.cancel()
         aloha_monitor.cancel()
@@ -437,7 +443,7 @@ async def lifespan(_: FastAPI):
                 await market_price_monitor
             except asyncio.CancelledError:
                 pass
-        for worker in (live_engine_worker, account_positions_monitor):
+        for worker in (live_engine_worker, account_positions_monitor, withdrawal_monitor):
             try:
                 await worker
             except asyncio.CancelledError:
@@ -589,6 +595,7 @@ def dashboard_snapshot() -> dict:
     )
     data["bot"] = bot_status
     data["paper"] = PAPER.status()
+    data["withdrawal"] = withdrawal.status(DB)
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
         data["synthetic_paper"] = SYNTHETIC_PAPER.status()
@@ -918,6 +925,23 @@ def update_bot_price_settings(payload: dict) -> dict:
         max_buy_price_cents_x100=buy_x100,
         min_sell_price_cents_x100=sell_x100,
     )
+
+
+@app.put("/api/v1/withdrawal", dependencies=[Depends(require_api_token)])
+async def save_withdrawal(payload: dict) -> dict:
+    try:
+        result = await asyncio.to_thread(withdrawal.save, DB, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await sockets.request_dashboard_update()
+    return result
+
+
+@app.post("/api/v1/withdrawal/stop", dependencies=[Depends(require_api_token)])
+async def stop_withdrawal() -> dict:
+    result = await asyncio.to_thread(withdrawal.stop, DB)
+    await sockets.request_dashboard_update()
+    return result
 
 
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])

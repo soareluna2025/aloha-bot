@@ -1658,7 +1658,7 @@ class Database:
             "paper-buy:v2:", "paper-sell:v2:",
             "synthetic-paper-buy:", "synthetic-paper-sell:",
             "live-buy:v1:", "live-sell:v1:", "live-redeem:v1:",
-            "live-error:v1:", "live-stop:v1:", "live-queue-low:v1:",
+            "live-error:v1:", "live-stop:v1:", "live-queue-low:v1:", "withdraw-sim:v1:",
         )
         if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
@@ -1694,7 +1694,8 @@ class Database:
                      AND event_id NOT LIKE 'live-sell:v1:%'
                      AND event_id NOT LIKE 'live-redeem:v1:%'
                      AND event_id NOT LIKE 'live-error:v1:%'
-                     AND event_id NOT LIKE 'live-stop:v1:%'"""
+                     AND event_id NOT LIKE 'live-stop:v1:%'
+                     AND event_id NOT LIKE 'withdraw-sim:v1:%'"""
             )
             rows = conn.execute(
                 """SELECT id,event_id,message,attempts FROM telegram_outbox
@@ -1707,7 +1708,8 @@ class Database:
                           OR event_id LIKE 'live-sell:v1:%'
                           OR event_id LIKE 'live-redeem:v1:%'
                           OR event_id LIKE 'live-error:v1:%'
-                          OR event_id LIKE 'live-stop:v1:%')
+                          OR event_id LIKE 'live-stop:v1:%'
+                          OR event_id LIKE 'withdraw-sim:v1:%')
                    ORDER BY id LIMIT ?""",
                 (now_utc, max(1, min(int(limit), 50))),
             ).fetchall()
