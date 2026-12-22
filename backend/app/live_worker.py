@@ -503,12 +503,22 @@ class LiveTradingEngine:
     async def _reconcile_pending(self, sdk: Any, now_text: str) -> None:
         for order in self.database.live_orders_requiring_reconciliation():
             try:
-                await reconcile_persisted_order(
+                result = await reconcile_persisted_order(
                     self.database, sdk, order, reconciled_at_utc=now_text,
                 )
+                if result.get("status") == "unresolved":
+                    self._notify_uncertain_order(order)
             except Exception as exc:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
                 self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
+
+    def _notify_uncertain_order(self, order: dict[str, Any]) -> None:
+        side = "cumpărare" if str(order.get("side") or "").upper() == "BUY" else "vânzare"
+        self.telegram.enqueue(
+            f"live-error:v1:uncertain:{order.get('id')}",
+            f"ALOHA-BOT — ordin de {side} incert. Botul nu cumpără alt meci până nu este "
+            "verificat. Verifică ordinul în Polymarket.",
+        )
 
     async def run_once(self, *, sdk: Any | None = None) -> None:
         # Serialize an entire normal worker cycle against STOP, not only the BUY boundary.
@@ -826,6 +836,10 @@ class LiveTradingEngine:
             yes = ((market.get("outcomes") or {}).get("yes") or {}).get("price")
             price = Decimal(str(yes)) if yes is not None else None
             if price is not None and price >= Decimal("0.999"):
+                if getattr(sdk, "can_redeem", True) is False:
+                    # Leave the position untouched so it is redeemed once the key exists.
+                    self._enqueue_error(position_id, "relayer_key_missing_redeem_waiting")
+                    return
                 condition = self.database.mark_live_redeem_started(position_id, now_utc)["condition_id"]
                 try:
                     result = await sdk.redeem_positions(condition_id=condition)

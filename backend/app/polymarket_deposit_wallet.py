@@ -8,6 +8,7 @@ confirmed with the exact boolean value deployed=true.
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Any
 
@@ -57,6 +58,19 @@ async def fetch_geoblock_state(*, http_client_factory: Any | None = None) -> dic
         "region": region.strip() if isinstance(region, str) else None,
     }
 CREDENTIALS_TIMEOUT_SECONDS = 10.0
+RELAYER_KEY_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY"
+RELAYER_ADDRESS_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY_ADDRESS"
+
+
+def relayer_api_key() -> Any | None:
+    """Relayer API key for gasless redemption; None when it is not configured."""
+    key = os.getenv(RELAYER_KEY_ENV, "").strip()
+    address = os.getenv(RELAYER_ADDRESS_ENV, "").strip()
+    if not key or not address:
+        return None
+    from polymarket.auth import RelayerApiKey
+
+    return RelayerApiKey(key=key, address=address)
 
 
 async def require_deposit_wallet_deployed(
@@ -111,6 +125,7 @@ class PolymarketDepositWalletSDK:
 
     def __init__(self, client: Any) -> None:
         self._client = client
+        self.can_redeem = False
 
     @classmethod
     async def connect(
@@ -155,10 +170,15 @@ class PolymarketDepositWalletSDK:
             raise RuntimeError("Saved CLOB credentials have an invalid SDK format.") from None
 
         factory = client_factory or AsyncSecureClient
+        extra: dict[str, Any] = {}
+        relayer_key = relayer_api_key()
+        if relayer_key is not None:
+            extra["api_key"] = relayer_key
         client = await factory.create(
             private_key=owner_private_key,
             wallet=wallet_address,
             credentials=sdk_credentials,
+            **extra,
         )
 
         try:
@@ -180,7 +200,9 @@ class PolymarketDepositWalletSDK:
             raise RuntimeError(
                 "SDK identity does not match the configured signer and Deposit Wallet."
             )
-        return cls(client)
+        wrapper = cls(client)
+        wrapper.can_redeem = relayer_key is not None
+        return wrapper
 
     @classmethod
     async def connect_from_server_credentials(

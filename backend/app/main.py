@@ -28,6 +28,7 @@ from .paper import PaperEngine
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
 from .polymarket_account import (
+    _real_order_execution_configured,
     account_status as polymarket_account_status,
     connectivity_status as polymarket_connectivity_status,
     router as polymarket_account_router,
@@ -56,7 +57,9 @@ ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=Forma
 DB = Database()
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
-LIVE_ENGINE = LiveTradingEngine(DB, None, TELEGRAM)
+LIVE_ENGINE = LiveTradingEngine(
+    DB, None, TELEGRAM, execution_enabled=_real_order_execution_configured(),
+)
 LIVE_START_IN_PROGRESS = False
 LIVE_START_CANCEL_REQUESTED = False
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
