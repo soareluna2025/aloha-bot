@@ -292,6 +292,12 @@ class PolymarketDepositWalletSDK:
                 break
         return items
 
+    async def get_user_pnl(self) -> Any:
+        """Cumulative wallet PnL as Polymarket computes it, one point per day."""
+        return await self._client.get_user_pnl(
+            user=self.wallet_address, interval="all", fidelity="1d",
+        )
+
     async def get_trading_approvals_state(self) -> Any:
         """Read current approvals only; this method never submits approval transactions."""
         state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)

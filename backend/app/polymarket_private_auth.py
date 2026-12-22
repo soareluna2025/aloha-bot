@@ -20,6 +20,7 @@ from eth_account.messages import encode_typed_data
 
 CLOB_BASE = "https://clob.polymarket.com"
 TRADES_ATTEMPTS = 3
+TRADES_WINDOW_SECONDS = 86400
 TRADES_RETRY_SECONDS = 2
 CHAIN_ID = 137
 DEPOSIT_WALLET_SIGNATURE_TYPE = 3
@@ -225,6 +226,7 @@ async def _fetch_private_pages(
     client: httpx.AsyncClient,
     credentials: dict[str, str],
     endpoint: str,
+    filters: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Read every cursor page using the SDK's endpoint-path HMAC contract."""
     rows: list[dict[str, Any]] = []
@@ -234,7 +236,7 @@ async def _fetch_private_pages(
         headers = _l2_headers(credentials, "GET", endpoint, timestamp)
         response = await client.get(
             f"{CLOB_BASE}{endpoint}",
-            params={"next_cursor": cursor},
+            params={**(filters or {}), "next_cursor": cursor},
             headers=headers,
         )
         response.raise_for_status()
@@ -308,8 +310,11 @@ async def sync_private_account() -> dict[str, Any]:
             attempts = TRADES_ATTEMPTS if name == "trades" else 1
             for attempt in range(1, attempts + 1):
                 try:
+                    # Unfiltered /data/trades answers 500 for this account; the last day works.
+                    filters = ({"after": str(int(time.time()) - TRADES_WINDOW_SECONDS)}
+                               if name == "trades" else None)
                     values[name] = await _fetch_private_pages(
-                        client, credentials, endpoint
+                        client, credentials, endpoint, filters
                     )
                     break
                 except (httpx.HTTPError, RuntimeError, ValueError) as exc:

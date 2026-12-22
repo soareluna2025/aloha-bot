@@ -27,5 +27,17 @@ class LiveReadinessExtrasTests(unittest.TestCase):
             self.assertIsNone(relayer_api_key())
 
 
+
+class TotalPnlTests(unittest.TestCase):
+    def test_total_pnl_comes_from_the_newest_point(self):
+        from backend.app.polymarket_account import _total_pnl
+
+        self.assertIsNone(_total_pnl(None))
+        self.assertEqual(_total_pnl([]), 0.0)
+        self.assertEqual(_total_pnl([{"economic_pnl": "1"}, {"economic_pnl": "2.5"}]), 2.5)
+        self.assertEqual(
+            _total_pnl([{"economic_pnl": None, "realized_pnl": "3", "unrealized_pnl": "-1"}]), 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ import httpx
 from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Depends, HTTPException
 
-from .account_positions import fresh_positions_and_activity
+from .account_positions import fresh_pnl_points, fresh_positions_and_activity
 from .api_auth import require_api_token
 from .polymarket_secret_store import credential_status
 from .polymarket_private_auth import (
@@ -48,6 +48,23 @@ def _micro_units(value: object) -> float | None:
         return None
 
 
+def _total_pnl(points: list | None) -> float | None:
+    """All-time PnL from the newest point: economic PnL, else realized plus unrealized."""
+    if points is None:
+        return None
+    if not points:
+        return 0.0  # a wallet that never traded has no points
+    last = points[-1]
+    try:
+        value = last.get("economic_pnl")
+        if value is None:
+            value = Decimal(str(last["realized_pnl"])) + Decimal(str(last.get("unrealized_pnl") or 0))
+        number = Decimal(str(value))
+        return float(number) if number.is_finite() else None
+    except (InvalidOperation, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def account_status() -> dict:
     """Return only authenticated private Deposit Wallet account data."""
     private = PRIVATE_ACCOUNT_SNAPSHOT
@@ -63,6 +80,8 @@ def account_status() -> dict:
     fresh_positions, fresh_activity = fresh_positions_and_activity()
     positions = private.get("positions") if isinstance(private.get("positions"), list) else fresh_positions
     activity = private.get("activity") if isinstance(private.get("activity"), list) else fresh_activity
+    pnl_points = fresh_pnl_points()
+    total_pnl = _total_pnl(pnl_points)
     total = _micro_units(raw_balance.get("balance")) if raw_balance else None
     allowance_values = raw_balance.get("allowances") if raw_balance else None
     allowance = None
@@ -111,7 +130,11 @@ def account_status() -> dict:
             "open_orders": {"status": "synced" if raw_orders is not None else "not_synced", "count": len(raw_orders) if raw_orders is not None else None, "items": (raw_orders or [])[:25]},
             "activity": {"status": "synced" if activity is not None else "not_synced", "count": len(activity) if activity is not None else None, "items": (activity or [])[:20]},
             "trades": {"status": "synced" if raw_trades is not None else "not_synced", "count": len(raw_trades) if raw_trades is not None else None, "items": (raw_trades or [])[:25]},
-            "pnl_history": {"status": "not_synced", "interval": None, "fidelity": None, "points": []},
+            "pnl_history": {
+                "status": "synced" if pnl_points is not None else "not_synced",
+                "interval": "all", "fidelity": "1d", "points": pnl_points or [],
+            },
+            "total_pnl": {"status": "synced" if total_pnl is not None else "not_synced", "value": total_pnl},
             "profile_stats": None,
         },
         "permissions": {

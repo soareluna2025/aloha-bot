@@ -25,6 +25,7 @@ ACTIVITY_LIMIT = 50
 ACCOUNT_POSITIONS_SNAPSHOT: dict[str, Any] = {
     "positions": None,
     "activity": None,
+    "pnl_points": None,
     "checked_at_utc": None,
     "interval_seconds": DEFAULT_INTERVAL_SECONDS,
 }
@@ -65,6 +66,17 @@ def fresh_positions_and_activity(
     )
 
 
+def fresh_pnl_points(
+    now: datetime | None = None, snapshot: dict[str, Any] | None = None,
+) -> list[Any] | None:
+    """Latest wallet PnL series, or None when missing or too old."""
+    source = ACCOUNT_POSITIONS_SNAPSHOT if snapshot is None else snapshot
+    if fresh_positions_and_activity(now, source) == (None, None):
+        return None
+    points = source.get("pnl_points")
+    return points if isinstance(points, list) else None
+
+
 async def refresh_once(
     sdk: Any,
     *,
@@ -78,8 +90,15 @@ async def refresh_once(
     activity = to_plain(await sdk.list_recent_activity(ACTIVITY_LIMIT))
     if not isinstance(positions, list) or not isinstance(activity, list):
         raise RuntimeError("Polymarket returned an unexpected positions or activity shape.")
+    # The PnL series is display only: its failure must not hide positions or block START.
+    pnl_points = None
+    try:
+        series = to_plain(await sdk.get_user_pnl())
+        pnl_points = list(series["points"])[-30:]
+    except Exception as exc:
+        LOGGER.warning("Polymarket PnL sync failed: %s", type(exc).__name__)
     target.update(
-        positions=positions, activity=activity,
+        positions=positions, activity=activity, pnl_points=pnl_points,
         checked_at_utc=_iso(clock()), interval_seconds=interval_seconds,
     )
 

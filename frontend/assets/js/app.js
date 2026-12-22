@@ -590,6 +590,18 @@
       }
     };
 
+    const totalPnlNode = $("polymarketTotalPnl");
+    if (totalPnlNode) {
+      const raw = (data.total_pnl || {}).value;
+      const known = typeof raw === "number" && Number.isFinite(raw);
+      const cents = known ? Math.round(raw * 100) : 0;
+      const sign = cents > 0 ? "+" : cents < 0 ? "−" : "";
+      totalPnlNode.textContent = known
+        ? sign + (Math.abs(cents) / 100).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $"
+        : "—";
+      totalPnlNode.className = "account-total-pnl-value " + (cents > 0 ? "positive" : cents < 0 ? "negative" : "zero");
+    }
+
     renderRows("polymarketPnlHistory", Array.isArray(pnlHistory.points) ? pnlHistory.points.slice(-14) : [], point => {
       const rawTime = Number(point.timestamp);
       const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO") : "—";
