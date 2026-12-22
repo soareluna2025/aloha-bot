@@ -309,7 +309,8 @@ async def sync_private_account() -> dict[str, Any]:
                 errors.append(name)
                 import logging
                 logging.getLogger(__name__).warning(
-                    "Polymarket private %s sync failed: %s", name, type(exc).__name__
+                    "Polymarket private %s sync failed: %s status=%s", name, type(exc).__name__,
+                    getattr(getattr(exc, "response", None), "status_code", None),
                 )
 
     balance = values.get("balance")
