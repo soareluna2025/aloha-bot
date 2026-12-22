@@ -211,6 +211,29 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(seen, [first["source_match_id"], "2001"])
 
+    async def test_rejected_buy_is_tried_three_times_thirty_seconds_apart(self):
+        engine = self.start()
+
+        async def reject(signed):
+            self.sdk.post_calls.append(signed)
+            return {"ok": False, "code": "rejected", "message": "no"}
+
+        self.sdk.post_order = reject
+
+        async def scan(seconds_passed):
+            for key, (used, at) in list(engine._rejected_buys.items()):
+                engine._rejected_buys[key] = (used, at - timedelta(seconds=seconds_passed))
+            engine._last_entry_scan_at = None
+            await self.cycle(engine)
+
+        await scan(0)
+        await scan(5)
+        self.assertEqual(len(self.sdk.post_calls), 1)
+        await scan(31)
+        await scan(31)
+        await scan(31)
+        self.assertEqual(len(self.sdk.post_calls), 3)
+
     async def test_stop_cancels_buy_and_leaves_sell(self):
         engine = self.start()
         await self.cycle(engine)

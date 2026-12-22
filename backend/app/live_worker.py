@@ -33,6 +33,8 @@ DRY_RUN_SCAN_SECONDS = 15
 RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
 # Pause before re-sending an order for the same match or position after an attempt.
 ORDER_RETRY_SECONDS = 30
+# A rejected BUY is retried on the same match this many times in total before moving on.
+REJECTED_BUY_ATTEMPTS = 3
 
 
 def _utc_now() -> datetime:
@@ -139,6 +141,8 @@ class LiveTradingEngine:
         self._last_stop_cancel_at: datetime | None = None
         self._last_attempt: dict[str, datetime] = {}
         self._wake_event = asyncio.Event()
+        # match id -> (attempts used, time of the last one) after a rejected BUY
+        self._rejected_buys: dict[str, tuple[int, datetime]] = {}
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
@@ -399,6 +403,7 @@ class LiveTradingEngine:
 
     def notify_start(self) -> None:
         """Wake the worker immediately after the API persists an explicit START."""
+        self._rejected_buys.clear()
         self._wake_event.set()
 
     async def _wait_for_next_cycle(self) -> None:
@@ -599,6 +604,16 @@ class LiveTradingEngine:
         matches.sort(key=lambda item: str(item.get("kickoff_utc") or ""))
         if not matches:
             return
+        # A rejected match keeps the bot until its attempts are used up or it stops being eligible.
+        held = next((
+            str(item.get("source_match_id") or "") for item in matches
+            if 0 < self._rejected_buys.get(str(item.get("source_match_id") or ""), (0, now))[0]
+            < REJECTED_BUY_ATTEMPTS
+        ), None)
+        if held is not None:
+            if (now - self._rejected_buys[held][1]).total_seconds() < ORDER_RETRY_SECONDS:
+                return
+            matches = [item for item in matches if str(item.get("source_match_id") or "") == held]
         wallet_orders = await sdk.list_wallet_open_orders_all()
         if self._bot_state() != "running":
             return
@@ -632,6 +647,9 @@ class LiveTradingEngine:
             if self._bot_state() != "running":
                 return
             source_id = str(match.get("source_match_id") or "")
+            used = self._rejected_buys.get(source_id, (0, now))[0]
+            if used >= REJECTED_BUY_ATTEMPTS:
+                continue
             market = markets.get(source_id)
             if not market or market.get("status") != "matched":
                 self.last_entry_decisions[source_id] = {
@@ -658,6 +676,9 @@ class LiveTradingEngine:
                 "at_utc": now_text,
             }
             if not plan.decision.eligible:
+                if source_id == held:
+                    # Conditions not met at retry time: that attempt is spent too.
+                    self._rejected_buys[source_id] = (used + 1, now)
                 continue
             if not self.execution_enabled:
                 LOGGER.info("LIVE entry would be placed for %s (execution disabled)", source_id)
@@ -694,10 +715,14 @@ class LiveTradingEngine:
                 )
                 if not intent.get("created"):
                     continue
-                await submit_persisted_order(
+                result = await submit_persisted_order(
                     self.database, sdk, order_id=intent["order_id"],
                     order_arguments=arguments, side="BUY", now_utc=now_text,
                 )
+                if result.get("status") == "rejected":
+                    self._rejected_buys[source_id] = (used + 1, now)
+                else:
+                    self._rejected_buys.pop(source_id, None)
             return
 
     def _may_attempt(self, key: str, now: datetime) -> bool:
