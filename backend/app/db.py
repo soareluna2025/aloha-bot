@@ -523,7 +523,7 @@ class Database:
             event_id = f"live-queue-low:v1:{next_cycle}"
             message = (
                 f"ALOHA-BOT — au rămas {remaining} meciuri neprocesate în lista curentă. "
-                "Pregătește următoarea listă de meciuri."
+                "Pregătește următoarele 10 meciuri."
             )
             cursor = conn.execute(
                 """INSERT OR IGNORE INTO telegram_outbox

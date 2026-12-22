@@ -1005,7 +1005,9 @@ async def stop_bot() -> dict:
     next_state = str(result["state"])
     message = str(result["message"])
     try:
-        TELEGRAM.enqueue(f"live-stop:v1:{now}", f"ALOHA-BOT — {message}")
+        # While a BUY is still being cancelled the worker sends the message once it has stopped.
+        if next_state == "stopped":
+            TELEGRAM.enqueue(f"live-stop:v1:{now}", "Botul este oprit!!!")
     except Exception:
         LOGGER.exception("Could not enqueue Telegram STOP notification")
     await sockets.request_dashboard_update()

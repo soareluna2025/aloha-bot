@@ -493,7 +493,7 @@ class LiveTradingEngine:
             self._set_bot_state(
                 "stopped", "STOP finalizat. Un ordin de vânzare deja pus rămâne în Polymarket.", now_text,
             )
-            self.telegram.enqueue(f"live-stop:v1:completed:{now_text[:16]}", "ALOHA-BOT — STOP finalizat.")
+            self.telegram.enqueue(f"live-stop:v1:completed:{now_text[:16]}", "Botul este oprit!!!")
 
     async def _reconcile_pending(self, sdk: Any, now_text: str) -> None:
         for order in self.database.live_orders_requiring_reconciliation():
