@@ -329,10 +329,13 @@ class LiveStartStopRaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 409)
         self.assertEqual(raised.exception.detail["code"], "live_start_in_progress")
 
-    def test_live_engine_execution_is_off_by_default(self):
+    def test_live_engine_execution_follows_the_environment_switch(self):
         from backend.app import main as main_module
+        from backend.app.polymarket_account import _real_order_execution_configured
 
-        self.assertFalse(main_module.LIVE_ENGINE.execution_enabled)
+        # Turned on with the owner's approval; ALOHABOT_REAL_ORDER_EXECUTION_ENABLED=0 turns it off.
+        self.assertEqual(
+            main_module.LIVE_ENGINE.execution_enabled, _real_order_execution_configured())
 
 
 if __name__ == "__main__":
