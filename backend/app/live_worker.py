@@ -595,6 +595,8 @@ class LiveTradingEngine:
             item for item in self.database.eligible_selected_matches()
             if within_selection_window(item, now)
         ]
+        # Same order as the dashboard list: earliest kickoff first, then order of arrival.
+        matches.sort(key=lambda item: str(item.get("kickoff_utc") or ""))
         if not matches:
             return
         wallet_orders = await sdk.list_wallet_open_orders_all()

@@ -194,6 +194,23 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.db.update_bot_settings(85, self.stamp, exclude_minute=80)
         self.assertEqual(self.db.eligible_selected_matches(), [])
 
+    async def test_earliest_kickoff_is_considered_first(self):
+        engine = self.start()
+        first = self.db.eligible_selected_matches()[0]
+        later = {**first, "source_match_id": "2001", "kickoff_utc": "2999-01-01T00:00:00Z"}
+        seen = []
+
+        class Recording:
+            async def resolve_markets(self, matches):
+                seen.extend(item["source_match_id"] for item in matches)
+                return {}
+
+        engine.market_data_factory = lambda sdk: Recording()
+        self.db.eligible_selected_matches = lambda: [
+            {**later, "status_short": "1H"}, first]
+        await self.cycle(engine)
+        self.assertEqual(seen, [first["source_match_id"], "2001"])
+
     async def test_stop_cancels_buy_and_leaves_sell(self):
         engine = self.start()
         await self.cycle(engine)
