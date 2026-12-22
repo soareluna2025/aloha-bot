@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -18,6 +19,8 @@ from eth_account import Account
 from eth_account.messages import encode_typed_data
 
 CLOB_BASE = "https://clob.polymarket.com"
+TRADES_ATTEMPTS = 3
+TRADES_RETRY_SECONDS = 2
 CHAIN_ID = 137
 DEPOSIT_WALLET_SIGNATURE_TYPE = 3
 PROFILE_USERNAME = "Laganenze"
@@ -301,17 +304,24 @@ async def sync_private_account() -> dict[str, Any]:
             )
 
         for name, endpoint in (("open_orders", "/data/orders"), ("trades", "/data/trades")):
-            try:
-                values[name] = await _fetch_private_pages(
-                    client, credentials, endpoint
-                )
-            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-                errors.append(name)
-                import logging
-                logging.getLogger(__name__).warning(
-                    "Polymarket private %s sync failed: %s status=%s", name, type(exc).__name__,
-                    getattr(getattr(exc, "response", None), "status_code", None),
-                )
+            # The trade list is display only and Polymarket answers it with sporadic 500s.
+            attempts = TRADES_ATTEMPTS if name == "trades" else 1
+            for attempt in range(1, attempts + 1):
+                try:
+                    values[name] = await _fetch_private_pages(
+                        client, credentials, endpoint
+                    )
+                    break
+                except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                    if attempt < attempts:
+                        await asyncio.sleep(TRADES_RETRY_SECONDS)
+                        continue
+                    errors.append(name)
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "Polymarket private %s sync failed: %s status=%s", name, type(exc).__name__,
+                        getattr(getattr(exc, "response", None), "status_code", None),
+                    )
 
     balance = values.get("balance")
     orders = values.get("open_orders")
@@ -332,10 +342,10 @@ async def sync_private_account() -> dict[str, Any]:
         available_usdc = None
 
     snapshot = {
-        "status": "connected" if len(values) == 3 else ("partial" if values else "error"),
+        "status": "connected" if {"balance", "open_orders"} <= values.keys() else ("partial" if values else "error"),
         "balance": balance if isinstance(balance, dict) else None,
         "open_orders": orders if isinstance(orders, list) else None,
-        "trades": values.get("trades") if isinstance(values.get("trades"), list) else None,
+        "trades": values["trades"] if isinstance(values.get("trades"), list) else PRIVATE_ACCOUNT_SNAPSHOT.get("trades"),
         "reserved_usdc": str(reserved) if reserved is not None else None,
         "available_usdc": str(available_usdc) if available_usdc is not None else None,
         "checked_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
