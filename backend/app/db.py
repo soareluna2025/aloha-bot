@@ -556,6 +556,47 @@ class Database:
             ).fetchall()
         return {str(row["source_match_id"]) for row in rows}
 
+    @staticmethod
+    def _live_operation_profit(conn: sqlite3.Connection, operation: sqlite3.Row) -> str | None:
+        """Realized result of a LIVE sale, redemption or loss; None for every other row."""
+        external_id = str(operation["external_id"] or "")
+        kind, _, key = external_id.partition(":")
+        if kind == "live-fill" and operation["type"] == "SELL":
+            sale = conn.execute(
+                """SELECT o.position_id, f.shares, f.price, f.fee FROM order_fills f
+                   JOIN orders o ON o.id=f.order_id
+                   WHERE f.exchange_fill_id=? AND f.side='SELL'""",
+                (key,),
+            ).fetchone()
+            position_id = sale["position_id"] if sale else None
+        elif kind in {"live-redeem", "live-lost"}:
+            sale, position_id = None, key
+        else:
+            return None
+        if not position_id:
+            return None
+        fills = conn.execute(
+            """SELECT f.side, f.shares, f.price, f.fee FROM order_fills f
+               JOIN orders o ON o.id=f.order_id WHERE o.position_id=?""",
+            (position_id,),
+        ).fetchall()
+        bought = sum((Decimal(row["shares"]) for row in fills if row["side"] == "BUY"), Decimal(0))
+        if bought <= 0:
+            return None
+        cost = sum((Decimal(row["shares"]) * Decimal(row["price"]) + Decimal(row["fee"])
+                    for row in fills if row["side"] == "BUY"), Decimal(0))
+        average = cost / bought
+        if kind == "live-fill":
+            if sale is None:
+                return None
+            shares = Decimal(sale["shares"])
+            result = shares * Decimal(sale["price"]) - Decimal(sale["fee"]) - shares * average
+        else:
+            sold = sum((Decimal(row["shares"]) for row in fills if row["side"] == "SELL"), Decimal(0))
+            payout = Decimal(str(operation["amount"] or 0))
+            result = payout - (cost - sold * average)
+        return str(result.quantize(Decimal("0.01")))
+
     def record_live_order_fills(
         self, order_id: str, fills: list[dict[str, Any]], recorded_at_utc: str,
         *, terminal_status: str | None = None,
@@ -1902,9 +1943,11 @@ class Database:
                    ORDER BY updated_at_utc DESC LIMIT 1"""
             ).fetchone()
             operations = conn.execute(
-                """SELECT match_name, description, type, status, amount, net_profit, timestamp_utc
+                """SELECT match_name, description, type, status, amount, net_profit, timestamp_utc,
+                          external_id
                    FROM operations ORDER BY timestamp_utc DESC LIMIT 20"""
             ).fetchall()
+            profits = {row["external_id"]: self._live_operation_profit(conn, row) for row in operations}
             checks = {row["service"]: row for row in conn.execute(
                 "SELECT service, status, checked_at_utc FROM service_checks"
             ).fetchall()}
@@ -1978,7 +2021,9 @@ class Database:
             "selected_matches": visible,
             "operations": [
                 {"match_name": row["match_name"], "description": row["description"], "type": row["type"],
-                 "status": row["status"], "amount": row["amount"], "net_profit": row["net_profit"],
+                 "status": row["status"], "amount": row["amount"],
+                 "net_profit": row["net_profit"] if profits.get(row["external_id"]) is None
+                 else profits[row["external_id"]],
                  "timestamp_utc": row["timestamp_utc"]} for row in operations
             ],
             "connectivity": services,

@@ -434,8 +434,19 @@
       const row = document.createElement("div"); row.className = "history-row";
       const main = document.createElement("div"); main.className = "history-main";
       const title = document.createElement("strong"); title.textContent = item.match_name || item.description || "Operațiune";
-      const meta = document.createElement("span"); meta.textContent = [item.type, item.timestamp_local || item.timestamp_utc, item.status].filter(Boolean).join(" · ");
-      const result = document.createElement("div"); result.className = "history-result"; result.textContent = item.net_profit == null ? (item.amount == null ? "—" : money(item.amount)) : money(item.net_profit);
+      const kinds = { BUY: "Cumpărare", SELL: "Vânzare", REDEEM: "Încasare", LOST: "Pierdut" };
+      // The time is shown in the timezone of the device that opens the dashboard.
+      const at = new Date(item.timestamp_utc || "");
+      const when = Number.isNaN(at.getTime()) ? item.timestamp_utc : at.toLocaleString("ro-RO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+      const meta = document.createElement("span"); meta.textContent = [kinds[item.type] || item.type, when].filter(Boolean).join(" · ");
+      const result = document.createElement("div"); result.className = "history-result";
+      const profit = item.net_profit == null ? NaN : Number(item.net_profit);
+      if (Number.isFinite(profit)) {
+        result.textContent = (profit > 0 ? "+" : profit < 0 ? "−" : "") + Math.abs(profit).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+        if (profit < 0) result.classList.add("is-loss");
+      } else {
+        result.textContent = item.amount == null ? "—" : money(item.amount);
+      }
       main.append(title, meta); row.append(main, result); root.append(row);
     }
   }

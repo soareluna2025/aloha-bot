@@ -416,3 +416,4 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-countdown .min-dot.is-stale{background:#6b7280!important;animation:none}
 .match-countdown .min-val{font-size:11px;font-weight:800;white-space:nowrap;font-family:Menlo,'Courier New',monospace}
 @keyframes live-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
+.card .history-result.is-loss{color:#ff6b72}
