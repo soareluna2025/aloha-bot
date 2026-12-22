@@ -582,7 +582,7 @@ def dashboard_snapshot() -> dict:
         for item in orders
     ]
     bot_status["note"] = bot_note(
-        state=bot_status["state"], blockers=bot_status.get("start_blockers") or [],
+        state=str(bot_status.get("state") or "stopped"), blockers=bot_status.get("start_blockers") or [],
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
         matches=data.get("selected_matches") or [], orders=orders,
         has_position=bool(DB.live_open_positions()),
