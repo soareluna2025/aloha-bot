@@ -396,7 +396,7 @@ async def lifespan(_: FastAPI):
         if SYNTHETIC_PAPER_ENABLED else None
     )
     market_price_monitor = (
-        asyncio.create_task(run_market_price_monitor(DB), name="polymarket-market-prices")
+        asyncio.create_task(run_market_price_monitor(DB, on_change=broadcast_market_update), name="polymarket-market-prices")
         if market_prices_enabled() else None
     )
     account_positions_monitor = asyncio.create_task(

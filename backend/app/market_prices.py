@@ -12,8 +12,9 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
+from .market_stream import MarketBookState, MarketStream
 from .match_eligibility import within_selection_window
-from .private_market_data import default_market_data
+from .private_market_data import default_market_data, parse_order_book
 
 LOGGER = logging.getLogger(__name__)
 
@@ -104,8 +105,75 @@ async def refresh_once(
         interval_seconds=interval_seconds,
         items=items,
         summary=_summary(items),
+        assets={source_id: str(result["yes_asset_id"]) for source_id, result in results.items()
+                if source_id in items and result.get("status") == "matched" and result.get("yes_asset_id")},
     )
     return target
+
+
+def apply_stream_quotes(target: dict[str, Any], state: MarketBookState, now: datetime) -> bool:
+    """Overlay verified stream prices on the snapshot; True when a price shown on screen changed."""
+    items = target.get("items") or {}
+    changed = False
+    for source_id, asset_id in (target.get("assets") or {}).items():
+        item = items.get(source_id)
+        live = state.snapshot(asset_id, now)
+        if item is None or live["quote_valid"] is not True:
+            continue
+        best_ask = str(live["book"]["best_ask"])
+        changed = changed or item["best_ask"] != best_ask
+        items[source_id] = {**item, "quoted": True, "reason": "matched", "best_ask": best_ask,
+                            "quote_at_utc": live["quote_confirmed_at_utc"], "source": "websocket",
+                            "detail": None, "book_age_seconds": None}
+    if changed:
+        target["summary"] = _summary(items)
+    return changed
+
+
+class _LiveQuotes:
+    """One stream for the matched assets; restarted only when that set changes."""
+
+    def __init__(self, target: dict[str, Any], clock: Callable[[], datetime],
+                 on_change: Callable[[], Awaitable[Any]] | None) -> None:
+        self._target, self._clock, self._on_change = target, clock, on_change
+        self._assets: set[str] = set()
+        self._state = MarketBookState()
+        self._stop: asyncio.Event | None = None
+        self._task: asyncio.Task | None = None
+
+    async def _updated(self) -> None:
+        if apply_stream_quotes(self._target, self._state, self._clock()) and self._on_change:
+            await self._on_change()
+
+    async def follow(self, sdk: Any) -> None:
+        assets = set((self._target.get("assets") or {}).values())
+        if assets != self._assets or (self._task is not None and self._task.done()):
+            await self.close()
+            self._assets = assets
+            if assets:
+                async def reconcile(asset_id: str) -> dict[str, Any]:
+                    return parse_order_book(await sdk.get_order_book(asset_id=asset_id), self._clock())
+
+                self._state = MarketBookState(sorted(assets))
+                self._stop = asyncio.Event()
+                stream = MarketStream(sdk, self._state, clock=self._clock,
+                                      reconcile_book=reconcile, on_update=self._updated)
+                self._task = asyncio.create_task(stream.run(self._stop), name="polymarket-market-stream")
+        # The REST pass just rewrote the items; keep the newer stream prices on top.
+        apply_stream_quotes(self._target, self._state, self._clock())
+
+    async def close(self) -> None:
+        task, self._task, self._assets = self._task, None, set()
+        if task is None:
+            return
+        self._stop.set()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            LOGGER.debug("Market stream ended with an error", exc_info=True)
 
 
 def _mark_failed(target: dict[str, Any], exc: Exception, clock: Callable[[], datetime]) -> None:
@@ -124,6 +192,7 @@ async def run_market_price_monitor(
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     snapshot: dict[str, Any] | None = None,
     max_cycles: int | None = None,
+    on_change: Callable[[], Awaitable[Any]] | None = None,
 ) -> None:
     """Background loop; a failing cycle is logged and retried, never raised."""
     target = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
@@ -132,6 +201,7 @@ async def run_market_price_monitor(
         sdk_factory = PolymarketDepositWalletSDK.connect_from_server_credentials
     sdk: Any = None
     cycles = 0
+    live = _LiveQuotes(target, clock, on_change)
     try:
         while max_cycles is None or cycles < max_cycles:
             cycles += 1
@@ -142,11 +212,16 @@ async def run_market_price_monitor(
                     database, sdk, market_data_factory=market_data_factory, clock=clock,
                     snapshot=target, interval_seconds=interval_seconds,
                 )
+                if hasattr(sdk, "subscribe"):
+                    await live.follow(sdk)
+                if on_change is not None:
+                    await on_change()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 LOGGER.warning("Polymarket market price cycle failed: %s", type(exc).__name__)
                 _mark_failed(target, exc, clock)
+                await live.close()
                 stale, sdk = sdk, None
                 if stale is not None:
                     try:
@@ -156,6 +231,7 @@ async def run_market_price_monitor(
             if max_cycles is None or cycles < max_cycles:
                 await sleep(interval_seconds)
     finally:
+        await live.close()
         if sdk is not None:
             try:
                 await sdk.close()

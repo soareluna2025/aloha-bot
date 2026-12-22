@@ -371,3 +371,10 @@ class ArchitectureGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_team_name_written_as_one_or_two_words_matches():
+    from backend.app.private_market_data import _sets_match, normalize_team
+
+    assert _sets_match(normalize_team("Rasi Salai United"), normalize_team("Rasisalai United"))
+    assert not _sets_match(normalize_team("Manchester United"), normalize_team("Manchester City"))

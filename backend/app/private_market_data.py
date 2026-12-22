@@ -164,8 +164,18 @@ def _sets_match(a, b):
     if not a or not b:
         return False
     a, b = _drop_unshared_year(a, b)
+    a, b = _join_split_words(a, b), _join_split_words(b, a)
     small, large = (a, b) if len(a) <= len(b) else (b, a)
     return all(any(_token_equal(x, y) for y in large) for x in small)
+
+def _join_split_words(tokens, other):
+    """"Rasi Salai" == "Rasisalai": two words are joined only when the other name has that exact word."""
+    for word in other - tokens:
+        for first in tokens:
+            second = word[len(first):] if word.startswith(first) else ""
+            if second and second != first and second in tokens and first.isalpha() and second.isalpha():
+                return (tokens - {first, second}) | {word}
+    return tokens
 
 def _sides(text):
     head = re.split(r"\s*:\s*|\s+[-\u2013]\s+", str(text or ""), maxsplit=1)[0]

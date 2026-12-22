@@ -294,6 +294,7 @@ class MarketStream:
         reconnect_delays: tuple[float, ...] = DEFAULT_RECONNECT_DELAYS,
         reconcile_book: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
         reconcile_seconds: float = 8.0,
+        on_update: Callable[[], Awaitable[Any]] | None = None,
     ) -> None:
         self._client = client
         self._state = state
@@ -302,6 +303,7 @@ class MarketStream:
         self._delays = reconnect_delays or (1.0,)
         self._reconcile_book = reconcile_book
         self._reconcile_seconds = reconcile_seconds
+        self._on_update = on_update
         self.connected = False
         self.last_error: str | None = None
         self.reconnects = 0
@@ -343,6 +345,11 @@ class MarketStream:
             async for event in handle:
                 resync = self._state.apply(event, self._clock())
                 delivered = True
+                if self._on_update is not None:
+                    try:
+                        await self._on_update()
+                    except Exception as exc:  # a display failure must not drop the stream
+                        self.last_error = f"update:{type(exc).__name__}"
                 now_dropped = int(getattr(handle, "dropped", 0) or 0)
                 if now_dropped > dropped:
                     self.last_error = "events_dropped"

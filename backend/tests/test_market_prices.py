@@ -235,3 +235,65 @@ class SafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveStreamQuoteTests(unittest.TestCase):
+    def test_stream_price_replaces_rest_price_and_reaches_dashboard(self):
+        class Handle:
+            dropped = 0
+
+            def __init__(self):
+                self.sent = False
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if not self.sent:
+                    self.sent = True
+                    return {"type": "book", "payload": {"asset_id": "A1", "tick_size": "0.01",
+                                                        "asks": [{"price": "0.91", "size": "10"}]}}
+                await asyncio.sleep(3600)
+
+            async def close(self):
+                pass
+
+        class StreamSdk:
+            def subscribe(self, spec):
+                return Handle()
+
+            async def get_order_book(self, **kwargs):
+                return {"tick_size": "0.01", "asks": [{"price": "0.91", "size": "10"}]}
+
+            async def close(self):
+                pass
+
+        async def scenario():
+            snapshot, seen = {}, []
+
+            async def on_change():
+                item = snapshot["items"]["1"]
+                seen.append((item["best_ask"], item["source"]))
+
+            async def sdk_factory():
+                return StreamSdk()
+
+            async def sleep(_seconds):
+                await asyncio.wait_for(asyncio.sleep(0.05), 1)
+
+            result = dict(quoted("1"), yes_asset_id="A1")
+            await run_market_price_monitor(
+                FakeDatabase([match("1")]), sdk_factory=sdk_factory,
+                market_data_factory=fake_factory({"1": result}), snapshot=snapshot,
+                clock=lambda: NOW, sleep=sleep, max_cycles=2, on_change=on_change,
+            )
+            return seen
+
+        import backend.app.market_stream as stream_module
+        original = stream_module._default_spec_factory
+        stream_module._default_spec_factory = lambda assets: assets
+        try:
+            seen = asyncio.run(scenario())
+        finally:
+            stream_module._default_spec_factory = original
+        self.assertIn(("0.91", "websocket"), seen)

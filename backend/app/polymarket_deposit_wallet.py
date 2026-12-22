@@ -318,6 +318,10 @@ class PolymarketDepositWalletSDK:
         """Keyword-only like the SDK: asset_id=... (or token_id=...)."""
         return await self._client.get_order_book(**kwargs)
 
+    def subscribe(self, spec: Any) -> Any:
+        """Read-only market stream (order book events); never places or changes orders."""
+        return self._client.subscribe(spec)
+
     async def get_closed_only_mode(self) -> bool:
         value = await self._client.get_closed_only_mode()
         if not isinstance(value, bool):
