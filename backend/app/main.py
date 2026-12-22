@@ -39,6 +39,7 @@ from .market_prices import (
     attach_quotes, connectivity_status as market_prices_connectivity_status,
     market_prices_enabled, run_market_price_monitor,
 )
+from .bot_note import bot_note
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -62,6 +63,14 @@ LIVE_ENGINE = LiveTradingEngine(
 )
 LIVE_START_IN_PROGRESS = False
 LIVE_START_CANCEL_REQUESTED = False
+START_REFUSALS = {
+    "polymarket_collateral_empty": "START refuzat: nu sunt bani în cont.",
+    "polymarket_fixed_stake_unfunded": "START refuzat: soldul este sub STAKE.",
+    "polymarket_untracked_open_orders": "START refuzat: ai în Polymarket ordine puse de mână.",
+    "polymarket_untracked_positions": "START refuzat: ai în Polymarket poziții deschise de mână.",
+    "polymarket_trading_approvals_missing": "START refuzat: lipsesc aprobările de tranzacționare.",
+    "polymarket_geoblock_unverified": "START refuzat: Polymarket nu permite tranzacții de pe server.",
+}
 SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
@@ -562,6 +571,22 @@ def dashboard_snapshot() -> dict:
         bot_status["start_in_progress"] = True
     else:
         bot_status["start_in_progress"] = False
+    orders = DB.live_orders_requiring_reconciliation()
+    data["pending_orders"] = [
+        {
+            "side": item.get("side"), "status": item.get("status"),
+            "match_name": item.get("match_name"),
+            "price": (item.get("request_json") or {}).get("price"),
+            "size": (item.get("request_json") or {}).get("size"),
+        }
+        for item in orders
+    ]
+    bot_status["note"] = bot_note(
+        state=bot_status["state"], blockers=bot_status.get("start_blockers") or [],
+        gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
+        matches=data.get("selected_matches") or [], orders=orders,
+        has_position=bool(DB.live_open_positions()),
+    )
     data["bot"] = bot_status
     data["paper"] = PAPER.status()
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
@@ -943,7 +968,7 @@ async def _start_bot_impl() -> dict:
     except LiveTradingPreflightError as exc:
         raise HTTPException(
             status_code=409,
-            detail={"code": exc.code, "message": str(exc)},
+            detail={"code": exc.code, "message": START_REFUSALS.get(exc.code, str(exc))},
         ) from exc
     except Exception as exc:
         LOGGER.exception("LIVE trading preflight failed")

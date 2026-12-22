@@ -834,7 +834,7 @@ class Database:
                           o.status,o.exchange_order_id,o.created_at_utc,
                           m.request_json,m.response_json,m.trade_ids_json,
                           m.reconcile_status,m.last_error,m.submitted_at_utc,
-                          p.status AS position_status,pm.market_id,pm.condition_id,pm.asset_id
+                          p.status AS position_status,p.match_name,pm.market_id,pm.condition_id,pm.asset_id
                    FROM orders o
                    JOIN live_order_metadata m ON m.order_id=o.id
                    LEFT JOIN positions p ON p.id=o.position_id

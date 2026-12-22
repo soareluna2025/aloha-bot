@@ -121,13 +121,62 @@
     text("positionMinute", position.entry_minute == null ? "—" : position.entry_minute + "'");
   }
 
+  // Same labels and colours as matchTimeBadge in AlohaScan.
+  function matchTimeBadge(status, elapsed, extra) {
+    const minute = Number(elapsed) || 0;
+    const added = Number(extra) > 0 ? Number(extra) : 0;
+    if (status === "1H" || status === "2H") {
+      const half = status === "1H" ? "R1" : "R2", end = status === "1H" ? 45 : 90;
+      if (added) return { dot: true, color: "#f97316", text: half + " · " + minute + "+" + added + "'" };
+      if (minute <= end) return { dot: true, color: status === "1H" ? "#22c55e" : "#3b82f6", text: half + " · " + minute + "'" };
+      return { dot: true, color: "#f97316", text: half + " · " + end + "+" + (minute - end) + "'" };
+    }
+    if (status === "HT" || status === "BT") return { dot: false, color: "#eab308", text: "PAUZĂ · HT" };
+    if (status === "ET") return { dot: true, color: "#ef4444", text: "EXTRA · " + minute + (added ? "+" + added : "") + "'" };
+    if (status === "P") return { dot: true, color: "#a855f7", text: "PENALTYURI" };
+    return { dot: true, color: "var(--ac)", text: minute ? minute + (added ? "+" + added : "") + "'" : "" };
+  }
+
+  // The dot pulses only while AlohaScan data for this match is fresh and the dashboard is connected.
+  function updateLiveSignal(node) {
+    const dot = node.querySelector(".min-dot");
+    if (!dot) return;
+    const updated = Date.parse(node.dataset.updated || "");
+    const fresh = state.connected && Number.isFinite(updated) && Date.now() - updated <= 90000;
+    dot.classList.toggle("is-stale", !fresh);
+    dot.title = fresh ? "Primește date" : "Fără date noi";
+  }
+
+  function renderLiveBadge(node) {
+    const badge = matchTimeBadge(node.dataset.status, node.dataset.minute, node.dataset.added);
+    const pill = document.createElement("span");
+    pill.className = "lc-status";
+    if (badge.dot) {
+      const live = document.createElement("span");
+      live.className = "lc-live";
+      live.textContent = "LIVE";
+      const dot = document.createElement("span");
+      dot.className = "min-dot";
+      dot.style.background = badge.color;
+      pill.append(live, dot);
+    }
+    if (badge.text) {
+      const value = document.createElement("span");
+      value.className = "min-val";
+      value.style.color = badge.color;
+      value.textContent = badge.text;
+      pill.append(value);
+    }
+    node.replaceChildren(pill);
+    updateLiveSignal(node);
+  }
+
   function updateMatchCountdown(node) {
     node.classList.remove("is-urgent");
+    if (node.dataset.live === "true" || node.dataset.paused === "true") { renderLiveBadge(node); return; }
     if (!node.dataset.kickoff) { node.textContent = "—"; return; }
     const kickoff = Number(node.dataset.kickoff);
     if (!Number.isFinite(kickoff)) { node.textContent = "—"; return; }
-    if (node.dataset.live === "true") { node.textContent = "LIVE"; return; }
-    if (node.dataset.paused === "true") { node.textContent = "PAUZĂ"; return; }
     const remaining = Math.max(0, kickoff - Date.now());
     const total = Math.floor(remaining / 1000);
     const hours = Math.floor(total / 3600);
@@ -335,6 +384,10 @@
       const short = String(item.status_short || "").toUpperCase();
       els.countdown.dataset.live = liveCodes.has(short) ? "true" : "false";
       els.countdown.dataset.paused = pausedCodes.has(short) ? "true" : "false";
+      els.countdown.dataset.status = short;
+      els.countdown.dataset.minute = item.elapsed_minute ?? "";
+      els.countdown.dataset.added = item.added_time ?? "";
+      els.countdown.dataset.updated = item.updated_at_utc || "";
       updateMatchCountdown(els.countdown);
       els.score.textContent = item.score && item.score.home != null && item.score.away != null
         ? item.score.home + " – " + item.score.away : "VS";
@@ -489,7 +542,10 @@
           ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(status));
       };
       const active = items.find(item => positionSize(item) > 0 && !isTerminalPosition(item)) || null;
-      const displayed = active || items[0] || null;
+      // A won position still waiting for redemption stays visible; old lost ones do not.
+      const awaitingRedeem = items.find(item => positionSize(item) > 0 && item.redeemable === true &&
+        Number(item.current_value ?? item.currentValue ?? 0) > 0) || null;
+      const displayed = active || awaitingRedeem;
       if (!displayed) {
         if (positionStatus) {
           positionStatus.textContent = positions.status === "synced" ? "" : "NESINCRONIZAT";
@@ -624,6 +680,27 @@
       const currency = trade.asset ? "USDC" : "USDC";
       return { title, meta: metaParts.join(" · "), value: Number.isFinite(amount) ? money(amount, currency) : (Number.isFinite(price) ? (price * 100).toFixed(1) + "¢" : "—") };
     }, trades.status === "synced" ? "Nu există tranzacții în istoricul returnat." : "Istoricul tranzacțiilor nu este sincronizat.");
+  }
+
+  function renderPendingOrders(orders) {
+    const root = $("polymarketOpenPosition");
+    if (!root) return;
+    for (const order of safeArray(orders)) {
+      const buy = String(order.side || "").toUpperCase() === "BUY";
+      const price = Number(order.price), shares = Number(order.size);
+      const kind = buy ? "Ordin de cumpărare" : "Ordin de vânzare";
+      const title = document.createElement("strong");
+      title.className = "account-position-title";
+      title.textContent = order.match_name || kind;
+      const meta = document.createElement("span");
+      meta.className = "account-position-meta";
+      meta.textContent = [
+        kind + (order.status === "submission_unknown" ? " incert" : " în așteptare"),
+        Number.isFinite(price) && price > 0 ? (price * 100).toLocaleString("ro-RO", { maximumFractionDigits: 2 }) + "¢" : "",
+        Number.isFinite(shares) && shares > 0 ? shares.toLocaleString("ro-RO", { maximumFractionDigits: 2 }) + " acțiuni" : ""
+      ].filter(Boolean).join(" · ");
+      root.append(title, meta);
+    }
   }
 
   function centsText(valueX100) {
@@ -918,7 +995,11 @@
     const current = bot || {};
     const stateName = String(current.state || "stopped");
     $("startButton").closest(".control-card").classList.toggle("is-running", stateName === "running");
-    text("botControlStatus", stateName === "running" ? "ACTIV" : "INACTIV");
+    const stateLabels = { running: "ACTIV", starting: "SE PORNEȘTE", stopping: "SE OPREȘTE" };
+    text("botControlStatus", stateLabels[stateName] || "INACTIV");
+    const note = String(current.note || "");
+    $("botNote").textContent = note;
+    $("botNote").hidden = !note;
 
     const start = $("startButton");
     const stop = $("stopButton");
@@ -986,6 +1067,7 @@
     renderHistory(snapshot.operations);
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
+    renderPendingOrders(snapshot.pending_orders);
     renderBuyPriceSettings(snapshot.bot_settings);
     renderSellPriceSettings(snapshot.bot_settings);
     renderStakeSettings(snapshot.bot_settings);
