@@ -11,16 +11,18 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot.png">
   <link rel="apple-touch-icon" href="/assets/icons/aloha-bot.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=ui-v6">
-  <script src="/assets/js/app.js?v=ui-v6" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=ui-v22">
+  <script src="/assets/js/app.js?v=ui-v8" defer></script>
 </head>
 <body>
   <header class="app-header">
-    <div class="brand" aria-label="Aloha-Bot"><img class="brand-logo" src="/assets/icons/aloha-bot.png" alt="" width="38" height="38"><strong>ALOHA<span>-BOT</span></strong></div>
+
     <div class="header-state">
-      <span class="state-dot" id="headerDot"></span>
-      <span id="headerState">AUTENTIFICARE NECESARĂ</span>
       <button class="header-logout" id="logoutButton" type="button">Deconectare</button>
+      <div class="header-status-row">
+        <span class="state-dot" id="headerDot"></span>
+        <span id="headerState">AUTENTIFICARE NECESARĂ</span>
+      </div>
     </div>
   </header>
 
@@ -37,6 +39,37 @@
       <div class="bot-simple-status" id="botControlStatus" role="status" aria-live="polite">INACTIV</div>
     </section>
 
+    <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
+      <div class="section-top compact account-title-row">
+        <h2 id="polymarketAccountTitle">Polymarket</h2>
+        <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
+      </div>
+      <div class="account-connect-row" id="polymarketConnectRow" hidden>
+        <button class="account-connect-button" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button>
+      </div>
+      <div class="account-stats">
+        <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
+        <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
+      </div>
+      <div class="account-open-position">
+        <div class="account-open-position-heading">
+          <h3>POZIȚIE DESCHISĂ</h3>
+          <span class="account-position-status" id="polymarketPositionStatus">—</span>
+        </div>
+        <div id="polymarketOpenPosition" class="account-position-content">
+          <span class="account-empty">Se așteaptă sincronizarea poziției.</span>
+        </div>
+      </div>
+      <div class="account-total-pnl"><span class="account-total-pnl-label">PNL TOTAL</span><strong class="account-total-pnl-value zero" id="polymarketTotalPnl">0,00 $</strong></div>
+    </section>
+
+    <section class="card collapsible-card trading-settings-card" aria-label="Trading settings">
+      <button class="next-match-toggle" id="tradingSettingsToggle" type="button" aria-expanded="false" aria-controls="tradingSettingsContent">
+        <span class="next-match-heading"><span class="next-match-title">TRADING SETTINGS</span></span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="trading-settings-summary" id="tradingSettingsSummary" aria-live="polite"><span id="tradingSummaryBuy">BUY: —</span><span>·</span><span id="tradingSummarySell">SELL: —</span><span>·</span><span id="tradingSummaryStake">STAKE: —</span><span>·</span><span id="tradingSummaryMinute">MIN: —</span></div>
+      <div class="next-match-content" id="tradingSettingsContent" hidden>
     <section class="card buy-price-card" aria-labelledby="buyPriceTitle">
       <div class="section-top compact">
         <h2 id="buyPriceTitle">BUY</h2>
@@ -72,36 +105,6 @@
       <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minuteInput" type="number" inputmode="numeric" min="1" max="90" step="1" value="70"><span>min</span></div><button class="buy-price-save" id="saveMinuteButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
 
-    <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
-      <div class="section-top compact account-title-row">
-        <h2 id="polymarketAccountTitle">Polymarket</h2>
-        <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
-      </div>
-      <div class="account-connect-row" id="polymarketConnectRow" hidden>
-        <button class="account-connect-button" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button>
-      </div>
-      <div class="account-stats">
-        <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
-        <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
-      </div>
-      <div class="account-open-position">
-        <div class="account-open-position-heading">
-          <h3>Poziție deschisă</h3>
-          <span class="account-position-status" id="polymarketPositionStatus">—</span>
-        </div>
-        <div id="polymarketOpenPosition" class="account-position-content">
-          <span class="account-empty">Se așteaptă sincronizarea poziției.</span>
-        </div>
-      </div>
-      <div class="account-history-block">
-        <details class="account-disclosure" id="polymarketTradesDisclosure">
-          <summary>Tranzacții recente</summary>
-          <div class="account-history-list" id="polymarketRecentTrades"><span>Se așteaptă sincronizarea.</span></div>
-        </details>
-        <details class="account-disclosure" id="polymarketPnlDisclosure">
-          <summary>Istoric PNL</summary>
-          <div class="account-history-list" id="polymarketPnlHistory"><span>Se așteaptă sincronizarea.</span></div>
-        </details>
       </div>
     </section>
 

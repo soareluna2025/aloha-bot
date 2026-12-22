@@ -48,7 +48,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, minuteDirty: false, minuteSavePending: false, excludeMinute: 70 };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, tradingSettingsExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, minuteDirty: false, minuteSavePending: false, excludeMinute: 70 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -492,13 +492,15 @@
       const displayed = active || items[0] || null;
       if (!displayed) {
         if (positionStatus) {
-          positionStatus.textContent = positions.status === "synced" ? "FĂRĂ POZIȚIE" : "NESINCRONIZAT";
+          positionStatus.textContent = positions.status === "synced" ? "" : "NESINCRONIZAT";
           positionStatus.className = "account-position-status";
         }
-        const empty = document.createElement("span");
-        empty.className = "account-empty";
-        empty.textContent = positions.status === "synced" ? "Nu există poziții în portofel." : "Pozițiile nu sunt sincronizate.";
-        positionRoot.append(empty);
+        if (positions.status !== "synced") {
+          const empty = document.createElement("span");
+          empty.className = "account-empty";
+          empty.textContent = "Pozițiile nu sunt sincronizate.";
+          positionRoot.append(empty);
+        }
       } else {
         const rawStatus = positionState(displayed);
         const redeemable = isTerminalPosition(displayed);
@@ -625,6 +627,8 @@
     return Math.abs(value * 100 - scaled) < 1e-7 && scaled >= minimumX100 && scaled <= maximumX100 ? scaled : null;
   }
 
+  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const stake=state.stakeDirty&&!state.stakeDraftValid?"—":state.stakeMode==="unlimited"?"N/A":Number(state.stakeAmountUsdc).toLocaleString("ro-RO")+" USDC"; const minute=state.minuteDirty?parseMinute($("minuteInput").value):state.excludeMinute; text("tradingSummaryBuy","BUY: "+(buy===null?"—":centsText(buy)+"¢")); text("tradingSummarySell","SELL: "+(sell===null?"—":centsText(sell)+"¢")); text("tradingSummaryStake","STAKE: "+stake); text("tradingSummaryMinute","MIN: "+(minute===null?"—":minute)); }
+
   function renderBuyPriceSettings(settings) {
     if (!settings || typeof settings !== "object") return;
     const centsX100 = Number(settings.max_buy_price_cents_x100 ?? Number(settings.max_buy_price_cents) * 100);
@@ -638,6 +642,7 @@
     }
     const buyDraftValid = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500) !== null;
     $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && buyDraftValid && !state.buyPriceSavePending);
+    renderTradingSettingsSummary();
   }
 
   function updateBuyPriceDraft(rawValue, source) {
@@ -649,6 +654,7 @@
     text("maxBuyPriceValue", valid ? centsText(centsX100) + "¢" : "—");
     text("buyPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 60,00 și 95,00, cu maximum două zecimale.");
     $("saveBuyPriceButton").disabled = !(state.connected && valid && !state.buyPriceSavePending);
+    renderTradingSettingsSummary();
   }
 
   async function saveBuyPriceSettings() {
@@ -694,6 +700,7 @@
     }
     const sellDraftValid = parseCentsInput($("minSellPriceInput").value, 8000, 9999) !== null;
     $("saveSellPriceButton").disabled = !(state.connected && state.sellPriceDirty && sellDraftValid && !state.sellPriceSavePending);
+    renderTradingSettingsSummary();
   }
 
   function updateSellPriceDraft(rawValue, source) {
@@ -705,6 +712,7 @@
     text("minSellPriceValue", valid ? centsText(centsX100) + "¢" : "—");
     text("sellPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 80,00 și 99,99, cu maximum două zecimale.");
     $("saveSellPriceButton").disabled = !(state.connected && valid && !state.sellPriceSavePending);
+    renderTradingSettingsSummary();
   }
 
   async function saveSellPriceSettings() {
@@ -757,6 +765,7 @@
     text("stakeCurrentValue", mode === "unlimited" ? "Nelimitat" : amount.toLocaleString("ro-RO") + " USDC");
     text("stakeStatus", "Setare salvată: " + (mode === "unlimited" ? "Nelimitat" : amount + " USDC"));
     $("saveStakeButton").disabled = true;
+    renderTradingSettingsSummary();
   }
 
   function updateStakeDraft(rawValue, source) {
@@ -789,6 +798,7 @@
       text("stakeStatus", "Introdu un număr întreg între 1 și 5.000 USDC.");
     }
     $("saveStakeButton").disabled = !(state.connected && valid && !state.stakeSavePending);
+    renderTradingSettingsSummary();
   }
 
   async function saveStakeSettings() {
@@ -851,6 +861,7 @@
     }
     const valid = parseMinute($("minuteInput").value) !== null;
     $("saveMinuteButton").disabled = !(state.connected && state.minuteDirty && valid && !state.minuteSavePending);
+    renderTradingSettingsSummary();
   }
 
   function updateMinuteDraft(rawValue, source) {
@@ -860,6 +871,7 @@
     if (minute !== null && source !== "input") $("minuteInput").value = String(minute);
     text("minuteCurrentValue", minute === null ? "—" : minute + " MIN");
     $("saveMinuteButton").disabled = !(state.connected && minute !== null && !state.minuteSavePending);
+    renderTradingSettingsSummary();
   }
 
   async function saveMinuteSettings() {
@@ -1065,6 +1077,12 @@
   $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("stopButton").addEventListener("click", () => requestBotAction("stop"));
+  $("tradingSettingsToggle").addEventListener("click", () => {
+    state.tradingSettingsExpanded = !state.tradingSettingsExpanded;
+    $("tradingSettingsContent").hidden = !state.tradingSettingsExpanded;
+    $("tradingSettingsToggle").setAttribute("aria-expanded", String(state.tradingSettingsExpanded));
+    $("tradingSettingsToggle").classList.toggle("is-expanded", state.tradingSettingsExpanded);
+  });
   $("nextMatchToggle").addEventListener("click", () => {
     state.nextMatchesExpanded = !state.nextMatchesExpanded;
     if (state.snapshot) renderNextMatch(state.snapshot.next_match || null, state.snapshot.selected_matches);

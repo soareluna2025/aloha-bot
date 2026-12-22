@@ -6,7 +6,7 @@ body{min-height:100vh;background:var(--bg);color:var(--tx);font-family:-apple-sy
 button{font:inherit;color:inherit}
 .app-header{height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,calc((100vw - 940px)/2)) 0;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:5;background:#000;backdrop-filter:none;border-bottom:1px solid var(--bor)}
 .brand{display:flex;align-items:center;gap:9px;min-width:0}.brand-logo{display:block;width:38px;height:38px;flex:0 0 38px;object-fit:cover;border-radius:9px}.brand strong{font-size:17px;font-weight:900;letter-spacing:.25px;white-space:nowrap;color:var(--tx)}.brand span{color:var(--ac)}
-.header-state{display:flex;align-items:center;gap:7px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
+.header-state{display:flex;align-items:center;justify-content:flex-end;width:100%;gap:7px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
 .state-dot{width:7px;height:7px;border-radius:50%;background:var(--mu);box-shadow:0 0 0 3px rgba(138,155,184,.1)}
 .state-dot.online{background:var(--ac);box-shadow:0 0 0 3px var(--ac2)}
 .state-dot.offline{background:var(--red);box-shadow:0 0 0 3px rgba(255,102,114,.12)}
@@ -189,7 +189,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 
 
 /* Dashboard section titles: match the selected-match heading size and use the expand-arrow green. */
-.card h2,.card .next-match-title{font-size:13px!important;font-weight:900;color:var(--ac)!important}
+.card h2,.card .next-match-title{font-size:16px!important;font-weight:900;color:var(--ac)!important}
 
 /* Shared status label used by the Polymarket account connection state. */
 .account-state{font-size:9px;font-weight:900;letter-spacing:.7px;color:var(--mu2);text-align:right}
@@ -378,3 +378,33 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 
 /* MINUTE: reuses STAKE styling */
 .minute-card .buy-price-slider{accent-color:var(--ac)}
+
+/* ALOHA ORIGINAL PANORAMIC HEADER */
+.app-header{background-color:#000;background-image:url("/assets/images/2784FD24-C9D4-4A28-8498-3B270875950B.png");background-position:left center;background-size:cover;background-repeat:no-repeat;background-origin:border-box}
+
+/* API status directly below the logout button */
+.app-header .header-state{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;width:auto;margin-left:auto;gap:4px}
+.app-header .header-logout{margin-left:0}
+.app-header .header-status-row{display:flex;align-items:center;justify-content:flex-end;gap:7px}
+
+.app-header .header-status-row{transform:translate(3px,2px)}
+
+/* Trading settings outer collapsible container; preserve original inner card appearance. */
+.trading-settings-card{padding:15px}
+.trading-settings-card .buy-price-card{border:0}
+
+.polymarket-account-card .account-pnl-divider{width:100%;margin:12px 0;border-top:1px solid #00d4a8}.polymarket-account-card .account-total-pnl{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;background:#000;border:1px solid #00d4a8;border-radius:11px}.polymarket-account-card .account-total-pnl-label{font-size:13px;font-weight:900;color:var(--ac);text-transform:uppercase}.polymarket-account-card .account-total-pnl-value{font-size:20px;font-weight:900;text-align:right;font-variant-numeric:tabular-nums}.polymarket-account-card .account-total-pnl-value.zero{color:#fff}.polymarket-account-card .account-total-pnl-value.positive{color:var(--ac)}.polymarket-account-card .account-total-pnl-value.negative{color:var(--red)}
+
+.trading-settings-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;white-space:nowrap;gap:3px;min-width:0;padding:0 0 10px;color:var(--mu2);font-size:10px;font-weight:750;letter-spacing:-.2px;font-variant-numeric:tabular-nums}.trading-settings-summary span{flex:0 1 auto;min-width:0}.trading-settings-summary span:nth-child(even){flex:0 0 auto;opacity:.8}
+
+.polymarket-account-card .account-total-pnl{margin-top:14px}
+
+.polymarket-account-card{padding-bottom:0}
+
+/* Polymarket labels match PNL TOTAL typography. */
+.polymarket-account-card .account-stats .metric-label,.polymarket-account-card .account-open-position-heading h3{font-size:13px;font-weight:900;color:var(--ac)}
+
+/* Accent only for the four dashboard summary areas. */
+#tradingSettingsSummary>span:nth-child(odd),#selectedMatchCount,#historyCount,#connectivitySummary{color:#00D4A8}
+
+.polymarket-account-card .account-open-position-heading h3{font-size:13px;font-weight:900}
