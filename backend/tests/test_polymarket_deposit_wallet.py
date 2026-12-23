@@ -5,6 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from polymarket import ApiKeyCreds
+from polymarket._internal.actions.relayer.calls import (
+    erc1155_is_approved_for_all_call,
+    erc20_allowance_call,
+)
 
 from backend.app import polymarket_deposit_wallet as module
 from backend.app.polymarket_deposit_wallet import (
@@ -261,6 +265,105 @@ class PolymarketDepositWalletSDKTests(unittest.IsolatedAsyncioTestCase):
             )
         read_key.assert_called_once_with("polymarket-owner-private-key")
         self.assertEqual(account.wallet_type, "DEPOSIT_WALLET")
+
+
+class TargetedOnChainApprovalTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.config = SimpleNamespace(
+            collateral_token="0x" + "11" * 20,
+            standard_exchange="0x" + "22" * 20,
+            neg_risk_exchange="0x" + "33" * 20,
+            conditional_tokens="0x" + "44" * 20,
+            collateral_adapter="0x" + "55" * 20,
+            neg_risk_collateral_adapter="0x" + "66" * 20,
+        )
+        self.rpc = SimpleNamespace(eth_call_batch=AsyncMock())
+        self.client = FakeSecureClient()
+        self.client._ctx = SimpleNamespace(rpc=self.rpc, environment_config=self.config)
+        self.sdk = PolymarketDepositWalletSDK(self.client)
+
+    @staticmethod
+    def word(value):
+        return "0x" + format(value, "064x")
+
+    async def test_reads_only_the_six_bot_required_pairs_on_chain(self):
+        self.rpc.eth_call_batch.return_value = [
+            self.word((1 << 256) - 1),
+            self.word((1 << 256) - 1),
+            self.word(1),
+            self.word(1),
+            self.word(1),
+            self.word(1),
+        ]
+
+        state = await self.sdk.get_trading_approvals_state()
+
+        self.assertTrue(state["is_fully_approved"])
+        self.assertEqual(state["missing"], [])
+        self.rpc.eth_call_batch.assert_awaited_once()
+        requests = self.rpc.eth_call_batch.await_args.args[0]
+        expected_calls = [
+            erc20_allowance_call(
+                token_address=self.config.collateral_token,
+                owner=PROFILE_WALLET_ADDRESS,
+                spender=self.config.standard_exchange,
+            ),
+            erc20_allowance_call(
+                token_address=self.config.collateral_token,
+                owner=PROFILE_WALLET_ADDRESS,
+                spender=self.config.neg_risk_exchange,
+            ),
+            *[
+                erc1155_is_approved_for_all_call(
+                    token_address=self.config.conditional_tokens,
+                    owner=PROFILE_WALLET_ADDRESS,
+                    operator=operator,
+                )
+                for operator in (
+                    self.config.standard_exchange,
+                    self.config.neg_risk_exchange,
+                    self.config.collateral_adapter,
+                    self.config.neg_risk_collateral_adapter,
+                )
+            ],
+        ]
+        self.assertEqual(
+            requests,
+            [(str(call.to), str(call.data)) for call in expected_calls],
+        )
+
+    async def test_missing_required_approvals_are_named_and_block(self):
+        self.rpc.eth_call_batch.return_value = [
+            self.word((1 << 256) - 1),
+            self.word(0),
+            self.word(1),
+            self.word(0),
+            self.word(1),
+            self.word(1),
+        ]
+
+        state = await self.sdk.get_trading_approvals_state()
+
+        self.assertFalse(state["is_fully_approved"])
+        self.assertEqual(
+            state["missing"],
+            [
+                "collateral_token->neg_risk_exchange",
+                "conditional_tokens->neg_risk_exchange",
+            ],
+        )
+
+    async def test_rpc_failure_is_retried_and_never_treated_as_approved(self):
+        self.rpc.eth_call_batch.side_effect = OSError("RPC unavailable")
+        with patch.object(module, "APPROVAL_RPC_RETRY_SECONDS", 0):
+            with self.assertRaisesRegex(OSError, "RPC unavailable"):
+                await self.sdk.get_trading_approvals_state()
+        self.assertEqual(self.rpc.eth_call_batch.await_count, module.APPROVAL_RPC_ATTEMPTS)
+
+    async def test_incomplete_rpc_response_fails_closed(self):
+        self.rpc.eth_call_batch.return_value = [self.word(1)] * 5
+        with self.assertRaisesRegex(RuntimeError, "incomplete targeted approval response"):
+            await self.sdk.get_trading_approvals_state()
 
 
 if __name__ == "__main__":
