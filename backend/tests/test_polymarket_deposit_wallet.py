@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from polymarket import ApiKeyCreds
 
+from backend.app import polymarket_deposit_wallet as module
 from backend.app.polymarket_deposit_wallet import (
     EXPECTED_WALLET_TYPE,
     PROFILE_WALLET_ADDRESS,
