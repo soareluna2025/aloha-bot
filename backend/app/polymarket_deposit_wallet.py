@@ -8,8 +8,6 @@ confirmed with the exact boolean value deployed=true.
 
 from __future__ import annotations
 
-import asyncio
-import logging
 import os
 import time
 from typing import Any
@@ -17,13 +15,6 @@ from typing import Any
 import httpx
 from eth_account import Account
 from polymarket import ApiKeyCreds, AsyncSecureClient
-from polymarket._internal.actions.relayer.calls import (
-    MAX_UINT256,
-    decode_erc1155_is_approved_for_all_result,
-    decode_erc20_allowance_result,
-    erc1155_is_approved_for_all_call,
-    erc20_allowance_call,
-)
 
 from .polymarket_private_auth import (
     CLOB_BASE,
@@ -69,22 +60,6 @@ async def fetch_geoblock_state(*, http_client_factory: Any | None = None) -> dic
 CREDENTIALS_TIMEOUT_SECONDS = 10.0
 RELAYER_KEY_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY"
 RELAYER_ADDRESS_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY_ADDRESS"
-
-LOGGER = logging.getLogger(__name__)
-APPROVAL_RPC_ATTEMPTS = 3
-APPROVAL_RPC_RETRY_SECONDS = 1.0
-
-# Only the contracts used by Aloha-Bot's V1 BUY/SELL and CTF redemption flows.
-REQUIRED_ERC20 = (
-    ("collateral_token", "standard_exchange"),
-    ("collateral_token", "neg_risk_exchange"),
-)
-REQUIRED_ERC1155 = (
-    ("conditional_tokens", "standard_exchange"),
-    ("conditional_tokens", "neg_risk_exchange"),
-    ("conditional_tokens", "collateral_adapter"),
-    ("conditional_tokens", "neg_risk_collateral_adapter"),
-)
 
 
 def relayer_api_key() -> Any | None:
@@ -323,79 +298,10 @@ class PolymarketDepositWalletSDK:
             user=self.wallet_address, interval="all", fidelity="1d",
         )
 
-    async def get_trading_approvals_state(self) -> dict[str, Any]:
-        """Read only Aloha-Bot's required V1 approvals directly from Polygon RPC.
-
-        This performs six eth_call reads (two ERC20 allowances and four ERC1155
-        operator checks). It never asks the SDK's global 17-approval helper and
-        never creates or submits approval transactions.
-        """
-        context = self._client._ctx
-        config = context.environment_config
-        erc20_checks = [
-            (
-                token_name,
-                spender_name,
-                erc20_allowance_call(
-                    token_address=getattr(config, token_name),
-                    owner=self.wallet_address,
-                    spender=getattr(config, spender_name),
-                ),
-            )
-            for token_name, spender_name in REQUIRED_ERC20
-        ]
-        erc1155_checks = [
-            (
-                token_name,
-                operator_name,
-                erc1155_is_approved_for_all_call(
-                    token_address=getattr(config, token_name),
-                    owner=self.wallet_address,
-                    operator=getattr(config, operator_name),
-                ),
-            )
-            for token_name, operator_name in REQUIRED_ERC1155
-        ]
-        checks = [*erc20_checks, *erc1155_checks]
-        requests = [(str(call.to), str(call.data)) for _, _, call in checks]
-
-        for attempt in range(1, APPROVAL_RPC_ATTEMPTS + 1):
-            try:
-                results = await context.rpc.eth_call_batch(requests)
-                break
-            except Exception as exc:
-                if attempt == APPROVAL_RPC_ATTEMPTS:
-                    raise
-                LOGGER.warning(
-                    "Targeted on-chain approval read failed (%s); retrying",
-                    type(exc).__name__,
-                )
-                await asyncio.sleep(APPROVAL_RPC_RETRY_SECONDS * attempt)
-
-        if not isinstance(results, (list, tuple)) or len(results) != len(checks):
-            raise RuntimeError(
-                "Polygon RPC returned an incomplete targeted approval response."
-            )
-
-        missing: list[str] = []
-        erc20_count = len(erc20_checks)
-        for (token_name, spender_name, _), result in zip(
-            erc20_checks, results[:erc20_count], strict=True
-        ):
-            if decode_erc20_allowance_result(result) < MAX_UINT256:
-                missing.append(f"{token_name}->{spender_name}")
-        for (token_name, operator_name, _), result in zip(
-            erc1155_checks, results[erc20_count:], strict=True
-        ):
-            if not decode_erc1155_is_approved_for_all_result(result):
-                missing.append(f"{token_name}->{operator_name}")
-
-        return {
-            "is_fully_approved": not missing,
-            "missing": missing,
-            "source": "rpc_targeted",
-            "checked": len(checks),
-        }
+    async def get_trading_approvals_state(self) -> Any:
+        """Read current approvals only; this method never submits approval transactions."""
+        state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)
+        return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
 
     # Read-only market data through the same authenticated client (no public endpoints).
     def get_sports(self, **filters: Any) -> Any:
