@@ -82,6 +82,24 @@ def _summary(items: dict[str, dict[str, Any]]) -> dict[str, int]:
     return {"matches": len(items), "quoted": quoted, "unavailable": len(items) - quoted}
 
 
+def _notify_names(database: Any, matches: list[dict[str, Any]], results: dict[str, dict[str, Any]], at: str) -> None:
+    """One Telegram message per match: a newly learned name, or a match with no Polymarket event."""
+    enqueue = getattr(database, "enqueue_telegram_notification", None)
+    if enqueue is None:
+        return
+    for match in matches:
+        source_id = str(match.get("source_match_id") or "")
+        result = results.get(source_id) or {}
+        title = " - ".join(str((match.get(side) or {}).get("name") or "?") for side in ("home_team", "away_team"))
+        for learned in result.get("learned_names") or []:
+            enqueue(f"live-error:v1:alias:{source_id}:{learned}",
+                    f"ALOHA-BOT — nume asociat automat la {title}: {learned}. Verifică în Polymarket.", at)
+        if result.get("candidates"):
+            enqueue(f"live-error:v1:nomatch:{source_id}",
+                    f"ALOHA-BOT — fără eveniment Polymarket: {title}. La aceeași oră există:\n"
+                    + "\n".join(result["candidates"]), at)
+
+
 async def refresh_once(
     database: Any,
     sdk: Any,
@@ -98,6 +116,7 @@ async def refresh_once(
     matches = [item for item in all_matches if within_selection_window(item, now)]
     results = await market_data_factory(sdk).resolve_markets(matches) if matches else {}
     items = build_items(matches, results)
+    await asyncio.to_thread(_notify_names, database, matches, results, _iso(now))
     target.update(
         status="ok",
         message="Cotații private read-only.",

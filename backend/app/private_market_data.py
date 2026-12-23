@@ -27,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Awaitable, Callable
 
+from .team_aliases import AliasStore, alias_key
+
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 EVENT_START_TOLERANCE = timedelta(hours=3)
 DEFAULT_CONCURRENCY = 8
@@ -235,31 +237,107 @@ def _merge_group(group):
     merged["markets"] = markets
     return merged
 
-def find_event_for_match(match, events):
+# Anchor rule: one team matches exactly, the other shares a distinctive word.
+ANCHOR_START_TOLERANCE = timedelta(minutes=15)
+_GENERIC_WORDS = frozenset(
+    "united city town real atletico athletic sporting sport sports union deportivo racing rovers wanderers "
+    "county dynamo dinamo olympic olimpia olimpico national nacional royal inter saint porto club team "
+    "football futbol".split())
+_SQUAD_MARKER = re.compile(r"^(u1[5-9]|u2[0-3]|ii|iii|b|w|women|ladies|femenino|feminino|reserves?|youth)$")
+
+
+def _squad(tokens):
+    return frozenset(t for t in tokens if _SQUAD_MARKER.match(t))
+
+
+def _shares_distinctive_word(a, b):
+    return any(len(t) >= 4 and t.isalpha() and t not in _GENERIC_WORDS for t in a & b)
+
+
+def _known_name(name, side, aliases):
+    return _sets_match(name, side) or side in aliases.get(alias_key(name), ())
+
+
+def _strict_order(home, away, sides, aliases):
+    for first, second in (sides, sides[::-1]):
+        if _known_name(home, first, aliases) and _known_name(away, second, aliases):
+            return first, second
+    return None
+
+
+def _anchor_order(home, away, sides):
+    for first, second in (sides, sides[::-1]):
+        if _squad(home) != _squad(first) or _squad(away) != _squad(second):
+            continue
+        if ((home == first and _shares_distinctive_word(away, second))
+                or (away == second and _shares_distinctive_word(home, first))):
+            return first, second
+    return None
+
+
+def find_event_for_match(match, events, aliases=None):
+    """Full name match (or learned name) first; the anchor rule only when nothing else matches.
+
+    The returned event carries ``matched_sides``: the event's own (home, away) name tokens.
+    """
+    aliases = aliases or {}
     home = normalize_team((match.get("home_team") or {}).get("name"))
     away = normalize_team((match.get("away_team") or {}).get("name"))
     kickoff = _timestamp(match.get("kickoff_utc"))
     if not home or not away or kickoff is None:
         return None, "match_identity_incomplete"
-    groups = {}
+    groups, anchored, order = {}, {}, {}
     for event in events:
         start = _event_start(event)
         if start is None or abs(start - kickoff) > EVENT_START_TOLERANCE:
             continue
         sides = _event_sides(event)
-        if sides is not None:
-            ok = _teams_match_sides(home, away, sides)
-        else:
+        if sides is None:
             tokens = _text_tokens(_event_text(event))
-            ok = _sets_match(home, tokens) and _sets_match(away, tokens)
-        if ok:
+            if _sets_match(home, tokens) and _sets_match(away, tokens):
+                groups.setdefault(_slug_base(event), []).append(event)
+            continue
+        found = _strict_order(home, away, sides, aliases)
+        if found:
             groups.setdefault(_slug_base(event), []).append(event)
+            order[_slug_base(event)] = found
+        elif abs(start - kickoff) <= ANCHOR_START_TOLERANCE:
+            found = _anchor_order(home, away, sides)
+            if found:
+                anchored.setdefault(_slug_base(event), []).append(event)
+                order[_slug_base(event)] = found
+    used_anchor = not groups
+    groups = groups or anchored
     if not groups:
         return None, "event_not_found"
     if len(groups) > 1:
         return None, "event_ambiguous"
-    group = next(iter(groups.values()))
-    return (group[0] if len(group) == 1 else _merge_group(group)), "event_matched"
+    base, group = next(iter(groups.items()))
+    event = dict(group[0] if len(group) == 1 else _merge_group(group))
+    if base in order:
+        event["matched_sides"] = order[base]
+        if used_anchor:
+            event["learned_names"] = [(name, side) for name, side in zip((home, away), order[base])
+                                      if not _sets_match(name, side)]
+    return event, "event_matched"
+
+
+def same_time_candidates(match, events, limit=5):
+    """Event titles at the same kickoff, most similar first; shown to the user, never traded."""
+    kickoff = _timestamp(match.get("kickoff_utc"))
+    if kickoff is None:
+        return []
+    ours = normalize_team((match.get("home_team") or {}).get("name")) | normalize_team(
+        (match.get("away_team") or {}).get("name"))
+    scored = {}
+    for event in events:
+        start = _event_start(event)
+        title = str(_first(event, "title", "name") or "")
+        if start is None or not title or abs(start - kickoff) > ANCHOR_START_TOLERANCE:
+            continue
+        title = re.split(r"\s*:\s*|\s+[-\u2013]\s+", title, maxsplit=1)[0]
+        scored[title] = len(ours & normalize_team(title))
+    return sorted(scored, key=lambda t: (-scored[t], t))[:limit]
 
 
 # --------------------------------------------------------------------------- market selection
@@ -343,7 +421,8 @@ def select_over_0_5_market(
     markets = _deep(event, "markets")
     if not isinstance(markets, list):
         return None, [], "event_markets_unavailable"
-    team_tokens = [
+    # Polymarket's own names when known, so team totals are still excluded after an alias match.
+    team_tokens = list(event.get("matched_sides") or ()) or [
         normalize_team((match.get("home_team") or {}).get("name")),
         normalize_team((match.get("away_team") or {}).get("name")),
     ]
@@ -450,7 +529,9 @@ class PrivateMarketData:
         event_filters: dict[str, Any] | None = None,
         clock: Callable[[], datetime] | None = None,
         concurrency: int = DEFAULT_CONCURRENCY,
+        aliases: AliasStore | None = None,
     ) -> None:
+        self._aliases = aliases
         self._client = client
         self._event_filters = dict(event_filters or {})
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -466,13 +547,20 @@ class PrivateMarketData:
 
     async def resolve_market(self, match: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
         source_id = str(match.get("source_match_id") or "")
-        event, reason = find_event_for_match(match, events)
+        aliases = self._aliases.load() if self._aliases else {}
+        event, reason = find_event_for_match(match, events, aliases)
         if event is None:
-            return _unmatched(reason, source_match_id=source_id)
+            extra = {"candidates": same_time_candidates(match, events)} if reason == "event_not_found" else {}
+            return _unmatched(reason, source_match_id=source_id, **extra)
         market, asset_candidates, reason = select_over_0_5_market(event, match)
         if market is None or not asset_candidates:
             return _unmatched(reason, source_match_id=source_id,
                               event_id=str(_first(event, "id", "slug") or ""))
+        learned = []
+        if self._aliases:
+            for name, side in event.get("learned_names") or []:
+                if self._aliases.remember(name, side):
+                    learned.append(f"{alias_key(name)} = {alias_key(side)}")
         market_id = _first(market, "id")
         market_slug = _first(market, "slug")
         if market_id is not None:
@@ -516,6 +604,7 @@ class PrivateMarketData:
         uma = str(_deep(source, "uma_resolution_status", "umaResolutionStatus") or "").strip().casefold()
         info = {
             "source_match_id": source_id,
+            "learned_names": learned,
             "market_scope": ALLOWED_MARKET_SCOPE,
             "event_id": str(_first(event, "id", "slug") or ""),
             "market_id": str(market_id or market_slug or ""),
@@ -577,7 +666,7 @@ DEFAULT_EVENT_FILTERS: dict[str, Any] = {"tag_ids": 100350, "closed": False}
 
 def default_market_data(client: Any) -> "PrivateMarketData":
     # Factory used by the LIVE worker: same read-only client, football-only discovery.
-    return PrivateMarketData(client, event_filters=dict(DEFAULT_EVENT_FILTERS))
+    return PrivateMarketData(client, event_filters=dict(DEFAULT_EVENT_FILTERS), aliases=AliasStore())
 
 
 _TEAM_NOISE = frozenset(_TEAM_NOISE) | frozenset({"bsc", "rc", "la", "a"})
