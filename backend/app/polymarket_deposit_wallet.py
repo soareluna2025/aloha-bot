@@ -8,6 +8,7 @@ confirmed with the exact boolean value deployed=true.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from typing import Any
@@ -15,6 +16,13 @@ from typing import Any
 import httpx
 from eth_account import Account
 from polymarket import ApiKeyCreds, AsyncSecureClient
+from polymarket._internal.actions.relayer.calls import (
+    erc1155_is_approved_for_all_call,
+    erc20_allowance_call,
+)
+
+APPROVAL_RPC_ATTEMPTS = 3
+APPROVAL_RPC_RETRY_SECONDS = 0.5
 
 from .polymarket_private_auth import (
     CLOB_BASE,
@@ -299,9 +307,78 @@ class PolymarketDepositWalletSDK:
         )
 
     async def get_trading_approvals_state(self) -> Any:
-        """Read current approvals only; this method never submits approval transactions."""
-        state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)
-        return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
+        """Read only the six on-chain permissions required by Aloha-Bot's current trading flow."""
+        context = getattr(self._client, "_ctx", None)
+        rpc = getattr(context, "rpc", None)
+        config = getattr(context, "environment_config", None)
+        if rpc is None or config is None:
+            raise RuntimeError("Polymarket RPC context is unavailable; trading approvals cannot be verified.")
+
+        required = [
+            ("collateral_token->standard_exchange", erc20_allowance_call(
+                token_address=config.collateral_token,
+                owner=self.wallet_address,
+                spender=config.standard_exchange,
+            ), "allowance"),
+            ("collateral_token->neg_risk_exchange", erc20_allowance_call(
+                token_address=config.collateral_token,
+                owner=self.wallet_address,
+                spender=config.neg_risk_exchange,
+            ), "allowance"),
+        ]
+        for operator_name, operator in (
+            ("standard_exchange", config.standard_exchange),
+            ("neg_risk_exchange", config.neg_risk_exchange),
+            ("collateral_adapter", config.collateral_adapter),
+            ("neg_risk_collateral_adapter", config.neg_risk_collateral_adapter),
+        ):
+            required.append((
+                f"conditional_tokens->{operator_name}",
+                erc1155_is_approved_for_all_call(
+                    token_address=config.conditional_tokens,
+                    owner=self.wallet_address,
+                    operator=operator,
+                ),
+                "operator",
+            ))
+
+        requests = [(str(call.to), str(call.data)) for _, call, _ in required]
+        results = None
+        last_error = None
+        for attempt in range(APPROVAL_RPC_ATTEMPTS):
+            try:
+                results = await rpc.eth_call_batch(requests)
+                break
+            except Exception as exc:
+                last_error = exc
+                if attempt + 1 < APPROVAL_RPC_ATTEMPTS:
+                    await asyncio.sleep(APPROVAL_RPC_RETRY_SECONDS)
+        if results is None:
+            raise RuntimeError("Unable to verify required Polymarket approvals through RPC.") from last_error
+        if not isinstance(results, (list, tuple)) or len(results) != len(required):
+            raise RuntimeError("Polymarket returned an incomplete targeted approval response.")
+
+        missing = []
+        for (name, _, kind), result in zip(required, results):
+            try:
+                if isinstance(result, bytes):
+                    value = int.from_bytes(result, byteorder="big")
+                elif isinstance(result, str) and result.startswith("0x"):
+                    value = int(result, 16)
+                else:
+                    raise ValueError("Unexpected RPC result format")
+            except (TypeError, ValueError):
+                raise RuntimeError(f"Invalid on-chain approval response for {name}.") from None
+            approved = value > 0 if kind == "allowance" else value == 1
+            if not approved:
+                missing.append(name)
+
+        return {
+            "is_fully_approved": not missing,
+            "missing": missing,
+            "checked_count": len(required),
+            "source": "on_chain_rpc",
+        }
 
     # Read-only market data through the same authenticated client (no public endpoints).
     def get_sports(self, **filters: Any) -> Any:
