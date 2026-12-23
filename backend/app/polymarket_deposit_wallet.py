@@ -8,6 +8,8 @@ confirmed with the exact boolean value deployed=true.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import time
 from typing import Any
@@ -68,7 +70,7 @@ CREDENTIALS_TIMEOUT_SECONDS = 10.0
 RELAYER_KEY_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY"
 RELAYER_ADDRESS_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY_ADDRESS"
 
-LOGGER = __import__("logging").getLogger(__name__)
+LOGGER = logging.getLogger(__name__)
 APPROVAL_RPC_ATTEMPTS = 3
 APPROVAL_RPC_RETRY_SECONDS = 1.0
 
