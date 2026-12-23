@@ -186,7 +186,94 @@
       </div>
     </section>
 
-    <section class="card withdrawal-card" aria-labelledby="withdrawalTitle">       <button class="next-match-toggle" id="withdrawalToggle" type="button" aria-expanded="false" aria-controls="withdrawalContent">         <span class="next-match-heading"><span class="next-match-title" id="withdrawalTitle">WITHDRAWAL</span><span class="section-meta" id="withdrawalSummary"></span></span>         <span class="next-match-chevron" aria-hidden="true">▾</span>       </button>       <div class="next-match-content" id="withdrawalContent" hidden>         <div class="withdrawal-field">           <label for="withdrawalReserve">SOLD DE PĂSTRAT ÎN POLYMARKET</label>           <div class="withdrawal-input-wrap"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>USDC</span></div>         </div>         <div class="withdrawal-field">           <label for="withdrawalFrequency">FRECVENȚĂ RETRAGERE</label>           <div class="withdrawal-frequency-value"><output id="withdrawalFrequencyValue" for="withdrawalFrequency">La fiecare 2 ore</output></div><div class="withdrawal-slider-control"><input class="buy-price-slider withdrawal-frequency-slider" id="withdrawalFrequency" type="range" min="0" max="7" step="1" value="1" aria-label="Frecvență retragere" aria-valuetext="2 ore"></div><div class="withdrawal-slider-ticks" aria-hidden="true"><span>1h</span><span>2h</span><span>3h</span><span>4h</span><span>5h</span><span>6h</span><span>12h</span><span>24h</span></div>         </div>         <div class="withdrawal-field">           <span class="withdrawal-label">PORTOFEL DESTINAȚIE</span>           <div class="withdrawal-wallets">             <button class="withdrawal-wallet" type="button" data-wallet="Exodus" aria-pressed="false"><span class="withdrawal-wallet-logo" aria-hidden="true"></span><span>Exodus</span></button>             <button class="withdrawal-wallet" type="button" data-wallet="Wirex" aria-pressed="false"><span class="withdrawal-wallet-logo" aria-hidden="true"></span><span>Wirex</span></button>           </div>           <div class="withdrawal-destination"><div><span>ADRESĂ</span><strong id="withdrawalAddress">Neconfigurată</strong></div><div><span>REȚEA</span><strong id="withdrawalNetwork">Neconfigurată</strong></div></div>         </div>         <div class="withdrawal-summary">           <span class="withdrawal-label">REZUMAT AUTOMATIZARE</span>           <div><span>Sold de păstrat</span><strong id="withdrawalReserveSummary">1.000 USDC</strong></div>           <div><span>Frecvență</span><strong id="withdrawalFrequencySummary">La fiecare 2 ore</strong></div>           <div><span>Destinație</span><strong id="withdrawalWalletSummary">Neselectată</strong></div>           <div><span>Sumă retrasă</span><strong>Tot surplusul</strong></div>         </div>         <p class="withdrawal-notice" id="withdrawalNotice">Se încarcă starea retragerii…</p>         <div class="withdrawal-actions"><button type="button" id="withdrawalActivate">SALVEAZĂ ȘI ACTIVEAZĂ</button><button type="button" id="withdrawalStop" disabled>OPREȘTE AUTOMATIZAREA</button></div>       </div>     </section>      <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
+    <section class="card withdrawal-card" aria-labelledby="withdrawalTitle">       <button class="next-match-toggle" id="withdrawalToggle" type="button" aria-expanded="false" aria-controls="withdrawalContent">         <span class="next-match-heading"><span class="next-match-title" id="withdrawalTitle">WITHDRAWAL</span><span class="section-meta" id="withdrawalSummary"></span></span>         <span class="next-match-chevron" aria-hidden="true">▾</span>       </button>       <div class="next-match-content" id="withdrawalContent" hidden>         <div class="withdrawal-field">           <label for="withdrawalReserve">SOLD DE PĂSTRAT ÎN POLYMARKET</label>           <div class="withdrawal-input-wrap"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>USDC</span></div>         </div>         <div class="withdrawal-field">           <label for="withdrawalFrequency">FRECVENȚĂ RETRAGERE</label>           <div class="withdrawal-frequency-value"><output id="withdrawalFrequencyValue" for="withdrawalFrequency">La fiecare 2 ore</output></div><div class="withdrawal-slider-control"><input class="buy-price-slider withdrawal-frequency-slider" id="withdrawalFrequency" type="range" min="0" max="7" step="1" value="1" aria-label="Frecvență retragere" aria-valuetext="2 ore"></div><div class="withdrawal-slider-ticks" aria-hidden="true"><span>1h</span><span>2h</span><span>3h</span><span>4h</span><span>5h</span><span>6h</span><span>12h</span><span>24h</span></div>         </div>         <div class="withdrawal-field">           <span class="withdrawal-label">PORTOFEL DESTINAȚIE</span>           <div class="withdrawal-wallets">             <button class="withdrawal-wallet" type="button" data-wallet="Exodus" aria-pressed="false"><span class="withdrawal-wallet-logo" aria-hidden="true"></span><span>Exodus</span></button>             <button class="withdrawal-wallet" type="button" data-wallet="Wirex" aria-pressed="false"><span class="withdrawal-wallet-logo" aria-hidden="true"></span><span>Wirex</span></button>           </div>           <div class="withdrawal-destination"><div><span>ADRESĂ</span><strong id="withdrawalAddress">Neconfigurată</strong></div><div><span>REȚEA</span><strong id="withdrawalNetwork">Neconfigurată</strong></div></div>         </div>         <div class="withdrawal-summary">           <span class="withdrawal-label">REZUMAT AUTOMATIZARE</span>           <div><span>Sold de păstrat</span><strong id="withdrawalReserveSummary">1.000 USDC</strong></div>           <div><span>Frecvență</span><strong id="withdrawalFrequencySummary">La fiecare 2 ore</strong></div>           <div><span>Destinație</span><strong id="withdrawalWalletSummary">Neselectată</strong></div>           <div><span>Sumă retrasă</span><strong>Tot surplusul</strong></div>         </div>         <p class="withdrawal-notice" id="withdrawalNotice">Se încarcă starea retragerii…</p>         <div class="withdrawal-actions"><button type="button" id="withdrawalActivate">SALVEAZĂ ȘI ACTIVEAZĂ</button><button type="button" id="withdrawalStop" disabled>OPREȘTE AUTOMATIZAREA</button></div>       </div>     </section>
+    <section class="card telegram-notifications-card" aria-labelledby="telegramNotificationsTitle">
+      <button class="next-match-toggle" id="telegramNotificationsToggle" type="button" aria-expanded="false" aria-controls="telegramNotificationsContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="telegramNotificationsTitle">NOTIFICĂRI TELEGRAM</span>
+          <span class="section-meta">CENTRU DE NOTIFICĂRI · 21 OPȚIUNI</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content telegram-notifications-content" id="telegramNotificationsContent" hidden>
+        <div class="telegram-master-row">
+          <div><strong>TELEGRAM — GENERAL</strong><span>Activează sau dezactivează toate notificările.</span></div>
+          <label class="telegram-switch" aria-label="Telegram general ON/OFF"><input id="telegramMasterToggle" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+        </div>
+
+        <section class="telegram-category" aria-labelledby="telegramInfrastructureTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramInfrastructureToggle" type="button" aria-expanded="false" aria-controls="telegramInfrastructureContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramInfrastructureTitle">1. CONEXIUNI ȘI INFRASTRUCTURĂ</span><span class="section-meta">11 TIPURI DE NOTIFICĂRI</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Conexiuni și infrastructură"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramInfrastructureContent" hidden>
+            <div class="telegram-subgroup"><h3>NGINX / HTTPS / SSL</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Certificatul SSL se apropie de expirare</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Reînnoirea SSL a eșuat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Certificatul SSL a expirat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Nginx s-a oprit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Conexiunea HTTPS a fost restabilită</span></label>
+            </div>
+            <div class="telegram-subgroup"><h3>WEBSOCKET</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>WebSocket deconectat / restabilit</span></label>
+            </div>
+            <div class="telegram-subgroup"><h3>API-URI ȘI SERVICII EXTERNE</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Backend API indisponibil / restabilit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Aloha Scan indisponibil / restabilit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Polymarket API indisponibil / restabilit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Telegram API indisponibil / restabilit</span></label>
+            </div>
+            <div class="telegram-subgroup"><h3>BAZĂ DE DATE ȘI SERVER</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Problemă critică SQLite / server</span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="telegram-category" aria-labelledby="telegramActionsTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramActionsToggle" type="button" aria-expanded="false" aria-controls="telegramActionsContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramActionsTitle">2. ACȚIUNI ȘI AUTOMATIZARE</span><span class="section-meta">5 TIPURI DE NOTIFICĂRI</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Acțiuni și automatizare"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramActionsContent" hidden>
+            <div class="telegram-subgroup">
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>BUY executat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>SELL executat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>BUY / SELL eșuat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>LIVE START / STOP confirmat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Retragere inițiată / confirmată / eșuată</span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="telegram-category" aria-labelledby="telegramSafetyTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramSafetyToggle" type="button" aria-expanded="false" aria-controls="telegramSafetyContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramSafetyTitle">3. SIGURANȚĂ ȘI CONTROL FINANCIAR</span><span class="section-meta">5 TIPURI DE NOTIFICĂRI</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Siguranță și control financiar"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramSafetyContent" hidden>
+            <div class="telegram-subgroup">
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Fonduri insuficiente</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Poziție blocată / nereconciliată</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Ordin cu status incert</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Diferențe de sold / capital</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Automatizare blocată de o condiție de siguranță</span></label>
+            </div>
+          </div>
+        </section>
+        <p class="telegram-ui-note">Configurarea este momentan doar vizuală. Salvarea setărilor și conectarea la Telegram vor fi implementate separat.</p>
+      </div>
+    </section>
+
+      <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
   </main>
 
   <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>
