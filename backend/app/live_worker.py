@@ -24,9 +24,21 @@ from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
     fetch_geoblock_state,
 )
-from .private_market_data import PrivateMarketData, default_market_data, to_plain
+from .market_stream import MarketBookState, MarketStream
+from .private_market_data import PrivateMarketData, default_market_data, parse_order_book, to_plain
 
 LOGGER = logging.getLogger(__name__)
+
+PERPS_DEPOSIT_CONTRACT = "0xDCa4af75705dbB50f62437045afF9921947917d2"
+
+def _clob_approvals_confirmed(approvals):
+    full = approvals.get("is_fully_approved") is True if isinstance(approvals, dict) else getattr(approvals, "is_fully_approved", False) is True
+    if full: return True
+    missing = approvals.get("missing") if isinstance(approvals, dict) else getattr(approvals, "missing", None)
+    erc20 = missing.get("erc20") if isinstance(missing, dict) else getattr(missing, "erc20", None)
+    erc1155 = missing.get("erc1155") if isinstance(missing, dict) else getattr(missing, "erc1155", None)
+    if not isinstance(erc20, (list, tuple)) or not isinstance(erc1155, (list, tuple)) or erc1155 or not erc20: return False
+    return all(isinstance((spender := (item.get("spender") if isinstance(item, dict) else getattr(item, "spender", None))), str) and spender.lower() == PERPS_DEPOSIT_CONTRACT.lower() for item in erc20)
 # With execution off the entry scan resolves every queued market; keep it well below CLOB rate limits.
 DRY_RUN_SCAN_SECONDS = 15
 # A resting BUY is pulled when AlohaScan has been silent for this long (placing needs 30 s).
@@ -114,6 +126,7 @@ class LiveTradingEngine:
         geoblock_checker: Callable[[], Any] | None = None,
         sleep: Callable[[float], Any] = asyncio.sleep,
         market_data_factory: Callable[[Any], Any] | None = None,
+        market_stream_factory: Callable[..., Any] | None = None,
         execution_enabled: bool = False,
     ) -> None:
         self.database = database
@@ -121,6 +134,11 @@ class LiveTradingEngine:
         # worker still plans entries from private market data, but only records the decision.
         self.execution_enabled = execution_enabled is True
         self.market_data_factory = market_data_factory or default_market_data
+        self.market_stream_factory = market_stream_factory or MarketStream
+        self._market_stream_state = None
+        self._market_stream_task = None
+        self._market_stream_stop = None
+        self._market_stream_assets = ()
         self.last_entry_decisions: dict[str, dict[str, Any]] = {}
         self.telegram = telegram
         self.sdk_factory = sdk_factory or PolymarketDepositWalletSDK.connect_from_server_credentials
@@ -191,7 +209,63 @@ class LiveTradingEngine:
             self._sdk = await self.sdk_factory()
         return self._sdk
 
+    async def _stop_market_stream(self) -> None:
+        stop, task = self._market_stream_stop, self._market_stream_task
+        self._market_stream_stop = None
+        self._market_stream_task = None
+        self._market_stream_state = None
+        self._market_stream_assets = ()
+        if stop is not None:
+            stop.set()
+        if task is not None:
+            try:
+                await asyncio.wait_for(task, timeout=2.0)
+            except asyncio.TimeoutError:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            except Exception:
+                LOGGER.exception("Could not stop LIVE market stream")
+
+    async def _markets_with_websocket(self, sdk: Any, markets: dict, now: datetime) -> dict:
+        assets = tuple(sorted({str(m.get("yes_asset_id")) for m in markets.values() if m.get("status") == "matched" and m.get("yes_asset_id")}))
+        if not assets:
+            return markets
+        if assets != self._market_stream_assets or self._market_stream_task is None or self._market_stream_task.done():
+            await self._stop_market_stream()
+            state = MarketBookState(list(assets))
+            stop = asyncio.Event()
+            async def reconcile(asset_id):
+                raw = await sdk.get_order_book(asset_id=asset_id)
+                return parse_order_book(raw, datetime.now(timezone.utc))
+            stream = self.market_stream_factory(sdk, state, reconcile_book=reconcile)
+            self._market_stream_state = state
+            self._market_stream_stop = stop
+            self._market_stream_assets = assets
+            self._market_stream_task = asyncio.create_task(stream.run(stop))
+        state = self._market_stream_state
+        snapshots = {}
+        for attempt in range(20):
+            snapshots = {asset: state.snapshot(asset, datetime.now(timezone.utc)) for asset in assets}
+            if all(item.get("quote_valid") is True for item in snapshots.values()):
+                break
+            if attempt < 19:
+                await asyncio.sleep(0.05)
+        result = dict(markets)
+        for source_id, market in markets.items():
+            if market.get("status") != "matched":
+                continue
+            asset = str(market.get("yes_asset_id") or "")
+            snap = snapshots.get(asset) or {}
+            book = dict(snap.get("book") or {})
+            book["min_order_size"] = (market.get("book") or {}).get("min_order_size")
+            result[source_id] = {**market, "quote_valid": snap.get("quote_valid") is True, "quote_connection": "websocket" if snap.get("quote_valid") is True else None, "quote_confirmed_at_utc": snap.get("quote_confirmed_at_utc"), "quote_reason": snap.get("reason") or "websocket_no_snapshot", "book": book}
+        return result
+
     async def _close_sdk(self) -> None:
+        await self._stop_market_stream()
         sdk, self._sdk = self._sdk, None
         if sdk is not None:
             try:
@@ -258,14 +332,12 @@ class LiveTradingEngine:
                 "Polymarket closed-only mode could not be confirmed disabled.",
             )
         approvals = await sdk.get_trading_approvals_state()
-        fully_approved = (
-            approvals.get("is_fully_approved") is True
-            if isinstance(approvals, dict)
-            else getattr(approvals, "is_fully_approved", False) is True
-        )
+        fully_approved = _clob_approvals_confirmed(approvals)
         # Approvals and funding only matter when real orders can be sent. With execution off the
         # engine plans entries and records decisions without spending anything.
         if self.execution_enabled and not fully_approved:
+            missing = approvals.get("missing") if isinstance(approvals, dict) else getattr(approvals, "missing", None)
+            LOGGER.error("Missing Polymarket trading approvals: %s", missing)
             raise LiveTradingPreflightError(
                 "polymarket_trading_approvals_missing",
                 "Required Polymarket trading approvals are not confirmed. No approval was submitted.",
@@ -359,11 +431,7 @@ class LiveTradingEngine:
             geoblock = await self.geoblock_checker()
             closed_only = await sdk.get_closed_only_mode()
             approvals = await sdk.get_trading_approvals_state()
-            fully_approved = (
-                approvals.get("is_fully_approved") is True
-                if isinstance(approvals, dict)
-                else getattr(approvals, "is_fully_approved", False) is True
-            )
+            fully_approved = _clob_approvals_confirmed(approvals)
             self._geoblock_allowed = (
                 isinstance(geoblock, dict)
                 and geoblock.get("blocked") is False
@@ -648,6 +716,7 @@ class LiveTradingEngine:
         # One authenticated read-only client resolves every match; no public endpoint exists.
         try:
             markets = await self.market_data_factory(sdk).resolve_markets(matches)
+            markets = await self._markets_with_websocket(sdk, markets, now)
         except Exception as exc:
             LOGGER.exception("LIVE market data unavailable: %s", type(exc).__name__)
             return

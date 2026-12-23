@@ -10,11 +10,16 @@ from __future__ import annotations
 
 import os
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 from eth_account import Account
 from polymarket import ApiKeyCreds, AsyncSecureClient
+
+from polymarket._internal.actions.relayer.approvals import (
+    get_trading_approvals_state as get_onchain_trading_approvals_state,
+)
 
 from .polymarket_private_auth import (
     CLOB_BASE,
@@ -299,8 +304,16 @@ class PolymarketDepositWalletSDK:
         )
 
     async def get_trading_approvals_state(self) -> Any:
-        """Read current approvals only; this method never submits approval transactions."""
-        state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)
+        """Read all SDK-required trading approvals directly from on-chain RPC."""
+        context = getattr(self._client, "_ctx", None)
+        rpc = getattr(context, "rpc", None)
+        config = getattr(context, "environment_config", None)
+        if rpc is None or config is None:
+            raise RuntimeError("Polymarket RPC context is unavailable; trading approvals cannot be verified.")
+        async def individual_eth_call_batch(requests, *, block="latest"):
+            return [await rpc.eth_call(to=to, data=data, block=block) for to, data in requests]
+        rpc_adapter = SimpleNamespace(eth_call_batch=individual_eth_call_batch)
+        state = await get_onchain_trading_approvals_state(rpc_adapter, wallet=self.wallet_address, config=config)
         return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
 
     # Read-only market data through the same authenticated client (no public endpoints).

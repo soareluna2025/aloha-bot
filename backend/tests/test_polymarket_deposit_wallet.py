@@ -94,6 +94,27 @@ class PolymarketDepositWalletSDKTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.signer_patch.stop()
 
+    async def test_trading_approvals_uses_sdk_onchain_checker(self):
+        sdk = object.__new__(PolymarketDepositWalletSDK)
+        rpc = SimpleNamespace(eth_call=AsyncMock(return_value="0x01"))
+        config = object()
+        sdk._client = SimpleNamespace(_ctx=SimpleNamespace(rpc=rpc, environment_config=config), wallet=PROFILE_WALLET_ADDRESS)
+        state = SimpleNamespace(model_dump=lambda mode: {"is_fully_approved": True})
+        with patch("backend.app.polymarket_deposit_wallet.get_onchain_trading_approvals_state", new=AsyncMock(return_value=state)) as checker:
+            result = await sdk.get_trading_approvals_state()
+        checker.assert_awaited_once()
+        adapter = checker.await_args.args[0]
+        self.assertEqual(await adapter.eth_call_batch([("0xabc", "0x123")]), ["0x01"])
+        rpc.eth_call.assert_awaited_once_with(to="0xabc", data="0x123", block="latest")
+        self.assertEqual(checker.await_args.kwargs, {"wallet": PROFILE_WALLET_ADDRESS, "config": config})
+        self.assertEqual(result, {"is_fully_approved": True})
+
+    async def test_trading_approvals_fails_closed_without_rpc_context(self):
+        sdk = object.__new__(PolymarketDepositWalletSDK)
+        sdk._client = SimpleNamespace(_ctx=SimpleNamespace(rpc=None, environment_config=object()))
+        with self.assertRaisesRegex(RuntimeError, "RPC context is unavailable"):
+            await sdk.get_trading_approvals_state()
+
     async def test_closed_only_unknown_response_is_not_coerced_to_false(self):
         sdk = object.__new__(PolymarketDepositWalletSDK)
         sdk._client = SimpleNamespace(

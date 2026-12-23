@@ -307,6 +307,7 @@ class MarketStream:
         self.connected = False
         self.last_error: str | None = None
         self.reconnects = 0
+        self._resync_requested = asyncio.Event()
 
     async def run(self, stop: asyncio.Event) -> None:
         reconciler = (asyncio.create_task(self._reconcile_loop(stop)) if self._reconcile_book else None)
@@ -318,6 +319,7 @@ class MarketStream:
                     await self._sleep(stop, 1.0)
                     continue
                 healthy = await self._session(assets, stop)
+                self._resync_requested.clear()
                 self.connected = False
                 self._state.invalidate_all(self.last_error or "stream_ended")
                 if stop.is_set():
@@ -336,11 +338,13 @@ class MarketStream:
         delivered = False
         handle = None
         closer = None
+        resync_closer = None
         try:
             result = self._client.subscribe(self._spec_factory(assets))
             handle = await result if inspect.isawaitable(result) else result
             self.connected, self.last_error = True, None
             closer = asyncio.create_task(self._close_on_stop(stop, handle))
+            resync_closer = asyncio.create_task(self._close_on_resync(self._resync_requested, handle))
             dropped = int(getattr(handle, "dropped", 0) or 0)
             async for event in handle:
                 resync = self._state.apply(event, self._clock())
@@ -366,10 +370,19 @@ class MarketStream:
                 closer.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await closer
+            if resync_closer is not None:
+                resync_closer.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await resync_closer
             if handle is not None:
                 with contextlib.suppress(Exception):
                     await handle.close()
         return delivered
+
+    async def _close_on_resync(self, requested: asyncio.Event, handle: Any) -> None:
+        await requested.wait()
+        with contextlib.suppress(Exception):
+            await handle.close()
 
     async def _close_on_stop(self, stop: asyncio.Event, handle: Any) -> None:
         await stop.wait()
@@ -384,7 +397,9 @@ class MarketStream:
                     return
                 try:
                     rest_book = await self._reconcile_book(asset_id)
-                    self._state.reconcile(asset_id, rest_book, self._clock())
+                    synced = self._state.reconcile(asset_id, rest_book, self._clock())
+                    if not synced and self._state.snapshot(asset_id, self._clock()).get("reason") == "rest_mismatch":
+                        self._resync_requested.set()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:

@@ -36,6 +36,20 @@ class FakeMarketData:
         return self.results
 
 
+class FakeMarketStream:
+    def __init__(self, state, now, ask, age_seconds=0, disconnect=False):
+        self.state, self.now, self.ask = state, now, ask
+        self.age_seconds, self.disconnect = age_seconds, disconnect
+    async def run(self, stop):
+        if self.ask is not None:
+            event = {"type":"book","payload":{"asset_id":"111","market":"0xcond","condition_id":"0xcond","bids":[{"price":"0.80","size":"100"}],"asks":[{"price":self.ask,"size":"500"}],"tick_size":"0.01","sequence":1}}
+            event_time = datetime.fromtimestamp(self.now.timestamp()-self.age_seconds, timezone.utc)
+            self.state.apply(event, event_time)
+            if self.disconnect:
+                self.state.invalidate_all("test_disconnect")
+        await stop.wait()
+
+
 class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -62,8 +76,11 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
                 ("1001", self.stamp))
         self.sdk = FakeSDK()
         self.telegram = FakeTelegram()
+        self.engines = []
 
     async def asyncTearDown(self):
+        for engine in self.engines:
+            await engine._stop_market_stream()
         self.tmp.cleanup()
 
     def engine(self, data, **kwargs):
@@ -73,7 +90,11 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
             self.db, None, self.telegram, geoblock_checker=geo,
             market_data_factory=lambda sdk: data, **kwargs)
         engine._trading_allowed = True
+        self.engines.append(engine)
         return engine
+
+    def stream_factory(self, ask, *, age_seconds=0, disconnect=False):
+        return lambda sdk, state, **kwargs: FakeMarketStream(state, self.now, ask, age_seconds, disconnect)
 
     def order_rows(self):
         with self.db.connection() as conn:
@@ -83,23 +104,33 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(LiveTradingEngine(self.db, None, self.telegram).execution_enabled)
 
     async def test_dry_run_plans_but_never_sends_or_persists_orders(self):
-        data = FakeMarketData({"1001": matched_market(self.stamp)})
-        engine = self.engine(data)
+        data = FakeMarketData({"1001": matched_market(self.stamp, ask="0.93")})
+        engine = self.engine(data, market_stream_factory=self.stream_factory("0.86"))
         await engine._maybe_buy(self.sdk, self.now, self.stamp)
         self.assertEqual(data.calls, [["1001"]])
         decision = engine.last_entry_decisions["1001"]
         self.assertTrue(decision["eligible"])
+        self.assertEqual(decision["best_ask"], "0.86")
         self.assertEqual(decision["reason"], "execution_disabled_dry_run")
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
         self.assertEqual(self.order_rows(), [])
 
     async def test_price_above_cap_is_rejected(self):
-        data = FakeMarketData({"1001": matched_market(self.stamp, ask="0.93")})
-        engine = self.engine(data)
+        data = FakeMarketData({"1001": matched_market(self.stamp, ask="0.86")})
+        engine = self.engine(data, market_stream_factory=self.stream_factory("0.93"))
         await engine._maybe_buy(self.sdk, self.now, self.stamp)
         self.assertFalse(engine.last_entry_decisions["1001"]["eligible"])
         self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_missing_stale_or_disconnected_websocket_quote_blocks_buy(self):
+        cases = [("missing", self.stream_factory(None)), ("stale", self.stream_factory("0.86", age_seconds=20)), ("disconnected", self.stream_factory("0.86", disconnect=True))]
+        for label, factory in cases:
+            with self.subTest(state=label):
+                engine = self.engine(FakeMarketData({"1001": matched_market(self.stamp)}), market_stream_factory=factory)
+                await engine._maybe_buy(self.sdk, self.now, self.stamp)
+                self.assertFalse(engine.last_entry_decisions["1001"]["eligible"])
+                self.assertEqual(self.sdk.post_calls, [])
 
     async def test_unmatched_market_records_reason_and_does_nothing(self):
         data = FakeMarketData({"1001": {"status": "unmatched", "reason": "event_not_found"}})
@@ -129,8 +160,8 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data.calls, [])
 
     async def test_explicit_opt_in_submits_one_persisted_order(self):
-        data = FakeMarketData({"1001": matched_market(self.stamp)})
-        engine = self.engine(data, execution_enabled=True)
+        data = FakeMarketData({"1001": matched_market(self.stamp, ask="0.93")})
+        engine = self.engine(data, execution_enabled=True, market_stream_factory=self.stream_factory("0.86"))
         async def gate(sdk, now, force=False):
             return True
         engine._refresh_execution_gate = gate

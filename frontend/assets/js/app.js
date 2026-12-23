@@ -209,6 +209,7 @@
     const formatKickoff = (date) => {
       if (!date || Number.isNaN(date.getTime())) return { date: "DATĂ NESTABILITĂ", time: "" };
       const parts = new Intl.DateTimeFormat("ro-RO", {
+        timeZone: "Europe/Stockholm",
         day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"
       }).formatToParts(date);
       const get = type => (parts.find(part => part.type === type) || {}).value || "";
@@ -283,6 +284,7 @@
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return "AȘTEPTARE";
       const time = date.toLocaleTimeString("ro-RO", {
+        timeZone: "Europe/Stockholm",
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }) + "." + String(date.getMilliseconds()).padStart(3, "0");
       const age = Math.max(0, Date.now() - date.getTime()) / 1000;
@@ -437,7 +439,7 @@
       const kinds = { BUY: "Cumpărare", SELL: "Vânzare", REDEEM: "Încasare", LOST: "Pierdut" };
       // The time is shown in the timezone of the device that opens the dashboard.
       const at = new Date(item.timestamp_utc || "");
-      const when = Number.isNaN(at.getTime()) ? item.timestamp_utc : at.toLocaleString("ro-RO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+      const when = Number.isNaN(at.getTime()) ? item.timestamp_utc : at.toLocaleString("ro-RO", { timeZone: "Europe/Stockholm", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
       const meta = document.createElement("span"); meta.textContent = [kinds[item.type] || item.type, when].filter(Boolean).join(" · ");
       const result = document.createElement("div"); result.className = "history-result";
       const profit = item.net_profit == null ? NaN : Number(item.net_profit);
@@ -671,7 +673,7 @@
 
     renderRows("polymarketPnlHistory", Array.isArray(pnlHistory.points) ? pnlHistory.points.slice(-14) : [], point => {
       const rawTime = Number(point.timestamp);
-      const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO") : "—";
+      const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleDateString("ro-RO", { timeZone: "Europe/Stockholm" }) : "—";
       const pnl = point.economic_pnl ?? point.realized_pnl ?? point.trade_pnl;
       const label = point.economic_pnl != null ? "PNL economic" : "PNL realizat";
       const number = Number(pnl);
@@ -683,7 +685,7 @@
       const side = String(trade.side || "").toUpperCase();
       const outcome = trade.outcome || "";
       const rawTime = Number(trade.timestamp || trade.match_time);
-      const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleString("ro-RO") : "";
+      const date = Number.isFinite(rawTime) ? new Date(rawTime * 1000).toLocaleString("ro-RO", { timeZone: "Europe/Stockholm" }) : "";
       const shares = Number(trade.size);
       const price = Number(trade.price);
       const metaParts = [side, outcome, date, Number.isFinite(shares) ? shares.toLocaleString("ro-RO") + " shares" : ""].filter(Boolean);
@@ -1301,7 +1303,6 @@
     }), "Salvat. Retragerea reală este activă.");
   });
   $("withdrawalStop").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal/stop", "POST", undefined, "Automatizarea a fost oprită."));
-
   // TELEGRAM NOTIFICATIONS: frontend-only controls. No API, persistence or Telegram calls.
   const telegramMainToggle = $("telegramNotificationsToggle");
   const telegramMainContent = $("telegramNotificationsContent");
@@ -1330,6 +1331,7 @@
     const options = Array.from(category.querySelectorAll(".telegram-option-input"));
     categoryToggle.addEventListener("change", () => {
       options.forEach(option => { option.checked = categoryToggle.checked; });
+      categoryToggle.indeterminate = false;
     });
     options.forEach(option => option.addEventListener("change", () => {
       categoryToggle.checked = options.every(item => item.checked);

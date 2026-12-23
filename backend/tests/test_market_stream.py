@@ -320,5 +320,33 @@ class RunnerTests(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 2)
 
 
+    def test_rest_mismatch_forces_resubscribe_and_fresh_snapshot(self):
+        state = MarketBookState([ASSET])
+        mismatch_sent = False
+
+        async def rest(asset_id):
+            nonlocal mismatch_sent
+            current = state.snapshot(asset_id, T0)
+            if current["quote_valid"] and not mismatch_sent:
+                mismatch_sent = True
+                ask = "0.80"
+            else:
+                ask = "0.79"
+            return {"depth_valid": True, "tick_size": "0.001",
+                    "asks": [{"price": ask, "size": "500"}]}
+
+        client = FakeStreamClient([
+            FakeHandle([book_event(sequence=seq(1))], hold_open=True),
+            FakeHandle([book_event(asks=[{"price": "0.79", "size": "50"}],
+                                   sequence=seq(1, "ep2"))], hold_open=True),
+        ])
+        stream, live = self.run_stream(client, state, reconcile_book=rest,
+                                       reconcile_seconds=0.05, seconds=0.3)
+        self.assertTrue(mismatch_sent)
+        self.assertGreaterEqual(len(client.specs), 2)
+        self.assertTrue(live["quote_valid"])
+        self.assertEqual(live["book"]["best_ask"], "0.79")
+
+
 if __name__ == "__main__":
     unittest.main()
