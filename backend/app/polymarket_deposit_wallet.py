@@ -8,6 +8,8 @@ confirmed with the exact boolean value deployed=true.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import time
 from typing import Any
@@ -15,6 +17,9 @@ from typing import Any
 import httpx
 from eth_account import Account
 from polymarket import ApiKeyCreds, AsyncSecureClient
+# Private SDK modules: safe only because polymarket-client is pinned in requirements.txt.
+from polymarket._internal.actions.relayer import approvals as sdk_approvals
+from polymarket._internal.protocol import is_v2_position_id
 
 from .polymarket_private_auth import (
     CLOB_BASE,
@@ -60,6 +65,28 @@ async def fetch_geoblock_state(*, http_client_factory: Any | None = None) -> dic
 CREDENTIALS_TIMEOUT_SECONDS = 10.0
 RELAYER_KEY_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY"
 RELAYER_ADDRESS_ENV = "ALOHABOT_POLYMARKET_RELAYER_API_KEY_ADDRESS"
+
+LOGGER = logging.getLogger(__name__)
+APPROVAL_RPC_ATTEMPTS = 3
+APPROVAL_RPC_RETRY_SECONDS = 1.0
+
+# The SDK reports "fully approved" only when every contract it knows about is approved,
+# including products this bot never uses (perps, combos, auto-redeem). Only the pairs
+# below are needed to BUY, SELL and REDEEM a match-total market. Values are attribute
+# names in the SDK environment config: (token, spender).
+REQUIRED_ERC20 = (
+    ("collateral_token", "standard_exchange"),
+    ("collateral_token", "neg_risk_exchange"),
+)
+REQUIRED_ERC1155 = (
+    ("conditional_tokens", "standard_exchange"),
+    ("conditional_tokens", "neg_risk_exchange"),
+    ("conditional_tokens", "collateral_adapter"),
+    ("conditional_tokens", "neg_risk_collateral_adapter"),
+)
+# Needed only for protocol v2 position ids; checked when such an order is created.
+V2_ERC20 = (("collateral_token", "exchange_v3"),)
+V2_ERC1155 = (("position_manager", "exchange_v3"),)
 
 
 def relayer_api_key() -> Any | None:
@@ -298,10 +325,56 @@ class PolymarketDepositWalletSDK:
             user=self.wallet_address, interval="all", fidelity="1d",
         )
 
-    async def get_trading_approvals_state(self) -> Any:
-        """Read current approvals only; this method never submits approval transactions."""
-        state = await self._client.get_trading_approvals_state(wallet=self.wallet_address)
-        return state.model_dump(mode="json") if hasattr(state, "model_dump") else state
+    async def get_trading_approvals_state(self) -> dict[str, Any]:
+        """Read approvals directly on-chain (eth_call); never submits approval transactions.
+
+        The SDK's client method reads Polymarket's indexed data service, which can lag.
+        An RPC failure raises after a few attempts, so the caller stays fail-closed.
+        is_fully_approved covers only the pairs this bot uses.
+        """
+        context = self._client._ctx
+        config = context.environment_config
+        for attempt in range(1, APPROVAL_RPC_ATTEMPTS + 1):
+            try:
+                state = await sdk_approvals.get_trading_approvals_state(
+                    context.rpc, wallet=self.wallet_address, config=config,
+                )
+                break
+            except Exception as exc:
+                if attempt == APPROVAL_RPC_ATTEMPTS:
+                    raise
+                LOGGER.warning("On-chain approval read failed (%s); retrying", type(exc).__name__)
+                await asyncio.sleep(APPROVAL_RPC_RETRY_SECONDS * attempt)
+
+        absent = {
+            (item.token_address.lower(), item.spender.lower()) for item in state.missing.erc20
+        } | {
+            (item.token_address.lower(), item.operator.lower()) for item in state.missing.erc1155
+        }
+
+        def names(pairs: tuple[tuple[str, str], ...]) -> list[str]:
+            return [
+                f"{token}->{spender}" for token, spender in pairs
+                if (getattr(config, token).lower(), getattr(config, spender).lower()) in absent
+            ]
+
+        missing = names(REQUIRED_ERC20) + names(REQUIRED_ERC1155)
+        if missing:
+            LOGGER.error("Missing on-chain trading approvals: %s", ", ".join(missing))
+        return {
+            "is_fully_approved": not missing,
+            "missing": missing,
+            "missing_v2": names(V2_ERC20) + names(V2_ERC1155),
+            "source": "rpc",
+        }
+
+    async def _require_v2_approvals(self, order: dict[str, Any]) -> None:
+        token_id = order.get("token_id") or order.get("asset_id")
+        if token_id is None or not is_v2_position_id(token_id):
+            return
+        missing = (await self.get_trading_approvals_state())["missing_v2"]
+        if missing:
+            raise RuntimeError("Missing protocol v2 approvals: " + ", ".join(missing))
 
     # Read-only market data through the same authenticated client (no public endpoints).
     def get_sports(self, **filters: Any) -> Any:
@@ -330,10 +403,12 @@ class PolymarketDepositWalletSDK:
 
     async def create_market_order(self, **kwargs: Any) -> Any:
         """Sign an order only. Posting is a separate explicit operation."""
+        await self._require_v2_approvals(kwargs)
         return await self._client.create_market_order(**kwargs)
 
     async def create_limit_order(self, **kwargs: Any) -> Any:
         """Sign a limit order only. Posting is a separate explicit operation."""
+        await self._require_v2_approvals(kwargs)
         return await self._client.create_limit_order(**kwargs)
 
     async def post_order(self, signed_order: Any) -> Any:

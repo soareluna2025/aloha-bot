@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from polymarket import ApiKeyCreds
 
+from backend.app import polymarket_deposit_wallet as module
 from backend.app.polymarket_deposit_wallet import (
     EXPECTED_WALLET_TYPE,
     PROFILE_WALLET_ADDRESS,
@@ -260,6 +261,77 @@ class PolymarketDepositWalletSDKTests(unittest.IsolatedAsyncioTestCase):
             )
         read_key.assert_called_once_with("polymarket-owner-private-key")
         self.assertEqual(account.wallet_type, "DEPOSIT_WALLET")
+
+
+class OnChainApprovalTests(unittest.IsolatedAsyncioTestCase):
+    """No network: the SDK's on-chain reader is replaced, nothing is signed or sent."""
+
+    def setUp(self):
+        names = {name for pair in (*module.REQUIRED_ERC20, *module.REQUIRED_ERC1155,
+                                   *module.V2_ERC20, *module.V2_ERC1155) for name in pair}
+        self.config = SimpleNamespace(**{name: f"0x{name}" for name in names},
+                                      perps_deposit_contract="0xperps")
+        client = FakeSecureClient()
+        client._ctx = SimpleNamespace(rpc=object(), environment_config=self.config)
+        client.create_limit_order = AsyncMock(return_value="signed")
+        self.client = client
+        self.sdk = PolymarketDepositWalletSDK(client)
+
+    def state(self, erc20=(), erc1155=()):
+        return SimpleNamespace(missing=SimpleNamespace(
+            erc20=tuple(SimpleNamespace(token_address=getattr(self.config, t),
+                                        spender=getattr(self.config, s)) for t, s in erc20),
+            erc1155=tuple(SimpleNamespace(token_address=getattr(self.config, t),
+                                          operator=getattr(self.config, s)) for t, s in erc1155),
+        ))
+
+    def reader(self, **kwargs):
+        return patch.object(module.sdk_approvals, "get_trading_approvals_state",
+                            AsyncMock(**kwargs))
+
+    async def test_unused_products_do_not_block(self):
+        unused = self.state(erc20=[("collateral_token", "perps_deposit_contract")])
+        with self.reader(return_value=unused) as read:
+            result = await self.sdk.get_trading_approvals_state()
+        self.assertTrue(result["is_fully_approved"])
+        read.assert_awaited_once_with(
+            self.client._ctx.rpc, wallet=PROFILE_WALLET_ADDRESS, config=self.config)
+
+    async def test_missing_required_approval_blocks_and_is_named(self):
+        missing = self.state(erc1155=[("conditional_tokens", "standard_exchange")])
+        with self.reader(return_value=missing):
+            result = await self.sdk.get_trading_approvals_state()
+        self.assertFalse(result["is_fully_approved"])
+        self.assertEqual(result["missing"], ["conditional_tokens->standard_exchange"])
+
+    async def test_transient_rpc_failure_is_retried(self):
+        with self.reader(side_effect=[OSError("rpc"), self.state()]), \
+                patch.object(module, "APPROVAL_RPC_RETRY_SECONDS", 0):
+            result = await self.sdk.get_trading_approvals_state()
+        self.assertTrue(result["is_fully_approved"])
+
+    async def test_persistent_rpc_failure_raises(self):
+        with self.reader(side_effect=OSError("rpc")) as read, \
+                patch.object(module, "APPROVAL_RPC_RETRY_SECONDS", 0):
+            with self.assertRaises(OSError):
+                await self.sdk.get_trading_approvals_state()
+        self.assertEqual(read.await_count, module.APPROVAL_RPC_ATTEMPTS)
+
+    async def test_v2_order_needs_v2_approvals(self):
+        missing = self.state(erc20=[("collateral_token", "exchange_v3")])
+        with self.reader(return_value=missing), \
+                patch.object(module, "is_v2_position_id", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "protocol v2"):
+                await self.sdk.create_limit_order(token_id="1", price="0.9", size="5", side="BUY")
+        self.client.create_limit_order.assert_not_awaited()
+
+    def test_sdk_config_has_every_address_name(self):
+        from polymarket.environments import PRODUCTION
+
+        for pair in (*module.REQUIRED_ERC20, *module.REQUIRED_ERC1155,
+                     *module.V2_ERC20, *module.V2_ERC1155):
+            for name in pair:
+                self.assertTrue(getattr(PRODUCTION._config, name), name)
 
 
 if __name__ == "__main__":
