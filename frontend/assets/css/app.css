@@ -442,3 +442,34 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 
 /* WITHDRAWAL — Wirex selected border matches Exodus */
 .withdrawal-card .withdrawal-wallet[data-wallet="Wirex"][aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
+
+
+/* Telegram notifications card — frontend-only controls, styled to match existing dashboard cards. */
+.telegram-notifications-card{grid-column:1/-1;padding:15px}
+.telegram-notifications-card .telegram-notifications-content{display:grid;gap:11px;padding-top:13px}
+.telegram-master-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px;border:1px solid var(--ac3);border-radius:11px;background:rgba(0,212,168,.055)}
+.telegram-master-row>div{display:grid;gap:4px;min-width:0}
+.telegram-master-row strong{font-size:10px;font-weight:900;letter-spacing:.7px}
+.telegram-master-row>div>span{font-size:9px;line-height:1.4;color:var(--mu2)}
+.telegram-category{min-width:0;border:1px solid rgba(0,212,168,.16);border-radius:12px;padding:11px 12px;background:rgba(255,255,255,.012)}
+.telegram-category-heading{display:flex;align-items:center;gap:10px}
+.telegram-category-toggle{flex:1;min-width:0}
+.telegram-category-toggle .next-match-title{font-size:11px;letter-spacing:.55px}
+.telegram-category-toggle .section-meta{font-size:8px}
+.telegram-category-content{padding-top:12px}
+.telegram-subgroup{padding:10px 0;border-top:1px solid var(--bor)}
+.telegram-subgroup:first-child{padding-top:0;border-top:0}
+.telegram-subgroup h3{margin:0 0 7px;color:var(--ac);font-size:9px;font-weight:900;letter-spacing:.75px}
+.telegram-option{display:flex;align-items:center;gap:10px;min-height:37px;padding:6px 2px;color:var(--tx);font-size:10px;font-weight:650;line-height:1.35;cursor:pointer}
+.telegram-option+.telegram-option{border-top:1px solid rgba(255,255,255,.035)}
+.telegram-option input,.telegram-switch input{accent-color:var(--ac);flex:0 0 auto;width:16px;height:16px;margin:0}
+.telegram-option input{width:15px;height:15px}
+.telegram-switch{position:relative;display:inline-flex;flex:0 0 40px;width:40px;height:23px;cursor:pointer}
+.telegram-switch input{position:absolute;width:1px;height:1px;opacity:0}
+.telegram-switch-track{position:absolute;inset:0;border:1px solid rgba(138,155,184,.3);border-radius:999px;background:rgba(138,155,184,.16);transition:background .16s,border-color .16s}
+.telegram-switch-track:after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--mu2);transition:transform .16s,background .16s}
+.telegram-switch input:checked+.telegram-switch-track{border-color:var(--ac3);background:var(--ac2)}
+.telegram-switch input:checked+.telegram-switch-track:after{transform:translateX(17px);background:var(--ac)}
+.telegram-switch input:focus-visible+.telegram-switch-track{outline:2px solid var(--ac);outline-offset:3px}
+.telegram-ui-note{padding:3px 2px 0;color:var(--mu);font-size:9px;line-height:1.45;text-align:center}
+@media(max-width:390px){.telegram-notifications-card{padding:13px}.telegram-category{padding:10px}.telegram-category-toggle .next-match-title{font-size:10px}.telegram-option{font-size:9px}}
