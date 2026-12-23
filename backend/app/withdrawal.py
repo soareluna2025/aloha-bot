@@ -1,17 +1,27 @@
-"""Automatic withdrawal, SIMULATION ONLY.
+"""Automatic withdrawal of the surplus above the reserve: REAL transfers.
 
-Saves the card settings, and at each interval computes what would be withdrawn and notes it.
-This module has no transfer, order, approval or bridge call: no money can move from here.
+pUSD is sent from the Deposit Wallet to a Polymarket Bridge address, which delivers native USDC
+on Polygon to an address configured on the server.
+
+Safety rules:
+- nothing is sent until the card is activated with this version (old simulation settings do not count);
+- one transfer at a time: a new one waits until the previous one is finished;
+- the intent is stored before sending, and an uncertain transfer is never retried by itself;
+- any doubtful outcome switches the automation off and says so on Telegram.
+
+CLI: python -m backend.app.withdrawal list | resolve ID
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Any, Awaitable, Callable
 
+from . import polymarket_bridge as bridge
 from .live_trading import collateral_usdc_from_base_units
 from .private_market_data import to_plain
 
@@ -19,14 +29,25 @@ LOGGER = logging.getLogger(__name__)
 
 INTERVAL_HOURS = (1, 2, 3, 4, 5, 6, 12, 24)
 WALLETS = ("Exodus", "Wirex")
-MINIMUM_AMOUNT = Decimal("1")
+MINIMUM_AMOUNT = Decimal("2")  # below the Bridge minimum the money would stay stuck
+MAXIMUM_AMOUNT = Decimal("5000")  # per transfer; the rest goes at the next interval
 POLL_SECONDS = 30
+LATE_AFTER = timedelta(hours=1)
+OPEN_STATUSES = ("sending", "sent", "unknown")
+NOT_SENT_ERRORS = ("RequestRejectedError", "UserInputError", "SigningError")
 
 _SCHEMA = """CREATE TABLE IF NOT EXISTS withdrawal_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), reserve_usdc TEXT NOT NULL, interval_hours INTEGER NOT NULL,
     wallet TEXT, enabled INTEGER NOT NULL DEFAULT 0, next_run_at_utc TEXT,
-    last_run_at_utc TEXT, last_result TEXT
+    last_run_at_utc TEXT, last_result TEXT, armed_mode TEXT
 )"""
+_TRANSFERS = """CREATE TABLE IF NOT EXISTS withdrawal_transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at_utc TEXT NOT NULL, amount_usdc TEXT NOT NULL,
+    wallet TEXT NOT NULL, recipient TEXT NOT NULL, bridge_address TEXT NOT NULL,
+    status TEXT NOT NULL, transaction_id TEXT, tx_hash TEXT, late_notified INTEGER NOT NULL DEFAULT 0
+)"""
+
+Notify = Callable[[str, str], Any]
 
 
 def _utc_now() -> datetime:
@@ -37,11 +58,22 @@ def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _parse(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def _row(database: Any) -> dict[str, Any]:
     with database.connection() as conn:
         conn.execute(_SCHEMA)
+        conn.execute(_TRANSFERS)
+        if "armed_mode" not in {item[1] for item in conn.execute("PRAGMA table_info(withdrawal_settings)")}:
+            conn.execute("ALTER TABLE withdrawal_settings ADD COLUMN armed_mode TEXT")
         conn.execute("INSERT OR IGNORE INTO withdrawal_settings (id, reserve_usdc, interval_hours) VALUES (1, '1000', 2)")
         return dict(conn.execute("SELECT * FROM withdrawal_settings WHERE id=1").fetchone())
+
+
+def _armed(row: dict[str, Any]) -> bool:
+    return bool(row["enabled"]) and row["armed_mode"] == "real"
 
 
 def _update(database: Any, **values: Any) -> None:
@@ -51,24 +83,44 @@ def _update(database: Any, **values: Any) -> None:
         conn.execute(f"UPDATE withdrawal_settings SET {columns} WHERE id=1", tuple(values.values()))
 
 
+def transfers(database: Any, *, only_open: bool = False, limit: int = 20) -> list[dict[str, Any]]:
+    _row(database)
+    where = f"WHERE status IN ({','.join('?' * len(OPEN_STATUSES))})" if only_open else ""
+    with database.connection() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM withdrawal_transfers {where} ORDER BY id DESC LIMIT ?",
+            (*(OPEN_STATUSES if only_open else ()), limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _set_transfer(database: Any, transfer_id: int, **values: Any) -> None:
+    columns = ", ".join(f"{name}=?" for name in values)
+    with database.connection() as conn:
+        conn.execute(f"UPDATE withdrawal_transfers SET {columns} WHERE id=?", (*values.values(), transfer_id))
+
+
 def _address(wallet: str | None) -> str | None:
     """Destination addresses come only from the server environment, never from the browser."""
     if wallet not in WALLETS:
         return None
-    return os.getenv(f"ALOHABOT_WITHDRAW_ADDRESS_{wallet.upper()}", "").strip() or None
+    value = os.getenv(f"ALOHABOT_WITHDRAW_ADDRESS_{wallet.upper()}", "").strip()
+    return value if bridge.is_address(value) else None
 
 
 def status(database: Any) -> dict[str, Any]:
     row = _row(database)
     address = _address(row["wallet"])
+    pending = transfers(database, only_open=True, limit=1)
     return {
-        "mode": "simulation",
+        "mode": "real",
         "reserve_usdc": row["reserve_usdc"], "interval_hours": row["interval_hours"],
-        "wallet": row["wallet"], "enabled": bool(row["enabled"]),
+        "wallet": row["wallet"], "enabled": _armed(row),
         "network": "Polygon", "token": "USDC",
         "address_masked": f"{address[:6]}…{address[-4:]}" if address else None,
         "next_run_at_utc": row["next_run_at_utc"], "last_run_at_utc": row["last_run_at_utc"],
-        "last_result": row["last_result"],
+        "last_result": row["last_result"] if row["armed_mode"] == "real" else None,
+        "pending_amount_usdc": pending[0]["amount_usdc"] if pending else None,
     }
 
 
@@ -86,49 +138,157 @@ def save(database: Any, payload: dict[str, Any], now: datetime | None = None) ->
     wallet = payload.get("wallet")
     if wallet not in WALLETS:
         raise ValueError("Alege portofelul destinație.")
+    if _address(wallet) is None:
+        raise ValueError(f"Adresa {wallet} nu este configurată corect pe server.")
     stake = database.get_bot_settings()
     if stake.get("stake_mode") == "fixed" and reserve < Decimal(str(stake.get("stake_amount_usdc"))):
         raise ValueError(f"Soldul păstrat trebuie să fie cel puțin cât miza ({stake.get('stake_amount_usdc')} USDC).")
     current = now or _utc_now()
     _update(database, reserve_usdc=str(reserve), interval_hours=interval, wallet=wallet, enabled=1,
+            armed_mode="real", last_result=None,
             next_run_at_utc=_iso(current + timedelta(hours=interval)))
     return status(database)
 
 
 def stop(database: Any) -> dict[str, Any]:
+    """Stops future transfers; one already sent is still followed to its end."""
     _update(database, enabled=0, next_run_at_utc=None)
     return status(database)
 
 
-async def run_once(database: Any, sdk: Any, now: datetime, notify: Callable[[str, str], Any]) -> str | None:
-    """One due simulation; returns the text noted, or None when nothing is due."""
+def resolve(database: Any, transfer_id: int) -> bool:
+    """Manual closing of an uncertain transfer, after it was checked by hand."""
+    _row(database)
+    with database.connection() as conn:
+        cursor = conn.execute(
+            "UPDATE withdrawal_transfers SET status='resolved' WHERE id=? AND status IN ('sending','sent','unknown')",
+            (transfer_id,))
+    return cursor.rowcount == 1
+
+
+def _halt(database: Any, transfer_id: int, state: str, text: str, notify: Notify) -> str:
+    _set_transfer(database, transfer_id, status=state)
+    _update(database, enabled=0, next_run_at_utc=None, last_result=text)
+    notify(f"withdraw:v1:{transfer_id}:{state}", f"ALOHA-BOT — RETRAGERE OPRITĂ. {text}")
+    return text
+
+
+async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
+                   bridge_api: Any = bridge) -> str | None:
+    """One due withdrawal; returns the text noted, or None when nothing is due."""
     row = _row(database)
-    if not row["enabled"] or not row["next_run_at_utc"]:
+    if not _armed(row) or not row["next_run_at_utc"] or now < _parse(row["next_run_at_utc"]):
         return None
-    if now < datetime.fromisoformat(row["next_run_at_utc"].replace("Z", "+00:00")):
-        return None
-    amount = Decimal("0")
-    if (database.live_open_positions() or database.live_orders_requiring_reconciliation()
-            or await sdk.list_wallet_open_orders_all()):
-        result = "Amânat: există o poziție sau un ordin deschis."
-    else:
+    # Scheduled first: whatever happens below, the next attempt is one interval away.
+    _update(database, last_run_at_utc=_iso(now),
+            next_run_at_utc=_iso(now + timedelta(hours=row["interval_hours"])))
+
+    def note(text: str) -> str:
+        _update(database, last_result=text)
+        return text
+
+    if transfers(database, only_open=True, limit=1):
+        return note("Amânat: retragerea anterioară nu este încă încheiată.")
+    try:
+        if (database.live_open_positions() or database.live_orders_requiring_reconciliation()
+                or await sdk.list_wallet_open_orders_all()):
+            return note("Amânat: există o poziție sau un ordin deschis.")
+        reserve = Decimal(row["reserve_usdc"])
+        stake = database.get_bot_settings()
+        if stake.get("stake_mode") == "fixed":
+            reserve = max(reserve, Decimal(str(stake.get("stake_amount_usdc"))))
         balance = to_plain(await sdk.get_collateral_balance_allowance())
         available = collateral_usdc_from_base_units(balance.get("balance"))
-        amount = (available - Decimal(row["reserve_usdc"])).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        amount = min(available - reserve, MAXIMUM_AMOUNT).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
         if amount < MINIMUM_AMOUNT:
-            amount = Decimal("0")
-            result = f"Nimic de retras: sold liber {available:.2f} USDC."
-        else:
-            result = f"Ar fi retras {amount} USDC în {row['wallet']} (simulare)."
-    _update(database, last_run_at_utc=_iso(now), last_result=result,
-            next_run_at_utc=_iso(now + timedelta(hours=row["interval_hours"])))
-    if amount > 0:
-        notify(f"withdraw-sim:v1:{_iso(now)}", "ALOHA-BOT — SIMULARE retragere. " + result + " Nu s-a mutat niciun ban.")
-    return result
+            return note(f"Nimic de retras: sold liber {available:.2f} USDC.")
+        if not sdk.can_redeem:
+            raise RuntimeError("Cheia Relayer nu este configurată.")
+        recipient = _address(row["wallet"])
+        if recipient is None:
+            raise RuntimeError(f"Adresa {row['wallet']} nu este configurată corect.")
+        minimum = await bridge_api.usdc_minimum_usd()
+        if minimum is not None and amount < Decimal(str(minimum)):
+            return note(f"Nimic de retras: {amount} USDC este sub minimul Bridge ({minimum}).")
+        target = await bridge_api.withdrawal_address(sdk.wallet_address, recipient)
+    except Exception as exc:
+        LOGGER.warning("Withdrawal preparation failed: %s", type(exc).__name__)
+        text = f"Retragere nereușită înainte de trimitere ({type(exc).__name__}: {str(exc)[:150]}). Nu s-a mutat niciun ban."
+        notify(f"withdraw:v1:prepare:{_iso(now)}", "ALOHA-BOT — " + text)
+        return note(text)
+
+    current = _row(database)
+    if not _armed(current) or current["wallet"] != row["wallet"] or current["reserve_usdc"] != row["reserve_usdc"]:
+        return note("Anulat: setările s-au schimbat în timpul pregătirii.")
+    with database.connection() as conn:
+        transfer_id = conn.execute(
+            """INSERT INTO withdrawal_transfers
+               (created_at_utc,amount_usdc,wallet,recipient,bridge_address,status)
+               VALUES (?,?,?,?,?,'sending')""",
+            (_iso(now), str(amount), row["wallet"], recipient, target),
+        ).lastrowid
+    label = f"{amount} USDC către {row['wallet']} (#{transfer_id})"
+    try:
+        handle = await sdk.transfer_erc20(
+            token_address=bridge.PUSD_TOKEN, recipient_address=target,
+            amount=int(amount * 1_000_000),
+        )
+        _set_transfer(database, transfer_id, transaction_id=handle.transaction_id)
+        outcome = await handle.wait()
+    except Exception as exc:
+        name = type(exc).__name__
+        LOGGER.warning("Withdrawal transfer %s failed: %s", transfer_id, name)
+        if name in NOT_SENT_ERRORS or name == "TransactionFailedError":
+            return _halt(database, transfer_id, "failed",
+                         f"{label}: transfer respins ({name}: {str(exc)[:150]}).", notify)
+        return _halt(database, transfer_id, "unknown",
+                     f"{label}: rezultat nesigur ({name}). Verifică soldul înainte de orice altceva.", notify)
+    _set_transfer(database, transfer_id, status="sent", tx_hash=str(outcome.transaction_hash))
+    notify(f"withdraw:v1:{transfer_id}:sent",
+           f"ALOHA-BOT — RETRAGERE trimisă: {label}. Tx {outcome.transaction_hash}. Aștept confirmarea Bridge.")
+    return note(f"Trimis {label}. Aștept confirmarea Bridge.")
+
+
+async def follow_transfers(database: Any, now: datetime, notify: Notify, *, bridge_api: Any = bridge) -> bool:
+    """Ask the Bridge about unfinished transfers. Returns True when something changed."""
+    changed = False
+    for item in transfers(database, only_open=True):
+        transfer_id, state = item["id"], item["status"]
+        label = f"{item['amount_usdc']} USDC către {item['wallet']} (#{transfer_id})"
+        if state == "sending":  # left over from a restart in the middle of a send
+            _halt(database, transfer_id, "unknown",
+                  f"{label}: serviciul s-a oprit în timpul trimiterii. Verifică soldul.", notify)
+            changed, state = True, "unknown"
+        created = _parse(item["created_at_utc"])
+        try:
+            found = await bridge_api.transactions(item["bridge_address"])
+        except Exception as exc:
+            LOGGER.warning("Bridge status failed: %s", type(exc).__name__)
+            found = []
+        # The Bridge may reuse an address, so only this amount sent after this intent counts.
+        units = str(int(Decimal(item["amount_usdc"]) * 1_000_000))
+        states = {
+            str(entry.get("status")) for entry in found
+            if str(entry.get("fromAmountBaseUnit")) == units
+            and (entry.get("createdTimeMs") or 0) >= (created.timestamp() - 60) * 1000
+        }
+        if "COMPLETED" in states:
+            _set_transfer(database, transfer_id, status="completed")
+            _update(database, last_result=f"Finalizat: {label}.")
+            notify(f"withdraw:v1:{transfer_id}:completed", f"ALOHA-BOT — RETRAGERE finalizată: {label}.")
+            changed = True
+        elif "FAILED" in states:
+            _halt(database, transfer_id, "failed", f"{label}: Bridge raportează eșec. Verifică manual.", notify)
+            changed = True
+        elif not item["late_notified"] and now - created > LATE_AFTER:
+            _set_transfer(database, transfer_id, late_notified=1)
+            notify(f"withdraw:v1:{transfer_id}:late",
+                   f"ALOHA-BOT — {label}: neconfirmată de peste o oră. Nu trimit altceva până nu se rezolvă.")
+    return changed
 
 
 async def run_withdrawal_monitor(
-    database: Any, *, notify: Callable[[str, str], Any],
+    database: Any, *, notify: Notify,
     on_change: Callable[[], Awaitable[Any]],
     sdk_factory: Callable[[], Awaitable[Any]] | None = None,
 ) -> None:
@@ -138,9 +298,16 @@ async def run_withdrawal_monitor(
         sdk_factory = PolymarketDepositWalletSDK.connect_from_server_credentials
     while True:
         try:
+            if await follow_transfers(database, _utc_now(), notify):
+                await on_change()
             row = _row(database)
-            if row["enabled"] and row["next_run_at_utc"] and row["next_run_at_utc"] <= _iso(_utc_now()):
-                sdk = await sdk_factory()
+            if _armed(row) and row["next_run_at_utc"] and _parse(row["next_run_at_utc"]) <= _utc_now():
+                try:
+                    sdk = await sdk_factory()
+                except Exception as exc:
+                    _update(database, last_result=f"Conectare Polymarket nereușită ({type(exc).__name__}).",
+                            next_run_at_utc=_iso(_utc_now() + timedelta(hours=row["interval_hours"])))
+                    raise
                 try:
                     if await run_once(database, sdk, _utc_now(), notify) is not None:
                         await on_change()
@@ -149,5 +316,18 @@ async def run_withdrawal_monitor(
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            LOGGER.warning("Withdrawal simulation failed: %s", type(exc).__name__)
+            LOGGER.warning("Withdrawal monitor failed: %s", type(exc).__name__)
         await asyncio.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    from .db import DEFAULT_DB_PATH as path, Database
+
+    command = sys.argv[1:]
+    if command == ["list"]:
+        for item in transfers(Database(path)):
+            print(item["id"], item["created_at_utc"], item["amount_usdc"], item["wallet"], item["status"], item["tx_hash"] or "")
+    elif len(command) == 2 and command[0] == "resolve" and command[1].isdigit():
+        print("resolved" if resolve(Database(path), int(command[1])) else "nothing to resolve")
+    else:
+        raise SystemExit("usage: python -m backend.app.withdrawal list | resolve ID")

@@ -353,5 +353,12 @@ class PolymarketDepositWalletSDK:
         )
         return await handle.wait()
 
+    async def transfer_erc20(self, *, token_address: str, recipient_address: str, amount: int) -> Any:
+        """Money movement: used only by the withdrawal module. Returns the SDK transaction handle."""
+        return await self._client.transfer_erc20(
+            token_address=token_address, recipient_address=recipient_address, amount=amount,
+            metadata="Aloha-Bot withdrawal",
+        )
+
     async def close(self) -> None:
         await self._client.close()

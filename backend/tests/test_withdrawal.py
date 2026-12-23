@@ -1,29 +1,69 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
-from backend.app import withdrawal
+from backend.app import polymarket_bridge, withdrawal
 from backend.app.db import Database
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 SETTINGS = {"reserve_usdc": "1000", "interval_hours": 2, "wallet": "Exodus"}
+WALLET, RECIPIENT, TARGET = "0x" + "1" * 40, "0x" + "2" * 40, "0x" + "3" * 40
+
+
+class TransactionFailedError(Exception):
+    pass
+
+
+class Handle:
+    transaction_id = "relay-1"
+
+    def __init__(self, error):
+        self.error = error
+
+    async def wait(self):
+        if self.error:
+            raise self.error
+        return type("Outcome", (), {"transaction_hash": "0xhash"})()
 
 
 class Sdk:
-    """Only the two reads the simulation may use; anything else raises."""
+    wallet_address = WALLET
+    can_redeem = True
 
-    def __init__(self, usdc, orders=()):
-        self.usdc, self.orders = usdc, list(orders)
+    def __init__(self, usdc, orders=(), error=None):
+        self.usdc, self.orders, self.error, self.sent = usdc, list(orders), error, []
 
     async def get_collateral_balance_allowance(self):
-        return {"balance": str(self.usdc * 1_000_000)}
+        return {"balance": str(int(self.usdc * 1_000_000))}
 
     async def list_wallet_open_orders_all(self):
         return self.orders
+
+    async def transfer_erc20(self, **kwargs):
+        self.sent.append(kwargs)
+        return Handle(self.error)
+
+
+class Bridge:
+    def __init__(self, error=None):
+        self.found, self.error = [], error
+
+    async def usdc_minimum_usd(self):
+        return 2
+
+    async def withdrawal_address(self, wallet, recipient):
+        if self.error:
+            raise self.error
+        return TARGET
+
+    async def transactions(self, address):
+        return self.found
 
 
 class WithdrawalTests(unittest.TestCase):
@@ -31,35 +71,94 @@ class WithdrawalTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.directory.name) / "t.sqlite3")
         self.db.initialize()
-        self.sent = []
+        self.messages = []
+        self.bridge = Bridge()
+        environment = mock.patch.dict(os.environ, {"ALOHABOT_WITHDRAW_ADDRESS_EXODUS": RECIPIENT})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def tearDown(self):
         self.directory.cleanup()
 
+    def notify(self, *message):
+        self.messages.append(message)
+
     def run_at(self, sdk, hours):
         return asyncio.run(withdrawal.run_once(
-            self.db, sdk, NOW + timedelta(hours=hours), lambda *a: self.sent.append(a)))
+            self.db, sdk, NOW + timedelta(hours=hours), self.notify, bridge_api=self.bridge))
 
-    def test_simulates_only_the_surplus_when_due(self):
-        withdrawal.save(self.db, SETTINGS, NOW)
-        self.assertIsNone(self.run_at(Sdk(1250), 1))
-        self.assertIn("250.00 USDC", self.run_at(Sdk(1250), 2))
-        self.assertEqual(len(self.sent), 1)
+    def follow_at(self, hours):
+        return asyncio.run(withdrawal.follow_transfers(
+            self.db, NOW + timedelta(hours=hours), self.notify, bridge_api=self.bridge))
 
-    def test_open_order_or_low_balance_withdraws_nothing(self):
+    def test_sends_only_the_surplus_and_waits_for_the_bridge(self):
         withdrawal.save(self.db, SETTINGS, NOW)
-        self.assertIn("Amânat", self.run_at(Sdk(5000, ["order"]), 2))
-        self.assertIn("Nimic", self.run_at(Sdk(900), 4))
-        self.assertEqual(self.sent, [])
+        sdk = Sdk(1250)
+        self.assertIsNone(self.run_at(sdk, 1))
+        self.run_at(sdk, 2)
+        self.assertEqual(sdk.sent, [{"token_address": polymarket_bridge.PUSD_TOKEN,
+                                     "recipient_address": TARGET, "amount": 250_000_000}])
+        self.assertIn("nu este încă încheiată", self.run_at(sdk, 4))
+        self.assertEqual(len(sdk.sent), 1)
+        old = {"status": "COMPLETED", "fromAmountBaseUnit": "250000000", "createdTimeMs": 1}
+        self.bridge.found = [old]
+        self.assertFalse(self.follow_at(4))
+        self.bridge.found = [old, dict(old, createdTimeMs=int((NOW + timedelta(hours=3)).timestamp() * 1000))]
+        self.assertTrue(self.follow_at(4))
+        self.assertEqual(withdrawal.transfers(self.db)[0]["status"], "completed")
 
-    def test_reserve_below_fixed_stake_is_rejected_and_stop_disables(self):
-        with self.assertRaises(ValueError):
-            withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="1"), NOW)
+    def test_old_simulation_settings_never_send(self):
         withdrawal.save(self.db, SETTINGS, NOW)
+        with self.db.connection() as conn:
+            conn.execute("UPDATE withdrawal_settings SET armed_mode=NULL")
+        self.assertIsNone(self.run_at(Sdk(5000), 10))
+        self.assertFalse(withdrawal.status(self.db)["enabled"])
+
+    def test_nothing_is_sent_when_blocked_low_or_stopped(self):
+        withdrawal.save(self.db, SETTINGS, NOW)
+        for sdk, hours, text in ((Sdk(5000, ["order"]), 2, "Amânat"), (Sdk(1001.99), 4, "Nimic")):
+            self.assertIn(text, self.run_at(sdk, hours))
+            self.assertEqual(sdk.sent, [])
         withdrawal.stop(self.db)
         self.assertIsNone(self.run_at(Sdk(5000), 10))
 
+    def test_amount_is_capped(self):
+        withdrawal.save(self.db, SETTINGS, NOW)
+        sdk = Sdk(100_000)
+        self.run_at(sdk, 2)
+        self.assertEqual(sdk.sent[0]["amount"], 5_000_000_000)
+
+    def test_bridge_failure_before_sending_moves_nothing_and_waits_an_interval(self):
+        withdrawal.save(self.db, SETTINGS, NOW)
+        self.bridge.error = RuntimeError("down")
+        sdk = Sdk(1250)
+        self.assertIn("Nu s-a mutat", self.run_at(sdk, 2))
+        self.assertEqual(sdk.sent, [])
+        self.assertIsNone(self.run_at(sdk, 3))
+
+    def test_uncertain_transfer_stops_and_is_never_retried(self):
+        withdrawal.save(self.db, SETTINGS, NOW)
+        sdk = Sdk(1250, error=TimeoutError())
+        self.run_at(sdk, 2)
+        self.assertFalse(withdrawal.status(self.db)["enabled"])
+        withdrawal.save(self.db, SETTINGS, NOW)
+        self.run_at(sdk, 2)
+        self.assertEqual(len(sdk.sent), 1)
+        self.assertTrue(withdrawal.resolve(self.db, 1))
+
+    def test_rejected_transfer_is_closed_and_stops_the_automation(self):
+        withdrawal.save(self.db, SETTINGS, NOW)
+        self.run_at(Sdk(1250, error=TransactionFailedError()), 2)
+        self.assertEqual(withdrawal.transfers(self.db)[0]["status"], "failed")
+        self.assertFalse(withdrawal.status(self.db)["enabled"])
+
+    def test_bad_settings_are_rejected(self):
+        for change in ({"reserve_usdc": "1"}, {"wallet": "Wirex"}):
+            with mock.patch.dict(os.environ, {"ALOHABOT_WITHDRAW_ADDRESS_WIREX": "abc"}):
+                with self.assertRaises(ValueError):
+                    withdrawal.save(self.db, dict(SETTINGS, **change), NOW)
+
     def test_telegram_message_is_delivered_by_the_outbox(self):
         stamp = "2026-12-23T12:00:00Z"
-        self.assertTrue(self.db.enqueue_telegram_notification("withdraw-sim:v1:x", "m", stamp))
+        self.assertTrue(self.db.enqueue_telegram_notification("withdraw:v1:x", "m", stamp))
         self.assertEqual(len(self.db.claim_telegram_notifications(stamp)), 1)

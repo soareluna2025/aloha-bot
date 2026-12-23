@@ -405,7 +405,7 @@ async def lifespan(_: FastAPI):
     )
     withdrawal_monitor = asyncio.create_task(
         withdrawal.run_withdrawal_monitor(DB, notify=TELEGRAM.enqueue, on_change=broadcast_market_update),
-        name="withdrawal-simulation",
+        name="withdrawal",
     )
     # The engine loop idles while the bot is stopped. With execution off (the default) it only
     # plans entries after START and never sends an order.

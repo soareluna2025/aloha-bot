@@ -1259,12 +1259,14 @@
       text("withdrawalWalletSummary", data.wallet || "Neselectată");
       updateWithdrawalSummary();
     }
-    text("withdrawalSummary", "SIMULARE · " + (data.enabled
+    text("withdrawalSummary", "REAL · " + (data.enabled
       ? formatWithdrawalAmount(data.reserve_usdc) + " · " + data.interval_hours + "h · " + data.wallet
       : "OPRITĂ"));
     text("withdrawalAddress", data.address_masked || "Neconfigurată");
     text("withdrawalNetwork", data.network + " · " + data.token);
-    withdrawalNotice.textContent = "SIMULARE: nu se mută bani. " + (data.last_result
+    withdrawalNotice.textContent = "Transfer REAL, de minimum 2 USDC. " + (data.pending_amount_usdc
+      ? "În curs: " + data.pending_amount_usdc + " USDC. "
+      : "") + (data.last_result
       ? "Ultima verificare: " + data.last_result
       : (data.enabled ? "Prima verificare după intervalul ales." : ""));
     $("withdrawalStop").disabled = !data.enabled || withdrawalPending;
@@ -1289,11 +1291,15 @@
       await refresh();
     }
   }
-  $("withdrawalActivate").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal", "PUT", JSON.stringify({
-    reserve_usdc: withdrawalReserve.value,
-    interval_hours: withdrawalIntervals[Number(withdrawalFrequency.value)],
-    wallet: selectedWithdrawalWallet()
-  }), "Salvat. Simularea este activă."));
+  $("withdrawalActivate").addEventListener("click", () => {
+    const wallet = selectedWithdrawalWallet();
+    const hours = withdrawalIntervals[Number(withdrawalFrequency.value)];
+    if (wallet && !window.confirm("Bani reali: tot ce depășește " + formatWithdrawalAmount(withdrawalReserve.value) +
+      " pleacă automat în " + wallet + ", la fiecare " + hours + "h. Activezi?")) return;
+    sendWithdrawal("/api/v1/withdrawal", "PUT", JSON.stringify({
+      reserve_usdc: withdrawalReserve.value, interval_hours: hours, wallet
+    }), "Salvat. Retragerea reală este activă.");
+  });
   $("withdrawalStop").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal/stop", "POST", undefined, "Automatizarea a fost oprită."));
   updateWithdrawalSummary();
   $("loginForm").addEventListener("submit", event => {
