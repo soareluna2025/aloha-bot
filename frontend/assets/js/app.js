@@ -1301,6 +1301,46 @@
     }), "Salvat. Retragerea reală este activă.");
   });
   $("withdrawalStop").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal/stop", "POST", undefined, "Automatizarea a fost oprită."));
+
+  // TELEGRAM NOTIFICATIONS: frontend-only controls. No API, persistence or Telegram calls.
+  const telegramMainToggle = $("telegramNotificationsToggle");
+  const telegramMainContent = $("telegramNotificationsContent");
+  telegramMainToggle.addEventListener("click", () => {
+    const expanded = telegramMainToggle.getAttribute("aria-expanded") !== "true";
+    telegramMainContent.hidden = !expanded;
+    telegramMainToggle.setAttribute("aria-expanded", String(expanded));
+    telegramMainToggle.classList.toggle("is-expanded", expanded);
+  });
+  [
+    ["telegramInfrastructureToggle", "telegramInfrastructureContent"],
+    ["telegramActionsToggle", "telegramActionsContent"],
+    ["telegramSafetyToggle", "telegramSafetyContent"]
+  ].forEach(([toggleId, contentId]) => {
+    const toggle = $(toggleId);
+    const content = $(contentId);
+    toggle.addEventListener("click", () => {
+      const expanded = toggle.getAttribute("aria-expanded") !== "true";
+      content.hidden = !expanded;
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.classList.toggle("is-expanded", expanded);
+    });
+  });
+  document.querySelectorAll(".telegram-category").forEach(category => {
+    const categoryToggle = category.querySelector(".telegram-category-enabled");
+    const options = Array.from(category.querySelectorAll(".telegram-option-input"));
+    categoryToggle.addEventListener("change", () => {
+      options.forEach(option => { option.checked = categoryToggle.checked; });
+    });
+    options.forEach(option => option.addEventListener("change", () => {
+      categoryToggle.checked = options.every(item => item.checked);
+      categoryToggle.indeterminate = options.some(item => item.checked) && !categoryToggle.checked;
+    }));
+  });
+  $("telegramMasterToggle").addEventListener("change", event => {
+    // Master switch is an independent global gate; individual choices are preserved.
+    event.currentTarget.setAttribute("aria-checked", String(event.currentTarget.checked));
+  });
+
   updateWithdrawalSummary();
   $("loginForm").addEventListener("submit", event => {
     event.preventDefault();
