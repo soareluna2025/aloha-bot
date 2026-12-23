@@ -466,7 +466,7 @@ app.include_router(polymarket_account_router)
 
 
 class DashboardSockets:
-    BROADCAST_INTERVAL_SECONDS = 1.0
+    BROADCAST_INTERVAL_SECONDS = 0.3
 
     def __init__(self) -> None:
         self.clients: set[WebSocket] = set()
@@ -591,7 +591,7 @@ def dashboard_snapshot() -> dict:
         state=str(bot_status.get("state") or "stopped"), blockers=bot_status.get("start_blockers") or [],
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
         matches=data.get("selected_matches") or [], orders=orders,
-        has_position=bool(DB.live_open_positions()),
+        has_position=bool(DB.live_open_positions()), wallet_blocker=LIVE_ENGINE.wallet_blocker,
     )
     data["bot"] = bot_status
     data["paper"] = PAPER.status()

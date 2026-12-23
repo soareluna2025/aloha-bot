@@ -20,6 +20,7 @@ from .live_trading import (
     is_trade_for_order,
 )
 from .match_eligibility import within_selection_window
+from .paper import evaluate_entry_candidate
 from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
     fetch_geoblock_state,
@@ -29,6 +30,8 @@ from .private_market_data import PrivateMarketData, default_market_data, to_plai
 LOGGER = logging.getLogger(__name__)
 # With execution off the entry scan resolves every queued market; keep it well below CLOB rate limits.
 DRY_RUN_SCAN_SECONDS = 15
+# With execution on, the price has to be seen while it is still inside the one-cent entry window.
+LIVE_SCAN_SECONDS = 1
 # A resting BUY is pulled when AlohaScan has been silent for this long (placing needs 30 s).
 RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
 # Pause before re-sending an order for the same match or position after an attempt.
@@ -141,6 +144,8 @@ class LiveTradingEngine:
         self._last_stop_cancel_at: datetime | None = None
         self._last_attempt: dict[str, datetime] = {}
         self._wake_event = asyncio.Event()
+        # Why the wallet blocks every entry (shown on the dashboard); None when it does not.
+        self.wallet_blocker: str | None = None
         # match id -> (attempts used, time of the last one) after a rejected BUY
         self._rejected_buys: dict[str, tuple[int, datetime]] = {}
 
@@ -599,7 +604,7 @@ class LiveTradingEngine:
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
         if self._bot_state() != "running":
             return
-        scan_interval = 3 if self.execution_enabled else DRY_RUN_SCAN_SECONDS
+        scan_interval = LIVE_SCAN_SECONDS if self.execution_enabled else DRY_RUN_SCAN_SECONDS
         if (
             self._last_entry_scan_at is not None
             and (now - self._last_entry_scan_at).total_seconds() < scan_interval
@@ -624,35 +629,63 @@ class LiveTradingEngine:
             if (now - self._rejected_buys[held][1]).total_seconds() < ORDER_RETRY_SECONDS:
                 return
             matches = [item for item in matches if str(item.get("source_match_id") or "") == held]
-        wallet_orders = await sdk.list_wallet_open_orders_all()
+        # Judge every match on AlohaScan data first: only those that pass cost a Polymarket read.
+        candidates = []
+        for match in matches:
+            source_id = str(match.get("source_match_id") or "")
+            reason = self._match_blocker(match, now)
+            if reason is None:
+                candidates.append(match)
+                continue
+            self.last_entry_decisions[source_id] = {"eligible": False, "reason": reason, "at_utc": now_text}
+            if source_id == held:
+                self._spend_attempt(source_id, now)
+        if not candidates:
+            return
+        wallet_orders, wallet_positions, balance = await asyncio.gather(
+            sdk.list_wallet_open_orders_all(),
+            sdk.list_positions_all(),
+            sdk.get_collateral_balance_allowance(),
+            return_exceptions=True,
+        )
         if self._bot_state() != "running":
             return
+        for result in (wallet_orders, wallet_positions, balance):
+            if isinstance(result, BaseException):
+                LOGGER.error("LIVE entry blocked, wallet could not be verified: %s", type(result).__name__)
+                return
         if wallet_orders:
-            self._enqueue_error("wallet", "untracked_open_orders")
+            self.wallet_blocker = "untracked_open_orders"
+            self._enqueue_error("wallet", self.wallet_blocker)
             return
         try:
-            wallet_positions = await sdk.list_positions_all()
-            if self._bot_state() != "running":
-                return
-            if self._has_untracked_wallet_positions(wallet_positions):
-                self._enqueue_error("wallet", "untracked_positions_or_share_mismatch")
-                return
-        except Exception:
+            untracked = self._has_untracked_wallet_positions(wallet_positions)
+        except ValueError:
             LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
             return
-        balance_data = _balance_data(await sdk.get_collateral_balance_allowance())
-        if self._bot_state() != "running":
+        if untracked:
+            self.wallet_blocker = "untracked_positions_or_share_mismatch"
+            self._enqueue_error("wallet", self.wallet_blocker)
             return
-        available = collateral_usdc_from_base_units(balance_data.get("balance"))
+        self.wallet_blocker = None
+        available = collateral_usdc_from_base_units(_balance_data(balance).get("balance"))
         settings = self.database.get_bot_settings()
         # One authenticated read-only client resolves every match; no public endpoint exists.
         try:
-            markets = await self.market_data_factory(sdk).resolve_markets(matches)
+            markets = await self.market_data_factory(sdk).resolve_markets(candidates)
         except Exception as exc:
             LOGGER.exception("LIVE market data unavailable: %s", type(exc).__name__)
             return
         if self._bot_state() != "running":
             return
+        # Reading prices takes time: re-read the matches and the clock, or a price fetched
+        # after the old "now" counts as not fresh and nothing is ever bought.
+        current = {str(item.get("source_match_id") or ""): item
+                   for item in self.database.eligible_selected_matches()}
+        matches = [current[key] for key in
+                   (str(item.get("source_match_id") or "") for item in candidates) if key in current]
+        now = _utc_now()
+        now_text = _iso(now)
         for match in matches:
             if self._bot_state() != "running":
                 return
@@ -667,6 +700,8 @@ class LiveTradingEngine:
                     "reason": str((market or {}).get("reason") or "market_not_resolved"),
                     "at_utc": now_text,
                 }
+                if source_id == held:
+                    self._spend_attempt(source_id, now)
                 continue
             try:
                 plan = plan_limit_entry(match, market, settings, available, now)
@@ -688,7 +723,7 @@ class LiveTradingEngine:
             if not plan.decision.eligible:
                 if source_id == held:
                     # Conditions not met at retry time: that attempt is spent too.
-                    self._rejected_buys[source_id] = (used + 1, now)
+                    self._spend_attempt(source_id, now)
                 continue
             if not self.execution_enabled:
                 LOGGER.info("LIVE entry would be placed for %s (execution disabled)", source_id)
@@ -734,6 +769,16 @@ class LiveTradingEngine:
                 else:
                     self._rejected_buys.pop(source_id, None)
             return
+
+    def _spend_attempt(self, source_id: str, now: datetime) -> None:
+        self._rejected_buys[source_id] = (self._rejected_buys.get(source_id, (0, now))[0] + 1, now)
+
+    def _match_blocker(self, match: dict[str, Any], now: datetime) -> str | None:
+        """The match-only entry rules; None means its market is worth reading."""
+        decision = evaluate_entry_candidate(
+            match, None, now,
+            max_live_minute=int(self.database.get_bot_settings()["exclude_minute"]))
+        return None if decision.reason == "market_data_missing" else decision.reason
 
     def _may_attempt(self, key: str, now: datetime) -> bool:
         previous = self._last_attempt.get(key)

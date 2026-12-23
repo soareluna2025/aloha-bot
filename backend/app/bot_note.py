@@ -46,7 +46,7 @@ def _side(order: dict[str, Any]) -> str:
 def bot_note(
     *, state: str, blockers: list[str], gate_blocker: str | None,
     decisions: dict[str, dict[str, Any]], matches: list[dict[str, Any]],
-    orders: list[dict[str, Any]], has_position: bool,
+    orders: list[dict[str, Any]], has_position: bool, wallet_blocker: str | None = None,
 ) -> str:
     if state == "starting":
         return "Se verifică contul înainte de pornire."
@@ -66,12 +66,28 @@ def bot_note(
         return "Are o poziție deschisă: nu cumpără alt meci până se închide."
     if gate_blocker:
         return "Polymarket nu permite tranzacționarea acum."
+    if wallet_blocker == "untracked_open_orders":
+        return "Nu cumpără: există un ordin în cont pe care nu l-a pus botul."
+    if wallet_blocker:
+        return "Nu cumpără: există o poziție în cont pe care nu a deschis-o botul."
     if not matches:
         return "Nu are niciun meci în listă."
-    match = matches[0]
+    # Every match is checked; report the one closest to a BUY, not simply the first in the list.
+    def rank(item: dict[str, Any]) -> int:
+        entry = decisions.get(str(item.get("source_match_id") or ""))
+        if entry is None:
+            return 3
+        reason = str(entry.get("reason") or "")
+        if reason in ("match_not_live",):
+            return 2
+        return 1 if reason in ("score_not_0_0", "red_card_present", "minute_limit_reached") else 0
+
+    match = min(matches, key=rank)
     decision = decisions.get(str(match.get("source_match_id") or ""))
     if decision is None:
         return "Verifică meciurile."
     names = " – ".join(str((match.get(side) or {}).get("name") or "?") for side in ("home", "away"))
     reason = str(decision.get("reason") or "")
-    return f"{names}: {_REASONS.get(reason, 'nu îndeplinește condițiile')}."
+    checked = sum(1 for item in matches if str(item.get("source_match_id") or "") in decisions)
+    total = f" (verificate {checked} meciuri)" if checked > 1 else ""
+    return f"{names}: {_REASONS.get(reason, 'nu îndeplinește condițiile')}{total}."

@@ -222,6 +222,10 @@ class MarketBookState:
         return True
 
     # ------------------------------------------------------------------ reading
+    def invalid_reason(self, asset_id: str) -> str | None:
+        book = self._books.get(str(asset_id))
+        return book.invalid if book else None
+
     def snapshot(self, asset_id: str, now: datetime) -> dict[str, Any]:
         book = self._books.get(str(asset_id))
         empty = {"depth_valid": False, "tick_size": None, "best_ask": None, "asks": [],
@@ -307,6 +311,7 @@ class MarketStream:
         self.connected = False
         self.last_error: str | None = None
         self.reconnects = 0
+        self._resync = asyncio.Event()
 
     async def run(self, stop: asyncio.Event) -> None:
         reconciler = (asyncio.create_task(self._reconcile_loop(stop)) if self._reconcile_book else None)
@@ -340,6 +345,7 @@ class MarketStream:
             result = self._client.subscribe(self._spec_factory(assets))
             handle = await result if inspect.isawaitable(result) else result
             self.connected, self.last_error = True, None
+            self._resync.clear()
             closer = asyncio.create_task(self._close_on_stop(stop, handle))
             dropped = int(getattr(handle, "dropped", 0) or 0)
             async for event in handle:
@@ -357,6 +363,8 @@ class MarketStream:
                 if resync:
                     self.last_error = "resync_requested"
                     break
+            if self._resync.is_set():
+                self.last_error = "rest_mismatch"
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # connection lost, rejected, timed out ...
@@ -372,7 +380,12 @@ class MarketStream:
         return delivered
 
     async def _close_on_stop(self, stop: asyncio.Event, handle: Any) -> None:
-        await stop.wait()
+        waiters = [asyncio.ensure_future(stop.wait()), asyncio.ensure_future(self._resync.wait())]
+        try:
+            await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters:
+                waiter.cancel()
         with contextlib.suppress(Exception):
             await handle.close()
 
@@ -385,6 +398,9 @@ class MarketStream:
                 try:
                     rest_book = await self._reconcile_book(asset_id)
                     self._state.reconcile(asset_id, rest_book, self._clock())
+                    # A quiet market sends nothing that would ask for a new snapshot by itself.
+                    if self._state.invalid_reason(asset_id) == "rest_mismatch":
+                        self._resync.set()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
