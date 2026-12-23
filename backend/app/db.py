@@ -314,7 +314,7 @@ class Database:
         return {"status": "connected", "schema_version": version, "journal_mode": journal_mode}
 
     def ingest_aloha_matches(self, matches: list[dict[str, Any]], received_at: str) -> dict[str, int]:
-        inserted = updated = duplicates = stale = 0
+        inserted = updated = duplicates = stale = heartbeats = 0
         eligibility_matches: list[dict[str, Any]] = []
         with self.connection() as conn:
             for match in matches:
@@ -346,6 +346,11 @@ class Database:
                         (payload, source_updated, received_at, match_id),
                     )
                     updated += 1
+                    # Only the time stamp moved: AlohaScan confirming that nothing changed.
+                    if {**previous_payload, "updated_at_utc": None} == {**match, "updated_at_utc": None}:
+                        heartbeats += 1
+                        eligibility_matches.append(match)
+                        continue
                 else:
                     next_order = conn.execute(
                         "SELECT COALESCE(MAX(selection_order), 0) + 1 FROM selected_matches"
@@ -385,11 +390,12 @@ class Database:
                     (match_id, eligibility["state"], eligibility.get("reason"),
                      eligibility.get("goal_detected_at_utc"), received_at),
                 )
-            conn.execute(
-                "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
-                ("aloha_matches_received", json.dumps({"inserted": inserted, "updated": updated,
-                 "duplicates": duplicates, "stale": stale}, separators=(",", ":")), received_at),
-            )
+            if not heartbeats or heartbeats != len(matches):
+                conn.execute(
+                    "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
+                    ("aloha_matches_received", json.dumps({"inserted": inserted, "updated": updated,
+                     "duplicates": duplicates, "stale": stale}, separators=(",", ":")), received_at),
+                )
             conn.execute(
                 """INSERT INTO service_checks(service,status,checked_at_utc,detail)
                    VALUES('aloha_api','connected',?,?)

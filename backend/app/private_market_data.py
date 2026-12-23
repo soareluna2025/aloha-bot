@@ -22,9 +22,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import re
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Any, Awaitable, Callable
 
 from .team_aliases import AliasStore, alias_key
@@ -134,7 +136,13 @@ async def _collect(result: Any) -> list[Any]:
 
 
 def normalize_team(name: Any) -> frozenset[str]:
-    text = unicodedata.normalize("NFKD", str(name or ""))
+    return _normalize_team(str(name or ""))
+
+
+# Every match is compared with every event, so the same names are normalized thousands of times.
+@lru_cache(maxsize=50_000)
+def _normalize_team(name: str) -> frozenset[str]:
+    text = unicodedata.normalize("NFKD", name)
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
     text = _APOSTROPHES.sub("", text)
     tokens = [token for token in re.split(r"[^a-z0-9]+", text) if token]
@@ -509,6 +517,32 @@ def best_ask_display(market: dict[str, Any] | None) -> str:
 
 # --------------------------------------------------------------------------- service
 
+EVENT_CACHE_SECONDS = 60
+
+
+class EventCache:
+    """Event discovery is many pages and takes seconds; prices are read separately and never cached."""
+
+    def __init__(self, ttl_seconds: float = EVENT_CACHE_SECONDS, *, timer: Callable[[], float] = time.monotonic):
+        self._ttl, self._timer = ttl_seconds, timer
+        self._events: list[dict[str, Any]] | None = None
+        self._loaded_at = 0.0
+        self._lock: asyncio.Lock | None = None
+        self._loop: Any = None
+
+    async def get(self, load: Callable[[], Awaitable[list[dict[str, Any]]]]) -> list[dict[str, Any]]:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop, self._lock = loop, asyncio.Lock()
+        async with self._lock:
+            if self._events is None or self._timer() - self._loaded_at >= self._ttl:
+                events = await load()
+                self._events, self._loaded_at = events, self._timer()
+            return self._events
+
+
+_SHARED_EVENTS = EventCache()
+
 def _unmatched(reason: str, **extra: Any) -> dict[str, Any]:
     return {"status": "unmatched", "reason": reason, "market_scope": ALLOWED_MARKET_SCOPE,
             "quote_valid": False, "quote_connection": None, "book": {"depth_valid": False},
@@ -530,8 +564,10 @@ class PrivateMarketData:
         clock: Callable[[], datetime] | None = None,
         concurrency: int = DEFAULT_CONCURRENCY,
         aliases: AliasStore | None = None,
+        event_cache: EventCache | None = None,
     ) -> None:
         self._aliases = aliases
+        self._event_cache = event_cache
         self._client = client
         self._event_filters = dict(event_filters or {})
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -542,8 +578,15 @@ class PrivateMarketData:
 
     async def refresh_events(self) -> list[dict[str, Any]]:
         """One discovery pass; the result is reused for every match in the cycle."""
+        if self._event_cache is not None:
+            return await self._event_cache.get(self._load_events)
+        return await self._load_events()
+
+    async def _load_events(self) -> list[dict[str, Any]]:
         events = await _collect(self._client.list_events(**_with_event_window(self._event_filters, self._clock())))
-        return [item for item in (to_plain(event) for event in events) if isinstance(item, dict)]
+        # Converting thousands of models would freeze the dashboard and the price stream.
+        plain = await asyncio.to_thread(lambda: [to_plain(event) for event in events])
+        return [item for item in plain if isinstance(item, dict)]
 
     async def resolve_market(self, match: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
         source_id = str(match.get("source_match_id") or "")
@@ -666,7 +709,8 @@ DEFAULT_EVENT_FILTERS: dict[str, Any] = {"tag_ids": 100350, "closed": False}
 
 def default_market_data(client: Any) -> "PrivateMarketData":
     # Factory used by the LIVE worker: same read-only client, football-only discovery.
-    return PrivateMarketData(client, event_filters=dict(DEFAULT_EVENT_FILTERS), aliases=AliasStore())
+    return PrivateMarketData(client, event_filters=dict(DEFAULT_EVENT_FILTERS), aliases=AliasStore(),
+                             event_cache=_SHARED_EVENTS)
 
 
 _TEAM_NOISE = frozenset(_TEAM_NOISE) | frozenset({"bsc", "rc", "la", "a"})

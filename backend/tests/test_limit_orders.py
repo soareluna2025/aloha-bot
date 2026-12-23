@@ -197,7 +197,8 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_earliest_kickoff_is_considered_first(self):
         engine = self.start()
         first = self.db.eligible_selected_matches()[0]
-        later = {**first, "source_match_id": "2001", "kickoff_utc": "2999-01-01T00:00:00Z"}
+        later = {**first, "source_match_id": "2001", "source": {"fixture_id": 2001},
+                 "kickoff_utc": "2999-01-01T00:00:00Z"}
         seen = []
 
         class Recording:

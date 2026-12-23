@@ -11,6 +11,8 @@ MIN_EXIT_BID = Decimal("0.99")
 MAX_LIVE_MINUTE = 70
 MAX_MATCH_AGE_SECONDS = 30
 MAX_QUOTE_AGE_SECONDS = 15
+# AlohaScan runs on another server: a stamp a few seconds "in the future" is clock drift, not bad data.
+CLOCK_SKEW_SECONDS = 5
 ALLOWED_MARKET_SCOPE = "over_0_5_goals_yes"
 
 
@@ -39,7 +41,7 @@ def _fresh(value: Any, now: datetime, max_age: int) -> bool:
     if stamp is None:
         return False
     age = (now - stamp).total_seconds()
-    return 0 <= age <= max_age
+    return -CLOCK_SKEW_SECONDS <= age <= max_age
 
 
 @dataclass(frozen=True)
@@ -93,13 +95,13 @@ def evaluate_entry_candidate(
     kickoff = _timestamp(match.get("kickoff_utc"))
     if kickoff is None:
         return EntryDecision(source_id, False, "kickoff_missing_or_invalid", fixture_id=fixture_id)
-    if not _fresh(match.get("updated_at_utc"), current, MAX_MATCH_AGE_SECONDS):
-        return EntryDecision(source_id, False, "match_data_stale_or_unsynchronized", kickoff.isoformat(), fixture_id)
-
     status = str(match.get("status") or "").strip().casefold().replace("-", "_")
     status_short = str(match.get("status_short") or "").strip().upper()
     if status not in {"live", "in_play", "inplay"} and status_short not in {"1H", "2H", "ET", "LIVE"}:
         return EntryDecision(source_id, False, "match_not_live", kickoff.isoformat(), fixture_id)
+
+    if not _fresh(match.get("updated_at_utc"), current, MAX_MATCH_AGE_SECONDS):
+        return EntryDecision(source_id, False, "match_data_stale_or_unsynchronized", kickoff.isoformat(), fixture_id)
 
     score = match.get("score") if isinstance(match.get("score"), dict) else {}
     if score.get("home") != 0 or score.get("away") != 0:
