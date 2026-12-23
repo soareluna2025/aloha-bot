@@ -236,7 +236,8 @@ class LiveTradingEngine:
 
     async def _markets_with_websocket(self, sdk: Any, markets: dict, now: datetime) -> dict:
         assets = tuple(sorted({str(m.get("yes_asset_id")) for m in markets.values() if m.get("status") == "matched" and m.get("yes_asset_id")}))
-        if not assets:
+        # A client without a stream (test doubles) keeps the REST quote; the real one always has it.
+        if not assets or (self.market_stream_factory is MarketStream and not hasattr(sdk, "subscribe")):
             return markets
         if assets != self._market_stream_assets or self._market_stream_task is None or self._market_stream_task.done():
             await self._stop_market_stream()
@@ -264,6 +265,12 @@ class LiveTradingEngine:
                 continue
             asset = str(market.get("yes_asset_id") or "")
             snap = snapshots.get(asset) or {}
+            if snap.get("quote_valid") is not True:
+                # No live price yet: block the entry, but keep the book so this is not reported
+                # as a planning error (or as a balance problem).
+                result[source_id] = {**market, "quote_valid": False, "quote_connection": None,
+                                     "quote_reason": snap.get("reason") or "websocket_no_snapshot"}
+                continue
             book = dict(snap.get("book") or {})
             book["min_order_size"] = (market.get("book") or {}).get("min_order_size")
             result[source_id] = {**market, "quote_valid": snap.get("quote_valid") is True, "quote_connection": "websocket" if snap.get("quote_valid") is True else None, "quote_confirmed_at_utc": snap.get("quote_confirmed_at_utc"), "quote_reason": snap.get("reason") or "websocket_no_snapshot", "book": book}

@@ -35,6 +35,7 @@ _REASONS = {
     "market_closed_or_status_unknown": "piața este închisă",
     "market_quote_stale_or_unsynchronized": "cotația nu este proaspătă",
     "ask_depth_missing": "nu sunt oferte de vânzare",
+    "market_quote_not_websocket_valid": "prețul live nu a sosit încă",
     "execution_disabled_dry_run": "execuția reală este oprită",
 }
 
