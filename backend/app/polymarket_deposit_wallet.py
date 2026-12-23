@@ -354,7 +354,7 @@ class PolymarketDepositWalletSDK:
                 if attempt + 1 < APPROVAL_RPC_ATTEMPTS:
                     await asyncio.sleep(APPROVAL_RPC_RETRY_SECONDS)
         if results is None:
-            raise RuntimeError("Unable to verify required Polymarket approvals through RPC.") from last_error
+            raise last_error
         if not isinstance(results, (list, tuple)) or len(results) != len(required):
             raise RuntimeError("Polymarket returned an incomplete targeted approval response.")
 
