@@ -14,8 +14,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
-from . import incidents, withdrawal
-from .alerts import with_runbook
+from . import incidents, telegram_texts, withdrawal
+from .alerts import BOT_COMMANDS, WATCHDOG_COMMANDS
 from .notifications import notify_id
 
 LOGGER = logging.getLogger(__name__)
@@ -26,12 +26,12 @@ WATCHDOG_STALE_SECONDS = 300
 BALANCE_TOLERANCE = Decimal("0.05")
 BALANCE_CONFIRM_SECONDS = 180
 
-# key: (text when down, text when restored)
+# key: (name, explanation when down; None = the outage cannot be announced while it lasts)
 CONNECTIONS = {
-    "aloha_scan": ("Aloha Scan nu mai trimite date", "Aloha Scan trimite din nou date"),
-    "polymarket_api": ("conexiunea cu Polymarket nu funcționează", "conexiunea cu Polymarket a fost restabilită"),
-    "websocket": ("fluxul de prețuri WebSocket este deconectat", "fluxul de prețuri WebSocket a fost restabilit"),
-    "telegram_api": (None, "Telegram a fost restabilit"),
+    "aloha_scan": ("ALOHA SCAN", "Nu mai trimite date"),
+    "polymarket_api": ("POLYMARKET", "Conexiunea nu funcționează"),
+    "websocket": ("WEBSOCKET", "Prețurile live nu mai vin"),
+    "telegram_api": ("TELEGRAM", None),
 }
 
 
@@ -41,10 +41,6 @@ def _decimal(value: Any) -> Decimal | None:
     except (InvalidOperation, TypeError, ValueError):
         return None
     return number if number.is_finite() else None
-
-
-def _money(value: Decimal) -> str:
-    return f"{value:.2f}"
 
 
 def watchdog_status(path: Path, now: float | None = None) -> dict[str, Any]:
@@ -102,12 +98,12 @@ class HealthMonitor:
             if event is None:
                 continue
             kind, seconds = event
-            down, up = CONNECTIONS[key]
+            name, explanation = CONNECTIONS[key]
             lasted = incidents.duration(seconds)
             if kind == "up":
-                self._send(key, "up", f"ALOHA-BOT — {up} (întrerupere de {lasted}).", now)
-            elif down is not None:
-                self._send(key, "down", with_runbook(f"{down} de {lasted}."), now)
+                self._send(key, "up", telegram_texts.connection_up(name, lasted), now)
+            elif explanation is not None:
+                self._send(key, "down", telegram_texts.connection_down(name, explanation, lasted, BOT_COMMANDS), now)
 
     def _readings(self) -> dict[str, bool | None]:
         dashboard = self.database.dashboard()
@@ -139,12 +135,11 @@ class HealthMonitor:
             return
         if event[0] == "down":
             self._send("server_critical", "watchdog-down",
-                       "ALOHA-BOT — supraveghetorul serverului s-a oprit.\n\nRulează în Termius (doar citește) "
-                       "și trimite rezultatul:\n\nComanda 1:\nsudo systemctl status aloha-bot-watchdog.timer "
-                       "aloha-bot-watchdog.service --no-pager", now)
+                       telegram_texts.connection_down("SUPRAVEGHETOR", "Serverul nu mai este verificat",
+                                                      incidents.duration(event[1]), WATCHDOG_COMMANDS), now)
         else:
             self._send("server_critical", "watchdog-up",
-                       "ALOHA-BOT — supraveghetorul serverului funcționează din nou.", now)
+                       telegram_texts.connection_up("SUPRAVEGHETOR", incidents.duration(event[1])), now)
 
     def _total_balance(self) -> Decimal | None:
         account = self._account_status()
@@ -170,8 +165,7 @@ class HealthMonitor:
         event = incidents.observe(state.setdefault("incidents", {}), "funds", healthy, now)
         if event is not None and event[0] == "down":
             self._send("insufficient_funds", "low",
-                       f"ALOHA-BOT — fonduri insuficiente: sold {_money(balance)} USDC, "
-                       f"sunt necesari {_money(needed)} USDC. Botul nu poate cumpăra.", now)
+                       telegram_texts.funds_low(balance, needed), now)
 
     def _check_balance(self, state: dict[str, Any], now: float) -> None:
         """Compare the wallet with what the bot's own fills, redemptions and withdrawals explain."""
@@ -199,11 +193,7 @@ class HealthMonitor:
             return
         state.pop("balance_gap")
         state["balance"] = {"wallet": str(balance), "booked": str(booked)}
-        sign = "+" if gap > 0 else "-"
-        self._send("balance_mismatch", "gap",
-                   f"ALOHA-BOT — soldul s-a schimbat cu {sign}{_money(abs(gap))} USDC fără o operațiune a botului "
-                   f"(sold acum: {_money(balance)} USDC). Poate fi o depunere, o retragere sau un pariu pus de tine; "
-                   "dacă nu, verifică în Polymarket.", now)
+        self._send("balance_mismatch", "gap", telegram_texts.balance_changed(gap, balance), now)
 
 
 async def run_health_monitor(monitor: HealthMonitor) -> None:

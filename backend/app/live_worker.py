@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Callable
 
-from . import control_messages
-from .alerts import with_runbook
+from . import control_messages, notifications, telegram_texts
+from .alerts import BOT_COMMANDS
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import SHARE_DUST, record_outside_sales
 from .live_trading import (
@@ -623,10 +623,7 @@ class LiveTradingEngine:
         self._shortfalls.pop(position_id, None)
         self.telegram.enqueue(
             f"live-sync:v1:aligned:{position_id}:{now_text[:16]}",
-            with_runbook(
-                f"poziția {name} a fost aliniată cu portofelul: {held} -> {remaining} shares. "
-                "Nu am găsit tranzacția de vânzare, deci profitul/pierderea nu este calculat."
-            ),
+            telegram_texts.position_aligned(name, held, remaining, BOT_COMMANDS),
         )
 
     async def close(self) -> None:
@@ -709,21 +706,20 @@ class LiveTradingEngine:
                     found = result.get("reason") != "not_on_polymarket"
                     self.telegram.enqueue(
                         f"live-sync:v1:resolved:{order.get('id')}",
-                        f"ALOHA-BOT — ordinul incert {order.get('side')} a fost clarificat automat: "
-                        + ("există în Polymarket și este urmărit." if found
-                           else "nu a ajuns în Polymarket; botul continuă."),
+                        telegram_texts.order_resolved(
+                            str(order.get("side") or "").upper(), order.get("match_name"), found=found),
                     )
             except Exception as exc:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
                 self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
 
     def _notify_uncertain_order(self, order: dict[str, Any]) -> None:
-        side = "cumpărare" if str(order.get("side") or "").upper() == "BUY" else "vânzare"
+        request = order.get("request_json") or {}
         self.telegram.enqueue(
             f"live-error:v1:uncertain:{order.get('id')}",
-            with_runbook(
-                f"ordin de {side} incert. Botul nu cumpără alt meci până nu este verificat. "
-                "Verifică ordinul în Polymarket."
+            telegram_texts.order_unresolved(
+                str(order.get("side") or "").upper(), order.get("match_name"), BOT_COMMANDS,
+                shares=request.get("size"), price=request.get("price"),
             ),
         )
 
@@ -1161,5 +1157,10 @@ class LiveTradingEngine:
         stamp = _iso(_utc_now())
         # One alert per hour and cause: a fault that returns tomorrow is reported again.
         event_id = f"live-error:v1:{identity}:{reason}:{stamp[:13]}"
-        message = with_runbook(f"eroare LIVE ({reason}).")
-        self.telegram.enqueue(event_id, message)
+        try:
+            name = self.database.match_name_for(identity)
+        except Exception:
+            LOGGER.exception("Could not read the match name for an alert")
+            name = None
+        self.telegram.enqueue(event_id, telegram_texts.engine_error(
+            notifications.option_for(event_id), reason, name, BOT_COMMANDS))

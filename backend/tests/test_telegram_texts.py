@@ -6,10 +6,12 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from xml.etree import ElementTree
 
-from backend.app import control_messages, notifications, telegram_texts
+from backend.app import alerts, control_messages, notifications, telegram_texts
 from backend.app.db import Database
-from backend.app.telegram import TelegramService
+from backend.app.telegram import TelegramRequestError, TelegramService
+from backend.app.telegram_samples import samples
 
 T0 = datetime(2026, 12, 24, 8, 42, tzinfo=timezone.utc)
 
@@ -20,12 +22,12 @@ def at(seconds):
 
 class TextTests(unittest.TestCase):
     def test_the_agreed_buy_text(self):
-        self.assertEqual(telegram_texts.sample_buy(at(0)), "\n".join((
+        self.assertEqual(samples("buy_filled", at(0))[0], "\n".join((
             "🟢 <b>CUMPĂRARE · BUY</b>", "<b>Echipa A – Echipa B</b>", "Investit: <b>6,80 $</b>",
             "Preț: 92¢ · 7,39 shares", "Minut 23' · scor 0–0", "Ora 09:42")))
 
     def test_the_agreed_sell_text(self):
-        self.assertEqual(telegram_texts.sample_sell(at(0)), "\n".join((
+        self.assertEqual(samples("sell_filled", at(0))[0], "\n".join((
             "🔴 <b>VÂNZARE · SELL</b>", "<b>Echipa A – Echipa B</b>", "Profit: <b>+0,52 $ (+7,6%)</b>",
             "Cumpărat 92¢ → vândut 99¢", "Încasat: 7,32 $", "Sold cont: <b>7,32 $</b>", "Ora 09:42")))
 
@@ -54,7 +56,7 @@ class TextTests(unittest.TestCase):
                          "💸💸💸 <b>Exodus</b> 🟢 <b>25,50$</b> 💸💸💸\n✅ Banii au ajuns")
 
     def test_the_start_and_stop_texts(self):
-        start, stop, stop_open = notifications.sample_message("live_control").removeprefix("TEST\n").split("\n\n")
+        start, stop, stop_open = samples("live_control", at(0))
         self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 84¢ · SELL 99¢ · STAKE 5 $",
                                            "Exclude la minutul 65 · 11 meciuri în listă", "Sold cont: <b>7,32 $</b>")))
         self.assertEqual(stop, "🛑 <b>BOT OPRIT</b>\nNicio poziție deschisă\nSold cont: <b>7,32 $</b>")
@@ -66,8 +68,47 @@ class TextTests(unittest.TestCase):
         self.assertIn("Poziție deschisă: <b>A – B</b>", text)
 
     def test_samples_are_what_the_test_button_sends(self):
-        self.assertTrue(notifications.sample_message("buy_filled").startswith("TEST\n🟢"))
-        self.assertNotIn("[[", notifications.sample_message("sell_filled"))
+        for option in notifications.KEYS:
+            text = notifications.sample_message(option)
+            self.assertTrue(text.startswith("🧪 TEST\n\n"), option)
+            self.assertNotIn("[[", text, option)
+            self.assertLess(len(text), 4000, option)
+            self.assert_valid_html(text)
+
+    def assert_valid_html(self, text):
+        root = ElementTree.fromstring("<m>" + text + "</m>")
+        self.assertLessEqual({item.tag for item in root.iter()}, {"m", "b", "code"})
+
+    def test_outside_values_cannot_break_the_formatting(self):
+        nasty = "<b>&\"x</i>"
+        for text in (telegram_texts.order_rejected("BUY", nasty, nasty), telegram_texts.no_event(nasty, [nasty]),
+                     telegram_texts.name_learned(nasty, nasty), telegram_texts.order_uncertain("SELL", nasty, nasty),
+                     telegram_texts.engine_error("safety_block", nasty, nasty, alerts.BOT_COMMANDS)):
+            self.assert_valid_html(text)
+
+    def test_commands_stay_exact_and_copyable(self):
+        for commands in (alerts.BOT_COMMANDS, alerts.NGINX_COMMANDS, alerts.SSL_COMMANDS, alerts.SERVER_COMMANDS):
+            text = telegram_texts.alert("x", "t", commands=commands)
+            self.assertEqual([item.text for item in ElementTree.fromstring("<m>" + text + "</m>").iter("code")], list(commands))
+            for command in commands:
+                self.assertNotIn("\n", command)
+                self.assertIn(command, telegram_texts.plain(text))
+
+    def test_order_problem_texts(self):
+        self.assertEqual(telegram_texts.order_rejected("BUY", "A vs B", "not enough balance", attempt=1), "\n".join((
+            "❌ <b>ORDIN RESPINS · BUY</b>", "<b>A – B</b>", "Motiv: sold sau permisiune insuficientă (not enough balance)",
+            "Încercarea 1 din 3, botul mai încearcă")))
+        self.assertIn("trece la alt meci", telegram_texts.order_rejected("BUY", "A vs B", "x", attempt=3))
+        self.assertIn("încearcă din nou singur", telegram_texts.order_rejected("SELL", "A vs B", "x"))
+        self.assertIn("8,81 shares la 99¢", telegram_texts.order_uncertain("SELL", "A vs B", "x", shares="8.81", price="0.99"))
+        self.assertNotIn("shares", telegram_texts.order_uncertain("SELL", "A vs B", "x"))
+
+    def test_every_known_engine_reason_is_explained(self):
+        text = telegram_texts.engine_error("safety_block", "untracked_open_orders", None, alerts.BOT_COMMANDS)
+        self.assertIn("⛔ <b>AUTOMATIZARE BLOCATĂ</b>", text)
+        self.assertNotIn("Comanda", text)  # only the owner can remove his own orders
+        self.assertIn("Detaliu tehnic: preflight_TimeoutError",
+                      telegram_texts.engine_error("safety_block", "preflight_TimeoutError", None, alerts.BOT_COMMANDS))
 
 
 class GroupingTests(unittest.IsolatedAsyncioTestCase):
@@ -117,6 +158,49 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
         text = control_messages.stopped(self.db)
         self.assertIn("Al Ittihad – Masr", text)
         self.assertIn("Ordinul de vânzare rămâne", text)
+
+    def test_a_lost_position_is_announced_with_its_result(self):
+        self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")
+        self.db.mark_live_position_lost(self.buy["position_id"], at(3600))
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM telegram_outbox WHERE event_id LIKE 'notify:v1:sell_filled:lost:%'").fetchone()
+        self.assertIn("🔻 <b>POZIȚIE PIERDUTĂ</b>\n<b>Al Ittihad – Masr</b>\nRezultat: <b>−4,50 $ (−100%)</b>", row["message"])
+
+    def test_a_won_position_is_announced_with_its_result(self):
+        self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")
+        self.db.mark_live_redeem_started(self.buy["position_id"], at(1))
+        self.db.mark_live_redeem_completed(self.buy["position_id"], "0x1", at(3600))
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM telegram_outbox WHERE event_id LIKE 'live-redeem:v1:%'").fetchone()
+        self.assertIn("Profit: <b>+0,50 $ (+11,1%)</b>\nÎncasat: 5,00 $", row["message"])
+
+    def test_a_rejected_order_counts_its_attempts_since_start(self):
+        self.db.mark_live_order_submission(self.buy["order_id"], status="rejected", exchange_order_id=None,
+                                           response={"message": "not enough balance"}, submitted_at_utc=at(5))
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT message FROM telegram_outbox WHERE event_id LIKE '%:rejected'").fetchone()
+        self.assertIn("Încercarea 1 din 3", row["message"])
+        self.assertIn("Al Ittihad – Masr", row["message"])
+
+    def test_the_match_behind_an_alert_is_found(self):
+        for identity in (self.buy["order_id"], self.buy["position_id"]):
+            self.assertEqual(self.db.match_name_for(identity), "Al Ittihad vs Masr")
+        self.assertIsNone(self.db.match_name_for("execution-gate"))
+
+    async def test_refused_formatting_is_sent_again_as_plain_text(self):
+        service = TelegramService(self.db)
+        self.addAsyncCleanup(service.close)
+        sent = []
+
+        async def request(method, payload=None):
+            sent.append(dict(payload))
+            if "parse_mode" in payload:
+                raise TelegramRequestError("can't parse entities", 400)
+            return {"ok": True, "result": {"message_id": 1}}
+        with patch.object(service, "_request", request), self.assertLogs("backend.app.telegram"):
+            self.assertEqual(await service.send_message("<b>A &amp; B</b>"), "1")
+        self.assertEqual(sent[1]["text"], "A & B")
+        self.assertNotIn("parse_mode", sent[1])
 
     def test_a_failure_keeps_the_headline(self):
         with patch.object(self.db, "live_open_positions", side_effect=RuntimeError("x")), self.assertLogs(level="ERROR"):

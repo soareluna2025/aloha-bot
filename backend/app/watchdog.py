@@ -27,8 +27,9 @@ from pathlib import Path
 from typing import Any
 
 from . import incidents
-from .alerts import with_runbook
+from .alerts import BOT_COMMANDS, NGINX_COMMANDS, SERVER_COMMANDS, SSL_COMMANDS
 from .notifications import MASTER
+from .telegram_texts import alert, connection_down, connection_up, number, plain
 
 SERVICE = os.getenv("WATCHDOG_SERVICE", "aloha-bot-api")
 HEALTH_URL = os.getenv("WATCHDOG_HEALTH_URL", "http://100.119.133.60:8081/health")
@@ -44,16 +45,6 @@ MIN_FREE_DISK = 1024 ** 3
 MIN_MEMORY_SHARE = 0.05
 RESTARTS_LIMIT, RESTARTS_WINDOW = 3, 600
 OUTBOX_LIMIT = 50
-
-NGINX_COMMANDS = ("sudo systemctl status nginx --no-pager", "sudo nginx -t",
-                  'sudo journalctl -u nginx --since "30 min ago" --no-pager | tail -n 40')
-SSL_COMMANDS = ("sudo certbot certificates", 'sudo journalctl -u certbot -u snap.certbot.renew --since "3 days ago" --no-pager | tail -n 40')
-SERVER_COMMANDS = ("df -h /", "free -m", "sudo journalctl -p err --since \"1 hour ago\" --no-pager | tail -n 40")
-
-
-def with_commands(headline: str, commands: tuple[str, ...]) -> str:
-    steps = "\n\n".join(f"Comanda {index}:\n{command}" for index, command in enumerate(commands, 1))
-    return f"ALOHA-BOT — {headline}\n\nRulează în Termius (doar citesc) și trimite rezultatul:\n\n{steps}"
 
 
 # ---- readings -------------------------------------------------------------------------------
@@ -157,51 +148,46 @@ def evaluate(state: dict[str, Any], seen: dict[str, Any], now: float) -> list[tu
     out: list[tuple[str, str]] = []
     open_incidents = state.setdefault("incidents", {})
 
-    def watch(key: str, healthy: bool | None, option: str, down: str, up: str, *,
-              up_option: str | None = None) -> None:
+    def watch(key: str, healthy: bool | None, option: str, name: str, explanation: str,
+              commands: tuple[str, ...], *, state_name: str = "CĂZUT", up_option: str | None = None, up_name: str | None = None) -> None:
         event = incidents.observe(open_incidents, key, healthy, now)
         if event is None:
             return
         lasted = incidents.duration(event[1])
         if event[0] == "down":
-            out.append((option, down.replace("{lasted}", lasted)))
+            out.append((option, connection_down(name, explanation, lasted, commands, state_name)))
         else:
-            out.append((up_option or option, f"ALOHA-BOT — {up} (întrerupere de {lasted})."))
+            out.append((up_option or option, connection_up(up_name or name, lasted)))
 
-    watch("backend", seen["backend"], "backend_api",
-          with_runbook("serviciul botului nu răspunde de {lasted}. Pozițiile și ordinele nu sunt urmărite."),
-          "serviciul botului răspunde din nou")
+    watch("backend", seen["backend"], "backend_api", "BOT",
+          "Serviciul nu răspunde. Pozițiile și ordinele nu sunt urmărite", BOT_COMMANDS)
     _check_restarts(state, seen["restarts"], now, out)
     database = {"ok": True, "error": False}.get(seen["database"])
-    watch("database", database, "server_critical",
-          with_runbook("baza de date a botului nu răspunde de {lasted}."), "baza de date funcționează din nou")
+    watch("database", database, "server_critical", "BAZA DE DATE", "Baza de date a botului nu răspunde", BOT_COMMANDS)
 
     # The port counts only once it was seen open, so an unusual setup cannot raise a false alarm.
     state["port_seen"] = bool(state.get("port_seen") or seen["dashboard_port"])
     dashboard = None
     if seen["nginx"] is not None or state["port_seen"]:
         dashboard = seen["nginx"] is not False and (seen["dashboard_port"] or not state["port_seen"])
-    watch("nginx", dashboard, "nginx_down",
-          with_commands("Nginx s-a oprit de {lasted}. Dashboardul nu se poate deschide.", NGINX_COMMANDS),
-          "conexiunea la dashboard a fost restabilită", up_option="https_restored")
+    watch("nginx", dashboard, "nginx_down", "NGINX", "Dashboardul nu se poate deschide", NGINX_COMMANDS,
+          up_option="https_restored", up_name="DASHBOARD")
 
     _check_certificate(state, seen["ssl_days"], seen["ssl_lifetime"], out)
     if seen["renewal_failed"] and not state.get("renewal_failed"):
-        out.append(("ssl_renewal_failed", with_commands("reînnoirea certificatului SSL a eșuat.", SSL_COMMANDS)))
+        out.append(("ssl_renewal_failed", alert("🔐", "CERTIFICAT SSL", "Reînnoirea automată a eșuat", commands=SSL_COMMANDS)))
     state["renewal_failed"] = seen["renewal_failed"]
 
     free = seen["free_disk"]
-    watch("disk", None if free is None else free >= MIN_FREE_DISK, "server_critical",
-          with_commands(f"spațiu pe disc aproape epuizat: {(free or 0) / 1024 ** 3:.1f} GB liberi.", SERVER_COMMANDS),
-          "spațiul pe disc a revenit la normal")
+    watch("disk", None if free is None else free >= MIN_FREE_DISK, "server_critical", "DISC",
+          f"Aproape epuizat: {number((free or 0) / 1024 ** 3, 1)} GB liberi", SERVER_COMMANDS, state_name="CRITIC")
     memory = seen["memory_share"]
-    watch("memory", None if memory is None else memory >= MIN_MEMORY_SHARE, "server_critical",
-          with_commands(f"memorie aproape epuizată: {(memory or 0) * 100:.0f}% liberă.", SERVER_COMMANDS),
-          "memoria a revenit la normal")
+    watch("memory", None if memory is None else memory >= MIN_MEMORY_SHARE, "server_critical", "MEMORIE",
+          f"Aproape epuizată: {round((memory or 0) * 100)}% liberă", SERVER_COMMANDS, state_name="CRITIC")
 
     if seen["boot_id"]:
         if state.get("boot_id") not in (None, seen["boot_id"]):
-            out.append(("server_critical", "ALOHA-BOT — serverul a fost repornit. Verifică în dashboard starea botului."))
+            out.append(("server_critical", alert("🔄", "SERVER REPORNIT", "Verifică în dashboard dacă botul este pornit.")))
         state["boot_id"] = seen["boot_id"]
     return out
 
@@ -215,7 +201,7 @@ def _check_restarts(state: dict[str, Any], count: int | None, now: float, out: l
     state["restarts"] = log
     if count - log[0][1] >= RESTARTS_LIMIT:
         if not state.get("crash_loop"):
-            out.append(("backend_api", with_runbook("serviciul botului cade și repornește în mod repetat.")))
+            out.append(("backend_api", alert("🔴", "BOT · CADE REPETAT", "Serviciul cade și repornește singur.", commands=BOT_COMMANDS)))
         state["crash_loop"] = True
     elif count == log[0][1]:
         state["crash_loop"] = False
@@ -232,9 +218,10 @@ def _check_certificate(state: dict[str, Any], days: float | None, lifetime: floa
     if step is None or (previous is not None and previous <= step):
         return
     if step == 0:
-        out.append(("ssl_expired", with_commands("certificatul SSL a expirat.", SSL_COMMANDS)))
+        out.append(("ssl_expired", alert("🔐", "CERTIFICAT SSL", "A expirat", commands=SSL_COMMANDS)))
     else:
-        out.append(("ssl_expiring", with_commands(f"certificatul SSL expiră în {max(1, round(days))} zile.", SSL_COMMANDS)))
+        out.append(("ssl_expiring", alert("🔐", "CERTIFICAT SSL", "Expiră într-o zi" if round(days) <= 1
+                                          else f"Expiră în {round(days)} zile", commands=SSL_COMMANDS)))
 
 
 # ---- storage and delivery -------------------------------------------------------------------
@@ -267,20 +254,25 @@ def read_switches(state: dict[str, Any]) -> dict[str, bool]:
     return state.get("switches") or {}
 
 
-def send(text: str) -> bool:
+def send(text: str, *, formatted: bool = True) -> bool:
     token, chat = os.getenv("TELEGRAM_BOT_TOKEN", "").strip(), os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat:
         print("Telegram nu este configurat pentru supraveghetor.", file=sys.stderr)
         return False
     request = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
-        data=json.dumps({"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True}).encode(),
+        data=json.dumps({
+            "chat_id": chat, "text": (text if formatted else plain(text))[:4000], "disable_web_page_preview": True,
+            **({"parse_mode": "HTML"} if formatted else {}),
+        }).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             return json.load(response).get("ok") is True
     except (OSError, ValueError) as exc:
+        if formatted and isinstance(exc, urllib.error.HTTPError) and exc.code == 400:
+            return send(text, formatted=False)  # broken formatting must never cost an alert
         # Never print the exception itself: it can carry the address, which holds the token.
         print("Telegram: trimitere nereușită (" + type(exc).__name__ + ").", file=sys.stderr)
         return False
@@ -324,7 +316,7 @@ def main(arguments: list[str]) -> int:
     deliver(state, messages, now)
     save_state(state)
     if arguments == ["--hello"]:
-        return 0 if send("ALOHA-BOT — supraveghetorul serverului este activ. Verifică la fiecare minut.") else 1
+        return 0 if send(alert("🟢", "SUPRAVEGHETOR · ACTIV", "Verifică serverul la fiecare minut")) else 1
     return 0
 
 

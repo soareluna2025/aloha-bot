@@ -12,6 +12,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
+from . import telegram_texts
 from .market_stream import MarketBookState, MarketStream
 from .match_eligibility import within_selection_window
 from .private_market_data import default_market_data, parse_order_book
@@ -92,12 +93,10 @@ def _notify_names(database: Any, matches: list[dict[str, Any]], results: dict[st
         result = results.get(source_id) or {}
         title = " - ".join(str((match.get(side) or {}).get("name") or "?") for side in ("home_team", "away_team"))
         for learned in result.get("learned_names") or []:
-            enqueue(f"live-error:v1:alias:{source_id}:{learned}",
-                    f"ALOHA-BOT — nume asociat automat la {title}: {learned}. Verifică în Polymarket.", at)
+            enqueue(f"live-error:v1:alias:{source_id}:{learned}", telegram_texts.name_learned(title, learned), at)
         if result.get("candidates"):
             enqueue(f"live-error:v1:nomatch:{source_id}",
-                    f"ALOHA-BOT — fără eveniment Polymarket: {title}. La aceeași oră există:\n"
-                    + "\n".join(result["candidates"]), at)
+                    telegram_texts.no_event(title, list(result["candidates"])), at)
 
 
 async def refresh_once(

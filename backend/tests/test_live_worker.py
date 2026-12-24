@@ -188,7 +188,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.engine.run_once(sdk=self.sdk)
         self.assertEqual(self.sdk.create_calls, [])
         self.assertEqual(self.sdk.post_calls, [])
-        self.assertTrue(any("trading_approvals_missing" in message for _, message in self.telegram.messages))
+        self.assertTrue(any("Lipsesc aprobările de tranzacționare" in message for _, message in self.telegram.messages))
 
     async def test_preflight_allows_existing_position_with_no_free_collateral(self):
         await self._create_open_position()

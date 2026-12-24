@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .telegram_texts import BALANCE_TOKEN, with_balance
+from .telegram_texts import BALANCE_TOKEN, plain, with_balance
 
 LOGGER = logging.getLogger(__name__)
 
@@ -165,7 +165,16 @@ class TelegramService:
         }
         if "<b>" in text and "</b>" in text:
             payload["parse_mode"] = "HTML"
-        result = await self._request("sendMessage", payload)
+        try:
+            result = await self._request("sendMessage", payload)
+        except TelegramRequestError as exc:
+            if exc.status_code != 400 or "parse_mode" not in payload:
+                raise
+            # Broken formatting must never cost an alert: send the same words without it.
+            LOGGER.warning("Telegram refused the formatting; sending plain text: %s", exc)
+            del payload["parse_mode"]
+            payload["text"] = plain(text)[:4000]
+            result = await self._request("sendMessage", payload)
         sent = result.get("result") if isinstance(result, dict) else None
         message_id = sent.get("message_id") if isinstance(sent, dict) else None
         return str(message_id) if message_id is not None else None

@@ -20,7 +20,7 @@ class LiveReadinessExtrasTests(unittest.TestCase):
         engine = LiveTradingEngine(None, None, telegram)
         engine._notify_uncertain_order({"id": "o1", "side": "BUY"})
         self.assertEqual(telegram.sent[0][0], "live-error:v1:uncertain:o1")
-        self.assertIn("cumpărare", telegram.sent[0][1])
+        self.assertIn("ORDIN NECLARIFICAT · BUY", telegram.sent[0][1])
 
     def test_relayer_key_is_optional(self):
         with patch.dict(os.environ, {}, clear=True):

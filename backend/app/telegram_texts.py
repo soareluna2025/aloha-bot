@@ -134,13 +134,6 @@ def stop_message(*, position: str | None, selling: bool) -> str:
     return _lines(STOP_TITLE, details) + "\n[[BALANCE:0]]"
 
 
-def sample_control() -> str:
-    start = start_message(buy_price=Decimal("0.84"), sell_price=Decimal("0.99"), stake=Decimal("5"), minute=65,
-                          matches=11, position=None)
-    return "\n\n".join(with_balance(item, Decimal("7.32")) for item in (
-        start, stop_message(position=None, selling=False), stop_message(position="Echipa A vs Echipa B", selling=True)))
-
-
 def withdrawal_message(wallet: str, amount: Decimal, *, arrived: bool) -> str:
     """Telegram has no text colour, so the green circle marks the amount."""
     text = number(amount).removesuffix(",00")
@@ -150,19 +143,171 @@ def withdrawal_message(wallet: str, amount: Decimal, *, arrived: bool) -> str:
     )
 
 
-def sample_withdrawal() -> str:
-    return "\n\n".join((withdrawal_message("Wirex", Decimal("102"), arrived=False),
-                        withdrawal_message("Exodus", Decimal("102"), arrived=True)))
+def alert(icon: str, title: str, *lines: str | None, commands: tuple[str, ...] = ()) -> str:
+    """The common shape of every warning. ``lines`` are HTML; escape outside values with ``safe``."""
+    text = _lines(f"{icon} <b>{title}</b>", *lines)
+    if commands:
+        steps = "\n\n".join(f"Comanda {index}:\n<code>{html.escape(command, quote=False)}</code>"
+                            for index, command in enumerate(commands, 1))
+        text += "\n\nRulează în Termius (doar citesc) și trimite rezultatul. Atinge o comandă ca să o copiezi.\n\n" + steps
+    return text
 
 
-def sample_buy(at_utc: str) -> str:
-    return buy_message(name="Echipa A vs Echipa B", invested=Decimal("6.7988"), price=Decimal("0.92"),
-                       shares=Decimal("7.39"), at_utc=at_utc,
-                       match={"status": "live", "minute": 23, "score": {"home": 0, "away": 0}})
+def safe(value: Any, limit: int = 300) -> str:
+    return html.escape(str(value)[:limit], quote=False)
 
 
-def sample_sell(at_utc: str) -> str:
-    return with_balance(sell_message(
-        name="Echipa A vs Echipa B", received=Decimal("7.3161"), price=Decimal("0.99"), shares=Decimal("7.39"),
-        at_utc=at_utc, cost=Decimal("6.7988"), entry_price=Decimal("0.92"), remaining=Decimal("0"),
-    ), Decimal("7.32"))
+def plain(text: str) -> str:
+    """The same message without formatting, for when Telegram refuses the HTML."""
+    return html.unescape(re.sub(r"</?(?:b|code)>", "", text))
+
+
+def _bold_match(name: str | None) -> str | None:
+    return f"<b>{match_title(name)}</b>" if name else None
+
+
+# ---- orders -----------------------------------------------------------------------------------
+
+def _reason(text: str) -> str:
+    lowered = text.casefold()
+    for needle, meaning in (
+        ("not enough balance", "sold sau permisiune insuficientă"), ("minimum", "sub minimul Polymarket"),
+        ("min size", "sub minimul Polymarket"), ("tick", "preț neacceptat de piață"),
+        ("orderbook", "piața nu mai acceptă ordine"), ("closed", "piața este închisă"),
+        ("restricted", "Polymarket nu permite tranzacții de pe server"),
+    ):
+        if needle in lowered:
+            return f"{meaning} ({safe(text)})"
+    return safe(text)
+
+
+def order_rejected(side: str, name: str | None, reason: str, *, attempt: int = 1, attempts: int = 3) -> str:
+    if side != "BUY":
+        following = "Botul încearcă din nou singur"
+    elif attempt < attempts:
+        following = f"Încercarea {attempt} din {attempts}, botul mai încearcă"
+    else:
+        following = f"Au fost {attempts} încercări, botul trece la alt meci"
+    return alert("❌", f"ORDIN RESPINS · {side}", _bold_match(name), f"Motiv: {_reason(reason)}", following)
+
+
+def _order_size(shares: Any, price: Any) -> str | None:
+    try:
+        return f"{number(Decimal(str(shares)))} shares la {cents(Decimal(str(price)))}"
+    except (ArithmeticError, ValueError):
+        return None
+
+
+def order_uncertain(side: str, name: str | None, reason: str, *, shares: Any = None, price: Any = None) -> str:
+    return alert("⚠️", f"ORDIN INCERT · {side}", _bold_match(name), _order_size(shares, price),
+                 f"Motiv: {_reason(reason)}", "Botul verifică singur în aproximativ 2 minute")
+
+
+def order_unresolved(side: str, name: str | None, commands: tuple[str, ...], *, shares: Any = None, price: Any = None) -> str:
+    return alert("🚨", f"ORDIN NECLARIFICAT · {side}", _bold_match(name), _order_size(shares, price),
+                 "Botul nu a putut afla ce s-a întâmplat cu ordinul și nu cumpără alt meci până atunci.",
+                 "Verifică ordinul în Polymarket.", commands=commands)
+
+
+def order_resolved(side: str, name: str | None, *, found: bool) -> str:
+    return alert("✅", f"ORDIN CLARIFICAT · {side}", _bold_match(name),
+                 "Există în Polymarket, botul îl urmărește" if found else "Nu a ajuns în Polymarket, botul continuă")
+
+
+# ---- end of a position ------------------------------------------------------------------------
+
+def _total_result(result: Decimal, invested: Decimal) -> str:
+    share = (result / invested * 100).quantize(Decimal("0.1")) if invested > 0 else Decimal("0")
+    percent = ("−" if share < 0 else "+") + number(abs(share), 1).removesuffix(",0")
+    return f"{money(result, sign=True)} ({percent}%)"
+
+
+def position_won(name: str, payout: Decimal, invested: Decimal, sold_net: Decimal, at_utc: str) -> str:
+    return _lines("🏆 <b>POZIȚIE CÂȘTIGATĂ</b>", _bold_match(name),
+                  f"Profit: <b>{_total_result(payout + sold_net - invested, invested)}</b>",
+                  f"Încasat: {money(payout)}") + (
+        f"\n[[BALANCE:{max(payout - Decimal('0.01'), Decimal('0')):.2f}]]\nOra {clock(at_utc)}")
+
+
+def position_lost(name: str, invested: Decimal, sold_net: Decimal, at_utc: str) -> str:
+    return _lines("🔻 <b>POZIȚIE PIERDUTĂ</b>", _bold_match(name),
+                  f"Rezultat: <b>{_total_result(sold_net - invested, invested)}</b>",
+                  "Meciul s-a terminat fără gol") + f"\n[[BALANCE:0]]\nOra {clock(at_utc)}"
+
+
+def position_aligned(name: str, before: Decimal, after: Decimal, commands: tuple[str, ...]) -> str:
+    return alert("🔒", "POZIȚIE CORECTATĂ", _bold_match(name),
+                 f"Din {number(before)} în {number(after)} shares, cât este în portofel",
+                 "Nu am găsit vânzarea, deci profitul nu este calculat.", commands=commands)
+
+
+# ---- engine errors ----------------------------------------------------------------------------
+
+_ERRORS = {  # reason: (explanation, whether server commands help)
+    "server_ip_geoblock": ("Polymarket nu permite tranzacții de pe server.", True),
+    "closed_only_mode": ("Contul Polymarket poate doar să vândă, nu să cumpere.", True),
+    "trading_approvals_missing": ("Lipsesc aprobările de tranzacționare ale contului.", True),
+    "untracked_open_orders": ("Ai în Polymarket ordine puse de mână. Botul nu cumpără cât timp există.", False),
+    "untracked_positions_or_share_mismatch": (
+        "Ai în Polymarket o poziție pe care botul nu o are în evidență. Botul nu cumpără cât timp există.", False),
+    "relayer_key_missing_redeem_waiting": ("Poziția este câștigată, dar lipsește cheia pentru încasare.", True),
+    "redeem_outcome_unknown": ("Încasarea a fost trimisă, dar rezultatul nu este sigur. Verifică în Polymarket.", True),
+    "market_resolved_without_clear_winner": ("Piața s-a închis fără un câștigător clar. Verifică în Polymarket.", True),
+}
+_ERROR_PREFIXES = (
+    ("preflight_", "Contul Polymarket nu a putut fi verificat."),
+    ("entry_plan_", "Cumpărarea nu a putut fi calculată pentru acest meci."),
+    ("cancel_", "Ordinul de cumpărare nu a putut fi anulat."),
+    ("sync_", "Poziția nu a putut fi comparată cu Polymarket."),
+)
+_ERROR_TITLES = {"safety_block": ("⛔", "AUTOMATIZARE BLOCATĂ"), "position_blocked": ("🔒", "POZIȚIE DE VERIFICAT"),
+                 "order_failed": ("❌", "ORDIN NEANULAT")}
+
+
+def engine_error(option: str | None, reason: str, name: str | None, commands: tuple[str, ...]) -> str:
+    icon, title = _ERROR_TITLES.get(str(option), ("⚠️", "EROARE BOT"))
+    if reason in _ERRORS:
+        explanation, useful = _ERRORS[reason]
+        return alert(icon, title, _bold_match(name), explanation, commands=commands if useful else ())
+    explanation = next((text for prefix, text in _ERROR_PREFIXES if reason.startswith(prefix)),
+                       "Un pas al botului a eșuat. Botul încearcă din nou singur.")
+    return alert(icon, title, _bold_match(name), explanation, f"Detaliu tehnic: {safe(reason)}", commands=commands)
+
+
+# ---- connections and server -------------------------------------------------------------------
+
+def connection_down(name: str, explanation: str, lasted: str, commands: tuple[str, ...],
+                    state: str = "CĂZUT") -> str:
+    return alert("🔴", f"{name} · {state}", explanation, f"De {lasted}", commands=commands)
+
+
+def connection_up(name: str, lasted: str) -> str:
+    return alert("🟢", f"{name} · RESTABILIT", f"Întrerupere: {lasted}")
+
+
+def funds_low(balance: Decimal, needed: Decimal) -> str:
+    return alert("💰", "FONDURI INSUFICIENTE", f"Sold cont: <b>{money(balance)}</b>", f"Necesar: {money(needed)}",
+                 "Botul nu poate cumpăra.")
+
+
+def balance_changed(gap: Decimal, balance: Decimal) -> str:
+    return alert("⚖️", "SOLD SCHIMBAT", f"Diferență: <b>{money(gap, sign=True)}</b>", f"Sold cont: <b>{money(balance)}</b>",
+                 "Nu vine de la bot. Poate fi o depunere, o retragere sau un pariu pus de tine. "
+                 "Dacă nu, verifică în Polymarket.")
+
+
+# ---- match list -------------------------------------------------------------------------------
+
+def queue_low(remaining: int) -> str:
+    left = ("Nu a mai rămas niciun meci în listă" if remaining == 0 else "În listă a rămas 1 meci" if remaining == 1
+            else f"În listă au rămas {remaining} meciuri")
+    return alert("📋", "LISTA SE TERMINĂ", left, "Pregătește următoarele meciuri.")
+
+
+def name_learned(title: str, learned: str) -> str:
+    return alert("🔗", "NUME ASOCIAT AUTOMAT", _bold_match(title), safe(learned), "Verifică în Polymarket.")
+
+
+def no_event(title: str, candidates: list[str]) -> str:
+    return alert("🔍", "FĂRĂ EVENIMENT POLYMARKET", _bold_match(title), "La aceeași oră există:",
+                 *(f"• {safe(item)}" for item in candidates[:15]))

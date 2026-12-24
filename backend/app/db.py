@@ -544,10 +544,7 @@ class Database:
                 return {"remaining": remaining, "notified": False, "reason": "already_notified"}
             next_cycle = cycle + 1
             event_id = f"live-queue-low:v1:{next_cycle}"
-            message = (
-                f"ALOHA-BOT — au rămas {remaining} meciuri neprocesate în lista curentă. "
-                "Pregătește următoarele 10 meciuri."
-            )
+            message = telegram_texts.queue_low(remaining)
             cursor = conn.execute(
                 """INSERT OR IGNORE INTO telegram_outbox
                    (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
@@ -1271,7 +1268,7 @@ class Database:
                    (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
                    VALUES (?,?, 'pending',0,?,?)""",
                 (f"live-redeem:v1:{position_id}",
-                 "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
+                 self._position_end_message(conn, position_id, payout, completed_at_utc),
                  completed_at_utc, completed_at_utc),
             )
 
@@ -1331,7 +1328,7 @@ class Database:
                        (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
                        VALUES (?,?, 'pending',0,?,?)""",
                     (f"live-redeem:v1:{position_id}",
-                     "ALOHA-BOT — poziția câștigătoare a fost răscumpărată.",
+                     self._position_end_message(conn, position_id, payout, reconciled_at_utc),
                      reconciled_at_utc, reconciled_at_utc),
                 )
 
@@ -1368,6 +1365,13 @@ class Database:
                 "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
                 ("live_position_lost",
                  json.dumps({"position_id": position_id}, separators=(",", ":")), at_utc),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?,'pending',0,?,?)""",
+                (notifications.notify_id("sell_filled", f"lost:{position_id}"),
+                 self._position_end_message(conn, position_id, None, at_utc), at_utc, at_utc),
             )
 
     def live_open_matches(self) -> list[dict[str, Any]]:
@@ -1665,6 +1669,60 @@ class Database:
                  json.dumps({"order_id": order_id}, separators=(",", ":")), started_at_utc),
             )
 
+    @staticmethod
+    def _order_problem_message(conn: sqlite3.Connection, order_id: str, status: str, reason: str) -> str:
+        row = conn.execute(
+            """SELECT o.side,o.match_id,p.match_name,m.request_json FROM orders o
+               JOIN live_order_metadata m ON m.order_id=o.id
+               LEFT JOIN positions p ON p.id=o.position_id WHERE o.id=?""", (order_id,),
+        ).fetchone()
+        side, name = str(row["side"]).upper(), row["match_name"]
+        if status == "submission_unknown":
+            request = json.loads(row["request_json"] or "{}")
+            return telegram_texts.order_uncertain(
+                side, name, reason, shares=request.get("size"), price=request.get("price"))
+        # The attempts are counted from the last START, like the engine does.
+        attempt = conn.execute(
+            """SELECT COUNT(*) FROM orders WHERE match_id=? AND side='BUY' AND status='rejected'
+               AND created_at_utc>=COALESCE((SELECT MAX(created_at_utc) FROM audit_log
+                                             WHERE event_type='live_bot_started'),'')""", (row["match_id"],),
+        ).fetchone()[0]
+        return telegram_texts.order_rejected(side, name, reason, attempt=max(1, int(attempt)))
+
+    @staticmethod
+    def _position_end_message(
+        conn: sqlite3.Connection, position_id: str, payout: Decimal | None, at_utc: str,
+    ) -> str:
+        """Won (with the payout) or lost (None): the result of the whole position."""
+        row = conn.execute(
+            """SELECT p.match_name,m.original_invested,m.sell_proceeds,m.sell_fees FROM positions p
+               JOIN live_position_metadata m ON m.position_id=p.id WHERE p.id=?""", (position_id,),
+        ).fetchone()
+        invested, proceeds, fees = (Decimal(str(row[key] or "0"))
+                                    for key in ("original_invested", "sell_proceeds", "sell_fees"))
+        name = str(row["match_name"] or "Meci")
+        if payout is None:
+            return telegram_texts.position_lost(name, invested, proceeds - fees, at_utc)
+        return telegram_texts.position_won(name, payout, invested, proceeds - fees, at_utc)
+
+    def match_name_for(self, identity: str) -> str | None:
+        """The match behind a position, order or AlohaScan match ID; None for any other identity."""
+        with self.connection() as conn:
+            row = conn.execute(
+                """SELECT match_name FROM positions WHERE id=?1
+                   UNION ALL SELECT p.match_name FROM orders o JOIN positions p ON p.id=o.position_id WHERE o.id=?1
+                   LIMIT 1""", (identity,),
+            ).fetchone()
+            if row is not None:
+                return str(row["match_name"])
+            row = conn.execute(
+                "SELECT payload_json FROM selected_matches WHERE source_match_id=?", (identity,)
+            ).fetchone()
+        if row is None:
+            return None
+        match = json.loads(row["payload_json"])
+        return " vs ".join(str((match.get(side) or {}).get("name") or "?") for side in ("home_team", "away_team"))
+
     def mark_live_order_submission(
         self, order_id: str, *, status: str, exchange_order_id: str | None,
         response: dict[str, Any] | None, submitted_at_utc: str,
@@ -1727,12 +1785,7 @@ class Database:
                     # A SELL is retried: one alert per position and hour.
                     event_id = f"live-error:v1:{row['position_id']}:{submitted_at_utc[:13]}:{status}"
                 reason = str((response or {}).get("message") or error or "necunoscut")[:300]
-                message = (
-                    f"ALOHA-BOT — ordinul LIVE {row['side']} a fost respins.\nMotiv: {reason}"
-                    if status == "rejected" else
-                    f"ALOHA-BOT — rezultatul trimiterii ordinului LIVE {row['side']} este incert.\n"
-                    f"Motiv: {reason}\nBotul verifică singur în Polymarket în aproximativ 2 minute."
-                )
+                message = self._order_problem_message(conn, order_id, status, reason)
                 conn.execute(
                     """INSERT OR IGNORE INTO telegram_outbox
                        (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)

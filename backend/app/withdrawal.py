@@ -24,7 +24,7 @@ from typing import Any, Awaitable, Callable
 from . import polymarket_bridge as bridge
 from .live_trading import collateral_usdc_from_base_units
 from .private_market_data import to_plain
-from .telegram_texts import withdrawal_message
+from .telegram_texts import alert, safe, withdrawal_message
 
 LOGGER = logging.getLogger(__name__)
 
@@ -170,7 +170,7 @@ def resolve(database: Any, transfer_id: int) -> bool:
 def _halt(database: Any, transfer_id: int, state: str, text: str, notify: Notify) -> str:
     _set_transfer(database, transfer_id, status=state)
     _update(database, enabled=0, next_run_at_utc=None, last_result=text)
-    notify(f"withdraw:v1:{transfer_id}:{state}", f"ALOHA-BOT — RETRAGERE OPRITĂ. {text}")
+    notify(f"withdraw:v1:{transfer_id}:{state}", alert("🛑", "RETRAGERE OPRITĂ", safe(text, 600)))
     return text
 
 
@@ -215,7 +215,7 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
     except Exception as exc:
         LOGGER.warning("Withdrawal preparation failed: %s", type(exc).__name__)
         text = f"Retragere nereușită înainte de trimitere ({type(exc).__name__}: {str(exc)[:150]}). Nu s-a mutat niciun ban."
-        notify(f"withdraw:v1:prepare:{_iso(now)}", "ALOHA-BOT — " + text)
+        notify(f"withdraw:v1:prepare:{_iso(now)}", alert("❌", "RETRAGERE NEREUȘITĂ", safe(text, 600)))
         return note(text)
 
     current = _row(database)
@@ -285,7 +285,8 @@ async def follow_transfers(database: Any, now: datetime, notify: Notify, *, brid
         elif not item["late_notified"] and now - created > LATE_AFTER:
             _set_transfer(database, transfer_id, late_notified=1)
             notify(f"withdraw:v1:{transfer_id}:late",
-                   f"ALOHA-BOT — {label}: neconfirmată de peste o oră. Nu trimit altceva până nu se rezolvă.")
+                   alert("⏳", "RETRAGERE ÎNTÂRZIATĂ", safe(label), "Neconfirmată de peste o oră. "
+                         "Nu se trimite altceva până nu se rezolvă."))
     return changed
 
 

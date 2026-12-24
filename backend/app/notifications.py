@@ -12,57 +12,36 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from . import telegram_texts
+from .telegram_samples import test_message
 
 MASTER = "master"
 UNKNOWN = "unknown"
 TEST_PREFIX = "notify-test:v1:"
 NOTIFY_PREFIX = "notify:v1:"
 
-# key: (category, label, needs a confirmation before it is switched off, sample text)
-OPTIONS: dict[str, tuple[str, str, bool, str]] = {
-    "ssl_expiring": ("infrastructure", "Certificatul SSL se apropie de expirare", False,
-                     "certificatul SSL expiră în 14 zile."),
-    "ssl_renewal_failed": ("infrastructure", "Reînnoirea SSL a eșuat", False,
-                           "reînnoirea certificatului SSL a eșuat."),
-    "ssl_expired": ("infrastructure", "Certificatul SSL a expirat", False,
-                    "certificatul SSL a expirat."),
-    "nginx_down": ("infrastructure", "Nginx s-a oprit", False,
-                   "Nginx s-a oprit. Dashboardul nu se poate deschide."),
-    "https_restored": ("infrastructure", "Conexiunea HTTPS a fost restabilită", False,
-                       "conexiunea la dashboard a fost restabilită."),
-    "websocket": ("infrastructure", "WebSocket deconectat / restabilit", False,
-                  "fluxul de prețuri WebSocket este deconectat."),
-    "backend_api": ("infrastructure", "Backend API indisponibil / restabilit", True,
-                    "serviciul botului nu răspunde."),
-    "aloha_scan": ("infrastructure", "Aloha Scan indisponibil / restabilit", False,
-                   "Aloha Scan nu mai trimite date."),
-    "polymarket_api": ("infrastructure", "Polymarket API indisponibil / restabilit", False,
-                       "conexiunea cu Polymarket nu funcționează."),
-    "telegram_api": ("infrastructure", "Telegram API indisponibil / restabilit", False,
-                     "Telegram a fost restabilit."),
-    "server_critical": ("infrastructure", "Problemă critică SQLite / server", True,
-                        "problemă critică pe server."),
-    "buy_filled": ("actions", "BUY executat", False,
-                   "BUY executat."),
-    "sell_filled": ("actions", "SELL executat", False,
-                    "SELL executat."),
-    "order_failed": ("actions", "BUY / SELL eșuat", False,
-                     "ordinul LIVE BUY a fost respins."),
-    "live_control": ("actions", "LIVE START / STOP confirmat", False,
-                     "botul LIVE a pornit sau s-a oprit."),
-    "withdrawal": ("actions", "Retragere inițiată / confirmată / eșuată", False,
-                   "RETRAGERE trimisă."),
-    "insufficient_funds": ("safety", "Fonduri insuficiente", False,
-                           "fonduri insuficiente: sold 3.20 USDC, STAKE 5 USDC."),
-    "position_blocked": ("safety", "Poziție blocată / nereconciliată", True,
-                         "poziția Echipa A - Echipa B este blocată și trebuie verificată."),
-    "order_uncertain": ("safety", "Ordin cu status incert", True,
-                        "ordin de vânzare incert. Verifică ordinul în Polymarket."),
-    "balance_mismatch": ("safety", "Diferențe de sold / capital", False,
-                         "soldul s-a schimbat cu -4 USDC fără un ordin al botului."),
-    "safety_block": ("safety", "Automatizare blocată de o condiție de siguranță", False,
-                     "automatizarea este blocată de o condiție de siguranță."),
+# key: (category, label, needs a confirmation before it is switched off)
+OPTIONS: dict[str, tuple[str, str, bool]] = {
+    "ssl_expiring": ("infrastructure", "Certificatul SSL se apropie de expirare", False),
+    "ssl_renewal_failed": ("infrastructure", "Reînnoirea SSL a eșuat", False),
+    "ssl_expired": ("infrastructure", "Certificatul SSL a expirat", False),
+    "nginx_down": ("infrastructure", "Nginx s-a oprit", False),
+    "https_restored": ("infrastructure", "Conexiunea HTTPS a fost restabilită", False),
+    "websocket": ("infrastructure", "WebSocket deconectat / restabilit", False),
+    "backend_api": ("infrastructure", "Backend API indisponibil / restabilit", True),
+    "aloha_scan": ("infrastructure", "Aloha Scan indisponibil / restabilit", False),
+    "polymarket_api": ("infrastructure", "Polymarket API indisponibil / restabilit", False),
+    "telegram_api": ("infrastructure", "Telegram API indisponibil / restabilit", False),
+    "server_critical": ("infrastructure", "Problemă critică SQLite / server", True),
+    "buy_filled": ("actions", "BUY executat", False),
+    "sell_filled": ("actions", "SELL executat", False),
+    "order_failed": ("actions", "BUY / SELL eșuat", False),
+    "live_control": ("actions", "LIVE START / STOP confirmat", False),
+    "withdrawal": ("actions", "Retragere inițiată / confirmată / eșuată", False),
+    "insufficient_funds": ("safety", "Fonduri insuficiente", False),
+    "position_blocked": ("safety", "Poziție blocată / nereconciliată", True),
+    "order_uncertain": ("safety", "Ordin cu status incert", True),
+    "balance_mismatch": ("safety", "Diferențe de sold / capital", False),
+    "safety_block": ("safety", "Automatizare blocată de o condiție de siguranță", False),
 }
 KEYS = tuple(OPTIONS)
 
@@ -135,16 +114,7 @@ def notify_id(option: str, detail: str) -> str:
 
 
 def sample_message(option: str) -> str:
-    now = datetime.now(timezone.utc).isoformat()
-    if option == "buy_filled":
-        return "TEST\n" + telegram_texts.sample_buy(now)
-    if option == "sell_filled":
-        return "TEST\n" + telegram_texts.sample_sell(now)
-    if option == "live_control":
-        return "TEST\n" + telegram_texts.sample_control()
-    if option == "withdrawal":
-        return "TEST\n" + telegram_texts.sample_withdrawal()
-    return "TEST · ALOHA-BOT — " + OPTIONS[option][3]
+    return test_message(option, datetime.now(timezone.utc).isoformat())
 
 
 def validate(payload: Any) -> dict[str, bool]:

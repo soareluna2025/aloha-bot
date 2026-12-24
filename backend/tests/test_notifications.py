@@ -158,8 +158,8 @@ class HealthMonitorTests(DatabaseCase):
         self.polymarket, self.stream = "connected", True
         self.run_for(100)
         self.assertEqual([item[0] for item in self.sent()], ["polymarket_api", "polymarket_api"])
-        self.assertIn("nu funcționează", self.sent()[0][1])
-        self.assertIn("restabilită", self.sent()[1][1])
+        self.assertIn("POLYMARKET · CĂZUT", self.sent()[0][1])
+        self.assertIn("POLYMARKET · RESTABILIT", self.sent()[1][1])
 
     def test_websocket_alone_and_no_matches(self):
         self.stream = None
@@ -197,7 +197,7 @@ class HealthMonitorTests(DatabaseCase):
         self.run_for(300)
         funds = [item[1] for item in self.sent() if item[0] == "insufficient_funds"]
         self.assertEqual(len(funds), 1)
-        self.assertIn("3.20", funds[0])
+        self.assertIn("3,20 $", funds[0])
 
     def book(self, amount):
         with self.db.connection() as conn:
@@ -216,7 +216,7 @@ class HealthMonitorTests(DatabaseCase):
         self.account["account_data"]["balance"]["total"] = 96.0
         self.run_for(900)
         self.assertEqual([item[0] for item in self.sent()], ["balance_mismatch"])
-        self.assertIn("-4.00 USDC", self.sent()[0][1])
+        self.assertIn("−4,00 $", self.sent()[0][1])
 
     def test_withdrawals_are_part_of_the_books(self):
         from backend.app import withdrawal
@@ -250,7 +250,7 @@ class WatchdogTests(DatabaseCase):
         self.assertEqual(self.minutes(state, 5), [])
         down = self.minutes(state, 6, 300, backend=False, database="unknown")
         self.assertEqual([item[0] for item in down], ["backend_api"])
-        self.assertIn("nu răspunde de 2 min", down[0][1])
+        self.assertIn("De 2 min", down[0][1])
         self.assertIn("journalctl", down[0][1])
         self.assertEqual([item[0] for item in self.minutes(state, 3, 660)], ["backend_api"])
 
