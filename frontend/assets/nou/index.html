@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Aloha nou">
+  <link rel="icon" type="image/png" href="/assets/icons/aloha-bot.png">
+  <link rel="apple-touch-icon" href="/assets/icons/aloha-bot.png">
+  <title>Aloha-Bot</title>
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=1">
+  <!-- The commands and the data come from the same script as the main page. -->
+  <script src="/assets/js/app.js?v=withdrawal-countdown-v1" defer></script>
+  <script src="/assets/nou/nou.js?v=1" defer></script>
+</head>
+<body>
+  <header class="top control-card">
+    <span class="state-dot" id="headerDot" aria-hidden="true"></span>
+    <div class="top-main">
+      <strong id="botTitle">Se încarcă…</strong>
+      <span class="top-note" id="botNote" hidden></span>
+      <span class="top-offline" id="headerState" hidden>—</span>
+      <span id="botControlStatus" role="status" aria-live="polite" class="sr-only">—</span>
+    </div>
+    <button class="btn power power-start" id="startButton" type="button" disabled>Pornește</button>
+    <button class="btn power power-stop" id="stopButton" type="button" disabled hidden>Oprește</button>
+  </header>
+
+  <main>
+    <section class="page" data-page="acasa" aria-label="Acasă">
+      <button class="alert" id="homeAlert" type="button" hidden></button>
+      <div class="balance">
+        <h2>Sold total</h2>
+        <strong class="balance-total" id="polymarketBalanceTotal">—</strong>
+        <div class="balance-line"><span>Disponibil <b id="polymarketBalanceAvailable">—</b></span><span>Profit total <b class="zero" id="polymarketTotalPnl">—</b></span></div>
+        <span id="polymarketAccountState" hidden></span>
+      </div>
+      <div id="polymarketConnectRow" hidden><button class="btn btn-main wide" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button></div>
+      <div class="position" id="positionCard">
+        <div class="position-head"><h2>Poziție deschisă</h2><span id="positionLive"></span></div>
+        <span id="polymarketPositionStatus" hidden></span>
+        <div id="polymarketOpenPosition"><span class="account-empty">Se așteaptă datele.</span></div>
+        <p class="position-none" id="positionNone" hidden>Nicio poziție deschisă.</p>
+      </div>
+      <a class="row" href="#meciuri" id="homeMatch"><span class="row-main"><span class="row-title blue" id="homeMatchLabel">Următorul meci</span><span class="home-teams" id="homeMatchTeams">Niciun meci în listă</span></span><span class="row-side"><b id="homeMatchTime"></b><span class="mu" id="homeMatchPrice"></span></span><span class="chev" aria-hidden="true">›</span></a>
+      <a class="row" href="#bani"><span class="row-main"><span class="row-title blue" id="homeWithdrawalTitle">Retragere</span><span class="mu" id="homeWithdrawalInfo">—</span></span><span class="row-side"><b id="homeWithdrawalTime"></b></span><span class="chev" aria-hidden="true">›</span></a>
+    </section>
+
+    <section class="page" data-page="meciuri" aria-label="Meciuri" hidden>
+      <button id="nextMatchToggle" type="button" hidden></button><span id="selectedMatchCount" hidden></span>
+      <div class="empty" id="nextMatchEmpty">Niciun meci în listă. Alege meciurile în AlohaScan.</div>
+      <div class="matches" id="nextMatchDetails" hidden></div>
+    </section>
+
+    <section class="page" data-page="bani" aria-label="Bani" hidden>
+      <div class="panel withdrawal">
+        <div class="withdrawal-head">
+          <div><h2 id="withdrawalTitle">Retragere automată</h2>
+            <span class="withdrawal-countdown" id="withdrawalCountdown" hidden><small></small><strong></strong></span>
+            <strong class="withdrawal-off" id="withdrawalOff" hidden>Oprită</strong></div>
+          <button class="btn" id="withdrawalToggle" type="button" aria-expanded="false" aria-controls="withdrawalContent">Modifică</button>
+        </div>
+        <p class="mu" id="withdrawalInfo">—</p><span id="withdrawalSummary" hidden></span>
+        <div id="withdrawalContent" hidden>
+          <label class="label" for="withdrawalReserve">Sold de păstrat în Polymarket</label>
+          <div class="field"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>USDC</span></div>
+          <label class="label" for="withdrawalFrequency">Cât de des</label>
+          <output id="withdrawalFrequencyValue" for="withdrawalFrequency">La fiecare 2 ore</output>
+          <input class="slider" id="withdrawalFrequency" type="range" min="0" max="7" step="1" value="1" aria-valuetext="2 ore">
+          <span class="label">Unde ajung banii</span>
+          <div class="wallets"><button class="btn withdrawal-wallet" type="button" data-wallet="Exodus" aria-pressed="false">Exodus</button><button class="btn withdrawal-wallet" type="button" data-wallet="Wirex" aria-pressed="false">Wirex</button></div>
+          <div class="mini"><span>Adresa salvată</span><b id="withdrawalAddress">—</b></div>
+          <div class="mini"><span>Rețea</span><b id="withdrawalNetwork">—</b></div>
+          <div hidden><span id="withdrawalReserveSummary"></span><span id="withdrawalFrequencySummary"></span><span id="withdrawalWalletSummary"></span></div>
+          <button class="btn btn-main wide" type="button" id="withdrawalActivate">Salvează și activează</button>
+          <button class="btn btn-red wide" type="button" id="withdrawalStop" disabled>Oprește retragerea</button>
+        </div>
+        <p class="hint" id="withdrawalNotice">Se încarcă starea retragerii…</p>
+      </div>
+      <h2 class="group">Istoric</h2>
+      <button id="historyToggle" type="button" hidden></button><span id="historyCount" hidden></span>
+      <div id="historyContent" hidden><div class="empty" id="historyEmpty">Operațiunile confirmate vor apărea aici.</div><div id="historyList" hidden></div></div>
+    </section>
+
+    <section class="page" data-page="setari" aria-label="Setări" hidden>
+      <h2 class="group">Tranzacționare</h2>
+      <button id="tradingSettingsToggle" type="button" hidden></button><div id="tradingSettingsContent" hidden></div>
+      <div class="setting" data-setting="buy">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-buy"><span class="row-main"><span class="row-title">Cumpără până la</span></span><span class="row-value" data-from="maxBuyPriceValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <div class="setting-body" id="set-buy" hidden>
+          <strong class="big-value" id="maxBuyPriceValue">—</strong>
+          <p class="hint">Prețul maxim la care cumpără, între 60¢ și 95¢</p>
+          <input class="slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-label="Prețul maxim la care cumpără, între 60¢ și 95¢">
+          <div class="edit"><label class="field"><input id="maxBuyPriceInput" type="text" inputmode="decimal" value="85.00" aria-label="Prețul maxim la care cumpără, între 60¢ și 95¢" maxlength="5"><span>¢</span></label><button class="btn btn-main" id="saveBuyPriceButton" type="button" disabled>Salvează</button></div>
+        </div>
+      </div>
+      <div class="setting" data-setting="sell">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-sell"><span class="row-main"><span class="row-title">Vinde de la</span></span><span class="row-value" data-from="minSellPriceValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <div class="setting-body" id="set-sell" hidden>
+          <strong class="big-value" id="minSellPriceValue">—</strong>
+          <p class="hint">Prețul minim la care vinde, între 80¢ și 99,99¢</p>
+          <input class="slider" id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900" aria-label="Prețul minim la care vinde, între 80¢ și 99,99¢">
+          <div class="edit"><label class="field"><input id="minSellPriceInput" type="text" inputmode="decimal" value="99.00" aria-label="Prețul minim la care vinde, între 80¢ și 99,99¢" maxlength="5"><span>¢</span></label><button class="btn btn-main" id="saveSellPriceButton" type="button" disabled>Salvează</button></div>
+        </div>
+      </div>
+      <div class="setting" data-setting="stake">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-stake"><span class="row-main"><span class="row-title">Miză</span></span><span class="row-value" data-from="stakeCurrentValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <div class="setting-body" id="set-stake" hidden>
+          <strong class="big-value" id="stakeCurrentValue">—</strong>
+          <p class="hint">Suma pe meci. Capătul din dreapta înseamnă nelimitat</p>
+          <input class="slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-label="Suma pe meci. Capătul din dreapta înseamnă nelimitat">
+          <div class="edit"><label class="field"><input id="stakeInput" type="number" inputmode="numeric" value="100" aria-label="Suma pe meci. Capătul din dreapta înseamnă nelimitat" min="1" max="5000" step="1"><span id="stakeUnit">USDC</span></label><button class="btn btn-main" id="saveStakeButton" type="button" disabled>Salvează</button></div>
+        </div>
+      </div>
+      <div class="setting" data-setting="minute">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-minute"><span class="row-main"><span class="row-title">Minut limită</span></span><span class="row-value" data-from="minuteCurrentValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <div class="setting-body" id="set-minute" hidden>
+          <strong class="big-value" id="minuteCurrentValue">—</strong>
+          <p class="hint">Din minutul acesta nu mai cumpără</p>
+          <input class="slider" id="minuteSlider" type="range" min="1" max="90" step="1" value="70" aria-label="Din minutul acesta nu mai cumpără">
+          <div class="edit"><label class="field"><input id="minuteInput" type="number" inputmode="numeric" value="70" aria-label="Din minutul acesta nu mai cumpără" min="1" max="90" step="1"><span>min</span></label><button class="btn btn-main" id="saveMinuteButton" type="button" disabled>Salvează</button></div>
+        </div>
+      </div>
+      <h2 class="group">Aplicație</h2>
+      <div class="setting" data-setting="telegram">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="telegramNotificationsContent"><span class="row-main"><span class="row-title">Notificări Telegram</span></span><span class="row-value" id="telegramRowValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <button id="telegramNotificationsToggle" type="button" hidden></button>
+        <div class="setting-body" id="telegramNotificationsContent" hidden>
+<div class="telegram-master-row">
+          <div><strong>Toate notificările</strong><span>Oprește sau pornește tot.</span></div>
+          <label class="telegram-switch" aria-label="Telegram general ON/OFF"><input id="telegramMasterToggle" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
+        </div>
+
+        <section class="telegram-category" aria-labelledby="telegramInfrastructureTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramInfrastructureToggle" type="button" aria-expanded="false" aria-controls="telegramInfrastructureContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramInfrastructureTitle">Conexiuni și server</span><span class="section-meta">11 tipuri</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Conexiuni și infrastructură"><input class="telegram-category-enabled" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramInfrastructureContent" hidden>
+            <div class="telegram-subgroup"><h3>Nginx, HTTPS, SSL</h3>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="ssl_expiring" checked disabled><span>Certificatul SSL se apropie de expirare</span></label><button class="telegram-test" type="button" data-notify-test="ssl_expiring" aria-label="Trimite un mesaj de test: Certificatul SSL se apropie de expirare">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="ssl_renewal_failed" checked disabled><span>Reînnoirea SSL a eșuat</span></label><button class="telegram-test" type="button" data-notify-test="ssl_renewal_failed" aria-label="Trimite un mesaj de test: Reînnoirea SSL a eșuat">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="ssl_expired" checked disabled><span>Certificatul SSL a expirat</span></label><button class="telegram-test" type="button" data-notify-test="ssl_expired" aria-label="Trimite un mesaj de test: Certificatul SSL a expirat">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="nginx_down" checked disabled><span>Nginx s-a oprit</span></label><button class="telegram-test" type="button" data-notify-test="nginx_down" aria-label="Trimite un mesaj de test: Nginx s-a oprit">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="https_restored" checked disabled><span>Conexiunea HTTPS a fost restabilită</span></label><button class="telegram-test" type="button" data-notify-test="https_restored" aria-label="Trimite un mesaj de test: Conexiunea HTTPS a fost restabilită">Test</button></div>
+            </div>
+            <div class="telegram-subgroup"><h3>WebSocket</h3>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="websocket" checked disabled><span>WebSocket deconectat / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="websocket" aria-label="Trimite un mesaj de test: WebSocket deconectat / restabilit">Test</button></div>
+            </div>
+            <div class="telegram-subgroup"><h3>Servicii externe</h3>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="backend_api" data-critical checked disabled><span>Backend API indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="backend_api" aria-label="Trimite un mesaj de test: Backend API indisponibil / restabilit">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="aloha_scan" checked disabled><span>Aloha Scan indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="aloha_scan" aria-label="Trimite un mesaj de test: Aloha Scan indisponibil / restabilit">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="polymarket_api" checked disabled><span>Polymarket API indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="polymarket_api" aria-label="Trimite un mesaj de test: Polymarket API indisponibil / restabilit">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="telegram_api" checked disabled><span>Telegram API indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="telegram_api" aria-label="Trimite un mesaj de test: Telegram API indisponibil / restabilit">Test</button></div>
+            </div>
+            <div class="telegram-subgroup"><h3>Bază de date și server</h3>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="server_critical" data-critical checked disabled><span>Problemă critică SQLite / server</span></label><button class="telegram-test" type="button" data-notify-test="server_critical" aria-label="Trimite un mesaj de test: Problemă critică SQLite / server">Test</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="telegram-category" aria-labelledby="telegramActionsTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramActionsToggle" type="button" aria-expanded="false" aria-controls="telegramActionsContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramActionsTitle">Tranzacții și retrageri</span><span class="section-meta">5 tipuri</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Acțiuni și automatizare"><input class="telegram-category-enabled" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramActionsContent" hidden>
+            <div class="telegram-subgroup">
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="buy_filled" checked disabled><span>BUY executat</span></label><button class="telegram-test" type="button" data-notify-test="buy_filled" aria-label="Trimite un mesaj de test: BUY executat">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="sell_filled" checked disabled><span>SELL executat</span></label><button class="telegram-test" type="button" data-notify-test="sell_filled" aria-label="Trimite un mesaj de test: SELL executat">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="order_failed" checked disabled><span>BUY / SELL eșuat</span></label><button class="telegram-test" type="button" data-notify-test="order_failed" aria-label="Trimite un mesaj de test: BUY / SELL eșuat">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="live_control" checked disabled><span>LIVE START / STOP confirmat</span></label><button class="telegram-test" type="button" data-notify-test="live_control" aria-label="Trimite un mesaj de test: LIVE START / STOP confirmat">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="withdrawal" checked disabled><span>Retragere inițiată / confirmată / eșuată</span></label><button class="telegram-test" type="button" data-notify-test="withdrawal" aria-label="Trimite un mesaj de test: Retragere inițiată / confirmată / eșuată">Test</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="telegram-category" aria-labelledby="telegramSafetyTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramSafetyToggle" type="button" aria-expanded="false" aria-controls="telegramSafetyContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramSafetyTitle">Siguranța banilor</span><span class="section-meta">5 tipuri</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Siguranță și control financiar"><input class="telegram-category-enabled" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramSafetyContent" hidden>
+            <div class="telegram-subgroup">
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="insufficient_funds" checked disabled><span>Fonduri insuficiente</span></label><button class="telegram-test" type="button" data-notify-test="insufficient_funds" aria-label="Trimite un mesaj de test: Fonduri insuficiente">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="position_blocked" data-critical checked disabled><span>Poziție blocată / nereconciliată</span></label><button class="telegram-test" type="button" data-notify-test="position_blocked" aria-label="Trimite un mesaj de test: Poziție blocată / nereconciliată">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="order_uncertain" data-critical checked disabled><span>Ordin cu status incert</span></label><button class="telegram-test" type="button" data-notify-test="order_uncertain" aria-label="Trimite un mesaj de test: Ordin cu status incert">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="balance_mismatch" checked disabled><span>Diferențe de sold / capital</span></label><button class="telegram-test" type="button" data-notify-test="balance_mismatch" aria-label="Trimite un mesaj de test: Diferențe de sold / capital">Test</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="safety_block" checked disabled><span>Automatizare blocată de o condiție de siguranță</span></label><button class="telegram-test" type="button" data-notify-test="safety_block" aria-label="Trimite un mesaj de test: Automatizare blocată de o condiție de siguranță">Test</button></div>
+            </div>
+          </div>
+        </section>
+        <p class="telegram-ui-note" id="telegramWatchdogNote">Se încarcă setările…</p>
+        <p class="telegram-ui-note">Orice schimbare se salvează imediat. Test trimite un mesaj de probă, chiar dacă opțiunea este oprită.</p>
+        </div>
+      </div>
+      <div class="setting" data-setting="connections">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="connectionsBody"><span class="row-main"><span class="row-title">Conexiuni</span></span><span class="row-value" id="connectionsRowValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <button id="connectivityToggle" type="button" hidden></button><span id="connectivitySummary" hidden></span>
+        <div class="setting-body" id="connectionsBody" hidden><div id="connectivityContent" hidden>
+          <div class="mini"><span>AlohaScan</span><b id="connectionAloha">—</b></div>
+          <div class="mini"><span>Telegram</span><b id="connectionTelegram">—</b></div>
+          <div class="mini"><span>Baza de date</span><b id="connectionSqlite">—</b></div>
+          <div class="mini"><span>Contul Polymarket</span><b id="connectionPolymarket">—</b></div>
+          <div class="mini"><span>Prețuri Over 0.5</span><b id="connectionPrices">—</b></div>
+          <p class="hint" id="updatedAt">Ultima actualizare: —</p></div></div>
+      </div>
+      <button class="row" id="logoutButton" type="button"><span class="row-main"><span class="mu">Deconectare</span></span></button>
+      <a class="row" href="/"><span class="row-main"><span class="mu">Interfața veche</span></span><span class="chev" aria-hidden="true">›</span></a>
+    </section>
+    <!-- Kept because the shared script fills these fields. -->
+    <div hidden><span id="positionMeta"></span><div id="positionEmpty"></div><div id="positionDetails"><span id="positionMatch"></span><span id="positionMarket"></span><span id="positionPrice"></span><span id="positionShares"></span><span id="positionInvested"></span><span id="positionMinute"></span></div></div>
+  </main>
+
+  <nav class="tabs" aria-label="Meniu"><a class="tab" href="#acasa" data-tab="acasa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9"/></svg><span>Acasă</span></a><a class="tab" href="#meciuri" data-tab="meciuri"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m12 8.2 3.6 2.6-1.4 4.2H9.8l-1.4-4.2zM12 3.5v4.7M15.6 10.8l4.6-1.4M14.2 15l2.8 3.9M9.8 15 7 18.9M8.4 10.8 3.8 9.4"/></svg><span>Meciuri</span></a><a class="tab" href="#bani" data-tab="bani"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h14.5a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zm0 0V7a1.5 1.5 0 0 1 1.5-1.5H16v3M16 13.7h.01"/></svg><span>Bani</span></a><a class="tab" href="#setari" data-tab="setari"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h9M17 17h3"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="17" r="2"/></svg><span>Setări</span></a></nav>
+
+  <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>
+    <form class="login-card" id="loginForm"><h1 id="loginTitle">Aloha-Bot</h1><label for="loginPassword">Parolă</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="1024"><button class="btn btn-main wide" id="loginButton" type="submit">Intră</button><p class="login-error" id="loginError" role="alert" aria-live="polite"></p></form>
+  </section>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
