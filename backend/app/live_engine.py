@@ -168,7 +168,9 @@ async def reconcile_persisted_order(
         return {"status": "unresolved", "reason": "persisted_order_identity_incomplete"}
 
     # Both paginators must finish before absence can be treated as evidence.
-    trades = await sdk.list_account_trades_all(asset_id=asset_id, market=condition_id)
+    # Filter by market only: a resting order can be filled against a buyer of the OTHER outcome,
+    # and then the trade carries that asset id. Fills are still selected by our order id.
+    trades = await sdk.list_account_trades_all(market=condition_id)
     open_orders = await sdk.list_wallet_open_orders_all()
     is_open = any(str(getattr(item, "id", item.get("id") if isinstance(item, dict) else "")) == exchange_order_id
                   for item in open_orders)

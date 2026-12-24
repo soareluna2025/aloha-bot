@@ -81,7 +81,7 @@ class FakeSDK:
             raise self.post_error
         return self.response
 
-    async def list_account_trades_all(self, *, asset_id, market):
+    async def list_account_trades_all(self, *, market, asset_id=None):
         self.trade_calls += 1
         return self.trades
 
@@ -317,6 +317,25 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
             buy["position_id"], "10", "sell-after-confirmed-no-fill",
         )
         self.assertTrue(retry["created"])
+
+
+class ComplementaryMakerFillTests(unittest.IsolatedAsyncioTestCase):
+    async def test_trades_are_not_filtered_by_our_asset(self):
+        """A maker fill against a buyer of the other outcome carries the other asset id."""
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        class Sdk:
+            async def list_account_trades_all(self, **filters):
+                seen.update(filters)
+                raise Stop
+
+        order = {"exchange_order_id": "o", "asset_id": "over", "condition_id": "c", "side": "BUY"}
+        with self.assertRaises(Stop):
+            await reconcile_persisted_order(None, Sdk(), order, reconciled_at_utc="2026-12-24T09:00:00Z")
+        self.assertEqual(seen, {"market": "c"})
 
 if __name__ == "__main__":
     unittest.main()
