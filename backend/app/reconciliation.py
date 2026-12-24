@@ -17,6 +17,8 @@ from .live_trading import LiveFill, parse_account_trade, parse_order_fill
 UNKNOWN_ORDER_GRACE_SECONDS = 120
 SHARE_DUST = Decimal("0.01")
 _CLOCK_SKEW_SECONDS = 5
+# Trade prices are derived from amounts: 0.99 can arrive as 0.98999999.
+_PRICE_TOLERANCE = Decimal("0.0001")
 
 
 def _plain(value: Any) -> dict[str, Any]:
@@ -150,7 +152,8 @@ async def resolve_unknown_order(
         if not legs and str(data.get("trader_side") or "").upper() == "MAKER":
             return {"status": "unresolved", "reason": "maker_trade_cannot_be_attributed"}
         for order_id, leg_asset, fill in legs:
-            within_limit = price is None or (fill.price >= price if side == "SELL" else fill.price <= price)
+            within_limit = price is None or (fill.price >= price - _PRICE_TOLERANCE if side == "SELL"
+                                             else fill.price <= price + _PRICE_TOLERANCE)
             if order_id not in known and leg_asset in {asset_id, ""} and fill.side == side and within_limit:
                 matched.add(order_id)
     if len(matched) == 1:
@@ -201,10 +204,13 @@ async def record_outside_sales(
         if shares <= 0:
             break
         price = sum((part.shares * part.price for part in parts), Decimal("0")) / total
+        price = price.quantize(Decimal("0.000001"))
         fee = sum((part.fee for part in parts), Decimal("0")) * shares / total
-        fill = LiveFill(trade_id, "SELL", shares, price, fee, parts[0].filled_at or now_utc)
+        when = _time(parts[0].filled_at)
+        sold_at = when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if when else now_utc
+        fill = LiveFill(trade_id, "SELL", shares, price, fee, sold_at)
         row = {"trade_id": trade_id, "side": "SELL", "shares": str(shares), "price": str(price),
-               "fee": str(fee), "filled_at_utc": now_utc}
+               "fee": str(fee), "filled_at_utc": sold_at}
         intent = database.prepare_live_external_sell_intent(
             position_id=str(position["id"]), asset_id=asset_id, fill=row, now_utc=now_utc,
         )

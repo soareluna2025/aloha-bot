@@ -243,6 +243,18 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
                                  "created_at": iso(self.now - timedelta(minutes=5))}]
         self.assertEqual((await self.reconcile(130))["status"], "no_fill")
 
+    async def test_rounding_in_the_trade_price_still_matches_the_order(self):
+        await self.post_sell(TimeoutError("timeout"))
+        self.sdk.trades = [sale("lost-id", self.now, price="0.9899999947367008")]
+        self.assertEqual((await self.reconcile(130))["reason"], "found_in_account_trades")
+
+    async def test_sync_messages_reach_the_telegram_outbox(self):
+        for kind in ("outside-sale", "aligned", "resolved"):
+            self.assertTrue(self.db.enqueue_telegram_notification(
+                f"live-sync:v1:{kind}:x", "mesaj", iso(self.now)))
+        claimed = self.db.claim_telegram_notifications(iso(self.now + timedelta(seconds=1)), limit=50)
+        self.assertEqual(sum(item["event_id"].startswith("live-sync:") for item in claimed), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

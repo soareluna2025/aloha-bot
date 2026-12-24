@@ -242,6 +242,12 @@ CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
 """
 
 
+def _short(value: Decimal, places: int = 6) -> str:
+    """A readable amount for messages: rounded, without trailing zeros."""
+    text = format(value.quantize(Decimal(1).scaleb(-places)), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 class Database:
     def __init__(self, path: Path = DEFAULT_DB_PATH) -> None:
         self.path = path
@@ -665,13 +671,13 @@ class Database:
                         event_id = f"live-buy:v1:{order_id}:{fill_id}"
                         message = (
                             f"ALOHA-BOT — BUY confirmat: {position_name}; "
-                            f"{shares} shares la {price} USDC. Cost cu fee: {gross + fee} USDC."
+                            f"{_short(shares)} shares la {_short(price, 4)} USDC. Cost cu fee: {_short(gross + fee, 4)} USDC."
                         )
                     else:
                         event_id = f"live-sell:v1:{order_id}:{fill_id}"
                         message = (
                             f"ALOHA-BOT — SELL confirmat: {position_name}; "
-                            f"{shares} shares la {price} USDC. Încasare netă: {gross - fee} USDC."
+                            f"{_short(shares)} shares la {_short(price, 4)} USDC. Încasare netă: {_short(gross - fee, 4)} USDC."
                         )
                     conn.execute(
                         """INSERT OR IGNORE INTO telegram_outbox
@@ -1743,7 +1749,7 @@ class Database:
             "paper-buy:v2:", "paper-sell:v2:",
             "synthetic-paper-buy:", "synthetic-paper-sell:",
             "live-buy:v1:", "live-sell:v1:", "live-redeem:v1:",
-            "live-error:v1:", "live-stop:v1:", "live-queue-low:v1:", "withdraw-sim:v1:", "withdraw:v1:",
+            "live-error:v1:", "live-sync:v1:", "live-stop:v1:", "live-queue-low:v1:", "withdraw-sim:v1:", "withdraw:v1:",
         )
         if not event_id or not message or not event_id.startswith(allowed_prefixes):
             return False
@@ -1778,6 +1784,7 @@ class Database:
                      AND event_id NOT LIKE 'live-buy:v1:%'
                      AND event_id NOT LIKE 'live-sell:v1:%'
                      AND event_id NOT LIKE 'live-redeem:v1:%'
+                     AND event_id NOT LIKE 'live-sync:v1:%'
                      AND event_id NOT LIKE 'live-error:v1:%'
                      AND event_id NOT LIKE 'live-stop:v1:%'
                      AND event_id NOT LIKE 'withdraw-sim:v1:%'
