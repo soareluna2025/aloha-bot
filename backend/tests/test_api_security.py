@@ -17,6 +17,7 @@ from fastapi import HTTPException
 TEST_HOME = tempfile.TemporaryDirectory()
 os.environ.setdefault("ALOHABOT_DB_PATH", os.path.join(TEST_HOME.name, "api-security.sqlite3"))
 
+from backend.app.login_guard import CLIENT_ATTEMPTS, LoginGuard
 from backend.app.main import app
 
 
@@ -53,6 +54,19 @@ class DashboardApiSecurityTests(unittest.TestCase):
         self.assertIn("httponly", cookie.casefold())
         self.assertIn("samesite=strict", cookie.casefold())
         self.assertIn("max-age=2592000", cookie.casefold())
+
+    def test_repeated_wrong_passwords_are_refused_before_the_hash(self):
+        with (
+            patch("backend.app.main.LOGIN_GUARD", LoginGuard()),
+            patch("backend.app.main.dashboard_password_is_valid", return_value=False) as check,
+        ):
+            codes = [self.client.post("/api/v1/auth/login", json={"password": "wrong"}).status_code
+                     for _ in range(CLIENT_ATTEMPTS)]
+            refused = self.client.post("/api/v1/auth/login", json={"password": "wrong"})
+        self.assertEqual(codes, [401] * CLIENT_ATTEMPTS)
+        self.assertEqual(refused.status_code, 429, refused.text)
+        self.assertGreater(int(refused.headers["retry-after"]), 0)
+        self.assertEqual(check.call_count, CLIENT_ATTEMPTS)
 
     def test_dashboard_cookie_authenticates_dashboard_settings_and_websocket(self):
         password = "test-dashboard-cookie-flow"

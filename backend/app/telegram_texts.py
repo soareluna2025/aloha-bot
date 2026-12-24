@@ -249,6 +249,12 @@ def position_aligned(name: str, before: Decimal, after: Decimal, commands: tuple
                  "Nu am găsit vânzarea, deci profitul nu este calculat.", commands=commands)
 
 
+def redeem_retry(name: str) -> str:
+    return alert("🔁", "ÎNCASARE RELUATĂ", _bold_match(name),
+                 "Prima încercare nu a trecut, iar shares sunt încă în portofel.",
+                 "Botul încasează din nou. Dacă este oprit, încasează după START.")
+
+
 # ---- engine errors ----------------------------------------------------------------------------
 
 _ERRORS = {  # reason: (explanation, whether server commands help)
@@ -259,7 +265,8 @@ _ERRORS = {  # reason: (explanation, whether server commands help)
     "untracked_positions_or_share_mismatch": (
         "Ai în Polymarket o poziție pe care botul nu o are în evidență. Botul nu cumpără cât timp există.", False),
     "relayer_key_missing_redeem_waiting": ("Poziția este câștigată, dar lipsește cheia pentru încasare.", True),
-    "redeem_outcome_unknown": ("Încasarea a fost trimisă, dar rezultatul nu este sigur. Verifică în Polymarket.", True),
+    "redeem_outcome_unknown": ("Încasarea a fost trimisă, dar răspunsul s-a pierdut. Botul verifică singur în Polymarket.", False),
+    "redeem_unproven": ("Nu găsesc nici încasarea, nici shares în portofel. Botul nu cumpără. Verifică în Polymarket.", True),
     "market_resolved_without_clear_winner": ("Piața s-a închis fără un câștigător clar. Verifică în Polymarket.", True),
 }
 _ERROR_PREFIXES = (

@@ -297,6 +297,13 @@ class PolymarketDepositWalletSDK:
                 break
         return items
 
+    async def list_market_redeems(self, condition_id: str) -> list[Any]:
+        """Every redemption of one market that Polymarket recorded for this wallet."""
+        return await self._collect(self._client.list_activity(
+            user=self.wallet_address, condition_id=condition_id,
+            activity_types=["REDEEM"], full_history=True,
+        ))
+
     async def get_user_pnl(self) -> Any:
         """Cumulative wallet PnL as Polymarket computes it, one point per day."""
         return await self._client.get_user_pnl(

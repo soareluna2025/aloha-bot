@@ -9,7 +9,7 @@ from typing import Any, Callable
 from . import control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
 from .live_engine import reconcile_persisted_order, submit_persisted_order
-from .reconciliation import SHARE_DUST, record_outside_sales
+from .reconciliation import SHARE_DUST, find_redeem_transaction, record_outside_sales
 from .live_trading import (
     build_fak_sell_arguments,
     build_limit_arguments,
@@ -56,6 +56,12 @@ POSITION_SYNC_SECONDS = 10
 # The wallet must show fewer shares for this long, over several reads, before the database follows.
 WALLET_SHORTFALL_SECONDS = 300
 WALLET_SHORTFALL_READS = 3
+# A signed redemption expires after 600 s (Polymarket SDK). Only later than that, with the shares
+# still in the wallet over several reads, is it certain that it can no longer go through.
+REDEEM_RETRY_AFTER_SECONDS = 900
+REDEEM_HELD_READS = 3
+# Without proof either way for this long, the owner is told (again every hour).
+REDEEM_UNPROVEN_ALERT_SECONDS = 1800
 # Waits between attempts while Polymarket keeps refusing the SELL of one position.
 SELL_REFUSAL_WAITS_SECONDS = (30, 120, 600, 3600)
 # A rejected BUY is retried on the same match this many times in total before moving on.
@@ -177,6 +183,8 @@ class LiveTradingEngine:
         self._last_position_sync: datetime | None = None
         # position id -> (first time the wallet showed fewer shares, reads since then)
         self._shortfalls: dict[str, tuple[datetime, int]] = {}
+        # position id -> reads in a row that still show the shares of an unanswered redemption
+        self._redeem_held: dict[str, int] = {}
         # position id -> (refusals in a row, time of the last one, its reason)
         self._refused_sells: dict[str, tuple[int, datetime, str]] = {}
         # match id -> (attempts used, time of the last one) after a rejected BUY
@@ -581,7 +589,15 @@ class LiveTradingEngine:
                 # An order without an ID could own these trades; it is resolved first.
                 if any(not item.get("exchange_order_id") for item in pending):
                     continue
-                if str(position.get("redeem_status") or "not_started") != "not_started":
+                redeem_status = str(position.get("redeem_status") or "not_started")
+                if redeem_status == "submitting":
+                    # Redemptions run under the cycle lock held here, so this one was interrupted.
+                    self.database.recover_live_redeem_submissions(now_text)
+                    continue
+                if redeem_status == "reconciliation_required":
+                    await self._resolve_unknown_redeem(sdk, position, now, now_text)
+                    continue
+                if redeem_status != "not_started":
                     continue
                 sales = await record_outside_sales(self.database, sdk, position, now_utc=now_text)
                 if sales:
@@ -590,6 +606,40 @@ class LiveTradingEngine:
             except Exception as exc:
                 LOGGER.exception("Could not sync LIVE position %s", position_id)
                 self._enqueue_error(position_id, "sync_" + type(exc).__name__)
+
+    async def _resolve_unknown_redeem(
+        self, sdk: Any, position: dict[str, Any], now: datetime, now_text: str,
+    ) -> None:
+        """Settle a redemption whose answer was lost. Reads only; the normal flow redeems again."""
+        position_id = str(position["id"])
+        tx_hash = await find_redeem_transaction(sdk, position)
+        if tx_hash:
+            self._redeem_held.pop(position_id, None)
+            self.database.mark_live_redeem_reconciled(position_id, "redeemed", now_text, tx_hash)
+            return
+        since = datetime.fromisoformat(str(position["redeem_updated_at_utc"]).replace("Z", "+00:00"))
+        age = (now - since).total_seconds()
+        if age < REDEEM_RETRY_AFTER_SECONDS:
+            return
+        held = Decimal(str(position.get("filled_shares") or "0"))
+        wallet = self._wallet_position_shares(
+            await sdk.list_positions_all(), asset_id=str(position["asset_id"]),
+            condition_id=str(position["condition_id"]),
+        )
+        if held > 0 and abs(held - wallet) < SHARE_DUST <= wallet:
+            reads = self._redeem_held.get(position_id, 0) + 1
+            self._redeem_held[position_id] = reads
+            if reads >= REDEEM_HELD_READS:
+                self._redeem_held.pop(position_id, None)
+                self.database.mark_live_redeem_reconciled(position_id, "not_started", now_text)
+                self.telegram.enqueue(
+                    f"live-sync:v1:redeem-retry:{position_id}:{now_text[:16]}",
+                    telegram_texts.redeem_retry(str(position.get("match_name") or "meci")),
+                )
+            return
+        self._redeem_held.pop(position_id, None)
+        if age >= REDEEM_UNPROVEN_ALERT_SECONDS:
+            self._enqueue_error(position_id, "redeem_unproven")
 
     async def _follow_wallet(
         self, sdk: Any, position: dict[str, Any], pending: list[dict[str, Any]],
@@ -1092,7 +1142,10 @@ class LiveTradingEngine:
                     if not tx_hash:
                         raise RuntimeError("redemption returned no transaction hash")
                 except Exception as exc:
-                    self.database.mark_live_redeem_unknown(position_id, now_utc, type(exc).__name__)
+                    LOGGER.exception("LIVE redemption has no confirmed answer")
+                    # The retry clock starts now, after signing, not at the start of the cycle.
+                    self.database.mark_live_redeem_unknown(
+                        position_id, _iso(_utc_now()), type(exc).__name__)
                     self._enqueue_error(position_id, "redeem_outcome_unknown")
                     return
                 self.database.mark_live_redeem_completed(position_id, tx_hash, now_utc)

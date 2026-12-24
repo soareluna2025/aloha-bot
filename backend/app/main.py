@@ -40,7 +40,7 @@ from .market_prices import (
     market_prices_enabled, run_market_price_monitor, stream_connected,
 )
 from .bot_note import bot_note
-from . import control_messages, notifications, withdrawal
+from . import control_messages, login_guard, notifications, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
@@ -84,6 +84,9 @@ SYNTHETIC_PAPER = SyntheticPaperSimulator() if SYNTHETIC_PAPER_ENABLED else None
 LOGGER = logging.getLogger(__name__)
 ALOHA_HEARTBEAT_TIMEOUT_SECONDS = 90
 ALOHA_HEARTBEAT_CHECK_SECONDS = 10
+LOGIN_GUARD = login_guard.LoginGuard()
+MATCH_FEED_KEEP_DAYS = 7
+MATCH_FEED_CLEANUP_SECONDS = 60 * 60
 
 
 def utc_now() -> datetime:
@@ -377,6 +380,20 @@ async def monitor_synthetic_paper() -> None:
         await asyncio.sleep(1)
 
 
+async def clean_match_feed() -> None:
+    """Drop old match history every hour; the live match list is a separate table."""
+    while True:
+        try:
+            cutoff = iso_utc(utc_now() - timedelta(days=MATCH_FEED_KEEP_DAYS))
+            while await asyncio.to_thread(DB.prune_match_feed, cutoff):
+                await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("Could not clean the match history")
+        await asyncio.sleep(MATCH_FEED_CLEANUP_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DB.initialize()
@@ -414,6 +431,7 @@ async def lifespan(_: FastAPI):
     live_engine_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-engine")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     health_monitor = asyncio.create_task(run_health_monitor(HEALTH_MONITOR), name="health-monitor")
+    match_feed_cleaner = asyncio.create_task(clean_match_feed(), name="match-feed-cleanup")
     try:
         yield
     finally:
@@ -421,6 +439,7 @@ async def lifespan(_: FastAPI):
         account_positions_monitor.cancel()
         withdrawal_monitor.cancel()
         health_monitor.cancel()
+        match_feed_cleaner.cancel()
         if market_price_monitor is not None:
             market_price_monitor.cancel()
         aloha_monitor.cancel()
@@ -447,7 +466,8 @@ async def lifespan(_: FastAPI):
                 await market_price_monitor
             except asyncio.CancelledError:
                 pass
-        for worker in (live_engine_worker, account_positions_monitor, withdrawal_monitor, health_monitor):
+        for worker in (live_engine_worker, account_positions_monitor, withdrawal_monitor, health_monitor,
+                       match_feed_cleaner):
             try:
                 await worker
             except asyncio.CancelledError:
@@ -612,10 +632,21 @@ def dashboard_snapshot() -> dict:
 
 
 @app.post("/api/v1/auth/login")
-async def dashboard_login(payload: dict) -> JSONResponse:
+async def dashboard_login(payload: dict, request: Request) -> JSONResponse:
     password = payload.get("password") if isinstance(payload, dict) else None
-    if not isinstance(password, str) or len(password) > 1024 or not dashboard_password_is_valid(password):
+    if not isinstance(password, str) or len(password) > 1024:
         raise HTTPException(status_code=401, detail="Parolă incorectă.")
+    client = login_guard.client_address(request)
+    wait = LOGIN_GUARD.begin(client)
+    if wait:
+        LOGGER.warning("Dashboard login refused: too many attempts")
+        raise HTTPException(
+            status_code=429, headers={"Retry-After": str(wait)},
+            detail=f"Prea multe încercări. Încearcă din nou peste {(wait + 59) // 60} min.",
+        )
+    if not await login_guard.verify(dashboard_password_is_valid, password):
+        raise HTTPException(status_code=401, detail="Parolă incorectă.")
+    LOGIN_GUARD.succeeded(client)
     now = utc_now()
     token = secrets.token_urlsafe(48)
     expires = now + timedelta(days=30)

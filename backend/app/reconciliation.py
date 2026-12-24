@@ -220,3 +220,22 @@ async def record_outside_sales(
         remaining -= shares
         added.append(fill)
     return added
+
+
+async def find_redeem_transaction(sdk: Any, position: dict[str, Any]) -> str | None:
+    """Hash of the redemption Polymarket recorded for this position; None when there is none."""
+    condition_id = str(position.get("condition_id") or "")
+    opened = _time(position.get("created_at_utc"))
+    if not condition_id or opened is None:
+        return None
+    for item in await sdk.list_market_redeems(condition_id):
+        data = _plain(item)
+        when = _time(data.get("timestamp"))
+        amount = _number(data.get("amount"))
+        tx_hash = str(data.get("transaction_hash") or "")
+        if (str(data.get("type") or "").upper() == "REDEEM" and tx_hash
+                and str(data.get("condition_id") or "").casefold() == condition_id.casefold()
+                and amount is not None and amount > 0
+                and when is not None and (when - opened).total_seconds() >= -_CLOCK_SKEW_SECONDS):
+            return tx_hash
+    return None

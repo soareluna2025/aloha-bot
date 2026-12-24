@@ -1141,7 +1141,8 @@ class Database:
                 """SELECT p.id,p.source_match_id,p.match_name,p.market,p.status,
                           p.filled_shares,p.average_entry_price,p.invested,p.created_at_utc,
                           pm.market_id,pm.condition_id,pm.asset_id,pm.match_payload_json,
-                          pm.redeem_status,pm.redeem_tx_hash
+                          pm.redeem_status,pm.redeem_tx_hash,
+                          pm.updated_at_utc AS redeem_updated_at_utc
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
                    WHERE p.status IN ('pending_entry','open','partially_filled','closing')
                    ORDER BY p.created_at_utc"""
@@ -1311,6 +1312,12 @@ class Database:
                            VALUES ('settlement',?,'USDC',?,?)""",
                         (str(payout), "live-redeem:" + position_id, reconciled_at_utc),
                     )
+                    conn.execute(
+                        """INSERT OR IGNORE INTO operations
+                           (match_name,description,type,status,amount,timestamp_utc,external_id)
+                           SELECT match_name,'REDEEM','REDEEM','confirmed',?,?,? FROM positions WHERE id=?""",
+                        (str(payout), reconciled_at_utc, "live-redeem:" + position_id, position_id),
+                    )
             conn.execute(
                 """UPDATE live_position_metadata SET redeem_status=?,redeem_tx_hash=?,
                    updated_at_utc=? WHERE position_id=?""",
@@ -1374,6 +1381,19 @@ class Database:
                 (notifications.notify_id("sell_filled", f"lost:{position_id}"),
                  self._position_end_message(conn, position_id, None, at_utc), at_utc, at_utc),
             )
+
+    def prune_match_feed(self, before_utc: str, limit: int = 2000) -> int:
+        """Delete one small batch of old match history; matches with an open position keep theirs."""
+        with self.connection() as conn:
+            return conn.execute(
+                """DELETE FROM match_feed_snapshots WHERE id IN (
+                       SELECT f.id FROM match_feed_snapshots f
+                       WHERE f.received_at_utc<? AND f.source_match_id NOT IN (
+                           SELECT m.source_match_id FROM live_position_metadata m
+                           JOIN positions p ON p.id=m.position_id
+                           WHERE p.status IN ('pending_entry','open','partially_filled','closing'))
+                       LIMIT ?)""", (before_utc, limit),
+            ).rowcount
 
     def live_open_matches(self) -> list[dict[str, Any]]:
         """Return persisted source snapshots for live positions, even after queue removal."""

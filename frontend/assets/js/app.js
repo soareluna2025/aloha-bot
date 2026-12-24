@@ -34,6 +34,10 @@
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ password }), cache: "no-store"
       });
+      if (response.status === 429) {
+        const minutes = Math.max(1, Math.ceil(Number(response.headers.get("Retry-After")) / 60) || 15);
+        throw new Error(`Prea multe încercări. Încearcă din nou peste ${minutes} min.`);
+      }
       if (!response.ok) throw new Error(response.status === 401 ? "Parolă incorectă." : "Autentificarea nu este disponibilă.");
       hideLogin();
       await refresh();
