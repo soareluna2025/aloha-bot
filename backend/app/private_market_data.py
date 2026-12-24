@@ -144,7 +144,9 @@ def normalize_team(name: Any) -> frozenset[str]:
 def _normalize_team(name: str) -> frozenset[str]:
     text = unicodedata.normalize("NFKD", name)
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
-    text = _APOSTROPHES.sub("", text)
+    text = _APOSTROPHES.sub("", text).translate(_PLAIN_LETTERS)
+    # "Wydad Athletic Club" == "Wydad AC"; a leading "Athletic Club" is a name and stays.
+    text = re.sub(r"(?<=\w )athletic club\b", "ac", text)
     tokens = [token for token in re.split(r"[^a-z0-9]+", text) if token]
     tokens = [_TEAM_ALIASES.get(token, token) for token in tokens]
     meaningful = [token for token in tokens if token not in _TEAM_NOISE]
@@ -715,6 +717,8 @@ def default_market_data(client: Any) -> "PrivateMarketData":
 
 _TEAM_NOISE = frozenset(_TEAM_NOISE) | frozenset({"bsc", "rc", "la", "a"})
 _TEAM_ALIASES = {"lyonnais": "lyon", "st": "saint"}
+# Letters that NFKD does not decompose (Azerbaijani, Turkish, Nordic, Polish).
+_PLAIN_LETTERS = str.maketrans({"\u0259": "a", "\u0131": "i", "\u00f8": "o", "\u0142": "l", "\u0111": "d"})
 _APOSTROPHES = re.compile(r"[`\x27\u2019\u02bc]")
 _FOUNDING_YEAR = re.compile(r"^(18[5-9][0-9]|19[0-9]{2})$")
 
