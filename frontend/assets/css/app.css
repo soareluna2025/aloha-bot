@@ -460,7 +460,12 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .telegram-subgroup:first-child{padding-top:0;border-top:0}
 .telegram-subgroup h3{margin:0 0 7px;color:var(--ac);font-size:9px;font-weight:900;letter-spacing:.75px}
 .telegram-option{display:flex;align-items:center;gap:10px;min-height:37px;padding:6px 2px;color:var(--tx);font-size:10px;font-weight:650;line-height:1.35;cursor:pointer}
-.telegram-option+.telegram-option{border-top:1px solid rgba(255,255,255,.035)}
+.telegram-option-row{display:flex;align-items:center;gap:8px}
+.telegram-option-row .telegram-option{flex:1;min-width:0}
+.telegram-option-row+.telegram-option-row{border-top:1px solid rgba(255,255,255,.035)}
+.telegram-test{flex:0 0 auto;min-height:30px;padding:5px 10px;border:1px solid var(--ac3);border-radius:8px;background:transparent;color:var(--ac);font:inherit;font-size:9px;font-weight:800;letter-spacing:.5px;cursor:pointer}
+.telegram-test:disabled{opacity:.4;cursor:default}
+.telegram-notifications-content.is-muted .telegram-category{opacity:.45}
 .telegram-option input,.telegram-switch input{accent-color:var(--ac);flex:0 0 auto;width:16px;height:16px;margin:0}
 .telegram-option input{width:15px;height:15px}
 .telegram-switch{position:relative;display:inline-flex;flex:0 0 40px;width:40px;height:23px;cursor:pointer}
@@ -469,6 +474,8 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .telegram-switch-track:after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--mu2);transition:transform .16s,background .16s}
 .telegram-switch input:checked+.telegram-switch-track{border-color:var(--ac3);background:var(--ac2)}
 .telegram-switch input:checked+.telegram-switch-track:after{transform:translateX(17px);background:var(--ac)}
+.telegram-switch input:indeterminate+.telegram-switch-track{border-color:var(--ac3)}
+.telegram-switch input:indeterminate+.telegram-switch-track:after{transform:translateX(8px);background:var(--ac)}
 .telegram-switch input:focus-visible+.telegram-switch-track{outline:2px solid var(--ac);outline-offset:3px}
 .telegram-ui-note{padding:3px 2px 0;color:var(--mu);font-size:9px;line-height:1.45;text-align:center}
 @media(max-width:390px){.telegram-notifications-card{padding:13px}.telegram-category{padding:10px}.telegram-category-toggle .next-match-title{font-size:10px}.telegram-option{font-size:9px}}

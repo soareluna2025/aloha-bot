@@ -158,7 +158,14 @@ class _LiveQuotes:
         self._assets: set[str] = set()
         self._state = MarketBookState()
         self._stop: asyncio.Event | None = None
+        self._stream: MarketStream | None = None
         self._task: asyncio.Task | None = None
+
+    def connected(self) -> bool | None:
+        """None when no match needs the stream; otherwise whether the subscription is alive."""
+        if not self._assets or self._stream is None:
+            return None
+        return self._stream.connected and self._task is not None and not self._task.done()
 
     async def _updated(self) -> None:
         if apply_stream_quotes(self._target, self._state, self._clock()) and self._on_change:
@@ -175,14 +182,14 @@ class _LiveQuotes:
 
                 self._state = MarketBookState(sorted(assets))
                 self._stop = asyncio.Event()
-                stream = MarketStream(sdk, self._state, clock=self._clock,
+                stream = self._stream = MarketStream(sdk, self._state, clock=self._clock,
                                       reconcile_book=reconcile, on_update=self._updated)
                 self._task = asyncio.create_task(stream.run(self._stop), name="polymarket-market-stream")
         # The REST pass just rewrote the items; keep the newer stream prices on top.
         apply_stream_quotes(self._target, self._state, self._clock())
 
     async def close(self) -> None:
-        task, self._task, self._assets = self._task, None, set()
+        task, self._task, self._stream, self._assets = self._task, None, None, set()
         if task is None:
             return
         self._stop.set()
@@ -193,6 +200,13 @@ class _LiveQuotes:
             pass
         except Exception:
             LOGGER.debug("Market stream ended with an error", exc_info=True)
+
+
+_ACTIVE_QUOTES: _LiveQuotes | None = None
+
+
+def stream_connected() -> bool | None:
+    return None if _ACTIVE_QUOTES is None else _ACTIVE_QUOTES.connected()
 
 
 def _mark_failed(target: dict[str, Any], exc: Exception, clock: Callable[[], datetime]) -> None:
@@ -221,6 +235,9 @@ async def run_market_price_monitor(
     sdk: Any = None
     cycles = 0
     live = _LiveQuotes(target, clock, on_change)
+    if snapshot is None:
+        global _ACTIVE_QUOTES
+        _ACTIVE_QUOTES = live
     try:
         while max_cycles is None or cycles < max_cycles:
             cycles += 1

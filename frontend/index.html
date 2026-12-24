@@ -11,8 +11,8 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot.png">
   <link rel="apple-touch-icon" href="/assets/icons/aloha-bot.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css?v=position-market-price-v1">
-  <script src="/assets/js/app.js?v=position-market-price-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=telegram-notifications-v1">
+  <script src="/assets/js/app.js?v=telegram-notifications-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -197,7 +197,7 @@
       <div class="next-match-content telegram-notifications-content" id="telegramNotificationsContent" hidden>
         <div class="telegram-master-row">
           <div><strong>TELEGRAM — GENERAL</strong><span>Activează sau dezactivează toate notificările.</span></div>
-          <label class="telegram-switch" aria-label="Telegram general ON/OFF"><input id="telegramMasterToggle" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          <label class="telegram-switch" aria-label="Telegram general ON/OFF"><input id="telegramMasterToggle" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
         </div>
 
         <section class="telegram-category" aria-labelledby="telegramInfrastructureTitle">
@@ -206,27 +206,27 @@
               <span class="next-match-heading"><span class="next-match-title" id="telegramInfrastructureTitle">1. CONEXIUNI ȘI INFRASTRUCTURĂ</span><span class="section-meta">11 TIPURI DE NOTIFICĂRI</span></span>
               <span class="next-match-chevron" aria-hidden="true">▾</span>
             </button>
-            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Conexiuni și infrastructură"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Conexiuni și infrastructură"><input class="telegram-category-enabled" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
           </div>
           <div class="telegram-category-content" id="telegramInfrastructureContent" hidden>
             <div class="telegram-subgroup"><h3>NGINX / HTTPS / SSL</h3>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Certificatul SSL se apropie de expirare</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Reînnoirea SSL a eșuat</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Certificatul SSL a expirat</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Nginx s-a oprit</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Conexiunea HTTPS a fost restabilită</span></label>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="ssl_expiring" checked disabled><span>Certificatul SSL se apropie de expirare</span></label><button class="telegram-test" type="button" data-notify-test="ssl_expiring" aria-label="Trimite un mesaj de test: Certificatul SSL se apropie de expirare">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="ssl_renewal_failed" checked disabled><span>Reînnoirea SSL a eșuat</span></label><button class="telegram-test" type="button" data-notify-test="ssl_renewal_failed" aria-label="Trimite un mesaj de test: Reînnoirea SSL a eșuat">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="ssl_expired" checked disabled><span>Certificatul SSL a expirat</span></label><button class="telegram-test" type="button" data-notify-test="ssl_expired" aria-label="Trimite un mesaj de test: Certificatul SSL a expirat">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="nginx_down" checked disabled><span>Nginx s-a oprit</span></label><button class="telegram-test" type="button" data-notify-test="nginx_down" aria-label="Trimite un mesaj de test: Nginx s-a oprit">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="https_restored" checked disabled><span>Conexiunea HTTPS a fost restabilită</span></label><button class="telegram-test" type="button" data-notify-test="https_restored" aria-label="Trimite un mesaj de test: Conexiunea HTTPS a fost restabilită">TEST</button></div>
             </div>
             <div class="telegram-subgroup"><h3>WEBSOCKET</h3>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>WebSocket deconectat / restabilit</span></label>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="websocket" checked disabled><span>WebSocket deconectat / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="websocket" aria-label="Trimite un mesaj de test: WebSocket deconectat / restabilit">TEST</button></div>
             </div>
             <div class="telegram-subgroup"><h3>API-URI ȘI SERVICII EXTERNE</h3>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Backend API indisponibil / restabilit</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Aloha Scan indisponibil / restabilit</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Polymarket API indisponibil / restabilit</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Telegram API indisponibil / restabilit</span></label>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="backend_api" data-critical checked disabled><span>Backend API indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="backend_api" aria-label="Trimite un mesaj de test: Backend API indisponibil / restabilit">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="aloha_scan" checked disabled><span>Aloha Scan indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="aloha_scan" aria-label="Trimite un mesaj de test: Aloha Scan indisponibil / restabilit">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="polymarket_api" checked disabled><span>Polymarket API indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="polymarket_api" aria-label="Trimite un mesaj de test: Polymarket API indisponibil / restabilit">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="telegram_api" checked disabled><span>Telegram API indisponibil / restabilit</span></label><button class="telegram-test" type="button" data-notify-test="telegram_api" aria-label="Trimite un mesaj de test: Telegram API indisponibil / restabilit">TEST</button></div>
             </div>
             <div class="telegram-subgroup"><h3>BAZĂ DE DATE ȘI SERVER</h3>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Problemă critică SQLite / server</span></label>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="server_critical" data-critical checked disabled><span>Problemă critică SQLite / server</span></label><button class="telegram-test" type="button" data-notify-test="server_critical" aria-label="Trimite un mesaj de test: Problemă critică SQLite / server">TEST</button></div>
             </div>
           </div>
         </section>
@@ -237,15 +237,15 @@
               <span class="next-match-heading"><span class="next-match-title" id="telegramActionsTitle">2. ACȚIUNI ȘI AUTOMATIZARE</span><span class="section-meta">5 TIPURI DE NOTIFICĂRI</span></span>
               <span class="next-match-chevron" aria-hidden="true">▾</span>
             </button>
-            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Acțiuni și automatizare"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Acțiuni și automatizare"><input class="telegram-category-enabled" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
           </div>
           <div class="telegram-category-content" id="telegramActionsContent" hidden>
             <div class="telegram-subgroup">
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>BUY executat</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>SELL executat</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>BUY / SELL eșuat</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>LIVE START / STOP confirmat</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Retragere inițiată / confirmată / eșuată</span></label>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="buy_filled" checked disabled><span>BUY executat</span></label><button class="telegram-test" type="button" data-notify-test="buy_filled" aria-label="Trimite un mesaj de test: BUY executat">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="sell_filled" checked disabled><span>SELL executat</span></label><button class="telegram-test" type="button" data-notify-test="sell_filled" aria-label="Trimite un mesaj de test: SELL executat">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="order_failed" checked disabled><span>BUY / SELL eșuat</span></label><button class="telegram-test" type="button" data-notify-test="order_failed" aria-label="Trimite un mesaj de test: BUY / SELL eșuat">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="live_control" checked disabled><span>LIVE START / STOP confirmat</span></label><button class="telegram-test" type="button" data-notify-test="live_control" aria-label="Trimite un mesaj de test: LIVE START / STOP confirmat">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="withdrawal" checked disabled><span>Retragere inițiată / confirmată / eșuată</span></label><button class="telegram-test" type="button" data-notify-test="withdrawal" aria-label="Trimite un mesaj de test: Retragere inițiată / confirmată / eșuată">TEST</button></div>
             </div>
           </div>
         </section>
@@ -256,19 +256,20 @@
               <span class="next-match-heading"><span class="next-match-title" id="telegramSafetyTitle">3. SIGURANȚĂ ȘI CONTROL FINANCIAR</span><span class="section-meta">5 TIPURI DE NOTIFICĂRI</span></span>
               <span class="next-match-chevron" aria-hidden="true">▾</span>
             </button>
-            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Siguranță și control financiar"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Siguranță și control financiar"><input class="telegram-category-enabled" type="checkbox" checked disabled><span class="telegram-switch-track"></span></label>
           </div>
           <div class="telegram-category-content" id="telegramSafetyContent" hidden>
             <div class="telegram-subgroup">
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Fonduri insuficiente</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Poziție blocată / nereconciliată</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Ordin cu status incert</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Diferențe de sold / capital</span></label>
-              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Automatizare blocată de o condiție de siguranță</span></label>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="insufficient_funds" checked disabled><span>Fonduri insuficiente</span></label><button class="telegram-test" type="button" data-notify-test="insufficient_funds" aria-label="Trimite un mesaj de test: Fonduri insuficiente">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="position_blocked" data-critical checked disabled><span>Poziție blocată / nereconciliată</span></label><button class="telegram-test" type="button" data-notify-test="position_blocked" aria-label="Trimite un mesaj de test: Poziție blocată / nereconciliată">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="order_uncertain" data-critical checked disabled><span>Ordin cu status incert</span></label><button class="telegram-test" type="button" data-notify-test="order_uncertain" aria-label="Trimite un mesaj de test: Ordin cu status incert">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="balance_mismatch" checked disabled><span>Diferențe de sold / capital</span></label><button class="telegram-test" type="button" data-notify-test="balance_mismatch" aria-label="Trimite un mesaj de test: Diferențe de sold / capital">TEST</button></div>
+              <div class="telegram-option-row"><label class="telegram-option"><input class="telegram-option-input" type="checkbox" data-notify="safety_block" checked disabled><span>Automatizare blocată de o condiție de siguranță</span></label><button class="telegram-test" type="button" data-notify-test="safety_block" aria-label="Trimite un mesaj de test: Automatizare blocată de o condiție de siguranță">TEST</button></div>
             </div>
           </div>
         </section>
-        <p class="telegram-ui-note">Configurarea este momentan doar vizuală. Salvarea setărilor și conectarea la Telegram vor fi implementate separat.</p>
+        <p class="telegram-ui-note" id="telegramWatchdogNote">Se încarcă setările…</p>
+        <p class="telegram-ui-note">Orice schimbare se salvează imediat. TEST trimite un mesaj de probă, chiar dacă opțiunea este oprită.</p>
       </div>
     </section>
 

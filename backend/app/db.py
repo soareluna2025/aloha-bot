@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import notifications
 from .match_eligibility import advance_eligibility, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
@@ -132,6 +133,12 @@ CREATE TABLE IF NOT EXISTS telegram_outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_outbox_pending
     ON telegram_outbox(status, next_attempt_at_utc, id);
+CREATE TABLE IF NOT EXISTS notification_settings (
+    option_key TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), updated_at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS monitor_state (
+    name TEXT PRIMARY KEY, state_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS match_feed_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, source_match_id TEXT NOT NULL,
     payload_json TEXT NOT NULL, source_updated_at_utc TEXT, received_at_utc TEXT NOT NULL,
@@ -1744,14 +1751,8 @@ class Database:
             )
 
     def enqueue_telegram_notification(self, event_id: str, message: str, created_at: str) -> bool:
-        # Explicit allowlist: PAPER events and narrowly scoped LIVE transaction/control events.
-        allowed_prefixes = (
-            "paper-buy:v2:", "paper-sell:v2:",
-            "synthetic-paper-buy:", "synthetic-paper-sell:",
-            "live-buy:v1:", "live-sell:v1:", "live-redeem:v1:",
-            "live-error:v1:", "live-sync:v1:", "live-stop:v1:", "live-queue-low:v1:", "withdraw-sim:v1:", "withdraw:v1:",
-        )
-        if not event_id or not message or not event_id.startswith(allowed_prefixes):
+        # Explicit allowlist: only events known to the notification catalogue are queued.
+        if not event_id or not message or notifications.option_for(event_id) == notifications.UNKNOWN:
             return False
         with self.connection() as conn:
             cursor = conn.execute(
@@ -1761,6 +1762,65 @@ class Database:
                 (event_id[:240], message[:4000], created_at, created_at),
             )
         return cursor.rowcount == 1
+
+    @staticmethod
+    def _notification_settings(conn: sqlite3.Connection) -> dict[str, bool]:
+        saved = {row["option_key"]: bool(row["enabled"]) for row in conn.execute(
+            "SELECT option_key,enabled FROM notification_settings"
+        ).fetchall()}
+        return {key: saved.get(key, True) for key in (notifications.MASTER, *notifications.KEYS)}
+
+    def get_notification_settings(self) -> dict[str, bool]:
+        with self.connection() as conn:
+            return self._notification_settings(conn)
+
+    def update_notification_settings(self, changes: dict[str, bool], updated_at_utc: str) -> dict[str, bool]:
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany(
+                """INSERT INTO notification_settings(option_key,enabled,updated_at_utc) VALUES(?,?,?)
+                   ON CONFLICT(option_key) DO UPDATE SET
+                   enabled=excluded.enabled,updated_at_utc=excluded.updated_at_utc""",
+                [(key, int(value), updated_at_utc) for key, value in changes.items()],
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("notification_settings_updated",
+                 json.dumps(changes, sort_keys=True, separators=(",", ":")), updated_at_utc),
+            )
+            return self._notification_settings(conn)
+
+    def get_monitor_state(self, name: str) -> dict[str, Any]:
+        with self.connection() as conn:
+            row = conn.execute("SELECT state_json FROM monitor_state WHERE name=?", (name,)).fetchone()
+        try:
+            state = json.loads(row["state_json"]) if row else {}
+        except ValueError:
+            state = {}
+        return state if isinstance(state, dict) else {}
+
+    def save_monitor_state(self, name: str, state: dict[str, Any]) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """INSERT INTO monitor_state(name,state_json) VALUES(?,?)
+                   ON CONFLICT(name) DO UPDATE SET state_json=excluded.state_json""",
+                (name, json.dumps(state, separators=(",", ":"))),
+            )
+
+    def booked_cash_total(self) -> Decimal:
+        """Every wallet movement the bot knows about: fills, fees, redemptions, withdrawals."""
+        with self.connection() as conn:
+            total = sum((Decimal(str(row["amount"])) for row in conn.execute(
+                "SELECT amount FROM capital_ledger"
+            ).fetchall()), Decimal("0"))
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='withdrawal_transfers'"
+            ).fetchone():
+                # The money left the wallet once there is a transaction hash, whatever came after.
+                total -= sum((Decimal(str(row["amount_usdc"])) for row in conn.execute(
+                    "SELECT amount_usdc FROM withdrawal_transfers WHERE tx_hash IS NOT NULL"
+                ).fetchall()), Decimal("0"))
+        return total
 
     def recover_telegram_outbox(self) -> int:
         with self.connection() as conn:
@@ -1772,42 +1832,24 @@ class Database:
     def claim_telegram_notifications(self, now_utc: str, limit: int = 10) -> list[dict[str, Any]]:
         claimed = []
         with self.connection() as conn:
-            # Suppress legacy/operational messages already queued before this policy.
-            conn.execute(
-                """UPDATE telegram_outbox SET status='failed',
-                   last_error='suppressed_by_transaction_only_notification_policy'
-                   WHERE status IN ('pending','sending')
-                     AND event_id NOT LIKE 'paper-buy:v2:%'
-                     AND event_id NOT LIKE 'paper-sell:v2:%'
-                     AND event_id NOT LIKE 'synthetic-paper-buy:%'
-                     AND event_id NOT LIKE 'synthetic-paper-sell:%'
-                     AND event_id NOT LIKE 'live-buy:v1:%'
-                     AND event_id NOT LIKE 'live-sell:v1:%'
-                     AND event_id NOT LIKE 'live-redeem:v1:%'
-                     AND event_id NOT LIKE 'live-sync:v1:%'
-                     AND event_id NOT LIKE 'live-error:v1:%'
-                     AND event_id NOT LIKE 'live-stop:v1:%'
-                     AND event_id NOT LIKE 'withdraw-sim:v1:%'
-                     AND event_id NOT LIKE 'withdraw:v1:%'"""
-            )
-            rows = conn.execute(
-                """SELECT id,event_id,message,attempts FROM telegram_outbox
-                   WHERE status='pending' AND next_attempt_at_utc<=?
-                     AND (event_id LIKE 'paper-buy:v2:%'
-                          OR event_id LIKE 'paper-sell:v2:%'
-                          OR event_id LIKE 'synthetic-paper-buy:%'
-                          OR event_id LIKE 'synthetic-paper-sell:%'
-                          OR event_id LIKE 'live-buy:v1:%'
-                          OR event_id LIKE 'live-sell:v1:%'
-                          OR event_id LIKE 'live-redeem:v1:%'
-                          OR event_id LIKE 'live-sync:v1:%'
-                          OR event_id LIKE 'live-error:v1:%'
-                          OR event_id LIKE 'live-stop:v1:%'
-                          OR event_id LIKE 'withdraw-sim:v1:%'
-                          OR event_id LIKE 'withdraw:v1:%')
-                   ORDER BY id LIMIT ?""",
-                (now_utc, max(1, min(int(limit), 50))),
-            ).fetchall()
+            # The one gate before delivery: unknown events never leave, and the dashboard
+            # switches are read here, so a change applies at once to messages already queued.
+            settings = self._notification_settings(conn)
+            rows = []
+            for row in conn.execute(
+                """SELECT id,event_id,message,attempts,next_attempt_at_utc FROM telegram_outbox
+                   WHERE status='pending' ORDER BY id"""
+            ).fetchall():
+                if notifications.allowed(row["event_id"], settings):
+                    if row["next_attempt_at_utc"] <= now_utc and len(rows) < max(1, min(int(limit), 50)):
+                        rows.append(row)
+                    continue
+                known = notifications.option_for(row["event_id"]) != notifications.UNKNOWN
+                conn.execute(
+                    "UPDATE telegram_outbox SET status='failed',last_error=? WHERE id=?",
+                    ("disabled_in_notification_settings" if known
+                     else "suppressed_by_transaction_only_notification_policy", row["id"]),
+                )
             for row in rows:
                 cursor = conn.execute(
                     """UPDATE telegram_outbox SET status='sending',attempts=attempts+1

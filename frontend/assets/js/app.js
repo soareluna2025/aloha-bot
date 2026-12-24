@@ -1083,6 +1083,7 @@
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
     renderWithdrawal(snapshot.withdrawal);
+    renderNotifications(snapshot.notifications);
     renderConnections(snapshot.connectivity || {});
     renderPolymarketAccount(snapshot.polymarket_account);
     renderPendingOrders(snapshot.pending_orders);
@@ -1307,7 +1308,7 @@
     }), "Salvat. Retragerea reală este activă.");
   });
   $("withdrawalStop").addEventListener("click", () => sendWithdrawal("/api/v1/withdrawal/stop", "POST", undefined, "Automatizarea a fost oprită."));
-  // TELEGRAM NOTIFICATIONS: frontend-only controls. No API, persistence or Telegram calls.
+  // TELEGRAM NOTIFICATIONS: the server stores the switches and applies them before each delivery.
   const telegramMainToggle = $("telegramNotificationsToggle");
   const telegramMainContent = $("telegramNotificationsContent");
   telegramMainToggle.addEventListener("click", () => {
@@ -1330,22 +1331,101 @@
       toggle.classList.toggle("is-expanded", expanded);
     });
   });
-  document.querySelectorAll(".telegram-category").forEach(category => {
-    const categoryToggle = category.querySelector(".telegram-category-enabled");
-    const options = Array.from(category.querySelectorAll(".telegram-option-input"));
-    categoryToggle.addEventListener("change", () => {
-      options.forEach(option => { option.checked = categoryToggle.checked; });
-      categoryToggle.indeterminate = false;
+  const telegramMaster = $("telegramMasterToggle");
+  const telegramOptions = Array.from(document.querySelectorAll(".telegram-option-input"));
+  const telegramCategories = Array.from(document.querySelectorAll(".telegram-category")).map(category => ({
+    toggle: category.querySelector(".telegram-category-enabled"),
+    options: Array.from(category.querySelectorAll(".telegram-option-input"))
+  }));
+  let telegramPending = false;
+  let telegramSettings = null;
+
+  function renderNotifications(data) {
+    if (!data || !data.settings || telegramPending) return;
+    telegramSettings = data.settings;
+    telegramMaster.checked = telegramSettings.master !== false;
+    telegramMaster.disabled = false;
+    telegramOptions.forEach(input => {
+      input.checked = telegramSettings[input.dataset.notify] !== false;
+      input.disabled = false;
     });
-    options.forEach(option => option.addEventListener("change", () => {
-      categoryToggle.checked = options.every(item => item.checked);
-      categoryToggle.indeterminate = options.some(item => item.checked) && !categoryToggle.checked;
-    }));
+    telegramCategories.forEach(({ toggle, options }) => {
+      const on = options.filter(item => item.checked).length;
+      toggle.checked = on === options.length;
+      toggle.indeterminate = on > 0 && on < options.length;
+      toggle.disabled = false;
+    });
+    telegramMainContent.classList.toggle("is-muted", !telegramMaster.checked);
+    const watchdog = data.watchdog || {};
+    const states = {
+      active: "Supraveghetor server: ACTIV",
+      stopped: "Supraveghetor server: OPRIT",
+      missing: "Supraveghetor server: NEINSTALAT (opțiunile Nginx, SSL, Backend și server nu trimit încă nimic)"
+    };
+    let note = states[watchdog.status] || states.missing;
+    if (watchdog.status === "active") {
+      note += watchdog.ssl === "none" ? " · fără HTTPS pe server, alertele SSL nu au ce verifica"
+        : " · certificat SSL: " + watchdog.ssl + " zile rămase";
+    }
+    text("telegramWatchdogNote", note);
+  }
+
+  async function sendNotificationRequest(path, method, body) {
+    const response = await fetchWithTimeout(API_BASE + path, {
+      method, headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+      cache: "no-store", body: JSON.stringify(body)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Cererea nu a reușit.");
+    return payload;
+  }
+
+  // The switches always end up showing what the server saved, also after an error.
+  async function saveNotifications(changes, risky) {
+    const previous = telegramSettings;
+    if (telegramPending || !previous) return;
+    let saved = previous;
+    const confirmed = !risky.length || window.confirm(
+      "Oprești alerte importante:\n- " + risky.join("\n- ") + "\n\nFără ele poți pierde bani fără să afli. Continui?");
+    if (confirmed) {
+      telegramPending = true;
+      try {
+        saved = (await sendNotificationRequest("/api/v1/notifications", "PUT", { settings: changes })).settings;
+        toast("Setările de notificare au fost salvate.");
+      } catch (error) {
+        toast(error.message || "Setarea nu a putut fi salvată.");
+      }
+      telegramPending = false;
+    }
+    renderNotifications({ settings: saved, watchdog: ((state.snapshot || {}).notifications || {}).watchdog });
+  }
+
+  function criticalLabels(inputs) {
+    return inputs.filter(item => "critical" in item.dataset && telegramSettings && telegramSettings[item.dataset.notify] !== false)
+      .map(item => item.nextElementSibling.textContent);
+  }
+
+  telegramOptions.forEach(input => input.addEventListener("change", () => {
+    saveNotifications({ [input.dataset.notify]: input.checked }, input.checked ? [] : criticalLabels([input]));
+  }));
+  telegramCategories.forEach(({ toggle, options }) => toggle.addEventListener("change", () => {
+    saveNotifications(Object.fromEntries(options.map(item => [item.dataset.notify, toggle.checked])),
+      toggle.checked ? [] : criticalLabels(options));
+  }));
+  telegramMaster.addEventListener("change", () => {
+    saveNotifications({ master: telegramMaster.checked },
+      telegramMaster.checked ? [] : ["TOATE notificările Telegram, inclusiv ordin incert și poziție blocată"]);
   });
-  $("telegramMasterToggle").addEventListener("change", event => {
-    // Master switch is an independent global gate; individual choices are preserved.
-    event.currentTarget.setAttribute("aria-checked", String(event.currentTarget.checked));
-  });
+  document.querySelectorAll("[data-notify-test]").forEach(button => button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await sendNotificationRequest("/api/v1/notifications/test", "POST", { option: button.dataset.notifyTest });
+      toast("Mesajul de test pleacă spre Telegram.");
+    } catch (error) {
+      toast(error.message || "Testul nu a putut fi trimis.");
+    }
+    window.setTimeout(() => { button.disabled = false; }, 2000);
+  }));
 
   updateWithdrawalSummary();
   $("loginForm").addEventListener("submit", event => {

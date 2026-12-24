@@ -37,10 +37,11 @@ from .polymarket_private_auth import run_private_account_sync, sync_private_acco
 from .account_positions import run_account_positions_monitor
 from .market_prices import (
     attach_quotes, connectivity_status as market_prices_connectivity_status,
-    market_prices_enabled, run_market_price_monitor,
+    market_prices_enabled, run_market_price_monitor, stream_connected,
 )
 from .bot_note import bot_note
-from . import withdrawal
+from . import notifications, withdrawal
+from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -61,6 +62,13 @@ TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
 LIVE_ENGINE = LiveTradingEngine(
     DB, None, TELEGRAM, execution_enabled=_real_order_execution_configured(),
+)
+HEALTH_MONITOR = HealthMonitor(
+    DB, account_status=polymarket_account_status,
+    polymarket_status=lambda: polymarket_connectivity_status(polymarket_account_status()),
+    prices_status=market_prices_connectivity_status,
+    stream_connected=stream_connected,
+    engine_state=lambda: LIVE_ENGINE._bot_state(),
 )
 LIVE_START_IN_PROGRESS = False
 LIVE_START_CANCEL_REQUESTED = False
@@ -166,12 +174,6 @@ def mark_aloha_api_stale(now: datetime | None = None) -> bool:
             (checked_at,),
         )
         changed = cursor.rowcount == 1
-    if changed:
-        DB.enqueue_telegram_notification(
-            f"service:aloha_api:disconnected:{checked_at}",
-            "ALOHA-BOT — conexiunea Aloha API a devenit DISCONNECTED: nu a fost primită o actualizare autentificată în ultimele 90 de secunde.",
-            iso_utc(current),
-        )
     return changed
 
 
@@ -411,12 +413,14 @@ async def lifespan(_: FastAPI):
     # plans entries after START and never sends an order.
     live_engine_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-engine")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
+    health_monitor = asyncio.create_task(run_health_monitor(HEALTH_MONITOR), name="health-monitor")
     try:
         yield
     finally:
         live_engine_worker.cancel()
         account_positions_monitor.cancel()
         withdrawal_monitor.cancel()
+        health_monitor.cancel()
         if market_price_monitor is not None:
             market_price_monitor.cancel()
         aloha_monitor.cancel()
@@ -443,7 +447,7 @@ async def lifespan(_: FastAPI):
                 await market_price_monitor
             except asyncio.CancelledError:
                 pass
-        for worker in (live_engine_worker, account_positions_monitor, withdrawal_monitor):
+        for worker in (live_engine_worker, account_positions_monitor, withdrawal_monitor, health_monitor):
             try:
                 await worker
             except asyncio.CancelledError:
@@ -596,6 +600,10 @@ def dashboard_snapshot() -> dict:
     data["bot"] = bot_status
     data["paper"] = PAPER.status()
     data["withdrawal"] = withdrawal.status(DB)
+    data["notifications"] = {
+        "settings": DB.get_notification_settings(),
+        "watchdog": watchdog_status(HEALTH_MONITOR.watchdog_path),
+    }
     data["synthetic_paper_enabled"] = SYNTHETIC_PAPER_ENABLED
     if SYNTHETIC_PAPER_ENABLED and SYNTHETIC_PAPER is not None:
         data["synthetic_paper"] = SYNTHETIC_PAPER.status()
@@ -667,16 +675,12 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
     try:
         def load_ingest_context():
             with DB.connection() as conn:
-                previous = conn.execute(
-                    "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"
-                ).fetchone()
-                match_ids = {
+                return {
                     str(row["source_match_id"])
                     for row in conn.execute("SELECT source_match_id FROM selected_matches").fetchall()
                 }
-            return previous, match_ids
 
-        previous_aloha, previous_match_ids = await asyncio.to_thread(load_ingest_context)
+        previous_match_ids = await asyncio.to_thread(load_ingest_context)
         counts = await asyncio.to_thread(DB.ingest_aloha_matches, normalized, received_at)
 
         def record_ingest_heartbeat():
@@ -706,12 +710,6 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
                 "ALOHA-BOT — selecția de meciuri a fost sincronizată. "
                 f"Noi: {counts['inserted']}; actualizate: {counts['updated']}; "
                 f"duplicate: {counts['duplicates']}; învechite: {counts['stale']}.",
-            )
-        if previous_aloha and previous_aloha["status"] != "connected":
-            await asyncio.to_thread(
-                TELEGRAM.enqueue,
-                f"service:aloha_api:connected:{received_at}",
-                "ALOHA-BOT — conexiunea Aloha API a fost RESTABILITĂ.",
             )
         await sockets.request_dashboard_update()
         return {
@@ -944,6 +942,31 @@ async def stop_withdrawal() -> dict:
     return result
 
 
+@app.put("/api/v1/notifications", dependencies=[Depends(require_api_token)])
+async def save_notification_settings(payload: dict) -> dict:
+    try:
+        changes = notifications.validate(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    result = await asyncio.to_thread(DB.update_notification_settings, changes, iso_utc(utc_now()))
+    await sockets.request_dashboard_update()
+    return {"settings": result}
+
+
+@app.post("/api/v1/notifications/test", dependencies=[Depends(require_api_token)])
+async def send_test_notification(payload: dict) -> dict:
+    """Send one sample to Telegram, whatever the switches say. It never touches trading."""
+    option = payload.get("option") if isinstance(payload, dict) else None
+    if not isinstance(option, str) or option not in notifications.OPTIONS:
+        raise HTTPException(status_code=422, detail="Opțiune necunoscută.")
+    if not TELEGRAM.configured:
+        raise HTTPException(status_code=409, detail="Telegram nu este configurat pe server.")
+    event_id = f"{notifications.TEST_PREFIX}{option}:{iso_utc(utc_now())}"
+    if not await asyncio.to_thread(TELEGRAM.enqueue, event_id, notifications.sample_message(option)):
+        raise HTTPException(status_code=503, detail="Mesajul de test nu a putut fi trimis.")
+    return {"queued": True}
+
+
 @app.post("/api/v1/bot/start", dependencies=[Depends(require_api_token)])
 async def start_bot() -> dict:
     global LIVE_START_IN_PROGRESS, LIVE_START_CANCEL_REQUESTED
@@ -1031,6 +1054,10 @@ async def _start_bot_impl() -> dict:
             ("live_bot_started", json.dumps(preflight, separators=(",", ":")), now),
         )
     LIVE_ENGINE.notify_start()
+    try:
+        TELEGRAM.enqueue(notifications.notify_id("live_control", f"start:{now}"), "ALOHA-BOT — botul LIVE a pornit.")
+    except Exception:
+        LOGGER.exception("Could not enqueue Telegram START notification")
     try:
         DB.maybe_enqueue_live_queue_low_notification(now)
     except Exception:
