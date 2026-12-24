@@ -47,7 +47,7 @@ OUTBOX_LIMIT = 50
 
 NGINX_COMMANDS = ("sudo systemctl status nginx --no-pager", "sudo nginx -t",
                   'sudo journalctl -u nginx --since "30 min ago" --no-pager | tail -n 40')
-SSL_COMMANDS = ("sudo certbot certificates", 'sudo journalctl -u certbot --since "3 days ago" --no-pager | tail -n 40')
+SSL_COMMANDS = ("sudo certbot certificates", 'sudo journalctl -u certbot -u snap.certbot.renew --since "3 days ago" --no-pager | tail -n 40')
 SERVER_COMMANDS = ("df -h /", "free -m", "sudo journalctl -p err --since \"1 hour ago\" --no-pager | tail -n 40")
 
 
