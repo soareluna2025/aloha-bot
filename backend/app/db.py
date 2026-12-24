@@ -1711,9 +1711,9 @@ class Database:
         """The match behind a position, order or AlohaScan match ID; None for any other identity."""
         with self.connection() as conn:
             row = conn.execute(
-                """SELECT match_name FROM positions WHERE id=?1
-                   UNION ALL SELECT p.match_name FROM orders o JOIN positions p ON p.id=o.position_id WHERE o.id=?1
-                   LIMIT 1""", (identity,),
+                """SELECT match_name FROM positions WHERE id=:id
+                   UNION ALL SELECT p.match_name FROM orders o JOIN positions p ON p.id=o.position_id WHERE o.id=:id
+                   LIMIT 1""", {"id": identity},
             ).fetchone()
             if row is not None:
                 return str(row["match_name"])

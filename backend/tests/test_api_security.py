@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import asyncio
 import hashlib
 import os
@@ -192,13 +193,14 @@ class DashboardApiSecurityTests(unittest.TestCase):
     def test_dashboard_exposes_stop_while_live_start_preflight_is_running(self):
         from backend.app import main as main_module
 
+        # Fresh objects per call, like the real ones: the app also builds snapshots in the background.
         base = {"connectivity": {"aloha_api": {}}}
         bot = {"state": "stopped", "can_start": True, "can_stop": False}
         account = {"safety": {"real_order_execution_enabled": False}}
         with (
-            patch.object(main_module.DB, "dashboard", return_value=base),
+            patch.object(main_module.DB, "dashboard", side_effect=lambda: copy.deepcopy(base)),
             patch.object(main_module, "polymarket_account_status", return_value=account),
-            patch.object(main_module, "bot_dashboard_status", return_value=bot),
+            patch.object(main_module, "bot_dashboard_status", side_effect=lambda *_, **__: dict(bot)),
             patch.object(main_module.PAPER, "status", return_value={}),
             patch.object(main_module, "SYNTHETIC_PAPER_ENABLED", False),
             patch.object(main_module, "LIVE_START_IN_PROGRESS", True),
@@ -216,7 +218,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
         base = {"connectivity": {"aloha_api": {}}}
         account = {"safety": {"real_order_execution_enabled": False}}
         with (
-            patch.object(main_module.DB, "dashboard", return_value=base),
+            patch.object(main_module.DB, "dashboard", side_effect=lambda: copy.deepcopy(base)),
             patch.object(main_module, "polymarket_account_status", return_value=account),
             patch.object(main_module, "bot_dashboard_status", return_value={}),
             patch.object(main_module.PAPER, "status", return_value={}),
