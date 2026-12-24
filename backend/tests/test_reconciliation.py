@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from polymarket.errors import RequestRejectedError
+
+from backend.app.db import Database
+from backend.app.live_engine import reconcile_persisted_order, submit_persisted_order
+from backend.app.live_worker import LiveTradingEngine
+from backend.app.reconciliation import describe_error, is_definite_refusal
+
+WALLET = "0xWallet"
+
+
+def iso(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def rejection(message: str, status: int) -> RequestRejectedError:
+    """Built without the SDK constructor, whose signature differs between releases."""
+    error = RequestRejectedError.__new__(RequestRejectedError)
+    Exception.__init__(error, message)
+    for name, value in (("status", status), ("code", None), ("restriction", None)):
+        object.__setattr__(error, name, value)
+    return error
+
+
+class SDK:
+    wallet_address = WALLET
+
+    def __init__(self):
+        self.trades, self.open_orders, self.positions = [], [], []
+        self.post_error = None
+        self.cancelled = []
+
+    async def create_limit_order(self, **kwargs):
+        return {"signed": True}
+
+    async def post_order(self, signed):
+        raise self.post_error
+
+    async def list_account_trades_all(self, **filters):
+        return list(self.trades)
+
+    async def list_wallet_open_orders_all(self):
+        return list(self.open_orders)
+
+    async def list_positions_all(self):
+        return list(self.positions)
+
+    async def get_order(self, order_id):
+        return None
+
+    async def cancel_wallet_orders(self, order_ids):
+        self.cancelled.extend(order_ids)
+
+
+class Telegram:
+    def __init__(self):
+        self.messages = []
+
+    def enqueue(self, event_id, message):
+        self.messages.append((event_id, message))
+        return True
+
+
+def sale(order_id: str, when: datetime, shares: str = "8.81", price: str = "0.99") -> dict:
+    return {"id": "trade-" + order_id, "taker_order_id": order_id, "trader_side": "TAKER",
+            "side": "SELL", "asset_id": "asset-1", "size": shares, "price": price,
+            "fee_rate_bps": "0", "status": "CONFIRMED", "match_time": iso(when)}
+
+
+class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "r.sqlite3")
+        self.db.initialize()
+        self.opened = datetime.now(timezone.utc) - timedelta(minutes=20)
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+            conn.execute(
+                """INSERT INTO selected_matches
+                   (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+                   VALUES ('1',1,'{}',?,?)""", (iso(self.opened), iso(self.opened)))
+            conn.execute(
+                """INSERT INTO match_eligibility (source_match_id,state,updated_at_utc)
+                   VALUES ('1','eligible',?)""", (iso(self.opened),))
+        buy = self.db.prepare_live_buy_intent(
+            idempotency_key="buy-1", source_match_id="1", match_name="A vs B",
+            market="Over 0.5 Goals YES", market_id="m", condition_id="c", asset_id="asset-1",
+            match_payload={}, request={"side": "BUY", "size": "8.81"}, now_utc=iso(self.opened))
+        self.db.mark_live_order_submission(
+            buy["order_id"], status="submitted", exchange_order_id="entry",
+            response={"accepted": True}, submitted_at_utc=iso(self.opened))
+        self.db.record_live_order_fills(
+            buy["order_id"], [{"trade_id": "t-buy", "side": "BUY", "shares": "8.81",
+                               "price": "0.92", "fee": "0", "filled_at_utc": iso(self.opened)}],
+            iso(self.opened), terminal_status="filled")
+        self.position_id = self.db.live_open_positions()[0]["id"]
+        self.sdk = SDK()
+        self.sdk.positions = [{"asset_id": "asset-1", "condition_id": "c", "current_size": "8.81"}]
+        self.telegram = Telegram()
+        self.engine = LiveTradingEngine(self.db, None, self.telegram, execution_enabled=True)
+        self.now = datetime.now(timezone.utc)
+
+    async def asyncTearDown(self):
+        self.tmp.cleanup()
+
+    async def post_sell(self, error):
+        self.sdk.post_error = error
+        arguments = {"asset_id": "asset-1", "side": "SELL", "price": "0.99", "size": "8.81"}
+        intent = self.db.prepare_live_sell_intent(
+            idempotency_key="sell-1", position_id=self.position_id, request=arguments,
+            now_utc=iso(self.now))
+        return await submit_persisted_order(
+            self.db, self.sdk, order_id=intent["order_id"], order_arguments=arguments,
+            side="SELL", now_utc=iso(self.now))
+
+    async def reconcile(self, after_seconds):
+        order = self.db.live_orders_requiring_reconciliation()[0]
+        return await reconcile_persisted_order(
+            self.db, self.sdk, order,
+            reconciled_at_utc=iso(self.now + timedelta(seconds=after_seconds)))
+
+    async def sync(self, after_seconds):
+        now = self.now + timedelta(seconds=after_seconds)
+        await self.engine._sync_positions(self.sdk, now, iso(now))
+
+    async def test_http_400_is_a_rejection_and_keeps_the_reason(self):
+        result = await self.post_sell(rejection("not enough balance / allowance", 400))
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(self.db.live_orders_requiring_reconciliation(), [])
+        with self.db.connection() as conn:
+            saved = json.loads(conn.execute(
+                "SELECT response_json FROM live_order_metadata WHERE response_json LIKE '%post%'"
+            ).fetchone()[0])
+        self.assertEqual(saved["status"], 400)
+        self.assertIn("not enough balance", saved["message"])
+
+    async def test_server_error_and_duplicate_are_not_definite(self):
+        self.assertFalse(is_definite_refusal(rejection("boom", 500)))
+        self.assertFalse(is_definite_refusal(rejection("order is duplicated", 400)))
+        self.assertNotIn("a" * 64, describe_error(ValueError("key 0x" + "a" * 64))["message"])
+
+    async def test_unknown_order_absent_from_polymarket_is_released(self):
+        await self.post_sell(TimeoutError("timeout"))
+        self.assertEqual((await self.reconcile(30))["status"], "pending")
+        self.assertEqual((await self.reconcile(130))["status"], "no_fill")
+        self.assertEqual(self.db.live_orders_requiring_reconciliation(), [])
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_unknown_order_that_filled_is_recovered(self):
+        await self.post_sell(TimeoutError("timeout"))
+        self.sdk.trades = [sale("lost-id", self.now + timedelta(seconds=1))]
+        self.assertEqual((await self.reconcile(130))["reason"], "found_in_account_trades")
+        await self.reconcile(131)
+        self.assertEqual(self.db.live_open_positions(), [])
+
+    async def test_unknown_order_still_resting_is_recovered(self):
+        await self.post_sell(TimeoutError("timeout"))
+        self.sdk.open_orders = [{"id": "resting", "created_at": iso(self.now), "asset_id": "asset-1", "side": "SELL",
+                                 "price": "0.99", "original_size": "8.81"}]
+        self.assertEqual((await self.reconcile(1))["reason"], "found_resting_on_polymarket")
+        self.assertEqual(self.db.live_orders_requiring_reconciliation()[0]["exchange_order_id"], "resting")
+
+    async def test_manual_sale_closes_the_position(self):
+        self.sdk.trades = [sale("manual", self.now - timedelta(seconds=30))]
+        await self.sync(0)
+        await self.sync(20)
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertEqual(sum("în afara botului" in text for _, text in self.telegram.messages), 1)
+
+    async def test_stuck_sell_after_manual_sale_clears_by_itself(self):
+        self.sdk.trades = [sale("manual", self.now - timedelta(seconds=30), price="0.98")]
+        await self.post_sell(TimeoutError("timeout"))
+        self.assertEqual((await self.reconcile(130))["status"], "no_fill")
+        await self.sync(131)
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertEqual(self.db.live_orders_requiring_reconciliation(), [])
+
+    async def test_maker_sale_by_this_wallet_is_recorded(self):
+        self.sdk.trades = [{
+            "id": "t-maker", "trader_side": "MAKER", "side": "BUY", "status": "CONFIRMED",
+            "match_time": iso(self.now), "maker_orders": [{
+                "order_id": "manual", "maker_address": WALLET.lower(), "side": "SELL",
+                "asset_id": "asset-1", "matched_amount": "8.81", "price": "0.99"}]}]
+        await self.sync(0)
+        self.assertEqual(self.db.live_open_positions(), [])
+
+    async def test_missing_shares_are_followed_only_after_five_minutes(self):
+        self.sdk.positions = []
+        await self.sync(0)
+        await self.sync(20)
+        await self.sync(200)
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+        await self.sync(320)
+        self.assertEqual(self.db.live_open_positions(), [])
+
+    async def test_short_data_lag_changes_nothing(self):
+        held = self.sdk.positions
+        self.sdk.positions = []
+        await self.sync(0)
+        self.sdk.positions = held
+        await self.sync(100)
+        self.sdk.positions = []
+        await self.sync(320)
+        self.assertEqual(len(self.db.live_open_positions()), 1)
+
+    async def test_stopped_bot_still_syncs_without_orders(self):
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        self.sdk.trades = [sale("manual", self.now)]
+        self.engine._sdk = self.sdk
+        self.assertTrue(await self.engine.sync_while_stopped())
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertFalse(await self.engine.sync_while_stopped())
+
+    async def test_alignment_survives_a_later_order_event(self):
+        self.db.align_live_position_shares(self.position_id, Decimal("5"), iso(self.now))
+        arguments = {"asset_id": "asset-1", "side": "SELL", "price": "0.99", "size": "5"}
+        intent = self.db.prepare_live_sell_intent(
+            idempotency_key="sell-2", position_id=self.position_id, request=arguments,
+            now_utc=iso(self.now))
+        self.db.mark_live_order_reconciled_without_fill(
+            intent["order_id"], final_status="no_fill", reconciled_at_utc=iso(self.now))
+        self.assertEqual(Decimal(self.db.live_open_positions()[0]["filled_shares"]), Decimal("5"))
+
+    async def test_failed_maker_trade_does_not_lock_the_order(self):
+        await self.post_sell(TimeoutError("timeout"))
+        self.sdk.trades = [{"id": "f", "trader_side": "MAKER", "status": "FAILED",
+                            "match_time": iso(self.now)}]
+        self.assertEqual((await self.reconcile(130))["status"], "no_fill")
+
+    async def test_older_identical_order_is_not_adopted(self):
+        await self.post_sell(TimeoutError("timeout"))
+        self.sdk.open_orders = [{"id": "mine", "asset_id": "asset-1", "side": "SELL", "price": "0.99",
+                                 "original_size": "8.81",
+                                 "created_at": iso(self.now - timedelta(minutes=5))}]
+        self.assertEqual((await self.reconcile(130))["status"], "no_fill")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,7 @@ from polymarket.errors import RequestRejectedError
 LIVE_ORDER_NOT_FOUND_GRACE_SECONDS = 120
 
 from .live_trading import collect_fills_for_order, parse_order_response
+from .reconciliation import describe_error, is_definite_refusal, resolve_unknown_order
 
 
 def _reconciliation_grace_elapsed(order: dict[str, Any], reconciled_at_utc: str) -> bool:
@@ -88,9 +89,18 @@ async def submit_persisted_order(
     try:
         response = await sdk.post_order(signed_order)
     except Exception as exc:
+        detail = describe_error(exc)
+        if is_definite_refusal(exc):
+            database.mark_live_order_submission(
+                order_id, status="rejected", exchange_order_id=None,
+                response={"stage": "post", "accepted": False, **detail},
+                submitted_at_utc=now_utc,
+                error=f"post_rejected:{detail.get('message') or detail['error_type']}",
+            )
+            return {"status": "rejected", "reason": detail.get("message") or "post_rejected"}
         database.mark_live_order_submission(
             order_id, status="submission_unknown", exchange_order_id=None,
-            response={"stage": "post", "error_type": type(exc).__name__},
+            response={"stage": "post", **detail},
             submitted_at_utc=now_utc, error=f"post_outcome_unknown:{type(exc).__name__}",
             outcome_unknown=True,
         )
@@ -161,9 +171,10 @@ async def reconcile_persisted_order(
                 order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
             )
             return {"status": "no_fill", "reason": "crashed_before_post_boundary"}
-        # A POST timeout without an exchange ID cannot be safely matched to an
-        # unrelated wallet trade. Keep the intent locked for manual reconciliation.
-        return {"status": "unresolved", "reason": "exchange_order_id_missing"}
+        # Posted without an answer: ask Polymarket what it has before deciding.
+        return await resolve_unknown_order(
+            database, sdk, order, reconciled_at_utc=reconciled_at_utc,
+        )
     if not asset_id or not condition_id or side not in {"BUY", "SELL"}:
         return {"status": "unresolved", "reason": "persisted_order_identity_incomplete"}
 

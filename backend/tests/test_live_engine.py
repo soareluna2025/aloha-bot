@@ -137,8 +137,8 @@ class LiveEnginePrimitiveTests(unittest.IsolatedAsyncioTestCase):
         reconciled = await reconcile_persisted_order(
             self.database, sdk, queued[0], reconciled_at_utc=STAMP,
         )
-        self.assertEqual(reconciled["status"], "unresolved")
-        self.assertEqual(reconciled["reason"], "exchange_order_id_missing")
+        self.assertEqual(reconciled["status"], "pending")
+        self.assertEqual(reconciled["reason"], "waiting_for_polymarket")
         self.assertEqual(sdk.post_calls, 1)
         self.assertEqual(sdk.trade_calls, 0)
 

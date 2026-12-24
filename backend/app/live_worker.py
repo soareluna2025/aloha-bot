@@ -6,7 +6,9 @@ from datetime import datetime, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Callable
 
+from .alerts import with_runbook
 from .live_engine import reconcile_persisted_order, submit_persisted_order
+from .reconciliation import SHARE_DUST, record_outside_sales
 from .live_trading import (
     build_fak_sell_arguments,
     build_limit_arguments,
@@ -48,6 +50,13 @@ LIVE_SCAN_SECONDS = 1
 RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
 # Pause before re-sending an order for the same match or position after an attempt.
 ORDER_RETRY_SECONDS = 30
+# How often open positions are compared with the wallet and the account trades.
+POSITION_SYNC_SECONDS = 10
+# The wallet must show fewer shares for this long, over several reads, before the database follows.
+WALLET_SHORTFALL_SECONDS = 300
+WALLET_SHORTFALL_READS = 3
+# Waits between attempts while Polymarket keeps refusing the SELL of one position.
+SELL_REFUSAL_WAITS_SECONDS = (30, 120, 600, 3600)
 # A rejected BUY is retried on the same match this many times in total before moving on.
 REJECTED_BUY_ATTEMPTS = 3
 
@@ -164,6 +173,11 @@ class LiveTradingEngine:
         self._wake_event = asyncio.Event()
         # Why the wallet blocks every entry (shown on the dashboard); None when it does not.
         self.wallet_blocker: str | None = None
+        self._last_position_sync: datetime | None = None
+        # position id -> (first time the wallet showed fewer shares, reads since then)
+        self._shortfalls: dict[str, tuple[datetime, int]] = {}
+        # position id -> (refusals in a row, time of the last one, its reason)
+        self._refused_sells: dict[str, tuple[int, datetime, str]] = {}
         # match id -> (attempts used, time of the last one) after a rejected BUY
         self._rejected_buys: dict[str, tuple[int, datetime]] = {}
 
@@ -319,6 +333,8 @@ class LiveTradingEngine:
                 # engine owns stay in the comparison so its own redeem flow keeps working.
                 if identity not in expected and _is_terminal_position(item):
                     continue
+                if identity not in expected and size < SHARE_DUST:
+                    continue  # leftover too small to trade
                 observed[identity] = observed.get(identity, Decimal("0")) + size
 
         tolerance = Decimal("0.000001")
@@ -484,6 +500,7 @@ class LiveTradingEngine:
     def notify_start(self) -> None:
         """Wake the worker immediately after the API persists an explicit START."""
         self._rejected_buys.clear()
+        self._refused_sells.clear()
         self._wake_event.set()
 
     async def _wait_for_next_cycle(self) -> None:
@@ -498,7 +515,15 @@ class LiveTradingEngine:
         while not self._stop.is_set():
             state = self._bot_state()
             if state not in {"running", "stopping"}:
-                await self._close_sdk()
+                try:
+                    if not await self.sync_while_stopped():
+                        await self._close_sdk()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    LOGGER.exception("Sync while stopped failed: %s", type(exc).__name__)
+                    self._enqueue_error("sync", type(exc).__name__)
+                    await self._close_sdk()
                 await self._wait_for_next_cycle()
                 continue
             try:
@@ -514,6 +539,101 @@ class LiveTradingEngine:
                 self._enqueue_error("worker", type(exc).__name__)
             await self._wait_for_next_cycle()
         await self._close_sdk()
+
+    async def sync_while_stopped(self) -> bool:
+        """STOP still keeps the database true: reads Polymarket, never sends an order.
+
+        Returns False when there is nothing to follow, so the client can be closed.
+        """
+        if not self.execution_enabled or not (
+            self.database.live_open_positions() or self.database.live_orders_requiring_reconciliation()
+        ):
+            return False
+        now = _utc_now()
+        if (self._last_position_sync is not None
+                and (now - self._last_position_sync).total_seconds() < POSITION_SYNC_SECONDS):
+            return True
+        sdk = await self._connect_sdk()
+        async with self._cycle_lock:
+            if self._bot_state() in {"running", "stopping"}:
+                return True
+            await self._reconcile_pending(sdk, _iso(now))
+            await self._sync_positions(sdk, now, _iso(now))
+        return True
+
+    async def _sync_positions(self, sdk: Any, now: datetime, now_text: str) -> None:
+        """Make open positions agree with Polymarket (sold or redeemed outside the bot)."""
+        if (self._last_position_sync is not None
+                and (now - self._last_position_sync).total_seconds() < POSITION_SYNC_SECONDS):
+            return
+        self._last_position_sync = now
+        positions = self.database.live_open_positions()
+        self._shortfalls = {key: value for key, value in self._shortfalls.items()
+                            if any(str(item["id"]) == key for item in positions)}
+        if not positions:
+            return
+        for position in positions:
+            position_id = str(position["id"])
+            name = str(position.get("match_name") or "meci")
+            try:
+                pending = [item for item in self.database.live_orders_requiring_reconciliation()
+                           if str(item.get("position_id")) == position_id]
+                # An order without an ID could own these trades; it is resolved first.
+                if any(not item.get("exchange_order_id") for item in pending):
+                    continue
+                if str(position.get("redeem_status") or "not_started") != "not_started":
+                    continue
+                sales = await record_outside_sales(self.database, sdk, position, now_utc=now_text)
+                if sales:
+                    sold = sum((item.shares for item in sales), Decimal("0"))
+                    self.telegram.enqueue(
+                        f"live-sync:v1:outside-sale:{position_id}:{sales[-1].trade_id}",
+                        f"ALOHA-BOT — vânzare făcută în afara botului: {name}, {sold} shares. "
+                        "Evidența botului a fost actualizată automat.",
+                    )
+                    continue
+                await self._follow_wallet(sdk, position, pending, now, now_text)
+            except Exception as exc:
+                LOGGER.exception("Could not sync LIVE position %s", position_id)
+                self._enqueue_error(position_id, "sync_" + type(exc).__name__)
+
+    async def _follow_wallet(
+        self, sdk: Any, position: dict[str, Any], pending: list[dict[str, Any]],
+        now: datetime, now_text: str,
+    ) -> None:
+        position_id = str(position["id"])
+        held = Decimal(str(position.get("filled_shares") or "0"))
+        # A BUY in progress changes the amount; the wallet read lags behind it.
+        if held <= 0 or any(str(item.get("side") or "").upper() == "BUY" for item in pending):
+            self._shortfalls.pop(position_id, None)
+            return
+        wallet = self._wallet_position_shares(
+            await sdk.list_positions_all(), asset_id=str(position["asset_id"]),
+            condition_id=str(position["condition_id"]),
+        )
+        if wallet >= SHARE_DUST and held - wallet < SHARE_DUST:
+            self._shortfalls.pop(position_id, None)
+            return
+        first, reads = self._shortfalls.get(position_id, (now, 0))
+        self._shortfalls[position_id] = (first, reads + 1)
+        if reads + 1 < WALLET_SHORTFALL_READS or (now - first).total_seconds() < WALLET_SHORTFALL_SECONDS:
+            return
+        name = str(position.get("match_name") or "meci")
+        if pending:
+            # A resting SELL without shares behind it: pull it, then align on the next pass.
+            if self._bot_state() == "running":
+                await sdk.cancel_wallet_orders([str(item["exchange_order_id"]) for item in pending])
+            return
+        remaining = wallet if wallet >= SHARE_DUST else Decimal("0")
+        self.database.align_live_position_shares(position_id, remaining, now_text)
+        self._shortfalls.pop(position_id, None)
+        self.telegram.enqueue(
+            f"live-sync:v1:aligned:{position_id}:{now_text[:16]}",
+            with_runbook(
+                f"poziția {name} a fost aliniată cu portofelul: {held} -> {remaining} shares. "
+                "Nu am găsit tranzacția de vânzare, deci profitul/pierderea nu este calculat."
+            ),
+        )
 
     async def close(self) -> None:
         self._stop.set()
@@ -588,6 +708,17 @@ class LiveTradingEngine:
                 )
                 if result.get("status") == "unresolved":
                     self._notify_uncertain_order(order)
+                elif order.get("status") == "submission_unknown" and (
+                    result.get("reason") in {"found_resting_on_polymarket",
+                                             "found_in_account_trades", "not_on_polymarket"}
+                ):
+                    found = result.get("reason") != "not_on_polymarket"
+                    self.telegram.enqueue(
+                        f"live-sync:v1:resolved:{order.get('id')}",
+                        f"ALOHA-BOT — ordinul incert {order.get('side')} a fost clarificat automat: "
+                        + ("există în Polymarket și este urmărit." if found
+                           else "nu a ajuns în Polymarket; botul continuă."),
+                    )
             except Exception as exc:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
                 self._enqueue_error(str(order.get("id") or "reconcile"), type(exc).__name__)
@@ -596,8 +727,10 @@ class LiveTradingEngine:
         side = "cumpărare" if str(order.get("side") or "").upper() == "BUY" else "vânzare"
         self.telegram.enqueue(
             f"live-error:v1:uncertain:{order.get('id')}",
-            f"ALOHA-BOT — ordin de {side} incert. Botul nu cumpără alt meci până nu este "
-            "verificat. Verifică ordinul în Polymarket.",
+            with_runbook(
+                f"ordin de {side} incert. Botul nu cumpără alt meci până nu este verificat. "
+                "Verifică ordinul în Polymarket."
+            ),
         )
 
     async def run_once(self, *, sdk: Any | None = None) -> None:
@@ -650,6 +783,7 @@ class LiveTradingEngine:
         if state_after_reconcile != "running":
             return
 
+        await self._sync_positions(sdk, now, now_text)
         await self._watch_resting_buys(sdk, now)
         pending = self.database.live_orders_requiring_reconciliation()
         for position in self.database.live_open_positions():
@@ -998,6 +1132,19 @@ class LiveTradingEngine:
                 await sdk.cancel_wallet_orders([order_id])
             return
         size = shares.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        refused = self._refused_sells.get(position_id)
+        if refused is not None:
+            waits = SELL_REFUSAL_WAITS_SECONDS
+            if (now - refused[1]).total_seconds() < waits[min(refused[0], len(waits)) - 1]:
+                return
+            if "balance" in refused[2].casefold():
+                # Offer only what the wallet really holds.
+                held = self._wallet_position_shares(
+                    await sdk.list_positions_all(), asset_id=str(position["asset_id"]),
+                    condition_id=str(position["condition_id"]),
+                ).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+                if Decimal("0") < held < size:
+                    size = held
         if size < minimum or not self._may_attempt("sell:" + position_id, now):
             return  # too small for a limit order: held until the market resolves
         arguments = build_limit_arguments(str(position["asset_id"]), "SELL", wanted, size)
@@ -1006,13 +1153,19 @@ class LiveTradingEngine:
             position_id=position_id, request=arguments, now_utc=now_utc,
         )
         if intent.get("created"):
-            await submit_persisted_order(
+            result = await submit_persisted_order(
                 self.database, sdk, order_id=intent["order_id"],
                 order_arguments=arguments, side="SELL", now_utc=now_utc,
             )
+            if result.get("status") == "rejected":
+                count = refused[0] + 1 if refused else 1
+                self._refused_sells[position_id] = (count, now, str(result.get("reason") or ""))
+            else:
+                self._refused_sells.pop(position_id, None)
 
     def _enqueue_error(self, identity: str, reason: str) -> None:
         stamp = _iso(_utc_now())
-        event_id = f"live-error:v1:{identity}:{reason}"
-        message = f"ALOHA-BOT — eroare LIVE ({reason}). Verifică jurnalul și reconcilierea ordinelor."
+        # One alert per hour and cause: a fault that returns tomorrow is reported again.
+        event_id = f"live-error:v1:{identity}:{reason}:{stamp[:13]}"
+        message = with_runbook(f"eroare LIVE ({reason}).")
         self.telegram.enqueue(event_id, message)

@@ -17,7 +17,7 @@ from .private_market_data import to_plain
 
 LOGGER = logging.getLogger(__name__)
 
-DEFAULT_INTERVAL_SECONDS = 30
+DEFAULT_INTERVAL_SECONDS = 10
 # Data older than this many intervals is treated as not synchronized, never shown as current.
 STALE_AFTER_INTERVALS = 4
 ACTIVITY_LIMIT = 50

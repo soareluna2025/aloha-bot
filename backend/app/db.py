@@ -270,6 +270,10 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
             if "exclude_minute" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN exclude_minute INTEGER NOT NULL DEFAULT 70 CHECK (exclude_minute BETWEEN 1 AND 90)")
+            position_columns = {row["name"] for row in conn.execute("PRAGMA table_info(live_position_metadata)").fetchall()}
+            if "adjusted_shares" not in position_columns:
+                # Shares that left the wallet without a trade the bot could read.
+                conn.execute("ALTER TABLE live_position_metadata ADD COLUMN adjusted_shares TEXT NOT NULL DEFAULT '0'")
             conn.execute("PRAGMA user_version = 11")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
@@ -746,7 +750,8 @@ class Database:
             sell_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in sell_rows), Decimal("0"))
             buy_fees = sum((Decimal(row["fee"]) for row in buy_rows), Decimal("0"))
             sell_fees = sum((Decimal(row["fee"]) for row in sell_rows), Decimal("0"))
-            remaining = max(Decimal("0"), bought - sold)
+            adjusted = self._adjusted_shares(conn, position_id)
+            remaining = max(Decimal("0"), bought - sold - adjusted)
             avg_entry = buy_gross / bought if bought else Decimal("0")
             invested = buy_gross + buy_fees
             pos_status = "closed" if bought > 0 and remaining <= Decimal("0.0000001") else (
@@ -846,6 +851,76 @@ class Database:
             )
         return {"created": True, "order_id": order_id, "position_id": position_id,
                 "status": "pending_submit"}
+
+    @staticmethod
+    def _adjusted_shares(conn: sqlite3.Connection, position_id: str) -> Decimal:
+        row = conn.execute(
+            "SELECT adjusted_shares FROM live_position_metadata WHERE position_id=?", (position_id,)
+        ).fetchone()
+        return Decimal(str(row["adjusted_shares"])) if row else Decimal("0")
+
+    def live_exchange_order_ids(self) -> set[str]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT exchange_order_id FROM orders WHERE exchange_order_id IS NOT NULL"
+            ).fetchall()
+        return {str(row["exchange_order_id"]) for row in rows}
+
+    def recorded_fill_ids(self) -> set[str]:
+        with self.connection() as conn:
+            rows = conn.execute("SELECT exchange_fill_id FROM order_fills").fetchall()
+        return {str(row["exchange_fill_id"]) for row in rows}
+
+    def adopt_live_exchange_order_id(self, order_id: str, exchange_order_id: str, at_utc: str) -> None:
+        """Attach the ID of an order that Polymarket accepted although no answer arrived."""
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE orders SET status='submitted',exchange_order_id=?,updated_at_utc=? WHERE id=?",
+                (exchange_order_id, at_utc, order_id),
+            )
+            conn.execute(
+                """UPDATE live_order_metadata SET reconcile_status='pending',last_error=NULL,
+                   updated_at_utc=? WHERE order_id=?""",
+                (at_utc, order_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_order_id_recovered", json.dumps(
+                    {"order_id": order_id, "exchange_order_id": exchange_order_id},
+                    separators=(",", ":")), at_utc),
+            )
+
+    def align_live_position_shares(self, position_id: str, shares: Decimal, at_utc: str) -> None:
+        """Set an open position to the smaller amount the wallet really holds (0 closes it)."""
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status,filled_shares FROM positions WHERE id=?", (position_id,)
+            ).fetchone()
+            if row is None or str(row["status"]) == "closed":
+                return
+            previous = Decimal(str(row["filled_shares"] or "0"))
+            if shares < 0 or shares >= previous:
+                raise ValueError("alignment may only reduce a LIVE position")
+            closed = shares == 0
+            conn.execute(
+                """UPDATE positions SET status=?,filled_shares=?,updated_at_utc=?,
+                   closed_at_utc=? WHERE id=?""",
+                ("closed" if closed else str(row["status"]), format(shares, "f"), at_utc,
+                 at_utc if closed else None, position_id),
+            )
+            adjusted = self._adjusted_shares(conn, position_id) + previous - shares
+            conn.execute(
+                "UPDATE live_position_metadata SET adjusted_shares=?,updated_at_utc=? WHERE position_id=?",
+                (format(adjusted, "f"), at_utc, position_id),
+            )
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_aligned_to_wallet", json.dumps(
+                    {"position_id": position_id, "previous_shares": str(previous),
+                     "wallet_shares": str(shares)}, separators=(",", ":")), at_utc),
+            )
 
     def mark_live_position_wallet_absent(self, position_id: str, at_utc: str) -> None:
         """Close a local position only after a complete wallet-position read confirms zero shares."""
@@ -965,7 +1040,7 @@ class Database:
                         (Decimal(str(item["shares"])) for item in fill_rows if item["side"] == "SELL"),
                         Decimal("0"),
                     )
-                    remaining = max(Decimal("0"), bought - sold)
+                    remaining = max(Decimal("0"), bought - sold - self._adjusted_shares(conn, position_id))
                     if bought > 0 and remaining <= Decimal("0.0000001"):
                         conn.execute(
                             """UPDATE positions SET status='closed',filled_shares='0',
@@ -1593,11 +1668,15 @@ class Database:
                     self._release_unfilled_match(conn, position_id)
             if status in {"rejected", "submission_unknown"}:
                 event_id = f"live-error:v1:{order_id}:{status}"
+                if status == "rejected" and str(row["side"]) == "SELL":
+                    # A SELL is retried: one alert per position and hour.
+                    event_id = f"live-error:v1:{row['position_id']}:{submitted_at_utc[:13]}:{status}"
+                reason = str((response or {}).get("message") or error or "necunoscut")[:300]
                 message = (
-                    "ALOHA-BOT — ordinul LIVE a fost respins."
+                    f"ALOHA-BOT — ordinul LIVE {row['side']} a fost respins.\nMotiv: {reason}"
                     if status == "rejected" else
-                    "ALOHA-BOT — rezultatul trimiterii ordinului LIVE este incert; "
-                    "ordinul rămâne blocat până la reconciliere."
+                    f"ALOHA-BOT — rezultatul trimiterii ordinului LIVE {row['side']} este incert.\n"
+                    f"Motiv: {reason}\nBotul verifică singur în Polymarket în aproximativ 2 minute."
                 )
                 conn.execute(
                     """INSERT OR IGNORE INTO telegram_outbox
