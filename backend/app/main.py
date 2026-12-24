@@ -40,7 +40,7 @@ from .market_prices import (
     market_prices_enabled, run_market_price_monitor, stream_connected,
 )
 from .bot_note import bot_note
-from . import notifications, withdrawal
+from . import control_messages, notifications, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
@@ -1065,7 +1065,8 @@ async def _start_bot_impl() -> dict:
         )
     LIVE_ENGINE.notify_start()
     try:
-        TELEGRAM.enqueue(notifications.notify_id("live_control", f"start:{now}"), "ALOHA-BOT — botul LIVE a pornit.")
+        TELEGRAM.enqueue(notifications.notify_id("live_control", f"start:{now}"),
+                         control_messages.started(DB, utc_now()))
     except Exception:
         LOGGER.exception("Could not enqueue Telegram START notification")
     try:
@@ -1096,7 +1097,7 @@ async def stop_bot() -> dict:
     try:
         # While a BUY is still being cancelled the worker sends the message once it has stopped.
         if next_state == "stopped":
-            TELEGRAM.enqueue(f"live-stop:v1:{now}", "Botul este oprit!!!")
+            TELEGRAM.enqueue(f"live-stop:v1:{now}", control_messages.stopped(DB))
     except Exception:
         LOGGER.exception("Could not enqueue Telegram STOP notification")
     await sockets.request_dashboard_update()

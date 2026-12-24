@@ -50,7 +50,7 @@ OPTIONS: dict[str, tuple[str, str, bool, str]] = {
     "order_failed": ("actions", "BUY / SELL eșuat", False,
                      "ordinul LIVE BUY a fost respins."),
     "live_control": ("actions", "LIVE START / STOP confirmat", False,
-                     "botul LIVE a pornit."),
+                     "botul LIVE a pornit sau s-a oprit."),
     "withdrawal": ("actions", "Retragere inițiată / confirmată / eșuată", False,
                    "RETRAGERE trimisă."),
     "insufficient_funds": ("safety", "Fonduri insuficiente", False,
@@ -140,6 +140,8 @@ def sample_message(option: str) -> str:
         return "TEST\n" + telegram_texts.sample_buy(now)
     if option == "sell_filled":
         return "TEST\n" + telegram_texts.sample_sell(now)
+    if option == "live_control":
+        return "TEST\n" + telegram_texts.sample_control()
     if option == "withdrawal":
         return "TEST\n" + telegram_texts.sample_withdrawal()
     return "TEST · ALOHA-BOT — " + OPTIONS[option][3]

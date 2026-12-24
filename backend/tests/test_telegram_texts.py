@@ -5,9 +5,9 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-from backend.app import notifications, telegram_texts
+from backend.app import control_messages, notifications, telegram_texts
 from backend.app.db import Database
 from backend.app.telegram import TelegramService
 
@@ -53,6 +53,18 @@ class TextTests(unittest.TestCase):
         self.assertEqual(telegram_texts.withdrawal_message("Exodus", Decimal("25.5"), arrived=True),
                          "💸💸💸 <b>Exodus</b> 🟢 <b>25,50$</b> 💸💸💸\n✅ Banii au ajuns")
 
+    def test_the_start_and_stop_texts(self):
+        start, stop, stop_open = notifications.sample_message("live_control").removeprefix("TEST\n").split("\n\n")
+        self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 84¢ · SELL 99¢ · STAKE 5 $",
+                                           "Exclude la minutul 65 · 11 meciuri în listă", "Sold cont: <b>7,32 $</b>")))
+        self.assertEqual(stop, "🛑 <b>BOT OPRIT</b>\nNicio poziție deschisă\nSold cont: <b>7,32 $</b>")
+        self.assertIn("Ordinul de vânzare rămâne în Polymarket", stop_open)
+        text = telegram_texts.start_message(buy_price=Decimal("0.8512"), sell_price=Decimal("0.995"), stake=None,
+                                            minute=70, matches=25, position="A vs B")
+        self.assertIn("BUY 85,12¢ · SELL 99,5¢ · STAKE tot soldul", text)
+        self.assertIn("25 de meciuri", text)
+        self.assertIn("Poziție deschisă: <b>A – B</b>", text)
+
     def test_samples_are_what_the_test_button_sends(self):
         self.assertTrue(notifications.sample_message("buy_filled").startswith("TEST\n🟢"))
         self.assertNotIn("[[", notifications.sample_message("sell_filled"))
@@ -91,6 +103,24 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
             position_id=self.buy["position_id"], asset_id="a", now_utc=at(seconds),
             fill={"trade_id": trade, "side": "SELL", "shares": shares, "price": "0.99", "fee": "0"})
         self.fill(intent["order_id"], "SELL", trade, shares, "0.99", seconds, terminal_status="filled")
+
+    def test_start_and_stop_describe_the_real_state(self):
+        self.db.update_bot_settings(84, at(0), "fixed", 5, exclude_minute=65)
+        self.assertIn("BUY 84¢ · SELL 99¢ · STAKE 5 $\nExclude la minutul 65", control_messages.started(self.db, T0))
+        self.assertIn("Nicio poziție deschisă", control_messages.stopped(self.db))  # the BUY is not filled yet
+        self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")
+        self.assertIn("Nu există ordin de vânzare", control_messages.stopped(self.db))
+        sell = self.db.prepare_live_sell_intent(idempotency_key="s", position_id=self.buy["position_id"],
+                                                request={"side": "SELL", "size": "5", "asset_id": "a"}, now_utc=at(1))
+        self.db.mark_live_order_submission(sell["order_id"], status="submitted", exchange_order_id="y",
+                                           response={}, submitted_at_utc=at(1))
+        text = control_messages.stopped(self.db)
+        self.assertIn("Al Ittihad – Masr", text)
+        self.assertIn("Ordinul de vânzare rămâne", text)
+
+    def test_a_failure_keeps_the_headline(self):
+        with patch.object(self.db, "live_open_positions", side_effect=RuntimeError("x")), self.assertLogs(level="ERROR"):
+            self.assertEqual(control_messages.stopped(self.db), telegram_texts.STOP_TITLE)
 
     def test_three_sales_become_one_message_with_the_total(self):
         self.fill(self.buy["order_id"], "BUY", "b1", "8.81", "0.9", 0, terminal_status="filled")

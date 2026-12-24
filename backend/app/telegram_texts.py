@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+START_TITLE, STOP_TITLE = "🟢 <b>BOT PORNIT</b>", "🛑 <b>BOT OPRIT</b>"
 _LIVE = {"live", "half_time", "interrupted"}
 # Filled in just before sending; carries the least the wallet must hold for the reading to be believed.
 BALANCE_TOKEN = re.compile(r"\n\[\[BALANCE:([0-9.]+)\]\]")
@@ -109,6 +110,35 @@ def with_balance(text: str, balance: Decimal | None) -> str:
             return ""
         return f"\nSold cont: <b>{money(balance)}</b>"
     return BALANCE_TOKEN.sub(line, text)
+
+
+def start_message(*, buy_price: Decimal, sell_price: Decimal, stake: Decimal | None, minute: int,
+                  matches: int, position: str | None) -> str:
+    amount = "tot soldul" if stake is None else number(stake).removesuffix(",00") + " $"
+    listed = "1 meci" if matches == 1 else f"{matches} meciuri" if matches % 100 < 20 and matches else f"{matches} de meciuri"
+    return _lines(
+        START_TITLE,
+        f"BUY {cents(buy_price)} · SELL {cents(sell_price)} · STAKE {amount}",
+        f"Exclude la minutul {minute} · {listed} în listă",
+        f"Poziție deschisă: <b>{match_title(position)}</b>" if position else None,
+    ) + "\n[[BALANCE:0]]"
+
+
+def stop_message(*, position: str | None, selling: bool) -> str:
+    if position is None:
+        details = "Nicio poziție deschisă"
+    else:
+        details = f"Poziție deschisă: <b>{match_title(position)}</b>\n" + (
+            "Ordinul de vânzare rămâne în Polymarket" if selling
+            else "⚠️ Nu există ordin de vânzare în Polymarket")
+    return _lines(STOP_TITLE, details) + "\n[[BALANCE:0]]"
+
+
+def sample_control() -> str:
+    start = start_message(buy_price=Decimal("0.84"), sell_price=Decimal("0.99"), stake=Decimal("5"), minute=65,
+                          matches=11, position=None)
+    return "\n\n".join(with_balance(item, Decimal("7.32")) for item in (
+        start, stop_message(position=None, selling=False), stop_message(position="Echipa A vs Echipa B", selling=True)))
 
 
 def withdrawal_message(wallet: str, amount: Decimal, *, arrived: bool) -> str:

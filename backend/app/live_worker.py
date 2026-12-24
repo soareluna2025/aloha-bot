@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Callable
 
+from . import control_messages
 from .alerts import with_runbook
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import SHARE_DUST, record_outside_sales
@@ -691,7 +692,7 @@ class LiveTradingEngine:
             self._set_bot_state(
                 "stopped", "STOP finalizat. Un ordin de vânzare deja pus rămâne în Polymarket.", now_text,
             )
-            self.telegram.enqueue(f"live-stop:v1:completed:{now_text[:16]}", "Botul este oprit!!!")
+            self.telegram.enqueue(f"live-stop:v1:completed:{now_text[:16]}", control_messages.stopped(self.database))
 
     async def _reconcile_pending(self, sdk: Any, now_text: str) -> None:
         for order in self.database.live_orders_requiring_reconciliation():
