@@ -33,7 +33,7 @@ from .polymarket_account import (
     connectivity_status as polymarket_connectivity_status,
     router as polymarket_account_router,
 )
-from .polymarket_private_auth import run_private_account_sync, sync_private_account
+from .polymarket_private_auth import read_wallet_total, run_private_account_sync, sync_private_account
 from .account_positions import run_account_positions_monitor
 from .market_prices import (
     attach_quotes, connectivity_status as market_prices_connectivity_status,
@@ -545,16 +545,7 @@ async def broadcast_market_update() -> None:
 
 
 TELEGRAM.set_update_callback(broadcast_market_update)
-
-
-async def wallet_total() -> Decimal | None:
-    """Fresh read-only wallet total for the SELL message; None when it could not be read."""
-    status = await sync_private_account()
-    raw = status.get("balance") if status.get("status") in {"connected", "partial"} else None
-    return Decimal(str(raw["balance"])) / Decimal("1000000") if raw and raw.get("balance") is not None else None
-
-
-TELEGRAM.balance_reader = wallet_total
+TELEGRAM.balance_reader = read_wallet_total
 
 
 def dashboard_snapshot() -> dict:

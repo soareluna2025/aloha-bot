@@ -84,7 +84,7 @@ def buy_message(*, name: str, invested: Decimal, price: Decimal, shares: Decimal
 
 def sell_message(*, name: str, received: Decimal, price: Decimal, shares: Decimal, at_utc: str,
                  cost: Decimal | None, entry_price: Decimal | None, remaining: Decimal,
-                 outside: bool = False, follow_up: bool = False) -> str:
+                 outside: bool = False, follow_up: bool = False, expected_balance: Decimal | None = None) -> str:
     profit = None
     if cost is not None and cost > 0:
         result = received - cost
@@ -100,7 +100,14 @@ def sell_message(*, name: str, received: Decimal, price: Decimal, shares: Decima
         f"Cumpărat {cents(entry_price)} → vândut {cents(price)}" if entry_price else f"Vândut la {cents(price)}",
         f"Vândut parțial: {number(shares)} din {number(shares + remaining)} shares" if remaining >= Decimal("0.01") else None,
         f"Încasat: {money(received)}",
-    ) + f"\n[[BALANCE:{max(received - Decimal('0.01'), Decimal('0')):.2f}]]" + f"\nOra {clock(at_utc)}"
+    ) + balance_line(received, expected_balance) + f"\nOra {clock(at_utc)}"
+
+
+def balance_line(received: Decimal, expected: Decimal | None = None) -> str:
+    """Placeholder with the least the wallet must show: Polymarket may still answer with the
+    balance from before the sale, and an old amount must not be presented as the new one."""
+    least = max(received, expected or Decimal("0")) - Decimal("0.05")
+    return f"\n[[BALANCE:{max(least, Decimal('0')):.2f}]]"
 
 
 def with_balance(text: str, balance: Decimal | None) -> str:
@@ -222,11 +229,12 @@ def _total_result(result: Decimal, invested: Decimal) -> str:
     return f"{money(result, sign=True)} ({percent}%)"
 
 
-def position_won(name: str, payout: Decimal, invested: Decimal, sold_net: Decimal, at_utc: str) -> str:
+def position_won(name: str, payout: Decimal, invested: Decimal, sold_net: Decimal, at_utc: str,
+                 expected_balance: Decimal | None = None) -> str:
     return _lines("🏆 <b>POZIȚIE CÂȘTIGATĂ</b>", _bold_match(name),
                   f"Profit: <b>{_total_result(payout + sold_net - invested, invested)}</b>",
                   f"Încasat: {money(payout)}") + (
-        f"\n[[BALANCE:{max(payout - Decimal('0.01'), Decimal('0')):.2f}]]\nOra {clock(at_utc)}")
+        balance_line(payout, expected_balance) + f"\nOra {clock(at_utc)}")
 
 
 def position_lost(name: str, invested: Decimal, sold_net: Decimal, at_utc: str) -> str:

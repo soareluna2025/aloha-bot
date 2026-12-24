@@ -250,9 +250,9 @@ CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
 
 
 # Fill messages wait for the rest of the order: this long after the last fill, and never longer than the limit.
-FILL_MESSAGE_FINISHED_SECONDS = 15
-FILL_MESSAGE_WAIT_SECONDS = 60
-FILL_MESSAGE_LIMIT_SECONDS = 180
+FILL_MESSAGE_FINISHED_SECONDS = 2
+FILL_MESSAGE_WAIT_SECONDS = 15
+FILL_MESSAGE_LIMIT_SECONDS = 60
 
 
 class Database:
@@ -650,6 +650,7 @@ class Database:
                 cost=invested * sold / bought if bought else None,
                 entry_price=buy_gross / bought if bought else None,
                 remaining=remaining, outside=outside, follow_up=follow_up,
+                expected_balance=self._expected_balance(conn),
             )
         now = datetime.fromisoformat(at_utc.replace("Z", "+00:00"))
         due = now + timedelta(seconds=FILL_MESSAGE_FINISHED_SECONDS if finished else FILL_MESSAGE_WAIT_SECONDS)
@@ -1703,7 +1704,8 @@ class Database:
         name = str(row["match_name"] or "Meci")
         if payout is None:
             return telegram_texts.position_lost(name, invested, proceeds - fees, at_utc)
-        return telegram_texts.position_won(name, payout, invested, proceeds - fees, at_utc)
+        return telegram_texts.position_won(
+            name, payout, invested, proceeds - fees, at_utc, Database._expected_balance(conn))
 
     def match_name_for(self, identity: str) -> str | None:
         """The match behind a position, order or AlohaScan match ID; None for any other identity."""
@@ -1902,19 +1904,33 @@ class Database:
                 (name, json.dumps(state, separators=(",", ":"))),
             )
 
+    @staticmethod
+    def _expected_balance(conn: sqlite3.Connection) -> Decimal | None:
+        """What the wallet should hold now: the last calm reading plus what was booked since."""
+        row = conn.execute("SELECT state_json FROM monitor_state WHERE name='health_monitor'").fetchone()
+        try:
+            base = json.loads(row["state_json"])["balance"]
+            return Decimal(base["wallet"]) + Database._booked_cash(conn) - Decimal(base["booked"])
+        except (TypeError, KeyError, ValueError, ArithmeticError):
+            return None
+
     def booked_cash_total(self) -> Decimal:
         """Every wallet movement the bot knows about: fills, fees, redemptions, withdrawals."""
         with self.connection() as conn:
-            total = sum((Decimal(str(row["amount"])) for row in conn.execute(
-                "SELECT amount FROM capital_ledger"
+            return self._booked_cash(conn)
+
+    @staticmethod
+    def _booked_cash(conn: sqlite3.Connection) -> Decimal:
+        total = sum((Decimal(str(row["amount"])) for row in conn.execute(
+            "SELECT amount FROM capital_ledger"
+        ).fetchall()), Decimal("0"))
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='withdrawal_transfers'"
+        ).fetchone():
+            # The money left the wallet once there is a transaction hash, whatever came after.
+            total -= sum((Decimal(str(row["amount_usdc"])) for row in conn.execute(
+                "SELECT amount_usdc FROM withdrawal_transfers WHERE tx_hash IS NOT NULL"
             ).fetchall()), Decimal("0"))
-            if conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='withdrawal_transfers'"
-            ).fetchone():
-                # The money left the wallet once there is a transaction hash, whatever came after.
-                total -= sum((Decimal(str(row["amount_usdc"])) for row in conn.execute(
-                    "SELECT amount_usdc FROM withdrawal_transfers WHERE tx_hash IS NOT NULL"
-                ).fetchall()), Decimal("0"))
         return total
 
     def recover_telegram_outbox(self) -> int:

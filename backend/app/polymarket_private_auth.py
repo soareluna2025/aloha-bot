@@ -276,6 +276,23 @@ def _reserved_buy_collateral(orders: list[dict[str, Any]]) -> Decimal | None:
     return reserved
 
 
+async def read_wallet_total() -> Decimal | None:
+    """The wallet total alone, in one read-only request; the full sync is too slow for a message."""
+    credentials = load_credentials()
+    if credentials is None:
+        return None
+    request_path = "/balance-allowance"
+    async with httpx.AsyncClient(timeout=4.0) as client:
+        response = await client.get(
+            f"{CLOB_BASE}{request_path}",
+            params={"asset_type": "COLLATERAL", "signature_type": DEPOSIT_WALLET_SIGNATURE_TYPE},
+            headers=_l2_headers(credentials, "GET", request_path, str(int(time.time()))),
+        )
+        response.raise_for_status()
+        raw = response.json().get("balance")
+    return Decimal(str(raw)) / Decimal("1000000") if raw is not None else None
+
+
 async def sync_private_account() -> dict[str, Any]:
     """Read-only CLOB account sync. This function never submits, cancels, or signs orders."""
     global PRIVATE_ACCOUNT_SNAPSHOT

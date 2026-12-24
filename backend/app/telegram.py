@@ -14,6 +14,11 @@ from .telegram_texts import BALANCE_TOKEN, plain, with_balance
 
 LOGGER = logging.getLogger(__name__)
 
+# Messages written inside a trading transaction do not wake the sender; they are noticed this fast.
+IDLE_SECONDS = 0.5
+BALANCE_TIMEOUT_SECONDS = 4
+LIMITS = httpx.Limits(max_keepalive_connections=5, keepalive_expiry=120)  # no new TLS handshake per message
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -32,7 +37,7 @@ class TelegramService:
     def __init__(self, database: Any) -> None:
         self.database = database
         self.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0, connect=5.0),
+            timeout=httpx.Timeout(12.0, connect=5.0), limits=LIMITS,
             headers={"User-Agent": "Aloha-Bot/1.0 Telegram notifications"},
         )
         self._stop = asyncio.Event()
@@ -42,6 +47,9 @@ class TelegramService:
         self._update_callback = None
         # Optional async reader of the wallet total, used by the SELL message.
         self.balance_reader = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._wake = asyncio.Event()
+        self._reachable = asyncio.Event()
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -81,7 +89,7 @@ class TelegramService:
     def initialize(self) -> None:
         if self.client.is_closed:
             self.client = httpx.AsyncClient(
-                timeout=httpx.Timeout(12.0, connect=5.0),
+                timeout=httpx.Timeout(12.0, connect=5.0), limits=LIMITS,
                 headers={"User-Agent": "Aloha-Bot/1.0 Telegram notifications"},
             )
         self._stop = asyncio.Event()
@@ -97,6 +105,7 @@ class TelegramService:
             return False
         queued = self.database.enqueue_telegram_notification(event_id, message, utc_now())
         if queued:
+            self._wake_delivery()
             self._emit_update()
         return queued
 
@@ -186,7 +195,7 @@ class TelegramService:
         balance = None
         if self.balance_reader is not None:
             try:
-                balance = await asyncio.wait_for(self.balance_reader(), timeout=15)
+                balance = await asyncio.wait_for(self.balance_reader(), timeout=BALANCE_TIMEOUT_SECONDS)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -267,29 +276,37 @@ class TelegramService:
             processed += 1
         return processed
 
-    async def run(self) -> None:
+    def _wake_delivery(self) -> None:
+        """Send now instead of at the next look at the queue. Safe from any thread."""
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(self._wake.set)
+
+    async def _maintain(self) -> None:
+        """Connection check and commands, beside delivery so that they never delay a message."""
         last_verified = 0.0
-        last_command_poll = 0.0
         loop = asyncio.get_running_loop()
         while not self._stop.is_set():
             if not self.configured:
+                self._reachable.clear()
                 self._set_connectivity("unknown", "Telegram credentials are not configured.")
                 await self._wait(30)
                 continue
-
-            if last_verified == 0.0 or loop.time() - last_verified >= 60:
+            if last_verified == 0.0 or loop.time() - last_verified >= 60 or not self._reachable.is_set():
                 try:
                     await self.verify()
                     self._set_connectivity("connected", "Telegram bot token and destination chat verified.")
                     last_verified = loop.time()
+                    self._reachable.set()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    # Messages wait in the queue, without using up their attempts.
+                    self._reachable.clear()
                     self._set_connectivity("degraded", str(exc))
                     await self._wait(15)
                     continue
-
-            if self.authorized_user_id and self.command_handler and loop.time() - last_command_poll >= 5:
+            if self.authorized_user_id and self.command_handler:
                 try:
                     await self.poll_commands()
                 except asyncio.CancelledError:
@@ -299,11 +316,39 @@ class TelegramService:
                     self._last_command_poll_monotonic = None
                     self._set_connectivity("degraded", f"Telegram command polling failed: {type(exc).__name__}")
                     LOGGER.warning("Telegram command polling failed: %s", exc)
-                last_command_poll = loop.time()
+            await self._wait(5)
 
-            notifications = self.database.claim_telegram_notifications(utc_now(), limit=10)
-            if not notifications:
+    async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._wake, self._reachable = asyncio.Event(), asyncio.Event()
+        maintenance = asyncio.create_task(self._maintain(), name="telegram-maintenance")
+        try:
+            await self._deliver()
+        finally:
+            self._loop = None
+            maintenance.cancel()
+            try:
+                await maintenance
+            except asyncio.CancelledError:
+                pass
+
+    async def _deliver(self) -> None:
+        while not self._stop.is_set():
+            if not self._reachable.is_set():
+                await self._wait(0.1)
+                continue
+            self._wake.clear()
+            try:
+                notifications = self.database.claim_telegram_notifications(utc_now(), limit=10)
+            except Exception:
+                LOGGER.exception("The Telegram queue could not be read")
                 await self._wait(2)
+                continue
+            if not notifications:
+                try:
+                    await asyncio.wait_for(self._wake.wait(), timeout=IDLE_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
                 continue
 
             for notification in notifications:

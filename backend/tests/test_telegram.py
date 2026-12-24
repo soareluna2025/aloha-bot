@@ -194,6 +194,48 @@ class TelegramOutboxTests(unittest.IsolatedAsyncioTestCase):
                 pass
 
 
+    async def test_a_queued_message_leaves_at_once_even_while_commands_are_slow(self):
+        sent = asyncio.Event()
+
+        async def request(method, payload=None):
+            if method == "getUpdates":
+                await asyncio.sleep(30)
+            if method == "sendMessage":
+                sent.set()
+            return {"ok": True, "result": {"message_id": 1}}
+
+        async def command(*_):
+            return None
+
+        self.service.command_handler = command
+        with patch.object(self.service, "_request", request), \
+             patch("backend.app.telegram.IDLE_SECONDS", 30), \
+             patch.dict(os.environ, {"TELEGRAM_AUTHORIZED_USER_ID": "123456"}):
+            worker = asyncio.create_task(self.service.run())
+            try:
+                await asyncio.sleep(0.4)  # idle, with a command poll that hangs
+                await asyncio.to_thread(self.service.enqueue, "notify-test:v1:websocket:1", "x")
+                await asyncio.wait_for(sent.wait(), timeout=1)
+            finally:
+                worker.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await worker
+
+    async def test_messages_keep_their_attempts_while_telegram_is_unreachable(self):
+        async def request(method, payload=None):
+            raise TelegramRequestError("Telegram transport error: ConnectError")
+
+        self.service.enqueue("notify-test:v1:websocket:1", "x")
+        with patch.object(self.service, "_request", request):
+            worker = asyncio.create_task(self.service.run())
+            await asyncio.sleep(0.5)
+            worker.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await worker
+        self.assertEqual(self.database.telegram_outbox_counts()["pending"], 1)
+        with self.database.connection() as conn:
+            self.assertEqual(conn.execute("SELECT attempts FROM telegram_outbox").fetchone()[0], 0)
+
     async def test_poll_commands_dispatches_only_the_authorized_user(self):
         from unittest.mock import AsyncMock
         requests = []

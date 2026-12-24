@@ -202,6 +202,12 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[1]["text"], "A & B")
         self.assertNotIn("parse_mode", sent[1])
 
+    def test_the_sale_asks_for_the_balance_that_the_books_expect(self):
+        self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")
+        self.db.save_monitor_state("health_monitor", {"balance": {"wallet": "104.5", "booked": "0"}})
+        self.outside_sale("s", "5", 10)  # 104.50 - 4.50 + 4.95
+        self.assertIn("[[BALANCE:104.90]]", self.rows("sell")[0]["message"])
+
     def test_a_failure_keeps_the_headline(self):
         with patch.object(self.db, "live_open_positions", side_effect=RuntimeError("x")), self.assertLogs(level="ERROR"):
             self.assertEqual(control_messages.stopped(self.db), telegram_texts.STOP_TITLE)
@@ -217,14 +223,14 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Încasat: 8,72 $", rows[0]["message"])
         self.assertIn("Profit: <b>+0,79 $ (+10%)</b>", rows[0]["message"])
         self.assertNotIn("parțial", rows[0]["message"])
-        self.assertEqual(self.db.claim_telegram_notifications(at(110))[0]["event_id"].split(":")[0], "live-buy")
-        self.assertEqual(len(self.db.claim_telegram_notifications(at(117))), 1)
+        self.assertEqual(self.db.claim_telegram_notifications(at(102))[0]["event_id"].split(":")[0], "live-buy")
+        self.assertEqual(len(self.db.claim_telegram_notifications(at(104))), 1)
 
     def test_a_late_piece_sends_a_second_message_with_the_new_total(self):
         self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0)
-        self.db.claim_telegram_notifications(at(59))  # takes only the low-queue message
+        self.db.claim_telegram_notifications(at(14))  # takes only the low-queue message
         self.assertEqual(self.rows("buy")[0]["status"], "pending")
-        first = self.db.claim_telegram_notifications(at(60))
+        first = self.db.claim_telegram_notifications(at(15))
         self.assertIn("Investit: <b>4,50 $</b>", first[0]["message"])
         self.assertIn("Minut 23' · scor 0–0", first[0]["message"])
         self.db.mark_telegram_notification_sent(first[0]["id"], at(61))
@@ -236,13 +242,13 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_a_steady_trickle_cannot_hold_the_message_back_forever(self):
         for index in range(12):
-            self.fill(self.buy["order_id"], "BUY", f"b{index}", "1", "0.9", index * 30)
+            self.fill(self.buy["order_id"], "BUY", f"b{index}", "1", "0.9", index * 10)
         self.assertEqual(len(self.rows("buy")), 1)
-        self.assertLessEqual(self.rows("buy")[0]["next_attempt_at_utc"], at(330))
+        self.assertLessEqual(self.rows("buy")[0]["next_attempt_at_utc"], at(110))
 
     def test_repeating_the_same_fill_sends_nothing_new(self):
         self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0)
-        self.db.claim_telegram_notifications(at(60))
+        self.db.claim_telegram_notifications(at(110))
         self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 120)
         self.assertEqual(len(self.rows("buy")), 1)
 
