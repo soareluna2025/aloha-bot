@@ -110,6 +110,17 @@ class DashboardApiSecurityTests(unittest.TestCase):
         response = self.client.get("/api/v1/dashboard", headers=AUTH_HEADERS)
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_dashboard_page_script_and_data_are_compressed(self):
+        for path in ("/", "/assets/js/app.js", "/api/v1/dashboard"):
+            with self.subTest(path=path):
+                plain = self.client.get(path, headers={**AUTH_HEADERS, "Accept-Encoding": "identity"})
+                packed = self.client.get(path, headers={**AUTH_HEADERS, "Accept-Encoding": "gzip"})
+                self.assertEqual((plain.status_code, packed.status_code), (200, 200))
+                self.assertNotIn("content-encoding", plain.headers)
+                self.assertEqual(packed.headers.get("content-encoding"), "gzip")
+                if path != "/api/v1/dashboard":
+                    self.assertEqual(packed.content, plain.content)
+
     def test_all_requested_http_routes_reject_missing_authentication(self):
         requests = (
             ("put", "/api/v1/bot/settings", {"json": {"max_buy_price_cents": 85}}),

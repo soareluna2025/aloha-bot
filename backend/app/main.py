@@ -17,6 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jsonschema import Draft202012Validator, FormatChecker
@@ -486,6 +487,8 @@ app = FastAPI(
     description="Aloha selected-match dashboard with LIVE execution behind explicit START and read-only wallet, approval, and server-IP geoblock preflight. No automatic approvals.",
     lifespan=lifespan,
 )
+# The dashboard is opened from a phone: page, script and data travel compressed.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 app.include_router(polymarket_account_router)
 
 
