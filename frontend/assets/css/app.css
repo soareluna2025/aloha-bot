@@ -487,3 +487,10 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 /* Market price on the open position: app green, pulsing so it stands out. */
 .account-position-metrics .account-position-price strong{color:#00D4A8;font-size:18px;font-weight:900;justify-self:start;animation:price-pulse 1.4s ease-in-out infinite}
 @keyframes price-pulse{0%,100%{opacity:1;text-shadow:0 0 10px rgba(0,212,168,.75)}50%{opacity:.4;text-shadow:none}}
+
+/* WITHDRAWAL — countdown to the next automatic check, on the bar of the card */
+.withdrawal-countdown{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:3px;white-space:nowrap}
+.withdrawal-countdown[hidden]{display:none}
+.withdrawal-countdown small{color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.6px}
+.withdrawal-countdown strong{color:#fff;font-size:17px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+.withdrawal-countdown.is-soon strong{color:var(--ac)}

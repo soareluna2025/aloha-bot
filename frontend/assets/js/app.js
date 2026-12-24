@@ -1259,8 +1259,33 @@
   withdrawalReserve.addEventListener("input", markWithdrawalDirty);
   withdrawalFrequency.addEventListener("input", markWithdrawalDirty);
   document.querySelectorAll(".withdrawal-wallet").forEach(button => button.addEventListener("click", markWithdrawalDirty));
+  // The bar of the closed card counts down to the next automatic check.
+  let withdrawalState = null;
+  function withdrawalCountdown(data, now) {
+    if (!data) return null;
+    if (data.pending_amount_usdc) return { label: "ÎN CURS", value: formatWithdrawalAmount(data.pending_amount_usdc) };
+    const next = data.enabled ? Date.parse(data.next_run_at_utc || "") : NaN;
+    if (!Number.isFinite(next)) return null;
+    const seconds = Math.ceil((next - now) / 1000);
+    if (seconds <= 0) return { label: "RETRAGERE", value: "SE VERIFICĂ" };
+    const pad = value => String(value).padStart(2, "0");
+    return { label: "RETRAGERE ÎN", soon: seconds <= 60,
+      value: pad(Math.floor(seconds / 3600)) + ":" + pad(Math.floor(seconds / 60) % 60) + ":" + pad(seconds % 60) };
+  }
+  function paintWithdrawalCountdown() {
+    const node = $("withdrawalCountdown");
+    const shown = withdrawalCountdown(withdrawalState, Date.now());
+    node.hidden = !shown;
+    if (!shown) return;
+    node.querySelector("small").textContent = shown.label;
+    node.querySelector("strong").textContent = shown.value;
+    node.classList.toggle("is-soon", shown.soon === true);
+  }
+  window.setInterval(paintWithdrawalCountdown, 1000);
   function renderWithdrawal(data) {
     if (!data) return;
+    withdrawalState = data;
+    paintWithdrawalCountdown();
     if (!withdrawalDirty && !withdrawalPending) {
       withdrawalReserve.value = data.reserve_usdc;
       withdrawalFrequency.value = String(withdrawalIntervals.indexOf(Number(data.interval_hours)));
