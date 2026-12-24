@@ -613,6 +613,9 @@
         addMetric("SUMĂ INVESTITĂ", Number.isFinite(invested) ? money(invested, "USDC") : "—");
         addMetric("VALOARE ACTUALĂ", Number.isFinite(current) ? money(current, "USDC") : "—");
         addMetric("ACȚIUNI", Number.isFinite(shares) ? shares.toLocaleString("ro-RO", { maximumFractionDigits: 4 }) : "—");
+        // Price per share behind VALOARE ACTUALĂ, from the same positions snapshot.
+        const priceCents = shares > 0 && Number.isFinite(current) ? current / shares * 100 : NaN;
+        addMetric("PREȚ PIAȚĂ", Number.isFinite(priceCents) ? priceCents.toLocaleString("ro-RO", { maximumFractionDigits: 1 }) + "¢" : "—");
         positionRoot.append(metrics);
         const deltaNode = document.createElement("div");
         deltaNode.className = "account-position-delta";
