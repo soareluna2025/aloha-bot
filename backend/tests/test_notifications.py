@@ -236,6 +236,7 @@ class HealthMonitorTests(DatabaseCase):
 
 class WatchdogTests(DatabaseCase):
     GOOD = {"backend": True, "database": "ok", "restarts": 0, "nginx": True, "dashboard_port": True, "ssl_days": None,
+            "ssl_lifetime": None,
             "renewal_failed": False, "free_disk": 10 ** 11, "memory_share": 0.5, "boot_id": "a"}
 
     def minutes(self, state, count, start=0, **changes):
@@ -274,6 +275,13 @@ class WatchdogTests(DatabaseCase):
         for index, days in enumerate((30, 13.9, 13, 6, 2, 0.5, -1, -2, 89, 13)):
             out += [item[0] for item in watchdog.evaluate(state, {**self.GOOD, "ssl_days": days}, index)]
         self.assertEqual(out, ["ssl_expiring"] * 4 + ["ssl_expired", "ssl_expiring"])
+
+    def test_a_six_day_certificate_warns_only_after_its_renewal_is_late(self):
+        def run(values, state):
+            return [item[0] for days in values for item in watchdog.evaluate(
+                state, {**self.GOOD, "ssl_days": days, "ssl_lifetime": 6.67}, 0)]
+        self.assertEqual(run((6.6, 5.9, 3.3, 2.8, 6.6), {"ssl_step": 7}), [])
+        self.assertEqual(run((2.8, 1.9, 1.5, 0.9, -0.1), {}), ["ssl_expiring", "ssl_expiring", "ssl_expired"])
 
     def test_renewal_disk_memory_database_and_reboot(self):
         state = {}

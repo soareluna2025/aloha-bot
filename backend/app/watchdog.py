@@ -38,6 +38,8 @@ HOSTS = [item.strip() for item in os.getenv("WATCHDOG_HOSTS", "127.0.0.1,100.119
 DASHBOARD_PORT = int(os.getenv("WATCHDOG_DASHBOARD_PORT", "8080"))
 RENEWAL_UNITS = ("certbot.service", "snap.certbot.renew.service")
 SSL_WARNING_DAYS = (14, 7, 3, 1)
+# Certificates for an IP address live about 6 days and are renewed at half-life (about 3 days left).
+SHORT_CERTIFICATE_DAYS, SHORT_WARNING_DAYS = 10, (2, 1)
 MIN_FREE_DISK = 1024 ** 3
 MIN_MEMORY_SHARE = 0.05
 RESTARTS_LIMIT, RESTARTS_WINDOW = 3, 600
@@ -88,8 +90,8 @@ def port_open(port: int) -> bool:
     return False
 
 
-def certificate_days_left(now: float) -> float | None:
-    """Days until the certificate served on port 443 expires; None when there is no HTTPS."""
+def read_certificate(now: float) -> tuple[float | None, float | None]:
+    """(days left, total days) of the certificate served on port 443; (None, None) without HTTPS."""
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # an expired certificate must still be readable
@@ -99,13 +101,15 @@ def certificate_days_left(now: float) -> float | None:
                 with context.wrap_socket(raw, server_hostname=os.getenv("WATCHDOG_TLS_NAME") or None) as tls:
                     der = tls.getpeercert(binary_form=True)
             result = subprocess.run(
-                ["openssl", "x509", "-noout", "-enddate"], input=ssl.DER_cert_to_PEM_cert(der),
+                ["openssl", "x509", "-noout", "-dates"], input=ssl.DER_cert_to_PEM_cert(der),
                 capture_output=True, text=True, timeout=10, check=True,
             ).stdout
-            return (ssl.cert_time_to_seconds(result.strip().split("=", 1)[1]) - now) / 86400
-        except (OSError, ValueError, IndexError, TypeError, subprocess.SubprocessError):
+            dates = dict(line.split("=", 1) for line in result.splitlines() if "=" in line)
+            start, end = (ssl.cert_time_to_seconds(dates[key]) for key in ("notBefore", "notAfter"))
+            return (end - now) / 86400, (end - start) / 86400
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             continue
-    return None
+    return None, None
 
 
 def memory_share() -> float | None:
@@ -133,12 +137,13 @@ def collect(now: float) -> dict[str, Any]:
     except OSError:
         free = None
     restarts = service.get("NRestarts", "")
+    days_left, lifetime = read_certificate(now)
     return {
         "backend": answers, "database": database,
         "restarts": int(restarts) if restarts.isdigit() else None,
         "nginx": nginx.get("ActiveState") == "active" if nginx.get("LoadState") == "loaded" else None,
         "dashboard_port": port_open(DASHBOARD_PORT),
-        "ssl_days": certificate_days_left(now),
+        "ssl_days": days_left, "ssl_lifetime": lifetime,
         "renewal_failed": any(item.get("LoadState") == "loaded" and item.get("Result", "success") != "success"
                               for item in renewals),
         "free_disk": free, "memory_share": memory_share(), "boot_id": boot_id(),
@@ -180,7 +185,7 @@ def evaluate(state: dict[str, Any], seen: dict[str, Any], now: float) -> list[tu
           with_commands("Nginx s-a oprit de {lasted}. Dashboardul nu se poate deschide.", NGINX_COMMANDS),
           "conexiunea la dashboard a fost restabilită", up_option="https_restored")
 
-    _check_certificate(state, seen["ssl_days"], out)
+    _check_certificate(state, seen["ssl_days"], seen["ssl_lifetime"], out)
     if seen["renewal_failed"] and not state.get("renewal_failed"):
         out.append(("ssl_renewal_failed", with_commands("reînnoirea certificatului SSL a eșuat.", SSL_COMMANDS)))
     state["renewal_failed"] = seen["renewal_failed"]
@@ -216,10 +221,12 @@ def _check_restarts(state: dict[str, Any], count: int | None, now: float, out: l
         state["crash_loop"] = False
 
 
-def _check_certificate(state: dict[str, Any], days: float | None, out: list[tuple[str, str]]) -> None:
+def _check_certificate(state: dict[str, Any], days: float | None, lifetime: float | None,
+                       out: list[tuple[str, str]]) -> None:
     if days is None:
         return  # no HTTPS on this server, or it is down (the dashboard check covers that)
-    step = 0 if days <= 0 else min((item for item in SSL_WARNING_DAYS if days <= item), default=None)
+    steps = SHORT_WARNING_DAYS if lifetime is not None and lifetime <= SHORT_CERTIFICATE_DAYS else SSL_WARNING_DAYS
+    step = 0 if days <= 0 else min((item for item in steps if days <= item), default=None)
     previous = state.get("ssl_step")
     state["ssl_step"] = step
     if step is None or (previous is not None and previous <= step):
