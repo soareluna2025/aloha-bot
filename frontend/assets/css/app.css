@@ -4,14 +4,14 @@
 html{min-height:100%;background:var(--bg)}
 body{min-height:100vh;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,Inter,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
 button{font:inherit;color:inherit}
-.app-header{height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,calc((100vw - 940px)/2)) 0;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:5;background:rgba(8,13,24,.94);backdrop-filter:blur(20px);border-bottom:1px solid var(--bor)}
-.brand{font-size:17px;font-weight:900;letter-spacing:.25px;white-space:nowrap}.brand span{color:var(--ac)}
-.header-state{display:flex;align-items:center;gap:7px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
+.app-header{height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,calc((100vw - 940px)/2)) 0;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:5;background:#000;backdrop-filter:none;border-bottom:1px solid var(--bor)}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}.brand-logo{display:block;width:38px;height:38px;flex:0 0 38px;object-fit:cover;border-radius:9px}.brand strong{font-size:17px;font-weight:900;letter-spacing:.25px;white-space:nowrap;color:var(--tx)}.brand span{color:var(--ac)}
+.header-state{display:flex;align-items:center;justify-content:flex-end;width:100%;gap:7px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
 .state-dot{width:7px;height:7px;border-radius:50%;background:var(--mu);box-shadow:0 0 0 3px rgba(138,155,184,.1)}
 .state-dot.online{background:var(--ac);box-shadow:0 0 0 3px var(--ac2)}
 .state-dot.offline{background:var(--red);box-shadow:0 0 0 3px rgba(255,102,114,.12)}
 .dashboard{width:min(100% - 24px,940px);margin:0 auto;padding:16px 0 calc(30px + env(safe-area-inset-bottom))}
-.card{background:linear-gradient(180deg,#12171f,#0c1016);border:1px solid var(--bor);border-radius:17px;margin-bottom:12px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.card{background:#000;border:1px solid rgba(0,212,168,.2);border-radius:17px;margin-bottom:12px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.28)}
 .control-card{padding:17px 16px 14px;border-color:var(--ac3)}
 .section-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .section-top.compact{padding:0 0 12px}
@@ -29,11 +29,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .action:not(:disabled):active{transform:translateY(1px)}
 .action-icon{font-size:10px}
 .control-note{font-size:10px;color:var(--mu2);line-height:1.5;margin-top:11px}
-.capital-card{padding:15px 15px 13px}
 .unit-label,.section-meta{font-size:9px;font-weight:900;letter-spacing:.8px;color:var(--mu);white-space:nowrap}
-.capital-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--bor);padding-top:13px}
-.capital-item{min-width:0;padding:0 8px;border-right:1px solid var(--bor);text-align:center}
-.capital-item:first-child{padding-left:0}.capital-item:last-child{padding-right:0;border:0}
 .metric-label{display:block;font-size:8px;letter-spacing:.7px;white-space:nowrap}
 .metric-value{display:block;margin-top:6px;font-size:clamp(17px,4vw,23px);line-height:1.1;font-weight:900;color:var(--ac);overflow:hidden;text-overflow:ellipsis}
 .content-card,.connectivity-card{padding:15px}
@@ -47,6 +43,9 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .detail-grid strong{display:block;margin-top:5px;font-size:12px;overflow-wrap:anywhere}
 .match-teams{display:grid;grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr);align-items:center;gap:8px;padding:13px 10px;background:var(--sur2);border-radius:10px;text-align:center}
 .match-teams strong{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.match-team{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.team-flag{font-size:25px;line-height:1;display:block;min-height:27px}
+.match-lambda{margin-top:8px;text-align:center;color:var(--ac);font-size:13px;font-weight:900;letter-spacing:.3px}
 .versus{font-size:8px;color:var(--mu);font-weight:900}
 .match-foot{display:flex;justify-content:space-between;gap:8px;margin-top:10px;color:var(--mu2);font-size:10px}
 .match-eligibility{font-size:10px;color:var(--mu2);margin-top:9px}
@@ -66,8 +65,8 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .updated-at{font-size:9px;color:var(--mu);margin-top:10px;text-align:right}
 .app-footer{text-align:center;color:var(--mu);font-size:8px;font-weight:800;letter-spacing:1.2px;padding:7px 0 2px}.app-footer span{color:var(--ac);padding:0 4px}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:10;max-width:500px;margin:auto;padding:12px 14px;background:#172238;border:1px solid var(--ac3);border-radius:11px;color:var(--tx);font-size:11px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
-@media(min-width:700px){.dashboard{padding-top:24px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.dashboard>.card{margin:0}.control-card,.capital-card{grid-column:span 1}.content-card{min-height:150px}.connectivity-card{grid-column:1/-1}.app-footer{grid-column:1/-1}.control-card{min-height:178px}.capital-card{min-height:178px}}
-@media(max-width:390px){.dashboard{width:calc(100% - 20px)}.content-card,.connectivity-card,.capital-card{padding:13px}.control-card{padding:15px 13px}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-label{font-size:7px}}
+@media(min-width:700px){.dashboard{padding-top:24px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.dashboard>.card{margin:0}.control-card{grid-column:span 1}.content-card{min-height:150px}.connectivity-card{grid-column:1/-1}.app-footer{grid-column:1/-1}.control-card{min-height:178px}}
+@media(max-width:390px){.dashboard{width:calc(100% - 20px)}.content-card,.connectivity-card{padding:13px}.control-card{padding:15px 13px}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-label{font-size:7px}}
 
 
 /* Lambda parity: enforce readable foreground colors across every dashboard card. */
@@ -87,3 +86,397 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .card .connection-status.warning{color:#e8bd70}
 .card .matchup span{color:var(--ac)}
 .card .versus{color:var(--mu)}
+
+.next-match-list{display:grid;gap:9px}.next-match{padding:10px 0;border-bottom:1px solid var(--bor)}.next-match:last-child{border-bottom:0;padding-bottom:0}.next-match:first-child{padding-top:0}
+
+
+/* Match-card corrections: use club crests, never country flags. */
+.match-team-logo{display:block;width:36px;height:36px;object-fit:contain;object-position:center;flex:0 0 36px;border-radius:0}
+.team-logo-fallback{width:36px;height:36px;display:grid;place-items:center;flex:0 0 36px;border:1px solid var(--bor);border-radius:8px;color:var(--mu2);font-size:10px;font-weight:900}
+.match-card-counts{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;margin-top:9px;padding:7px 10px;background:rgba(22,32,53,.55);border-radius:8px}
+.team-card-count{display:flex;align-items:center;justify-content:center;gap:5px;font-size:10px;font-weight:800}
+.cards-caption{font-size:8px;letter-spacing:.7px;color:var(--mu2);font-weight:900}
+.card-symbol{display:inline-block;width:7px;height:10px;border-radius:1px}
+.card-symbol.yellow{background:#f2ca4b}
+.card-symbol.red{background:#ed5b64}
+.match-lambda-v2{margin-top:4px;padding-top:7px;border-top:1px solid var(--bor)}
+
+
+/* Approved unified match card: one continuous card, universal club crest sizing. */
+.next-match{padding:12px 0;border-bottom:1px solid var(--bor)}
+.next-match:last-child{border-bottom:0;padding-bottom:0}
+.next-match:first-child{padding-top:0}
+.match-meta{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;justify-content:space-between;column-gap:clamp(6px,1.8vw,12px);margin:0 0 12px}
+.match-competition{min-width:0;font-size:clamp(11px,3vw,14px);line-height:1.3;font-weight:900;color:var(--tx);overflow-wrap:anywhere}
+.match-price{position:absolute;top:0;left:0;z-index:2;margin:0;padding:3px 6px;border-radius:0 0 8px 0;background:rgba(8,13,24,.92);text-align:left;white-space:nowrap;color:var(--tx);font-size:clamp(15px,4vw,18px);line-height:1.15;font-weight:900}.match-lambda{margin:0;padding:0;text-align:center;white-space:nowrap;color:var(--ac);font-size:clamp(15px,4vw,18px);font-weight:900}
+.match-date{font-size:clamp(11px,2.9vw,13px);text-align:right;white-space:nowrap;color:var(--mu2);font-weight:800}
+.match-teams{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 72px minmax(0,1fr);align-items:center;gap:4px;padding:12px 5px;background:var(--sur2);border-radius:12px}
+.match-side{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px}
+.match-crest-row{min-height:48px;display:flex;align-items:center;justify-content:center;gap:5px}
+.match-team-logo,.team-logo-fallback{display:block;width:48px;height:48px;min-width:48px;flex:0 0 48px;object-fit:contain;object-position:center;border-radius:0}
+.team-logo-fallback{display:grid;place-items:center;border:1px solid var(--bor);border-radius:8px;color:var(--mu2);font-size:10px;font-weight:900}
+.red-card-marker{position:relative;display:inline-block;width:13px;height:19px;flex:0 0 13px;border-radius:2px;background:#ed343d;box-shadow:0 0 0 1px rgba(255,255,255,.18)}
+.red-card-count{position:absolute;right:-5px;top:-7px;min-width:13px;height:13px;padding:0 2px;border-radius:8px;background:#fff;color:#111;font-size:8px;line-height:13px;text-align:center;font-weight:900}
+.match-team-name{max-width:100%;font-size:clamp(10px,2.7vw,12px);line-height:1.3;text-align:center;overflow-wrap:anywhere}
+.match-center{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px}
+.match-countdown{font-size:clamp(11px,3vw,14px);line-height:1.2;font-weight:900;color:var(--ac);white-space:nowrap;text-align:center}
+.match-countdown.is-urgent{color:var(--red)}
+.match-score{font-size:clamp(24px,6.2vw,30px);line-height:1.1;font-weight:900;white-space:nowrap;color:var(--tx)}
+@media(max-width:390px){.match-teams{grid-template-columns:minmax(0,1fr) 62px minmax(0,1fr);gap:2px;padding:10px 3px}.match-crest-row{min-height:42px;gap:4px}.match-team-logo,.team-logo-fallback{width:42px;height:42px;min-width:42px;flex-basis:42px}.red-card-marker{width:12px;height:18px;flex-basis:12px}.match-team-name{font-size:12px}.match-countdown{font-size:11px}.match-meta{gap:4px}}
+
+
+/* Collapsible selected-match queue header. */
+.next-match-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 0 2px;border:0;background:transparent;text-align:left;cursor:pointer}
+.next-match-heading{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.next-match-title{font-size:13px;font-weight:900;letter-spacing:.8px;text-transform:uppercase;color:var(--tx)}
+.next-match-toggle .section-meta{font-size:10px;color:var(--mu2)}
+.next-match-chevron{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;border:1px solid var(--ac3);border-radius:9px;background:var(--ac2);color:var(--ac);font-size:22px;font-weight:700;line-height:1;transform:rotate(0deg);transition:transform .18s ease}
+.next-match-toggle.is-expanded .next-match-chevron{transform:rotate(180deg)}
+.next-match-content{padding-top:12px}
+.next-match-toggle:focus-visible{outline:2px solid var(--ac);outline-offset:4px;border-radius:6px}
+
+
+/* Visual polish aligned with the Cartelinho / Lambda interface. */
+:root{--bor:rgba(255,255,255,.06)}
+.app-header{background:#000;backdrop-filter:none}
+.card{border-radius:18px;box-shadow:0 8px 24px rgba(0,0,0,.34)}
+.next-match-toggle{min-height:40px;padding:2px 0;border-radius:10px;transition:background .16s ease}
+.next-match-toggle:active{background:rgba(0,212,168,.06)}
+.next-match-chevron{width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border:0;border-radius:0;background:transparent;font-size:22px;font-weight:800;line-height:1;transform:rotate(0deg);transition:transform .18s ease,color .18s ease}
+.next-match-toggle.is-expanded .next-match-chevron{transform:rotate(180deg)}
+.card .next-match-chevron,.card .match-lambda{color:var(--ac)}
+.card .match-date{color:var(--mu2)}
+.card .match-countdown{color:var(--ac)}
+.card .match-countdown.is-urgent{color:var(--red)}
+.card .red-card-count{color:#111}
+.card .team-logo-fallback{color:var(--mu2)}
+.action:focus-visible,.next-match-toggle:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+@media(hover:hover){.action:not(:disabled):hover{filter:brightness(1.1)}.next-match-toggle:hover .next-match-chevron{color:var(--tx)}}
+
+
+/* Compact controls and matching expandable dashboard section headers. */
+.control-card{min-height:0;padding:15px}
+.control-actions{margin-top:0}
+.collapsible-card,.connectivity-card{min-height:0}
+.collapsible-card .next-match-toggle,.connectivity-card .next-match-toggle{min-height:40px;padding:2px 0;border-radius:10px}
+.collapsible-card .next-match-content,.connectivity-card .next-match-content{padding-top:12px}
+.collapsible-card .next-match-chevron,.connectivity-card .next-match-chevron{width:32px;height:32px;flex:0 0 32px;border:0;border-radius:0;background:transparent;color:var(--ac);font-size:22px;font-weight:800;line-height:1}
+.collapsible-card .next-match-toggle:active,.connectivity-card .next-match-toggle:active{background:rgba(0,212,168,.06)}
+@media(hover:hover){.collapsible-card .next-match-toggle:hover .next-match-chevron,.connectivity-card .next-match-toggle:hover .next-match-chevron{color:var(--tx)}}
+
+/* Selected match header: stack kickoff time over date and nudge Lambda toward it. */
+.match-date{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:2px;line-height:1.15}
+.match-date-time{font-size:clamp(11px,2.9vw,13px);font-weight:900;color:var(--tx)}
+.match-date-day{font-size:clamp(10px,2.6vw,12px);font-weight:750;color:var(--mu2)}
+.match-lambda{transform:none}
+
+
+/* Match queue: add the same separator above the first selected fixture. */
+.content-card[aria-labelledby="nextMatchTitle"] .next-match-content{padding-top:0}
+.content-card[aria-labelledby="nextMatchTitle"] .next-match-list{border-top:1px solid var(--bor);padding-top:12px}
+
+
+/* Match-card emphasis: lift countdown and enlarge the score. */
+.match-center{align-self:start;justify-content:flex-start;gap:4px;padding-top:0}
+.match-countdown{font-size:clamp(12px,3.4vw,16px);line-height:1.15}
+.match-score{font-size:clamp(36px,9vw,44px);line-height:1;font-weight:950}
+@media(max-width:390px){.match-countdown{font-size:12px}.match-score{font-size:36px}}
+
+
+/* Next-match score: slightly larger than the Lambda value in the same card. */
+.next-match .match-teams .match-center .match-score{font-size:22px!important;line-height:1;font-weight:950;margin-top:16px}
+@media(max-width:390px){.next-match .match-teams .match-center .match-score{font-size:22px!important;margin-top:16px}}
+
+
+/* Dashboard section titles: match the selected-match heading size and use the expand-arrow green. */
+.card h2,.card .next-match-title{font-size:16px!important;font-weight:900;color:#5B9BFF!important}
+
+/* Shared status label used by the Polymarket account connection state. */
+.account-state{font-size:9px;font-weight:900;letter-spacing:.7px;color:var(--mu2);text-align:right}
+.account-state.online{color:var(--ac)}
+.account-state.offline{color:var(--red)}
+
+.match-price-updated{display:block;margin-top:5px;text-align:center;color:var(--mu2,#8b95a7);font-size:9px;line-height:1.25;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+
+/* Polymarket account: compact user-facing view; private integration details stay hidden. */
+.polymarket-account-card{padding:15px;border-color:rgba(0,212,168,.2)}
+.account-title-row h2{display:flex;flex-wrap:wrap;gap:5px;align-items:baseline}
+.account-title-row h2 span{color:var(--ac)}
+.account-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.account-stats>div{min-width:0;padding:13px 10px;background:rgba(15,23,41,.72);border:1px solid var(--bor);border-radius:10px;text-align:left}
+.account-stats strong{display:block;margin-top:7px;overflow-wrap:anywhere;font-size:clamp(15px,4vw,20px);font-weight:900;color:var(--tx)}
+.account-open-position{margin-top:14px;padding:13px;background:rgba(22,32,53,.52);border:1px solid var(--bor);border-radius:11px}
+.account-open-position-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.account-open-position-heading h3{font-size:13px;font-weight:850}
+.account-position-status{font-size:9px;font-weight:900;letter-spacing:.5px;color:var(--mu2)}
+.account-position-status.online{color:var(--ac)}
+.account-position-content{display:grid;gap:8px;min-width:0}
+.account-position-title{font-size:14px;font-weight:850;overflow-wrap:anywhere}
+.account-position-meta{font-size:10px;color:var(--mu2)}
+.account-position-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:4px}
+.account-position-metrics>div{display:grid;gap:5px;min-width:0}
+.account-position-metrics span{font-size:8px;font-weight:850;letter-spacing:.6px;color:var(--mu)}
+.account-position-metrics strong{font-size:12px;overflow-wrap:anywhere}
+.account-position-delta{font-size:11px;font-weight:850}
+.account-position-delta.positive,.account-history-value.positive{color:var(--ac)}
+.account-position-delta.negative,.account-history-value.negative{color:var(--red)}
+.account-position-delta.neutral,.account-history-value.neutral{color:var(--mu2)}
+.account-empty{font-size:10px;line-height:1.5;color:var(--mu2)}
+.account-history-block{display:grid;gap:0;margin-top:13px;border-top:1px solid var(--bor)}
+.account-disclosure{border-bottom:1px solid var(--bor)}
+.account-disclosure summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:47px;list-style:none;cursor:pointer;font-size:12px;font-weight:850}
+.account-disclosure summary::-webkit-details-marker{display:none}
+.account-disclosure summary::after{content:"";width:8px;height:8px;flex:0 0 8px;border-right:1.7px solid var(--mu2);border-bottom:1.7px solid var(--mu2);transform:rotate(45deg);margin:0 4px 4px 0;transition:transform .16s ease}
+.account-disclosure[open] summary::after{transform:rotate(225deg);margin-top:7px}
+.account-history-list{display:grid;gap:6px;min-width:0;padding:0 0 11px}
+.account-history-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--bor);font-size:12px}
+.account-history-row:last-child{border-bottom:0}
+.account-history-main{display:grid;gap:4px;min-width:0}
+.account-history-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.account-history-main span{color:var(--mu2);font-size:9px;line-height:1.4}
+.account-history-value{flex:0 0 auto;max-width:42%;font-size:11px;font-weight:850;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.account-connect-row{margin-top:12px}
+.account-connect-button{width:100%;min-height:42px;padding:11px 14px;border:1px solid rgba(0,212,168,.38);border-radius:10px;background:rgba(0,212,168,.10);color:var(--ac);font-family:inherit;font-size:11px;font-weight:900;line-height:1.2;letter-spacing:.5px;cursor:pointer}
+.account-connect-button:disabled{opacity:.62;cursor:wait}
+@media(max-width:390px){.account-stats{gap:7px}.account-stats>div{padding:11px 8px}.account-position-metrics{gap:6px}}
+/* Main Aloha-Bot controls: fail-closed START/STOP panel. */
+.control-card{padding:16px;background:#000;border-color:var(--ac3)}
+.control-card .section-top{align-items:center}
+.bot-status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:13px}
+.bot-status-grid>div{min-width:0;padding:10px 7px;background:rgba(15,23,41,.72);border:1px solid var(--bor);border-radius:9px}
+.bot-status-grid .metric-label{white-space:normal;line-height:1.35;min-height:22px}
+.bot-status-grid strong{display:block;margin-top:6px;color:var(--mu2);font-size:11px;font-weight:900;overflow-wrap:anywhere}
+.status-pill.error{color:var(--red);border-color:rgba(255,102,114,.25);background:rgba(255,102,114,.08)}
+.control-note{min-height:30px}
+@media(max-width:390px){.bot-status-grid{gap:5px}.bot-status-grid>div{padding:9px 5px}.bot-status-grid .metric-label{font-size:7px}.bot-status-grid strong{font-size:10px}}
+
+.control-card .control-actions{margin-top:0}
+
+
+/* Persistent maximum BUY price control. */
+.buy-price-card{padding:16px;border-color:rgba(0,212,168,.2)}
+.buy-price-current{color:var(--ac);font-size:21px;font-weight:950;font-variant-numeric:tabular-nums}
+.buy-price-label{display:block;margin:5px 0 4px;color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.8px}
+.buy-price-slider{display:block;width:100%;height:34px;margin:7px 0 12px;accent-color:var(--ac);cursor:pointer}
+.buy-price-manual-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.buy-price-manual-row>label{color:var(--mu2);font-size:10px;font-weight:800}
+.buy-price-input-wrap{display:flex;align-items:center;gap:7px}
+.buy-price-input-wrap input{width:82px;min-height:38px;padding:7px 9px;border:1px solid var(--bor);border-radius:9px;background:var(--sur2);color:var(--tx);font-size:15px;font-weight:900;text-align:right;font-variant-numeric:tabular-nums}
+.buy-price-input-wrap span{color:var(--ac);font-size:13px;font-weight:900}
+.buy-price-help{margin-top:10px;color:var(--mu2);font-size:9px;line-height:1.5}
+.buy-price-save{width:100%;min-height:40px;margin-top:12px;border:1px solid var(--ac3);border-radius:10px;background:var(--ac2);color:var(--ac);font-size:10px;font-weight:900;letter-spacing:.5px}
+.buy-price-save:disabled{opacity:.38;cursor:not-allowed}
+.buy-price-save:not(:disabled){cursor:pointer}
+.buy-price-status{margin-top:8px;color:var(--mu);font-size:9px;line-height:1.4;text-align:center}
+.buy-price-input-wrap input:focus-visible,.buy-price-slider:focus-visible,.buy-price-save:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+@media(min-width:700px){.buy-price-card{grid-column:span 1}}
+
+
+.account-history-block{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#292929)}
+.account-history-heading{font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--muted,#929292)}
+.account-history-list{display:grid;gap:6px;min-width:0}
+.account-history-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid var(--border,#222);font-size:12px}
+.account-history-row:last-child{border-bottom:0}
+.account-history-main{display:grid;gap:3px;min-width:0}
+.account-history-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.account-history-main span{color:var(--muted,#929292);font-size:10px}
+.account-history-value{flex:0 0 auto;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+
+/* Explicit MetaMask authorization for the existing Polymarket profile. */
+.account-connect-row{display:grid;gap:7px;margin-top:12px}
+.account-connect-button{width:100%;min-height:42px;padding:11px 14px;border:1px solid rgba(0,212,168,.38);border-radius:10px;background:rgba(0,212,168,.10);color:var(--ac);font-family:inherit;font-size:11px;font-weight:900;line-height:1.2;letter-spacing:.5px;cursor:pointer}
+.account-connect-button:disabled{opacity:.62;cursor:wait}
+.account-connect-hint{color:var(--mu2);font-size:10px;line-height:1.45}
+
+
+/* Fixed / unlimited stake panel reuses the maximum BUY price visual system. */
+#stakeSlider{accent-color:var(--ac)}
+#stakeInput:disabled{opacity:.55}
+#stakeUnit.is-unlimited{color:var(--ac)}
+
+/* Local ledger stays available to backend reconciliation, not on the user-facing dashboard. */
+.legacy-local-position{display:none!important}
+
+/* Password-based dashboard login and persistent session controls. */
+.login-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.88);backdrop-filter:blur(8px)}
+.login-overlay[hidden]{display:none}
+.login-card{display:grid;gap:12px;width:min(100%,360px);padding:24px;border:1px solid var(--bor);border-radius:16px;background:var(--sur);box-shadow:0 24px 80px rgba(0,0,0,.45)}
+.login-brand{font-size:16px}.login-card h1{margin:8px 0 0;font-size:22px}.login-card p{margin:0;color:var(--mu2);font-size:12px;line-height:1.5}
+.login-card label{margin-top:8px;color:var(--mu2);font-size:10px;font-weight:850}
+.login-card input{width:100%;min-height:46px;padding:12px;border:1px solid var(--bor);border-radius:9px;background:var(--sur2);color:var(--tx);font:inherit}
+.login-card button{min-height:44px;border:1px solid var(--ac3);border-radius:9px;background:var(--ac2);color:var(--ac);font-weight:900;cursor:pointer}
+.login-card button:disabled{opacity:.55}.login-card .login-error{min-height:18px;color:var(--red)}
+.header-logout{margin-left:10px;padding:6px 9px;border:1px solid var(--bor);border-radius:7px;background:transparent;color:var(--mu2);font-size:9px;font-weight:800;cursor:pointer}
+
+
+/* Precise SELL threshold card shares the BUY card's control geometry. */
+.sell-price-card{border-color:rgba(0,212,168,.2)}
+.sell-price-card .buy-price-current,.sell-price-card .buy-price-input-wrap span{color:var(--ac)}
+.sell-price-card .buy-price-slider{accent-color:var(--ac)}
+.sell-price-card .buy-price-input-wrap input:focus-visible,.sell-price-card .buy-price-slider:focus-visible,.sell-price-card .buy-price-save:focus-visible{outline-color:var(--ac)}
+
+/* NEXT MATCH: black surfaces and turquoise separators */
+.content-card[aria-labelledby="nextMatchTitle"] .next-match-list{border-top-color:#00d4a8}
+.content-card[aria-labelledby="nextMatchTitle"] .next-match{border-bottom:1px solid #00d4a8}
+.content-card[aria-labelledby="nextMatchTitle"] .next-match:last-child{border-bottom:0}
+.content-card[aria-labelledby="nextMatchTitle"] .match-teams,.content-card[aria-labelledby="nextMatchTitle"] .match-card-counts{background:#000}
+
+/* INPUTS: black background, turquoise outline, left alignment */
+.buy-price-input-wrap{gap:8px}
+.buy-price-input-wrap input{background:#000;border:1px solid #00d4a8;text-align:left}
+.buy-price-input-wrap span{order:-1}
+ /* ALOHA-BOT Liquid Glass dual-action switch */ .control-card .control-actions{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:5px;min-height:76px;border:1px solid rgba(0,212,168,.48);border-radius:22px;background:linear-gradient(145deg,#101817,#030706);box-shadow:inset 0 2px 8px rgba(0,0,0,.8),0 0 18px rgba(0,212,168,.08);overflow:hidden;isolation:isolate} .control-card .control-actions:before{content:"";position:absolute;z-index:0;top:5px;bottom:5px;left:5px;width:calc(50% - 7.5px);border-radius:17px;background:linear-gradient(145deg,rgba(0,255,190,.48),rgba(0,150,110,.2));border:1px solid rgba(0,255,190,.85);box-shadow:inset 0 1px 2px rgba(255,255,255,.42),inset 0 -5px 12px rgba(0,0,0,.18),0 0 18px rgba(0,255,190,.28);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:transform .38s cubic-bezier(.2,.85,.25,1),background .3s,border-color .3s,box-shadow .3s} .control-card .control-actions .action{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;margin:0;border:0;border-radius:16px;background:transparent;font-size:15px;font-weight:950;letter-spacing:1px;text-shadow:0 1px 8px rgba(0,0,0,.35);transition:color .25s,opacity .25s} .control-card .control-actions .action-start{color:#001d14} .control-card .control-actions .action-stop{color:#ff6874} .control-card .control-actions .action:disabled{opacity:1;cursor:not-allowed} .control-card.is-running .control-actions:before{transform:translateX(calc(100% + 5px));background:linear-gradient(145deg,rgba(255,75,91,.48),rgba(150,12,28,.24));border-color:rgba(255,85,100,.9);box-shadow:inset 0 1px 2px rgba(255,255,255,.4),inset 0 -5px 12px rgba(0,0,0,.2),0 0 18px rgba(255,45,65,.28)} .control-card.is-running .control-actions .action-start{color:#00d4a8} .control-card.is-running .control-actions .action-stop{color:#260006} .control-card .control-actions .action:focus-visible{outline:2px solid #fff;outline-offset:-4px} @media(prefers-reduced-motion:reduce){.control-card .control-actions:before{transition:none}}
+/* Liquid Glass: remove only the outer green frame */
+.control-card .control-actions{border-color:transparent;box-shadow:inset 0 2px 8px rgba(0,0,0,.8)}
+
+/* Simple bot state below START/STOP */
+.bot-simple-status{margin:12px 0 0;text-align:center;font-size:11px;font-weight:900;letter-spacing:1.4px;color:var(--mu2)}
+.control-card.is-running .bot-simple-status{color:#00d084}
+
+/* Remove outer frame from START/STOP card */
+.dashboard>.control-card{border:0;box-shadow:none;background:#000}
+
+/* Saved value left, manual input flush right */
+.buy-price-manual-row{width:100%;justify-content:space-between;gap:10px}
+.buy-price-status{flex:1;min-width:0;margin:0;text-align:left;font-size:11px}
+.buy-price-input-wrap{flex-shrink:0;margin-left:auto}
+
+/* Compact BUY / SELL / STAKE controls */
+.buy-price-manual-row{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%}
+.buy-price-input-wrap{flex:0 0 auto;margin:0;gap:7px}
+.buy-price-input-wrap span{order:0}
+.buy-price-save{width:38%;max-width:150px;min-height:38px;margin:0;flex:0 0 38%;padding:0 6px}
+
+/* Align save buttons to the right edge */
+.buy-price-manual-row{justify-content:space-between}
+
+/* Polymarket account fields: black surface with turquoise outline */
+.polymarket-account-card .account-stats>div,.polymarket-account-card .account-open-position{background:#000;border:1px solid #00d4a8}
+
+/* Polymarket separators and matching expand arrows */
+.polymarket-account-card .account-history-block{margin-top:14px;padding-top:12px;border-top:1px solid var(--ac3)}
+.polymarket-account-card .account-disclosure{border-bottom:1px solid var(--bor)}
+.polymarket-account-card .account-disclosure summary::after{width:10px;height:10px;border-right:2px solid var(--ac);border-bottom:2px solid var(--ac);transition:transform .18s ease,color .18s ease}
+.polymarket-account-card .account-disclosure[open] summary::after{transform:rotate(225deg);margin-top:7px}
+/* Subtle neon glass disconnect button */
+.header-logout{border:1px solid rgba(0,255,190,.42);border-radius:9px;background:linear-gradient(145deg,rgba(0,255,190,.09),rgba(0,150,110,.025));box-shadow:inset 0 1px 1px rgba(255,255,255,.12),0 0 9px rgba(0,255,190,.07);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:border-color .2s,box-shadow .2s}
+.header-logout:active{border-color:rgba(0,255,190,.7);box-shadow:inset 0 1px 3px rgba(0,255,190,.12),0 0 12px rgba(0,255,190,.12)}
+
+/* Match Polymarket disclosure arrows to Next Match */
+.polymarket-account-card .account-disclosure summary::after{content:"▾";display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;border:0;background:transparent;color:var(--ac);font-size:22px;font-weight:800;line-height:1;transform:rotate(0deg);margin:0;transition:transform .18s ease,color .18s ease}
+.polymarket-account-card .account-disclosure[open] summary::after{transform:rotate(180deg);margin:0}
+.polymarket-account-card .account-history-block{border-top:1px solid #00d4a8}
+
+/* Turquoise Polymarket history headings */
+.polymarket-account-card .account-disclosure summary{color:#00d4a8}
+
+/* Remove only outer dashboard card borders */
+.dashboard>.card{border:0}
+
+.service-mark img{width:16px;height:16px;display:block;object-fit:contain}
+
+/* MINUTE: reuses STAKE styling */
+.minute-card .buy-price-slider{accent-color:var(--ac)}
+
+/* ALOHA ORIGINAL PANORAMIC HEADER */
+.app-header{background-color:#000;background-image:url("/assets/images/2784FD24-C9D4-4A28-8498-3B270875950B.png");background-position:left center;background-size:cover;background-repeat:no-repeat;background-origin:border-box}
+
+/* API status directly below the logout button */
+.app-header .header-state{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;width:auto;margin-left:auto;gap:4px}
+.app-header .header-logout{margin-left:0}
+.app-header .header-status-row{display:flex;align-items:center;justify-content:flex-end;gap:7px}
+
+.app-header .header-status-row{transform:translate(3px,2px)}
+
+/* Trading settings outer collapsible container; preserve original inner card appearance. */
+.trading-settings-card{padding:15px}
+.trading-settings-card .buy-price-card{border:0}
+
+.polymarket-account-card .account-pnl-divider{width:100%;margin:12px 0;border-top:1px solid #00d4a8}.polymarket-account-card .account-total-pnl{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;background:#000;border:1px solid #00d4a8;border-radius:11px}.polymarket-account-card .account-total-pnl-label{font-size:13px;font-weight:900;color:var(--ac);text-transform:uppercase}.polymarket-account-card .account-total-pnl-value{font-size:20px;font-weight:900;text-align:right;font-variant-numeric:tabular-nums}.polymarket-account-card .account-total-pnl-value.zero{color:#fff}.polymarket-account-card .account-total-pnl-value.positive{color:var(--ac)}.polymarket-account-card .account-total-pnl-value.negative{color:var(--red)}
+
+.trading-settings-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;white-space:nowrap;gap:3px;min-width:0;padding:0 0 10px;color:var(--mu2);font-size:10px;font-weight:750;letter-spacing:-.2px;font-variant-numeric:tabular-nums}.trading-settings-summary span{flex:0 1 auto;min-width:0}.trading-settings-summary span:nth-child(even){flex:0 0 auto;opacity:.8}
+
+.polymarket-account-card .account-total-pnl{margin-top:14px}
+
+.polymarket-account-card{padding-bottom:0}
+
+/* Polymarket labels match PNL TOTAL typography. */
+.polymarket-account-card .account-stats .metric-label,.polymarket-account-card .account-open-position-heading h3{font-size:13px;font-weight:900;color:var(--ac)}
+
+/* Accent only for the four dashboard summary areas. */
+#tradingSettingsSummary>span:nth-child(odd),#selectedMatchCount,#historyCount,#connectivitySummary{color:#00D4A8}
+
+.polymarket-account-card .account-open-position-heading h3{font-size:13px;font-weight:900}
+
+.bot-note{margin-top:6px;text-align:center;color:var(--mu2);font-size:11px;line-height:1.35;font-weight:700}
+.match-countdown .lc-status{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);white-space:nowrap}
+.match-countdown .lc-live{font-size:8.5px;font-weight:900;letter-spacing:.8px;color:#ff4d6d}
+.match-countdown .min-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;animation:live-pulse 1.5s ease-in-out infinite}
+.match-countdown .min-dot.is-stale{background:#6b7280!important;animation:none}
+.match-countdown .min-val{font-size:11px;font-weight:800;white-space:nowrap;font-family:Menlo,'Courier New',monospace}
+@keyframes live-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
+.card .history-result.is-loss{color:#ff6b72}
+
+/* WITHDRAWAL — isolated UI styles */ .withdrawal-card{grid-column:1/-1;padding:15px} .withdrawal-card .next-match-heading{min-width:0} .withdrawal-card .withdrawal-field{margin-top:16px} .withdrawal-card .withdrawal-field>label,.withdrawal-card .withdrawal-label{display:block;margin-bottom:8px;color:var(--ac);font-size:12px;font-weight:900;letter-spacing:.35px} .withdrawal-card .withdrawal-input-wrap{display:flex;align-items:center;gap:10px;max-width:100%;padding:0 12px;border:1px solid rgba(0,212,168,.25);border-radius:10px;background:#000} .withdrawal-card .withdrawal-input-wrap input{width:100%;min-width:0;padding:12px 0;border:0;outline:0;background:transparent;color:#fff;font-size:16px;font-weight:800;font-variant-numeric:tabular-nums} .withdrawal-card .withdrawal-input-wrap>span{color:var(--mu2);font-size:12px;font-weight:800} .withdrawal-card select{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(0,212,168,.25);border-radius:10px;background:#000;color:#fff;font-size:14px;font-weight:700} .withdrawal-card .withdrawal-wallets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px} .withdrawal-card .withdrawal-wallet{display:flex;min-width:0;min-height:88px;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:#080b0c;color:#fff;font-size:14px;font-weight:850;cursor:pointer} .withdrawal-card .withdrawal-wallet[aria-pressed=true]{border:1px solid var(--ac);box-shadow:inset 0 0 0 1px rgba(0,212,168,.12)} .withdrawal-card .withdrawal-wallet-logo{display:block;width:34px;height:34px;flex:0 0 34px;border:1px dashed rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.025)} .withdrawal-card .withdrawal-destination{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .withdrawal-card .withdrawal-destination>div{display:flex;min-width:0;flex-direction:column;gap:5px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:10px;background:rgba(255,255,255,.025)} .withdrawal-card .withdrawal-destination span{color:var(--mu2);font-size:10px;font-weight:850} .withdrawal-card .withdrawal-destination strong{overflow-wrap:anywhere;color:#fff;font-size:12px} .withdrawal-card .withdrawal-summary{margin-top:17px;padding:13px;border:1px solid rgba(0,212,168,.18);border-radius:12px;background:rgba(0,0,0,.35)} .withdrawal-card .withdrawal-summary>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);font-size:12px} .withdrawal-card .withdrawal-summary>div>span{color:var(--mu2)} .withdrawal-card .withdrawal-summary strong{color:#fff;text-align:right;font-weight:850;font-variant-numeric:tabular-nums} .withdrawal-card .withdrawal-notice{margin:12px 0 0;color:var(--mu2);font-size:11px;line-height:1.45;text-align:center} .withdrawal-card .withdrawal-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px} .withdrawal-card .withdrawal-actions button{min-height:42px;padding:10px;border:1px solid var(--ac);border-radius:10px;background:rgba(0,212,168,.08);color:var(--ac);font-size:11px;font-weight:900;letter-spacing:.2px} .withdrawal-card .withdrawal-actions button:disabled{opacity:.35;cursor:not-allowed} @media(max-width:390px){.withdrawal-card{padding:13px}.withdrawal-card .withdrawal-actions{grid-template-columns:1fr}.withdrawal-card .withdrawal-wallet{min-height:82px}.withdrawal-card .withdrawal-summary>div{font-size:11px}}
+.withdrawal-slider-control{margin:0}
+.withdrawal-slider-control .withdrawal-frequency-slider{accent-color:var(--ac)}
+.withdrawal-slider-ticks{height:22px;margin:0 9px;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));align-items:start;color:#929b9a;font-size:10px;font-weight:750}
+.withdrawal-slider-ticks span{display:block;min-width:0;text-align:center;white-space:nowrap;line-height:18px}
+.withdrawal-slider-ticks span:before{content:none}
+
+/* WITHDRAWAL — Exodus destination card background */
+.withdrawal-card .withdrawal-wallet[data-wallet="Exodus"]{background-image:linear-gradient(180deg,rgba(5,8,18,.08) 15%,rgba(5,8,18,.58) 100%),url("/assets/images/exodus-banner.jpeg");background-size:cover;background-position:left center;border-color:rgba(255,255,255,.2)}
+.withdrawal-card .withdrawal-wallet[data-wallet="Exodus"] .withdrawal-wallet-logo{display:none}
+.withdrawal-card .withdrawal-wallet[data-wallet="Exodus"]{position:relative}.withdrawal-card .withdrawal-wallet[data-wallet="Exodus"]>span:last-child{align-self:flex-end;margin-top:auto;padding:5px 9px;border-radius:7px;background:rgba(0,0,0,.48);color:#fff;text-shadow:0 1px 3px #000}
+
+/* WITHDRAWAL — Remove redundant Exodus overlay label */
+.withdrawal-card .withdrawal-wallet[data-wallet="Exodus"]>span:last-child{display:none!important}
+
+/* WITHDRAWAL — Wirex destination card background */
+.withdrawal-card .withdrawal-wallet[data-wallet="Wirex"]{background-image:url("/assets/images/wirex-banner.jpeg");background-size:cover;background-position:center}
+.withdrawal-card .withdrawal-wallet[data-wallet="Wirex"] .withdrawal-wallet-logo,.withdrawal-card .withdrawal-wallet[data-wallet="Wirex"]>span:last-child{display:none!important}
+
+/* WITHDRAWAL — Exodus selected border visibility */
+.withdrawal-card .withdrawal-wallet[data-wallet="Exodus"][aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
+
+/* WITHDRAWAL — Wirex selected border matches Exodus */
+.withdrawal-card .withdrawal-wallet[data-wallet="Wirex"][aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
+
+/* Telegram notifications card — frontend-only controls, styled to match existing dashboard cards. */
+.telegram-notifications-card{grid-column:1/-1;padding:15px}
+.telegram-notifications-card .telegram-notifications-content{display:grid;gap:11px;padding-top:13px}
+.telegram-master-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px;border:1px solid var(--ac3);border-radius:11px;background:rgba(0,212,168,.055)}
+.telegram-master-row>div{display:grid;gap:4px;min-width:0}
+.telegram-master-row strong{font-size:10px;font-weight:900;letter-spacing:.7px}
+.telegram-master-row>div>span{font-size:9px;line-height:1.4;color:var(--mu2)}
+.telegram-category{min-width:0;border:1px solid rgba(0,212,168,.16);border-radius:12px;padding:11px 12px;background:rgba(255,255,255,.012)}
+.telegram-category-heading{display:flex;align-items:center;gap:10px}
+.telegram-category-toggle{flex:1;min-width:0}
+.telegram-category-toggle .next-match-title{font-size:11px;letter-spacing:.55px}
+.telegram-category-toggle .section-meta{font-size:8px}
+.telegram-category-content{padding-top:12px}
+.telegram-subgroup{padding:10px 0;border-top:1px solid var(--bor)}
+.telegram-subgroup:first-child{padding-top:0;border-top:0}
+.telegram-subgroup h3{margin:0 0 7px;color:var(--ac);font-size:9px;font-weight:900;letter-spacing:.75px}
+.telegram-option{display:flex;align-items:center;gap:10px;min-height:37px;padding:6px 2px;color:var(--tx);font-size:10px;font-weight:650;line-height:1.35;cursor:pointer}
+.telegram-option+.telegram-option{border-top:1px solid rgba(255,255,255,.035)}
+.telegram-option input,.telegram-switch input{accent-color:var(--ac);flex:0 0 auto;width:16px;height:16px;margin:0}
+.telegram-option input{width:15px;height:15px}
+.telegram-switch{position:relative;display:inline-flex;flex:0 0 40px;width:40px;height:23px;cursor:pointer}
+.telegram-switch input{position:absolute;width:1px;height:1px;opacity:0}
+.telegram-switch-track{position:absolute;inset:0;border:1px solid rgba(138,155,184,.3);border-radius:999px;background:rgba(138,155,184,.16);transition:background .16s,border-color .16s}
+.telegram-switch-track:after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--mu2);transition:transform .16s,background .16s}
+.telegram-switch input:checked+.telegram-switch-track{border-color:var(--ac3);background:var(--ac2)}
+.telegram-switch input:checked+.telegram-switch-track:after{transform:translateX(17px);background:var(--ac)}
+.telegram-switch input:focus-visible+.telegram-switch-track{outline:2px solid var(--ac);outline-offset:3px}
+.telegram-ui-note{padding:3px 2px 0;color:var(--mu);font-size:9px;line-height:1.45;text-align:center}
+@media(max-width:390px){.telegram-notifications-card{padding:13px}.telegram-category{padding:10px}.telegram-category-toggle .next-match-title{font-size:10px}.telegram-option{font-size:9px}}
+
+
+/* Withdrawal and Telegram summary labels — match connectivity active green. */
+#withdrawalSummary,.telegram-notifications-card .section-meta{color:#00D4A8!important}
+
+/* Market price on the open position: app green, pulsing so it stands out. */
+.account-position-metrics .account-position-price strong{color:#00D4A8;font-size:18px;font-weight:900;justify-self:start;animation:price-pulse 1.4s ease-in-out infinite}
+@keyframes price-pulse{0%,100%{opacity:1;text-shadow:0 0 10px rgba(0,212,168,.75)}50%{opacity:.4;text-shadow:none}}

@@ -5,28 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Aloha-Bot control dashboard">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Aloha-Bot">
+  <link rel="manifest" href="/assets/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/assets/icons/aloha-bot.png">
+  <link rel="apple-touch-icon" href="/assets/icons/aloha-bot.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/css/app.css">
-  <script src="/assets/js/app.js" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=position-market-price-v1">
+  <script src="/assets/js/app.js?v=position-market-price-v1" defer></script>
 </head>
 <body>
   <header class="app-header">
-    <div class="brand" aria-label="Aloha-Bot">ALOHA<span>-BOT</span></div>
+
     <div class="header-state">
-      <span class="state-dot" id="headerDot"></span>
-      <span id="headerState">API NEVERIFICAT</span>
+      <button class="header-logout" id="logoutButton" type="button">Deconectare</button>
+      <div class="header-status-row">
+        <span class="state-dot" id="headerDot"></span>
+        <span id="headerState">AUTENTIFICARE NECESARĂ</span>
+      </div>
     </div>
   </header>
 
   <main class="dashboard">
-    <section class="control-card card" aria-labelledby="controlTitle">
-      <div class="section-top">
-        <div>
-          <p class="eyebrow">PANOU DE CONTROL</p>
-          <h1 id="controlTitle">Bot</h1>
-        </div>
-        <span class="status-pill" id="botState">NECONFIGURAT</span>
-      </div>
+    <section class="card control-card" aria-label="Comenzi Aloha-Bot">
       <div class="control-actions">
         <button class="action action-start" id="startButton" type="button" disabled>
           <span class="action-icon" aria-hidden="true">▶</span> START
@@ -35,33 +36,82 @@
           <span class="action-icon" aria-hidden="true">■</span> STOP
         </button>
       </div>
-      <p class="control-note" id="controlNote">Comenzile devin disponibile după conectarea și verificarea backend-ului.</p>
+      <div class="bot-simple-status" id="botControlStatus" role="status" aria-live="polite">INACTIV</div>
+      <div class="bot-note" id="botNote" hidden></div>
     </section>
 
-    <section class="card capital-card" aria-labelledby="capitalTitle">
-      <div class="section-top compact">
-        <h2 id="capitalTitle">Capital</h2>
-        <span class="unit-label" id="currencyLabel">USDC</span>
+    <section class="card polymarket-account-card" aria-labelledby="polymarketAccountTitle">
+      <div class="section-top compact account-title-row">
+        <h2 id="polymarketAccountTitle">Polymarket</h2>
+        <span class="account-state" id="polymarketAccountState">NECONECTAT</span>
       </div>
-      <div class="capital-grid">
-        <div class="capital-item">
-          <span class="metric-label">DISPONIBIL</span>
-          <strong class="metric-value" id="capitalAvailable">—</strong>
+      <div class="account-connect-row" id="polymarketConnectRow" hidden>
+        <button class="account-connect-button" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button>
+      </div>
+      <div class="account-stats">
+        <div><span class="metric-label">SOLD TOTAL</span><strong id="polymarketBalanceTotal">—</strong></div>
+        <div><span class="metric-label">SOLD DISPONIBIL</span><strong id="polymarketBalanceAvailable">—</strong></div>
+      </div>
+      <div class="account-open-position">
+        <div class="account-open-position-heading">
+          <h3>POZIȚIE DESCHISĂ</h3>
+          <span class="account-position-status" id="polymarketPositionStatus">—</span>
         </div>
-        <div class="capital-item">
-          <span class="metric-label">BLOCAT</span>
-          <strong class="metric-value" id="capitalLocked">—</strong>
+        <div id="polymarketOpenPosition" class="account-position-content">
+          <span class="account-empty">Se așteaptă sincronizarea poziției.</span>
         </div>
-        <div class="capital-item">
-          <span class="metric-label">PROFIT NET</span>
-          <strong class="metric-value" id="capitalProfit">—</strong>
-        </div>
+      </div>
+      <div class="account-total-pnl"><span class="account-total-pnl-label">PNL TOTAL</span><strong class="account-total-pnl-value zero" id="polymarketTotalPnl">0,00 $</strong></div>
+    </section>
+
+    <section class="card collapsible-card trading-settings-card" aria-label="Trading settings">
+      <button class="next-match-toggle" id="tradingSettingsToggle" type="button" aria-expanded="false" aria-controls="tradingSettingsContent">
+        <span class="next-match-heading"><span class="next-match-title">TRADING SETTINGS</span></span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="trading-settings-summary" id="tradingSettingsSummary" aria-live="polite"><span id="tradingSummaryBuy">BUY: —</span><span>·</span><span id="tradingSummarySell">SELL: —</span><span>·</span><span id="tradingSummaryStake">STAKE: —</span><span>·</span><span id="tradingSummaryMinute">MIN: —</span></div>
+      <div class="next-match-content" id="tradingSettingsContent" hidden>
+    <section class="card buy-price-card" aria-labelledby="buyPriceTitle">
+      <div class="section-top compact">
+        <h2 id="buyPriceTitle">BUY</h2>
+        <strong class="buy-price-current" id="maxBuyPriceValue">85,00¢</strong>
+      </div>
+      <input class="buy-price-slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-describedby="buyPriceHelp">
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00" aria-describedby="buyPriceHelp"><span>¢</span></div><button class="buy-price-save" id="saveBuyPriceButton" type="button" disabled>SALVEAZĂ</button></div>
+    </section>
+
+    <section class="card buy-price-card sell-price-card" aria-labelledby="sellPriceTitle">
+      <div class="section-top compact">
+        <h2 id="sellPriceTitle">SELL</h2>
+        <strong class="buy-price-current" id="minSellPriceValue">99,00¢</strong>
+      </div>
+      <input class="buy-price-slider" id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900" aria-describedby="sellPriceHelp">
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div><button class="buy-price-save" id="saveSellPriceButton" type="button" disabled>SALVEAZĂ</button></div>
+    </section>
+
+    <section class="card buy-price-card" aria-labelledby="stakeTitle">
+      <div class="section-top compact">
+        <h2 id="stakeTitle">STAKE</h2>
+        <strong class="buy-price-current" id="stakeCurrentValue">100 USDC</strong>
+      </div>
+      <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div><button class="buy-price-save" id="saveStakeButton" type="button" disabled>SALVEAZĂ</button></div>
+    </section>
+    <section class="card buy-price-card minute-card" aria-labelledby="minuteTitle">
+      <div class="section-top compact">
+        <h2 id="minuteTitle">MINUTE</h2>
+        <strong class="buy-price-current" id="minuteCurrentValue">70 MIN</strong>
+      </div>
+      <input class="buy-price-slider" id="minuteSlider" type="range" min="1" max="90" step="1" value="70">
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minuteInput" type="number" inputmode="numeric" min="1" max="90" step="1" value="70"><span>min</span></div><button class="buy-price-save" id="saveMinuteButton" type="button" disabled>SALVEAZĂ</button></div>
+    </section>
+
       </div>
     </section>
 
-    <section class="card content-card" aria-labelledby="positionTitle">
+    <section class="card content-card legacy-local-position" aria-labelledby="positionTitle">
       <div class="section-top compact">
-        <h2 id="positionTitle">Poziție activă</h2>
+        <h2 id="positionTitle">Poziție · ledger local</h2>
         <span class="section-meta" id="positionMeta">—</span>
       </div>
       <div class="empty-state" id="positionEmpty">
@@ -83,57 +133,157 @@
     </section>
 
     <section class="card content-card" aria-labelledby="nextMatchTitle">
-      <div class="section-top compact">
-        <h2 id="nextMatchTitle">Următorul meci</h2>
-        <span class="section-meta">LISTĂ ALOHA</span>
-      </div>
+      <button class="next-match-toggle" id="nextMatchToggle" type="button" aria-expanded="false" aria-controls="nextMatchContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="nextMatchTitle">Următorul meci</span>
+          <span class="section-meta" id="selectedMatchCount">0 SELECTATE</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content" id="nextMatchContent">
       <div class="empty-state" id="nextMatchEmpty">
         <span class="empty-mark" aria-hidden="true">—</span>
         <span>Așteaptă meciurile selectate manual în Aloha.</span>
       </div>
-      <div class="next-match" id="nextMatchDetails" hidden>
-        <div class="match-teams">
-          <strong id="nextMatchHome">—</strong>
-          <span class="versus">VS</span>
-          <strong id="nextMatchAway">—</strong>
-        </div>
-        <div class="match-foot">
-          <span id="nextMatchCompetition">—</span>
-          <span id="nextMatchKickoff">—</span>
-        </div>
-        <p class="match-eligibility" id="nextMatchStatus">—</p>
+      <div class="next-match-list" id="nextMatchDetails" hidden></div>
       </div>
     </section>
 
-    <section class="card content-card" aria-labelledby="historyTitle">
-      <div class="section-top compact">
-        <h2 id="historyTitle">Istoric operațiuni</h2>
-        <span class="section-meta" id="historyCount">0 OPERAȚIUNI</span>
+    <section class="card content-card collapsible-card" aria-labelledby="historyTitle">
+      <button class="next-match-toggle" id="historyToggle" type="button" aria-expanded="false" aria-controls="historyContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="historyTitle">Istoric operațiuni</span>
+          <span class="section-meta" id="historyCount">0 OPERAȚIUNI</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content" id="historyContent" hidden>
+        <div class="empty-state history-empty" id="historyEmpty">
+          <span class="empty-mark" aria-hidden="true">—</span>
+          <span>Operațiunile confirmate vor apărea aici.</span>
+        </div>
+        <div class="history-list" id="historyList" hidden></div>
       </div>
-      <div class="empty-state history-empty" id="historyEmpty">
-        <span class="empty-mark" aria-hidden="true">—</span>
-        <span>Operațiunile confirmate vor apărea aici.</span>
-      </div>
-      <div class="history-list" id="historyList" hidden></div>
     </section>
 
     <section class="card connectivity-card" aria-labelledby="connectivityTitle">
-      <div class="section-top compact">
-        <h2 id="connectivityTitle">Conectivitate</h2>
-        <span class="section-meta" id="connectivitySummary">NEVERIFICAT</span>
+      <button class="next-match-toggle" id="connectivityToggle" type="button" aria-expanded="false" aria-controls="connectivityContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="connectivityTitle">Conectivitate</span>
+          <span class="section-meta" id="connectivitySummary">0 DIN 5 ACTIVE</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content" id="connectivityContent" hidden>
+        <div class="connection-list">
+          <div class="connection-row"><span class="connection-name"><span class="service-mark aloha"><img src="/assets/images/connectivity/aloha-api.png" alt="" aria-hidden="true"></span>Aloha API</span><span class="connection-status" id="connectionAloha">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark telegram"><img src="/assets/images/connectivity/telegram.svg" alt="" aria-hidden="true"></span>Telegram</span><span class="connection-status" id="connectionTelegram">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark sqlite"><img src="/assets/images/connectivity/sqlite.svg" alt="" aria-hidden="true"></span>SQLite</span><span class="connection-status" id="connectionSqlite">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark polymarket"><img src="/assets/images/connectivity/polymarket.svg" alt="" aria-hidden="true"></span>Polymarket (cont privat)</span><span class="connection-status" id="connectionPolymarket">NEVERIFICAT</span></div>
+          <div class="connection-row"><span class="connection-name"><span class="service-mark prices"><img src="/assets/images/connectivity/over-05.svg" alt="" aria-hidden="true"></span>Cotații Over 0.5</span><span class="connection-status" id="connectionPrices">NEVERIFICAT</span></div>
+        </div>
+        <p class="updated-at" id="updatedAt">Ultima actualizare: —</p>
       </div>
-      <div class="connection-list">
-        <div class="connection-row"><span class="connection-name"><span class="service-mark polymarket">P</span>Polymarket</span><span class="connection-status" id="connectionPolymarket">NEVERIFICAT</span></div>
-        <div class="connection-row"><span class="connection-name"><span class="service-mark aloha">A</span>Aloha API</span><span class="connection-status" id="connectionAloha">NEVERIFICAT</span></div>
-        <div class="connection-row"><span class="connection-name"><span class="service-mark telegram">T</span>Telegram</span><span class="connection-status" id="connectionTelegram">NEVERIFICAT</span></div>
-        <div class="connection-row"><span class="connection-name"><span class="service-mark sqlite">S</span>SQLite</span><span class="connection-status" id="connectionSqlite">NEVERIFICAT</span></div>
-      </div>
-      <p class="updated-at" id="updatedAt">Ultima actualizare: —</p>
     </section>
 
-    <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
+    <section class="card withdrawal-card" aria-labelledby="withdrawalTitle">       <button class="next-match-toggle" id="withdrawalToggle" type="button" aria-expanded="false" aria-controls="withdrawalContent">         <span class="next-match-heading"><span class="next-match-title" id="withdrawalTitle">WITHDRAWAL</span><span class="section-meta" id="withdrawalSummary"></span></span>         <span class="next-match-chevron" aria-hidden="true">▾</span>       </button>       <div class="next-match-content" id="withdrawalContent" hidden>         <div class="withdrawal-field">           <label for="withdrawalReserve">SOLD DE PĂSTRAT ÎN POLYMARKET</label>           <div class="withdrawal-input-wrap"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>USDC</span></div>         </div>         <div class="withdrawal-field">           <label for="withdrawalFrequency">FRECVENȚĂ RETRAGERE</label>           <div class="withdrawal-frequency-value"><output id="withdrawalFrequencyValue" for="withdrawalFrequency">La fiecare 2 ore</output></div><div class="withdrawal-slider-control"><input class="buy-price-slider withdrawal-frequency-slider" id="withdrawalFrequency" type="range" min="0" max="7" step="1" value="1" aria-label="Frecvență retragere" aria-valuetext="2 ore"></div><div class="withdrawal-slider-ticks" aria-hidden="true"><span>1h</span><span>2h</span><span>3h</span><span>4h</span><span>5h</span><span>6h</span><span>12h</span><span>24h</span></div>         </div>         <div class="withdrawal-field">           <span class="withdrawal-label">PORTOFEL DESTINAȚIE</span>           <div class="withdrawal-wallets">             <button class="withdrawal-wallet" type="button" data-wallet="Exodus" aria-pressed="false"><span class="withdrawal-wallet-logo" aria-hidden="true"></span><span>Exodus</span></button>             <button class="withdrawal-wallet" type="button" data-wallet="Wirex" aria-pressed="false"><span class="withdrawal-wallet-logo" aria-hidden="true"></span><span>Wirex</span></button>           </div>           <div class="withdrawal-destination"><div><span>ADRESĂ</span><strong id="withdrawalAddress">Neconfigurată</strong></div><div><span>REȚEA</span><strong id="withdrawalNetwork">Neconfigurată</strong></div></div>         </div>         <div class="withdrawal-summary">           <span class="withdrawal-label">REZUMAT AUTOMATIZARE</span>           <div><span>Sold de păstrat</span><strong id="withdrawalReserveSummary">1.000 USDC</strong></div>           <div><span>Frecvență</span><strong id="withdrawalFrequencySummary">La fiecare 2 ore</strong></div>           <div><span>Destinație</span><strong id="withdrawalWalletSummary">Neselectată</strong></div>           <div><span>Sumă retrasă</span><strong>Tot surplusul</strong></div>         </div>         <p class="withdrawal-notice" id="withdrawalNotice">Se încarcă starea retragerii…</p>         <div class="withdrawal-actions"><button type="button" id="withdrawalActivate">SALVEAZĂ ȘI ACTIVEAZĂ</button><button type="button" id="withdrawalStop" disabled>OPREȘTE AUTOMATIZAREA</button></div>       </div>     </section><section class="card telegram-notifications-card" aria-labelledby="telegramNotificationsTitle">
+      <button class="next-match-toggle" id="telegramNotificationsToggle" type="button" aria-expanded="false" aria-controls="telegramNotificationsContent">
+        <span class="next-match-heading">
+          <span class="next-match-title" id="telegramNotificationsTitle">NOTIFICĂRI TELEGRAM</span>
+          <span class="section-meta">CENTRU DE NOTIFICĂRI · 21 OPȚIUNI</span>
+        </span>
+        <span class="next-match-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="next-match-content telegram-notifications-content" id="telegramNotificationsContent" hidden>
+        <div class="telegram-master-row">
+          <div><strong>TELEGRAM — GENERAL</strong><span>Activează sau dezactivează toate notificările.</span></div>
+          <label class="telegram-switch" aria-label="Telegram general ON/OFF"><input id="telegramMasterToggle" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+        </div>
+
+        <section class="telegram-category" aria-labelledby="telegramInfrastructureTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramInfrastructureToggle" type="button" aria-expanded="false" aria-controls="telegramInfrastructureContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramInfrastructureTitle">1. CONEXIUNI ȘI INFRASTRUCTURĂ</span><span class="section-meta">11 TIPURI DE NOTIFICĂRI</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Conexiuni și infrastructură"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramInfrastructureContent" hidden>
+            <div class="telegram-subgroup"><h3>NGINX / HTTPS / SSL</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Certificatul SSL se apropie de expirare</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Reînnoirea SSL a eșuat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Certificatul SSL a expirat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Nginx s-a oprit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Conexiunea HTTPS a fost restabilită</span></label>
+            </div>
+            <div class="telegram-subgroup"><h3>WEBSOCKET</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>WebSocket deconectat / restabilit</span></label>
+            </div>
+            <div class="telegram-subgroup"><h3>API-URI ȘI SERVICII EXTERNE</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Backend API indisponibil / restabilit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Aloha Scan indisponibil / restabilit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Polymarket API indisponibil / restabilit</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Telegram API indisponibil / restabilit</span></label>
+            </div>
+            <div class="telegram-subgroup"><h3>BAZĂ DE DATE ȘI SERVER</h3>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Problemă critică SQLite / server</span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="telegram-category" aria-labelledby="telegramActionsTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramActionsToggle" type="button" aria-expanded="false" aria-controls="telegramActionsContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramActionsTitle">2. ACȚIUNI ȘI AUTOMATIZARE</span><span class="section-meta">5 TIPURI DE NOTIFICĂRI</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Acțiuni și automatizare"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramActionsContent" hidden>
+            <div class="telegram-subgroup">
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>BUY executat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>SELL executat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>BUY / SELL eșuat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>LIVE START / STOP confirmat</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Retragere inițiată / confirmată / eșuată</span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="telegram-category" aria-labelledby="telegramSafetyTitle">
+          <div class="telegram-category-heading">
+            <button class="next-match-toggle telegram-category-toggle" id="telegramSafetyToggle" type="button" aria-expanded="false" aria-controls="telegramSafetyContent">
+              <span class="next-match-heading"><span class="next-match-title" id="telegramSafetyTitle">3. SIGURANȚĂ ȘI CONTROL FINANCIAR</span><span class="section-meta">5 TIPURI DE NOTIFICĂRI</span></span>
+              <span class="next-match-chevron" aria-hidden="true">▾</span>
+            </button>
+            <label class="telegram-switch telegram-category-switch" aria-label="Activează categoria Siguranță și control financiar"><input class="telegram-category-enabled" type="checkbox" checked><span class="telegram-switch-track"></span></label>
+          </div>
+          <div class="telegram-category-content" id="telegramSafetyContent" hidden>
+            <div class="telegram-subgroup">
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Fonduri insuficiente</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Poziție blocată / nereconciliată</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Ordin cu status incert</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Diferențe de sold / capital</span></label>
+              <label class="telegram-option"><input class="telegram-option-input" type="checkbox" checked><span>Automatizare blocată de o condiție de siguranță</span></label>
+            </div>
+          </div>
+        </section>
+        <p class="telegram-ui-note">Configurarea este momentan doar vizuală. Salvarea setărilor și conectarea la Telegram vor fi implementate separat.</p>
+      </div>
+    </section>
+
+
+      <footer class="app-footer">ALOHA-BOT <span>·</span> PANOU ADMINISTRATIV</footer>
   </main>
 
+  <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>
+    <form class="login-card" id="loginForm">
+      <div class="brand login-brand">ALOHA<span>-BOT</span></div>
+      <h1 id="loginTitle">Autentificare</h1><p>Introdu parola pentru acces la dashboard.</p>
+      <label for="loginPassword">Parolă</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+      <button id="loginButton" type="submit">Intră în dashboard</button><p class="login-error" id="loginError" role="alert" aria-live="polite"></p>
+    </form>
+  </section>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

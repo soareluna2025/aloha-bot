@@ -1,81 +1,83 @@
-# Aloha → Aloha-Bot integration contract (draft)
+# AlohaScan → Aloha-Bot integration
 
-Status: **discovery draft — not deployed**.
+Status: **receiver aligned with the live AlohaScan sender contract.**
 
-This integration is strictly read-only from the bot's perspective. Aloha remains the source of truth for the user's manually selected/favorited matches and live match state. The bot must not add/remove favorites, write to Aloha, or write to Elefant.
+AlohaScan is the source of truth for manually selected matches. Aloha-Bot receives the original AlohaScan JSON contract, stores that payload in SQLite, and derives a separate dashboard representation. AlohaScan and Elefant are not modified.
 
-## Implementation order
+## Push endpoint
 
-1. Inspect the existing Aloha/AlohaLive API and authentication on the Frankfurt host.
-2. Reuse an existing read-only endpoint if it exposes the required fields and selected-match list.
-3. Only if no suitable endpoint exists, add a separate, isolated, authenticated read-only adapter on the Aloha host after reviewing the exact change. Do not modify AlohaScan behavior or Elefant schema/data.
-4. Implement the Stockholm consumer and validate freshness, schema, authentication, and match identity.
-5. Connect the validated feed to eligibility checks only after end-to-end tests.
+`POST /api/v1/integration/aloha/matches`
 
-## Proposed logical resource
+- Header: `Authorization: Bearer <dedicated-secret>`.
+- Secret is configured on Stockholm as `ALOHABOT_ALOHA_INGEST_TOKEN`; it must never be embedded in browser JavaScript, committed to GitHub, or logged.
+- Request body uses schema version `1.0`.
+- AlohaScan currently sends `schema_version`, `generated_at_utc`, and `matches`; it does not send `batch_id` or `selection_order`. Both are therefore optional/receiver-managed.
+- Maximum 100 matches per request; the current sender sends batches of up to 50.
+- All timestamps must include a timezone; UTC (`Z`) is recommended.
+- `source_match_id` must equal the string form of `source.fixture_id`.
+- Repeated requests are safe: same source match ID and same source update timestamp/payload are counted as duplicates. Older match updates cannot overwrite newer state.
+- Updating a match preserves its local database order. AlohaScan does not provide a selection-order field.
+- A new send adds or updates submitted matches. It does not silently clear other queued matches.
+- To explicitly remove one previously submitted match, use the authenticated DELETE endpoint below.
 
-The following is a **proposed contract**, not a claim that this route already exists:
+## Actual AlohaScan match shape
 
-`GET /api/integrations/aloha-bot/v1/selected-matches`
-
-- HTTPS only.
-- Read-only GET.
-- Dedicated bearer credential stored only in server-side environment/configuration; never sent to the browser or logged.
-- Restrict ingress to the Stockholm bot server IP where network configuration permits.
-- No Aloha or Elefant credentials are copied to Stockholm.
-- No mutation endpoints are provided to the bot.
-
-## Proposed response
+The receiver accepts the fields sent by AlohaScan's `fromPick()` and `applyFixture()` functions:
 
 ```json
 {
-  "schema_version": "1.0",
-  "generated_at_utc": "2026-12-13T22:00:00Z",
-  "sequence": 12345,
-  "matches": [
-    {
-      "source": "aloha",
-      "source_match_id": "opaque-source-id",
-      "selection_order": 1,
-      "selected": true,
-      "competition": "Competition name",
-      "home": { "name": "Home team", "source_team_id": "opaque-home-id" },
-      "away": { "name": "Away team", "source_team_id": "opaque-away-id" },
-      "kickoff_utc": "2026-12-13T20:00:00Z",
-      "status": "live",
-      "elapsed_minute": 37,
-      "score": { "home": 0, "away": 0 },
-      "red_cards": { "home": 0, "away": 0 },
-      "updated_at_utc": "2026-12-13T20:37:12Z"
-    }
-  ]
+  "source_match_id": "12345",
+  "source": { "provider": "api-football", "fixture_id": 12345 },
+  "competition": { "id": 253, "name": "MLS", "country": "USA" },
+  "home_team": { "id": 9568, "name": "Inter Miami", "logo": "https://example.test/home.png", "country": "USA", "country_code": "US" },
+  "away_team": { "id": 193, "name": "Orlando City", "logo": "https://example.test/away.png", "country": "USA", "country_code": "US" },
+  "lambda_total": 2.37,
+  "lambda_v2_total": 3.42,
+  "kickoff_utc": "2026-12-14T23:00:00Z",
+  "pick": { "market": "over_0_5", "probability": 0.91 },
+  "status": "live",
+  "status_short": "1H",
+  "score": { "home": 1, "away": 0 },
+  "minute": 32,
+  "added_time": 2,
+  "cards": { "home_yellow": 1, "away_yellow": 2, "home_red": 0, "away_red": 1 },
+  "goals": [
+    { "team": "home", "player": "Player", "minute": 18, "extra_minute": null, "type": "Normal Goal" }
+  ],
+  "updated_at_utc": "2026-12-14T23:32:10Z"
 }
 ```
 
-All IDs are source identifiers, not Polymarket IDs. Polymarket event/market/token mapping is a separate verified step and must never be inferred from team names alone.
+This is a structural example, not live match data. Optional values can be null. The receiver permits additional fields so compatible future AlohaScan additions do not immediately break ingestion.
 
-## Data rules
+## Field mapping for the dashboard
 
-- Return only matches currently selected by the user in Aloha; preserve the user's selection order.
-- Include live and upcoming selected matches if the source has them; the bot applies its own eligibility rules.
-- Use explicit UTC timestamps.
-- `elapsed_minute` must be null when unknown; do not estimate it from kickoff time.
-- Score and red-card counts must be explicit integers or null when unavailable.
-- `updated_at_utc` describes the source match-state update; `generated_at_utc` describes the response snapshot.
-- `sequence` must increase when the selected-match snapshot changes, if the source can provide it.
-- Unknown status, missing score, missing red-card state, stale updates, or authentication failure make a match **not eligible** for a new entry.
-- Stockholm must deduplicate repeated snapshots using source match ID and update/sequence metadata.
+The original AlohaScan payload is retained in SQLite. The dashboard gets a derived view:
 
-## Minimum validation before use
+- `home_team.name` / `away_team.name` → `home.name` / `away.name`
+- `home_team.country` / `away_team.country` and optional ISO `country_code` → per-team country metadata used for match-card flags. For domestic fixtures only, if team country is absent, the receiver may use `competition.country`; international fixtures require actual per-team country metadata.
+- Top-level `lambda_total` → `lambda_total`; it remains a separate original field and is never `pick.probability`/`p_cal`.
+- Top-level `lambda_v2_total` → `lambda_v2_total`; this is the exact Lambda V2 Total supplied by AlohaScan. The Bot stores and displays it without calculation or substitution.
+- Both non-null Lambda fields are preserved across subsequent live snapshots. If initially null, the first later non-null value is accepted and then preserved.
+- `competition.name` → `competition`
+- `minute` → `elapsed_minute`
+- `cards.home_red` / `cards.away_red` → `red_cards.home` / `red_cards.away`
+- Yellow cards are mapped in the same way.
+- `goals`, `score`, `status`, `kickoff_utc`, and source match ID are preserved for dashboard use.
 
-- Authenticated request succeeds from Stockholm; unauthenticated request is rejected.
-- Only selected matches are returned.
-- A match removed from favorites disappears from the next snapshot.
-- Score, minute, red cards, status, and timestamps match Aloha's displayed source data.
-- Stale or unavailable data is marked degraded and blocks new entries.
-- No write path to Aloha or Elefant exists from the bot integration.
-- Network/API failure never causes the bot to guess match state or open a position.
+## Explicit removal
 
-## Open discovery items
+`DELETE /api/v1/integration/aloha/matches/{source_match_id}`
 
-The exact existing Aloha base URL, route, authentication mechanism, favorite-list source, field names, update cadence, and whether a separate adapter is needed remain unverified. Resolve these by read-only inspection on the Frankfurt host before implementing the source side.
+Uses the same Bearer token. It removes only the named queued match and records an audit event. It does not delete trading history or positions.
+
+## Dashboard behavior
+
+- `GET /api/v1/dashboard` includes `selected_matches` in kickoff order, with stable local insertion order as a tie-breaker.
+- `next_match` is the earliest queued match not marked full-time, finished, cancelled, or abandoned.
+- Match ingestion is not an authorization to trade. Eligibility logic and paper-trading execution remain separate future milestones and disabled.
+- Unknown or incomplete match state must never be treated as eligible.
+
+## Security and deployment
+
+The receiver listens on the Stockholm Tailscale address. The AlohaScan sender must connect over the private Tailscale network and use the server-side Bearer token. Do not expose the token to browser code or send it over public plaintext HTTP. The existing sender's URL allowlist must explicitly permit only the configured private Tailscale endpoint before the sender is enabled; AlohaScan code is not changed in this branch.

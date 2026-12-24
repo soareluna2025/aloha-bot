@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from backend.app.db import Database
+from backend.app.live_worker import LiveTradingEngine, LiveTradingPreflightError
+
+
+class FakeSDK:
+    def __init__(self, *, approved=True, closed_only=False):
+        self.approved = approved
+        self.closed_only = closed_only
+        self.create_calls = []
+        self.post_calls = []
+        self.positions = []
+        self.account_trades = []
+        self.posted_event = asyncio.Event()
+        self.open_orders = []
+        self.cancel_calls = []
+        self.balance = "100000000"
+        self.redeem_calls = []
+        self.order_response = {
+            "ok": True, "order_id": "exchange-live-worker",
+            "status": "matched", "making_amount": "10",
+            "taking_amount": "12.5", "trade_ids": [],
+        }
+        self.closed = False
+
+    async def get_closed_only_mode(self):
+        return self.closed_only
+
+    async def get_trading_approvals_state(self):
+        return {"is_fully_approved": self.approved}
+
+    async def get_collateral_balance_allowance(self):
+        return {"balance": self.balance}
+
+    async def list_wallet_open_orders_all(self):
+        return list(self.open_orders)
+
+    async def cancel_wallet_orders(self, order_ids):
+        self.cancel_calls.append(list(order_ids))
+        self.open_orders = [item for item in self.open_orders if item.get("id") not in order_ids]
+        return {"canceled": list(order_ids)}
+
+    async def list_positions_all(self):
+        return self.positions
+
+    async def create_market_order(self, **kwargs):
+        self.create_calls.append(kwargs)
+        return {"signed": True}
+
+    async def create_limit_order(self, **kwargs):
+        self.create_calls.append(kwargs)
+        return {"signed": True}
+
+    async def post_order(self, signed):
+        self.post_calls.append(signed)
+        self.posted_event.set()
+        return self.order_response
+
+    async def list_account_trades_all(self, *, asset_id=None, market=None, after=None):
+        return list(self.account_trades)
+
+    async def get_order(self, order_id):
+        return None
+
+    async def redeem_positions(self, *, condition_id):
+        self.redeem_calls.append(condition_id)
+        self.positions = []
+        return {"transaction_hash": "0xredeemed"}
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.messages = []
+
+    def enqueue(self, event_id, message):
+        self.messages.append((event_id, message))
+        return True
+
+
+class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "live-worker.sqlite3")
+        self.db.initialize()
+        self.now = datetime.now(timezone.utc)
+        self.stamp = self.now.isoformat().replace("+00:00", "Z")
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+            match = {
+                "source_match_id": "1001",
+                "source": {"fixture_id": 1001},
+                "home": {"name": "Home FC"},
+                "away": {"name": "Away FC"},
+                "kickoff_utc": self.stamp,
+                "updated_at_utc": self.stamp,
+                "status": "live", "status_short": "1H", "minute": 20,
+                "score": {"home": 0, "away": 0},
+                "cards": {"home_red": 0, "away_red": 0},
+            }
+            conn.execute(
+                """INSERT INTO selected_matches
+                   (source_match_id,selection_order,payload_json,source_updated_at_utc,received_at_utc)
+                   VALUES (?,?,?,?,?)""",
+                ("1001", 1, json.dumps(match), self.stamp, self.stamp),
+            )
+            conn.execute(
+                """INSERT INTO match_eligibility
+                   (source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)""",
+                ("1001", self.stamp),
+            )
+        self.sdk = FakeSDK()
+        self.telegram = FakeTelegram()
+        self.engine = LiveTradingEngine(
+            self.db, None, self.telegram,
+            sdk_factory=lambda: self._sdk_factory(),
+            geoblock_checker=lambda: self._geoblock(),
+            # These tests cover the strict execution path (gate, preflight, funding checks).
+            # The execution-off behavior is covered in test_dry_run_engine.py.
+            execution_enabled=True,
+        )
+
+    async def asyncTearDown(self):
+        await self.engine.close()
+        self.tmp.cleanup()
+
+    async def _sdk_factory(self):
+        return self.sdk
+
+    async def _geoblock(self):
+        return {"blocked": False, "ip": "192.0.2.10", "country": "US", "region": None}
+
+    async def test_legacy_running_bot_state_does_not_activate_live_worker(self):
+        with self.db.connection() as conn:
+            conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        self.assertEqual(self.engine._bot_state(), "stopped")
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_worker_cycle_checks_low_queue_telegram_warning(self):
+        self.sdk.approved = False
+        await self.engine.run_once(sdk=self.sdk)
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT event_id FROM telegram_outbox WHERE event_id LIKE 'live-queue-low:v1:%'"
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_preflight_is_read_only_and_requires_approvals(self):
+        self.sdk.approved = False
+        with self.assertRaisesRegex(LiveTradingPreflightError, "approvals"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertTrue(self.sdk.closed)
+
+    async def test_preflight_blocks_wallet_share_amount_mismatch(self):
+        await self._create_open_position()
+        self.sdk.positions[0]["current_size"] = "4"
+        with self.assertRaisesRegex(LiveTradingPreflightError, "positions not owned"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_preflight_requires_closed_only_mode_explicitly_false(self):
+        self.sdk.closed_only = None
+        with self.assertRaisesRegex(LiveTradingPreflightError, "could not be confirmed disabled"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_worker_does_not_submit_when_approval_gate_is_closed(self):
+        self.sdk.approved = False
+        await self.engine.run_once(sdk=self.sdk)
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertTrue(any("trading_approvals_missing" in message for _, message in self.telegram.messages))
+
+    async def test_preflight_allows_existing_position_with_no_free_collateral(self):
+        await self._create_open_position()
+        self.sdk.balance = "0"
+        result = await self.engine.preflight()
+        self.assertTrue(result["live_work_pending"])
+        self.assertFalse(result["entry_budget_ready"])
+
+    async def test_preflight_rejects_unfunded_fixed_stake_before_new_entries(self):
+        self.db.update_bot_settings(
+            max_buy_price_cents=85, updated_at_utc=self.stamp,
+            stake_mode="fixed", stake_amount_usdc=10,
+        )
+        self.sdk.balance = "5000000"
+        with self.assertRaisesRegex(LiveTradingPreflightError, "below the saved fixed stake"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_preflight_blocks_untracked_wallet_positions(self):
+        self.sdk.positions = [{
+            "condition_id": "manual-condition", "asset_id": "manual-asset",
+            "current_size": "2",
+        }]
+        with self.assertRaisesRegex(LiveTradingPreflightError, "positions not owned"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+    async def _create_open_position(self, source_id="1001"):
+        intent = self.db.prepare_live_buy_intent(
+            idempotency_key=f"live-buy:position:{source_id}",
+            source_match_id=source_id, match_name="Home FC vs Away FC",
+            market="Over 0.5 Goals YES", market_id="market-1001",
+            condition_id="condition-1001", asset_id="asset-1001",
+            match_payload={"source_match_id": source_id},
+            request={"side": "BUY", "order_type": "FAK"}, now_utc=self.stamp,
+        )
+        self.db.mark_live_order_submission(
+            intent["order_id"], status="submitted",
+            exchange_order_id="exchange-entry", response={"accepted": True},
+            submitted_at_utc=self.stamp,
+        )
+        self.db.record_live_order_fills(
+            intent["order_id"],
+            [{"trade_id": "entry-fill", "side": "BUY", "shares": "5",
+              "price": "0.80", "fee": "0", "filled_at_utc": self.stamp}],
+            self.stamp, terminal_status="filled",
+        )
+        self.sdk.positions = [{
+            "condition_id": "condition-1001", "asset_id": "asset-1001",
+            "current_size": "5",
+        }]
+        return intent
+
+    async def test_geoblock_preflight_fails_closed_without_signing(self):
+        async def blocked():
+            return {"blocked": True, "ip": "192.0.2.10", "country": "US"}
+        self.engine.geoblock_checker = blocked
+        with self.assertRaisesRegex(LiveTradingPreflightError, "geoblock"):
+            await self.engine.preflight()
+        self.assertEqual(self.sdk.create_calls, [])
+        self.assertEqual(self.sdk.post_calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
