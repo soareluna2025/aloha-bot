@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from .telegram_texts import BALANCE_TOKEN, with_balance
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -38,6 +40,8 @@ class TelegramService:
         self._command_polling_healthy = False
         self._last_command_poll_monotonic: float | None = None
         self._update_callback = None
+        # Optional async reader of the wallet total, used by the SELL message.
+        self.balance_reader = None
 
     def set_update_callback(self, callback: Any) -> None:
         self._update_callback = callback
@@ -166,6 +170,20 @@ class TelegramService:
         message_id = sent.get("message_id") if isinstance(sent, dict) else None
         return str(message_id) if message_id is not None else None
 
+    async def _complete(self, message: str) -> str:
+        """Add the current balance where the text asks for it. A failed read only drops that line."""
+        if not BALANCE_TOKEN.search(message):
+            return message
+        balance = None
+        if self.balance_reader is not None:
+            try:
+                balance = await asyncio.wait_for(self.balance_reader(), timeout=15)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOGGER.warning("Balance for the SELL message is unavailable: %s", type(exc).__name__)
+        return with_balance(message, balance)
+
     async def _wait(self, seconds: float) -> None:
         try:
             await asyncio.wait_for(self._stop.wait(), timeout=max(0.1, seconds))
@@ -283,7 +301,7 @@ class TelegramService:
                 if self._stop.is_set():
                     break
                 try:
-                    message_id = await self.send_message(notification["message"])
+                    message_id = await self.send_message(await self._complete(notification["message"]))
                     self.database.mark_telegram_notification_sent(
                         notification["id"], utc_now(), message_id
                     )

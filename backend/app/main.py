@@ -547,6 +547,16 @@ async def broadcast_market_update() -> None:
 TELEGRAM.set_update_callback(broadcast_market_update)
 
 
+async def wallet_total() -> Decimal | None:
+    """Fresh read-only wallet total for the SELL message; None when it could not be read."""
+    status = await sync_private_account()
+    raw = status.get("balance") if status.get("status") in {"connected", "partial"} else None
+    return Decimal(str(raw["balance"])) / Decimal("1000000") if raw and raw.get("balance") is not None else None
+
+
+TELEGRAM.balance_reader = wallet_total
+
+
 def dashboard_snapshot() -> dict:
     now = utc_now()
     data = DB.dashboard()

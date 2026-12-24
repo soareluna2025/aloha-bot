@@ -9,7 +9,10 @@ or ``UNKNOWN`` for an event that must never be sent.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Any
+
+from . import telegram_texts
 
 MASTER = "master"
 UNKNOWN = "unknown"
@@ -41,9 +44,9 @@ OPTIONS: dict[str, tuple[str, str, bool, str]] = {
     "server_critical": ("infrastructure", "Problemă critică SQLite / server", True,
                         "problemă critică pe server."),
     "buy_filled": ("actions", "BUY executat", False,
-                   "BUY confirmat: Echipa A - Echipa B; 7.39 shares la 0.92 USDC. Cost cu fee: 6.7988 USDC."),
+                   "BUY executat."),
     "sell_filled": ("actions", "SELL executat", False,
-                    "SELL confirmat: Echipa A - Echipa B; 7.39 shares la 0.99 USDC. Încasare netă: 7.3161 USDC."),
+                    "SELL executat."),
     "order_failed": ("actions", "BUY / SELL eșuat", False,
                      "ordinul LIVE BUY a fost respins."),
     "live_control": ("actions", "LIVE START / STOP confirmat", False,
@@ -132,6 +135,11 @@ def notify_id(option: str, detail: str) -> str:
 
 
 def sample_message(option: str) -> str:
+    now = datetime.now(timezone.utc).isoformat()
+    if option == "buy_filled":
+        return "TEST\n" + telegram_texts.sample_buy(now)
+    if option == "sell_filled":
+        return "TEST\n" + telegram_texts.sample_sell(now)
     return "TEST · ALOHA-BOT — " + OPTIONS[option][3]
 
 

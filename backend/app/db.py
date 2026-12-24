@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import sqlite3
 import uuid
 from decimal import Decimal
@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import notifications
+from . import notifications, telegram_texts
 from .match_eligibility import advance_eligibility, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
@@ -249,10 +249,10 @@ CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
 """
 
 
-def _short(value: Decimal, places: int = 6) -> str:
-    """A readable amount for messages: rounded, without trailing zeros."""
-    text = format(value.quantize(Decimal(1).scaleb(-places)), "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
+# Fill messages wait for the rest of the order: this long after the last fill, and never longer than the limit.
+FILL_MESSAGE_FINISHED_SECONDS = 15
+FILL_MESSAGE_WAIT_SECONDS = 60
+FILL_MESSAGE_LIMIT_SECONDS = 180
 
 
 class Database:
@@ -620,6 +620,59 @@ class Database:
             result = payout - (cost - sold * average)
         return str(result.quantize(Decimal("0.01")))
 
+    def _queue_fill_message(
+        self, conn: sqlite3.Connection, position_id: str, side: str, *, name: str, at_utc: str,
+        bought: Decimal, buy_gross: Decimal, invested: Decimal, sold: Decimal, received: Decimal,
+        sell_gross: Decimal, remaining: Decimal, finished: bool,
+    ) -> None:
+        """One message per position and side, with totals. Fills that arrive close together only
+        update the message that is still waiting; it leaves soon after the last one."""
+        prefix = f"live-{side.lower()}:v1:{position_id}:"
+        rows = conn.execute(
+            "SELECT id,status,created_at_utc FROM telegram_outbox WHERE event_id LIKE ? ORDER BY id",
+            (prefix + "%",),
+        ).fetchall()
+        waiting = rows[-1] if rows and rows[-1]["status"] == "pending" else None
+        follow_up = len(rows) > (1 if waiting else 0)
+        if side == "BUY":
+            match = conn.execute(
+                """SELECT s.payload_json FROM selected_matches s
+                   JOIN positions p ON p.source_match_id=s.source_match_id WHERE p.id=?""", (position_id,),
+            ).fetchone()
+            message = telegram_texts.buy_message(
+                name=name, invested=invested, price=buy_gross / bought, shares=bought, at_utc=at_utc,
+                match=json.loads(match["payload_json"]) if match else None, follow_up=follow_up,
+            )
+        else:
+            outside = conn.execute(
+                """SELECT 1 FROM orders WHERE position_id=? AND side='SELL'
+                   AND idempotency_key LIKE 'live-external-sell:%' LIMIT 1""", (position_id,),
+            ).fetchone() is not None
+            message = telegram_texts.sell_message(
+                name=name, received=received, price=sell_gross / sold, shares=sold, at_utc=at_utc,
+                cost=invested * sold / bought if bought else None,
+                entry_price=buy_gross / bought if bought else None,
+                remaining=remaining, outside=outside, follow_up=follow_up,
+            )
+        now = datetime.fromisoformat(at_utc.replace("Z", "+00:00"))
+        due = now + timedelta(seconds=FILL_MESSAGE_FINISHED_SECONDS if finished else FILL_MESSAGE_WAIT_SECONDS)
+        if waiting:
+            first = datetime.fromisoformat(str(waiting["created_at_utc"]).replace("Z", "+00:00"))
+            due = min(due, max(now, first + timedelta(seconds=FILL_MESSAGE_LIMIT_SECONDS)))
+        due_text = due.isoformat().replace("+00:00", "Z")
+        if waiting:
+            conn.execute(
+                "UPDATE telegram_outbox SET message=?,next_attempt_at_utc=? WHERE id=?",
+                (message, due_text, waiting["id"]),
+            )
+        else:
+            conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
+                   VALUES (?,?,'pending',0,?,?)""",
+                (f"{prefix}{len(rows) + 1}", message, due_text, at_utc),
+            )
+
     def record_live_order_fills(
         self, order_id: str, fills: list[dict[str, Any]], recorded_at_utc: str,
         *, terminal_status: str | None = None,
@@ -674,24 +727,6 @@ class Database:
                 if cursor.rowcount:
                     inserted += 1
                     gross = shares * price
-                    if side == "BUY":
-                        event_id = f"live-buy:v1:{order_id}:{fill_id}"
-                        message = (
-                            f"ALOHA-BOT — BUY confirmat: {position_name}; "
-                            f"{_short(shares)} shares la {_short(price, 4)} USDC. Cost cu fee: {_short(gross + fee, 4)} USDC."
-                        )
-                    else:
-                        event_id = f"live-sell:v1:{order_id}:{fill_id}"
-                        message = (
-                            f"ALOHA-BOT — SELL confirmat: {position_name}; "
-                            f"{_short(shares)} shares la {_short(price, 4)} USDC. Încasare netă: {_short(gross - fee, 4)} USDC."
-                        )
-                    conn.execute(
-                        """INSERT OR IGNORE INTO telegram_outbox
-                           (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
-                           VALUES (?,?,'pending',0,?,?)""",
-                        (event_id, message, filled_at, filled_at),
-                    )
                     if side == "BUY":
                         conn.execute(
                             """INSERT OR IGNORE INTO capital_ledger
@@ -783,6 +818,13 @@ class Database:
                 (str(invested), str(sold), str(sell_gross), str(sell_fees),
                  recorded_at_utc, position_id),
             )
+            if inserted:
+                self._queue_fill_message(
+                    conn, position_id, order_side, name=position_name, at_utc=recorded_at_utc,
+                    bought=bought, buy_gross=buy_gross, invested=invested, sold=sold,
+                    received=sell_gross - sell_fees, sell_gross=sell_gross, remaining=remaining,
+                    finished=(terminal_status is not None if order_side == "BUY" else pos_status == "closed"),
+                )
         self.maybe_enqueue_live_queue_low_notification(recorded_at_utc)
 
         def exact_amount(value: Decimal) -> str:

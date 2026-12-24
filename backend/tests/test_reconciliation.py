@@ -173,7 +173,10 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         await self.sync(0)
         await self.sync(20)
         self.assertEqual(self.db.live_open_positions(), [])
-        self.assertEqual(sum("în afara botului" in text for _, text in self.telegram.messages), 1)
+        with self.db.connection() as conn:
+            texts = [row["message"] for row in conn.execute(
+                "SELECT message FROM telegram_outbox WHERE event_id LIKE 'live-sell:v1:%'")]
+        self.assertEqual(sum("în afara botului" in text for text in texts), 1)
 
     async def test_stuck_sell_after_manual_sale_clears_by_itself(self):
         self.sdk.trades = [sale("manual", self.now - timedelta(seconds=30), price="0.98")]

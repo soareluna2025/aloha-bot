@@ -574,7 +574,6 @@ class LiveTradingEngine:
             return
         for position in positions:
             position_id = str(position["id"])
-            name = str(position.get("match_name") or "meci")
             try:
                 pending = [item for item in self.database.live_orders_requiring_reconciliation()
                            if str(item.get("position_id")) == position_id]
@@ -585,13 +584,7 @@ class LiveTradingEngine:
                     continue
                 sales = await record_outside_sales(self.database, sdk, position, now_utc=now_text)
                 if sales:
-                    sold = sum((item.shares for item in sales), Decimal("0"))
-                    self.telegram.enqueue(
-                        f"live-sync:v1:outside-sale:{position_id}:{sales[-1].trade_id}",
-                        f"ALOHA-BOT — vânzare făcută în afara botului: {name}, {sold} shares. "
-                        "Evidența botului a fost actualizată automat.",
-                    )
-                    continue
+                    continue  # the SELL message itself says that it was sold outside the bot
                 await self._follow_wallet(sdk, position, pending, now, now_text)
             except Exception as exc:
                 LOGGER.exception("Could not sync LIVE position %s", position_id)
