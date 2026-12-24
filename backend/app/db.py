@@ -1800,6 +1800,7 @@ class Database:
                           OR event_id LIKE 'live-buy:v1:%'
                           OR event_id LIKE 'live-sell:v1:%'
                           OR event_id LIKE 'live-redeem:v1:%'
+                          OR event_id LIKE 'live-sync:v1:%'
                           OR event_id LIKE 'live-error:v1:%'
                           OR event_id LIKE 'live-stop:v1:%'
                           OR event_id LIKE 'withdraw-sim:v1:%'
