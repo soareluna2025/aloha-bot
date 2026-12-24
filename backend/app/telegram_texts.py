@@ -111,6 +111,20 @@ def with_balance(text: str, balance: Decimal | None) -> str:
     return BALANCE_TOKEN.sub(line, text)
 
 
+def withdrawal_message(wallet: str, amount: Decimal, *, arrived: bool) -> str:
+    """Telegram has no text colour, so the green circle marks the amount."""
+    text = number(amount).removesuffix(",00")
+    return _lines(
+        f"💸💸💸 <b>{html.escape(wallet)}</b> 🟢 <b>{text}$</b> 💸💸💸",
+        "✅ Banii au ajuns" if arrived else "⏳ Trimis, aștept confirmarea",
+    )
+
+
+def sample_withdrawal() -> str:
+    return "\n\n".join((withdrawal_message("Wirex", Decimal("102"), arrived=False),
+                        withdrawal_message("Exodus", Decimal("102"), arrived=True)))
+
+
 def sample_buy(at_utc: str) -> str:
     return buy_message(name="Echipa A vs Echipa B", invested=Decimal("6.7988"), price=Decimal("0.92"),
                        shares=Decimal("7.39"), at_utc=at_utc,

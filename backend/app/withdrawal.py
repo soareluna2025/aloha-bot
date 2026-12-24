@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable
 from . import polymarket_bridge as bridge
 from .live_trading import collateral_usdc_from_base_units
 from .private_market_data import to_plain
+from .telegram_texts import withdrawal_message
 
 LOGGER = logging.getLogger(__name__)
 
@@ -245,7 +246,7 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
                      f"{label}: rezultat nesigur ({name}). Verifică soldul înainte de orice altceva.", notify)
     _set_transfer(database, transfer_id, status="sent", tx_hash=str(outcome.transaction_hash))
     notify(f"withdraw:v1:{transfer_id}:sent",
-           f"ALOHA-BOT — RETRAGERE trimisă: {label}. Tx {outcome.transaction_hash}. Aștept confirmarea Bridge.")
+           withdrawal_message(row["wallet"], amount, arrived=False))
     return note(f"Trimis {label}. Aștept confirmarea Bridge.")
 
 
@@ -275,7 +276,8 @@ async def follow_transfers(database: Any, now: datetime, notify: Notify, *, brid
         if "COMPLETED" in states:
             _set_transfer(database, transfer_id, status="completed")
             _update(database, last_result=f"Finalizat: {label}.")
-            notify(f"withdraw:v1:{transfer_id}:completed", f"ALOHA-BOT — RETRAGERE finalizată: {label}.")
+            notify(f"withdraw:v1:{transfer_id}:completed",
+                   withdrawal_message(item["wallet"], Decimal(item["amount_usdc"]), arrived=True))
             changed = True
         elif "FAILED" in states:
             _halt(database, transfer_id, "failed", f"{label}: Bridge raportează eșec. Verifică manual.", notify)

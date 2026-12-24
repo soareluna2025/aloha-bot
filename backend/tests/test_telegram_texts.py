@@ -47,6 +47,12 @@ class TextTests(unittest.TestCase):
         self.assertEqual(telegram_texts.with_balance(text, Decimal("0.02")), "x\ny")
         self.assertEqual(telegram_texts.with_balance(text, Decimal("7.32")), "x\nSold cont: <b>7,32 $</b>\ny")
 
+    def test_the_withdrawal_text(self):
+        self.assertEqual(telegram_texts.withdrawal_message("Wirex", Decimal("102"), arrived=False),
+                         "💸💸💸 <b>Wirex</b> 🟢 <b>102$</b> 💸💸💸\n⏳ Trimis, aștept confirmarea")
+        self.assertEqual(telegram_texts.withdrawal_message("Exodus", Decimal("25.5"), arrived=True),
+                         "💸💸💸 <b>Exodus</b> 🟢 <b>25,50$</b> 💸💸💸\n✅ Banii au ajuns")
+
     def test_samples_are_what_the_test_button_sends(self):
         self.assertTrue(notifications.sample_message("buy_filled").startswith("TEST\n🟢"))
         self.assertNotIn("[[", notifications.sample_message("sell_filled"))
