@@ -616,6 +616,7 @@
         // Price per share behind VALOARE ACTUALĂ, from the same positions snapshot.
         const priceCents = shares > 0 && Number.isFinite(current) ? current / shares * 100 : NaN;
         addMetric("PREȚ PIAȚĂ", Number.isFinite(priceCents) ? priceCents.toLocaleString("ro-RO", { maximumFractionDigits: 1 }) + "¢" : "—");
+        metrics.lastElementChild.classList.add("account-position-price");
         positionRoot.append(metrics);
         const deltaNode = document.createElement("div");
         deltaNode.className = "account-position-delta";
