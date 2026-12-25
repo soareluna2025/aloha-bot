@@ -9,60 +9,95 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-verde-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-verde-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=4">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=5">
   <!-- The commands and the data come from the same script as the main page. -->
   <script src="/assets/js/app.js?v=no-frequency-text-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=1" defer></script>
+  <script src="/assets/nou/nou.js?v=2" defer></script>
 </head>
 <body>
-  <header class="top control-card">
-    <span class="state-dot" id="headerDot" aria-hidden="true"></span>
-    <div class="top-main">
-      <strong id="botTitle">Se încarcă…</strong>
-      <span class="top-note" id="botNote" hidden></span>
-      <span class="top-offline" id="headerState" hidden>—</span>
-      <span id="botControlStatus" role="status" aria-live="polite" class="sr-only">—</span>
-    </div>
-    <button class="btn power power-start" id="startButton" type="button" disabled>Pornește</button>
-    <button class="btn power power-stop" id="stopButton" type="button" disabled hidden>Oprește</button>
+  <header class="top">
+    <img class="top-logo" src="/assets/nou/logo.jpg" alt="Aloha-Bot" width="300" height="57">
+    <span class="pill"><span class="state-dot" id="headerDot" aria-hidden="true"></span><span id="connText">Se conectează…</span></span>
+    <span id="headerState" hidden>—</span>
   </header>
 
   <main>
     <section class="page" data-page="acasa" aria-label="Acasă">
       <button class="alert" id="homeAlert" type="button" hidden></button>
-      <div class="balance">
-        <h2>Sold total</h2>
-        <strong class="balance-total" id="polymarketBalanceTotal">—</strong>
-        <div class="balance-line"><span>Disponibil <b id="polymarketBalanceAvailable">—</b></span><span>Profit total <b class="zero" id="polymarketTotalPnl">—</b></span></div>
+      <div class="power-card control-card">
+        <div class="power-main"><strong id="botTitle">Se încarcă…</strong><span class="power-note" id="botNote" hidden></span><span id="botControlStatus" role="status" aria-live="polite" class="sr-only">—</span></div>
+        <button class="btn power power-start" id="startButton" type="button" disabled>Pornește</button>
+        <button class="btn power power-stop" id="stopButton" type="button" disabled hidden>Oprește</button>
+      </div>
+      <div class="hero">
+        <span class="k">Sold total</span>
+        <strong class="hero-value" id="polymarketBalanceTotal">—</strong>
+        <p>Disponibil <b id="polymarketBalanceAvailable">—</b></p>
+        <div class="three"><a href="#operatiuni"><small>Ultimele pariuri</small><b id="homeBets">—</b></a><div><small>Tot contul</small><b class="zero" id="polymarketTotalPnl">—</b></div><a href="#operatiuni"><small>Câștigate</small><b id="homeWins">—</b></a></div>
         <span id="polymarketAccountState" hidden></span>
       </div>
       <div id="polymarketConnectRow" hidden><button class="btn btn-main wide" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button></div>
-      <div class="position" id="positionCard">
-        <div class="position-head"><h2>Poziție deschisă</h2><span id="positionLive"></span></div>
+      <div class="card position" id="positionCard">
+        <div class="position-head"><span class="k">Poziție deschisă</span><span id="positionLive"></span></div>
         <span id="polymarketPositionStatus" hidden></span>
         <div id="polymarketOpenPosition"><span class="account-empty">Se așteaptă datele.</span></div>
-        <p class="position-none" id="positionNone" hidden>Nicio poziție deschisă.</p>
+        <p class="position-none" id="positionNone" hidden>Niciuna acum</p>
       </div>
-      <a class="row" href="#meciuri" id="homeMatch"><span class="row-main"><span class="row-title blue" id="homeMatchLabel">Următorul meci</span><span class="home-teams" id="homeMatchTeams">Niciun meci în listă</span></span><span class="row-side"><b id="homeMatchTime"></b><span class="mu" id="homeMatchPrice"></span></span><span class="chev" aria-hidden="true">›</span></a>
-      <a class="row" href="#bani"><span class="row-main"><span class="row-title blue" id="homeWithdrawalTitle">Retragere</span><span class="mu" id="homeWithdrawalInfo">—</span></span><span class="row-side"><b id="homeWithdrawalTime"></b></span><span class="chev" aria-hidden="true">›</span></a>
+      <a class="card home-match" href="#meciuri"><span class="k"><span id="homeMatchLabel">Următorul meci</span><span id="homeMatchLambda"></span></span><span id="homeMatchTeams">Niciun meci în listă</span></a>
+      <a class="card" href="#setari"><span class="k">Regulile botului</span><span class="four"><span><small>Cumpără la</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>Miză</small><b data-from="stakeCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
     </section>
 
     <section class="page" data-page="meciuri" aria-label="Meciuri" hidden>
       <button id="nextMatchToggle" type="button" hidden></button><span id="selectedMatchCount" hidden></span>
+      <div class="days" id="matchDays" role="group" aria-label="Ziua" hidden></div>
       <div class="empty" id="nextMatchEmpty">Niciun meci în listă. Alege meciurile în AlohaScan.</div>
       <div class="matches" id="nextMatchDetails" hidden></div>
     </section>
 
-    <section class="page" data-page="bani" aria-label="Bani" hidden>
-      <div class="panel withdrawal">
-        <div class="withdrawal-head">
-          <div><h2 id="withdrawalTitle">Retragere automată</h2>
-            <span class="withdrawal-countdown" id="withdrawalCountdown" hidden><small></small><strong></strong></span>
-            <strong class="withdrawal-off" id="withdrawalOff" hidden>Oprită</strong></div>
-          <button class="btn" id="withdrawalToggle" type="button" aria-expanded="false" aria-controls="withdrawalContent">Modifică</button>
-        </div>
-        <p class="mu" id="withdrawalInfo">—</p><span id="withdrawalSummary" hidden></span>
+    <section class="page" data-page="operatiuni" aria-label="Operațiuni" hidden>
+      <button id="historyToggle" type="button" hidden></button><span id="historyCount" hidden></span>
+      <div class="hero" id="betsHero" hidden><span class="k" id="betsLabel">Ultimele pariuri</span><strong class="hero-value" id="betsTotal">—</strong><p id="betsInfo"></p></div>
+      <div id="bets"></div>
+      <!-- app.js writes the raw operations here; nou.js groups them by bet above. -->
+      <div id="historyContent" hidden><div class="empty" id="historyEmpty">Operațiunile confirmate vor apărea aici.</div><div class="raw"><div id="historyList" hidden></div></div></div>
+    </section>
+
+    <section class="page" data-page="setari" aria-label="Setări" hidden>
+      <h2 class="group">Regulile botului</h2>
+      <button id="tradingSettingsToggle" type="button" hidden></button><div id="tradingSettingsContent" hidden></div>
+      <div class="rule" data-setting="buy">
+        <div class="line"><label for="maxBuyPriceInput">Cumpără la<small>sau mai ieftin</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de cumpărare: scade">−</button><span class="box"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de cumpărare: crește">+</button></div>
+        <p class="bad" hidden></p>
+        <button class="btn btn-main save" id="saveBuyPriceButton" type="button" disabled>Salvează</button>
+        <div hidden><strong id="maxBuyPriceValue">—</strong><input id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500"></div>
+      </div>
+      <div class="rule" data-setting="sell">
+        <div class="line"><label for="minSellPriceInput">Vinde la<small>sau mai scump</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de vânzare: scade">−</button><span class="box"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de vânzare: crește">+</button></div>
+        <p class="bad" hidden></p>
+        <button class="btn btn-main save" id="saveSellPriceButton" type="button" disabled>Salvează</button>
+        <div hidden><strong id="minSellPriceValue">—</strong><input id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900"></div>
+      </div>
+      <div class="rule" data-setting="minute">
+        <div class="line"><label for="minuteInput">Până la minutul<small>din minutul acesta nu mai cumpără</small></label><button class="step" type="button" data-step="-1" aria-label="Minut limită: scade">−</button><span class="box"><input id="minuteInput" type="number" inputmode="numeric" min="1" max="90" step="1" value="70"><i>min</i></span><button class="step" type="button" data-step="1" aria-label="Minut limită: crește">+</button></div>
+        <p class="bad" hidden></p>
+        <button class="btn btn-main save" id="saveMinuteButton" type="button" disabled>Salvează</button>
+        <div hidden><strong id="minuteCurrentValue">—</strong><input id="minuteSlider" type="range" min="1" max="90" step="1" value="70"></div>
+      </div>
+      <p class="odds" id="minuteOdds" hidden></p>
+      <div class="rule" data-setting="stake">
+        <div class="line"><label>Miză pe pariu</label><span class="seg"><button type="button" id="stakeAll" aria-pressed="false">Tot soldul</button><button type="button" id="stakeFixed" aria-pressed="false">Fixă</button></span></div>
+        <div class="line" id="stakeRow" hidden><label for="stakeInput">Suma</label><span class="box wide-box"><input id="stakeInput" type="number" inputmode="numeric" value="100" min="1" max="5000" step="1"><i id="stakeUnit">USDC</i></span></div>
+        <p class="bad" hidden></p>
+        <button class="btn btn-main save" id="saveStakeButton" type="button" disabled>Salvează</button>
+        <div hidden><strong id="stakeCurrentValue">—</strong><input id="stakeSlider" type="range" min="1" max="5001" step="1" value="100"></div>
+      </div>
+      <h2 class="group">Altele</h2>
+      <div class="setting" data-setting="withdrawal">
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="withdrawalBody"><span class="row-title"><span id="withdrawalTitle">Retragere automată</span></span><span class="row-value" id="withdrawalRowValue">—</span><span class="chev" aria-hidden="true"></span></button>
+        <button id="withdrawalToggle" type="button" aria-expanded="false" hidden></button><span id="withdrawalSummary" hidden></span><span class="withdrawal-countdown" id="withdrawalCountdown" hidden><small></small><strong></strong></span>
+        <div class="setting-body" id="withdrawalBody" hidden>
+          <p class="hint" id="withdrawalInfo">—</p>
         <div id="withdrawalContent" hidden>
           <label class="label" for="withdrawalReserve">Sold de păstrat în Polymarket</label>
           <div class="field"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>USDC</span></div>
@@ -78,54 +113,10 @@
           <button class="btn" type="button" id="withdrawalStop" aria-pressed="false" disabled>Inactiv</button></div>
         </div>
         <p class="hint" id="withdrawalNotice">Se încarcă starea retragerii…</p>
-      </div>
-      <h2 class="group">Istoric</h2>
-      <button id="historyToggle" type="button" hidden></button><span id="historyCount" hidden></span>
-      <div id="historyContent" hidden><div class="empty" id="historyEmpty">Operațiunile confirmate vor apărea aici.</div><div id="historyList" hidden></div></div>
-    </section>
-
-    <section class="page" data-page="setari" aria-label="Setări" hidden>
-      <h2 class="group">Tranzacționare</h2>
-      <button id="tradingSettingsToggle" type="button" hidden></button><div id="tradingSettingsContent" hidden></div>
-      <div class="setting" data-setting="buy">
-        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-buy"><span class="row-main"><span class="row-title">Cumpără până la</span></span><span class="row-value" data-from="maxBuyPriceValue">—</span><span class="chev" aria-hidden="true">›</span></button>
-        <div class="setting-body" id="set-buy" hidden>
-          <strong class="big-value" id="maxBuyPriceValue">—</strong>
-          <p class="hint">Prețul maxim la care cumpără, între 60¢ și 95¢</p>
-          <input class="slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-label="Prețul maxim la care cumpără, între 60¢ și 95¢">
-          <div class="edit"><label class="field"><input id="maxBuyPriceInput" type="text" inputmode="decimal" value="85.00" aria-label="Prețul maxim la care cumpără, între 60¢ și 95¢" maxlength="5"><span>¢</span></label><button class="btn btn-main" id="saveBuyPriceButton" type="button" disabled>Salvează</button></div>
         </div>
       </div>
-      <div class="setting" data-setting="sell">
-        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-sell"><span class="row-main"><span class="row-title">Vinde de la</span></span><span class="row-value" data-from="minSellPriceValue">—</span><span class="chev" aria-hidden="true">›</span></button>
-        <div class="setting-body" id="set-sell" hidden>
-          <strong class="big-value" id="minSellPriceValue">—</strong>
-          <p class="hint">Prețul minim la care vinde, între 80¢ și 99,99¢</p>
-          <input class="slider" id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900" aria-label="Prețul minim la care vinde, între 80¢ și 99,99¢">
-          <div class="edit"><label class="field"><input id="minSellPriceInput" type="text" inputmode="decimal" value="99.00" aria-label="Prețul minim la care vinde, între 80¢ și 99,99¢" maxlength="5"><span>¢</span></label><button class="btn btn-main" id="saveSellPriceButton" type="button" disabled>Salvează</button></div>
-        </div>
-      </div>
-      <div class="setting" data-setting="stake">
-        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-stake"><span class="row-main"><span class="row-title">Miză</span></span><span class="row-value" data-from="stakeCurrentValue">—</span><span class="chev" aria-hidden="true">›</span></button>
-        <div class="setting-body" id="set-stake" hidden>
-          <strong class="big-value" id="stakeCurrentValue">—</strong>
-          <p class="hint">Suma pe meci. Capătul din dreapta înseamnă nelimitat</p>
-          <input class="slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-label="Suma pe meci. Capătul din dreapta înseamnă nelimitat">
-          <div class="edit"><label class="field"><input id="stakeInput" type="number" inputmode="numeric" value="100" aria-label="Suma pe meci. Capătul din dreapta înseamnă nelimitat" min="1" max="5000" step="1"><span id="stakeUnit">USDC</span></label><button class="btn btn-main" id="saveStakeButton" type="button" disabled>Salvează</button></div>
-        </div>
-      </div>
-      <div class="setting" data-setting="minute">
-        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="set-minute"><span class="row-main"><span class="row-title">Minut limită</span></span><span class="row-value" data-from="minuteCurrentValue">—</span><span class="chev" aria-hidden="true">›</span></button>
-        <div class="setting-body" id="set-minute" hidden>
-          <strong class="big-value" id="minuteCurrentValue">—</strong>
-          <p class="hint">Din minutul acesta nu mai cumpără</p>
-          <input class="slider" id="minuteSlider" type="range" min="1" max="90" step="1" value="70" aria-label="Din minutul acesta nu mai cumpără">
-          <div class="edit"><label class="field"><input id="minuteInput" type="number" inputmode="numeric" value="70" aria-label="Din minutul acesta nu mai cumpără" min="1" max="90" step="1"><span>min</span></label><button class="btn btn-main" id="saveMinuteButton" type="button" disabled>Salvează</button></div>
-        </div>
-      </div>
-      <h2 class="group">Aplicație</h2>
       <div class="setting" data-setting="telegram">
-        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="telegramNotificationsContent"><span class="row-main"><span class="row-title">Notificări Telegram</span></span><span class="row-value" id="telegramRowValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="telegramNotificationsContent"><span class="row-title">Notificări Telegram</span><span class="row-value" id="telegramRowValue">—</span><span class="chev" aria-hidden="true"></span></button>
         <button id="telegramNotificationsToggle" type="button" hidden></button>
         <div class="setting-body" id="telegramNotificationsContent" hidden>
 <div class="telegram-master-row">
@@ -206,7 +197,7 @@
         </div>
       </div>
       <div class="setting" data-setting="connections">
-        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="connectionsBody"><span class="row-main"><span class="row-title">Conexiuni</span></span><span class="row-value" id="connectionsRowValue">—</span><span class="chev" aria-hidden="true">›</span></button>
+        <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="connectionsBody"><span class="row-title">Conexiuni</span><span class="row-value" id="connectionsRowValue">—</span><span class="chev" aria-hidden="true"></span></button>
         <button id="connectivityToggle" type="button" hidden></button><span id="connectivitySummary" hidden></span>
         <div class="setting-body" id="connectionsBody" hidden><div id="connectivityContent" hidden>
           <div class="mini"><span>AlohaScan</span><b id="connectionAloha">—</b></div>
@@ -216,14 +207,14 @@
           <div class="mini"><span>Prețuri Over 0.5</span><b id="connectionPrices">—</b></div>
           <p class="hint" id="updatedAt">Ultima actualizare: —</p></div></div>
       </div>
-      <button class="row" id="logoutButton" type="button"><span class="row-main"><span class="mu">Deconectare</span></span></button>
-      <a class="row" href="/"><span class="row-main"><span class="mu">Interfața veche</span></span><span class="chev" aria-hidden="true">›</span></a>
+      <a class="row" href="/"><span class="row-title">Interfața veche</span><span class="chev" aria-hidden="true"></span></a>
+      <button class="row" id="logoutButton" type="button"><span class="row-title">Deconectare</span></button>
     </section>
     <!-- Kept because the shared script fills these fields. -->
     <div hidden><span id="positionMeta"></span><div id="positionEmpty"></div><div id="positionDetails"><span id="positionMatch"></span><span id="positionMarket"></span><span id="positionPrice"></span><span id="positionShares"></span><span id="positionInvested"></span><span id="positionMinute"></span></div></div>
   </main>
 
-  <nav class="tabs" aria-label="Meniu"><a class="tab" href="#acasa" data-tab="acasa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9"/></svg><span>Acasă</span></a><a class="tab" href="#meciuri" data-tab="meciuri"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m12 8.2 3.6 2.6-1.4 4.2H9.8l-1.4-4.2zM12 3.5v4.7M15.6 10.8l4.6-1.4M14.2 15l2.8 3.9M9.8 15 7 18.9M8.4 10.8 3.8 9.4"/></svg><span>Meciuri</span></a><a class="tab" href="#bani" data-tab="bani"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h14.5a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zm0 0V7a1.5 1.5 0 0 1 1.5-1.5H16v3M16 13.7h.01"/></svg><span>Bani</span></a><a class="tab" href="#setari" data-tab="setari"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h9M17 17h3"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="17" r="2"/></svg><span>Setări</span></a></nav>
+  <nav class="tabs" aria-label="Meniu"><a class="tab" href="#acasa" data-tab="acasa" aria-label="Acasă"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg><span>Acasă</span></a><a class="tab" href="#meciuri" data-tab="meciuri" aria-label="Meciuri"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M3.5 10h17M8 2.8v4M16 2.8v4"/></svg><span>Meciuri</span></a><a class="tab" href="#operatiuni" data-tab="operatiuni" aria-label="Operațiuni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19.5V4.5M7 4.5L3.5 8M7 4.5L10.5 8M17 4.5v15M17 19.5l-3.5-3.5M17 19.5l3.5-3.5"/></svg><span>Operațiuni</span></a><a class="tab" href="#setari" data-tab="setari" aria-label="Setări"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.4"/><circle cx="8.5" cy="17" r="2.4"/></svg><span>Setări</span></a></nav>
 
   <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>
     <form class="login-card" id="loginForm"><h1 id="loginTitle">Aloha-Bot</h1><label for="loginPassword">Parolă</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="1024"><button class="btn btn-main wide" id="loginButton" type="submit">Intră</button><p class="login-error" id="loginError" role="alert" aria-live="polite"></p></form>

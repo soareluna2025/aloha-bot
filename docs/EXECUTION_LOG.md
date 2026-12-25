@@ -390,3 +390,10 @@ Work was limited to Aloha-Bot repository code and documentation. AlohaScan remai
 - Disabled the legacy Session Key SDK adapter. MetaMask CLOB credential bootstrap remains until the SDK identity check passes on Stockholm.
 - CI audit: 14 checks, 0 findings; API/security and SDK simulation tests pass. Live Polymarket probes remain skipped.
 - No owner key provisioned, no server deployment, no script/UFW execution, no service restart, no live SDK connection, and no financial transaction.
+
+## 2026-12-25 — Interfața nouă în stilul AlohaScan (branch claude/interfata-noua, neinstalat)
+
+- Doar `frontend/assets/nou/`: HTML, CSS, JS și două imagini. `app.js`, backendul și pagina principală sunt neschimbate.
+- Patru pagini: Acasă, Meciuri (pe zile, cu sigle, scor, minut, preț, λ), Operațiuni (grupate pe pariu), Setări (− / +, salvare separată pe regulă).
+- Verificat local cu date de probă, la 414 și 320 px; `test_new_interface.py` și `test_frontend_branding.py` trec.
+- Adresa: `/assets/nou/index.html`.

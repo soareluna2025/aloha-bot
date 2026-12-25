@@ -23,18 +23,18 @@
   openTab();
 
   // These lists are always open here.
-  ["nextMatchToggle", "historyToggle", "connectivityToggle"].forEach(id => $(id).click());
+  ["nextMatchToggle", "historyToggle", "connectivityToggle", "withdrawalToggle"].forEach(id => $(id).click());
 
   // One setting is open at a time.
   function openSetting(name) {
-    all("[data-setting]").forEach(item => {
+    all(".setting").forEach(item => {
       const button = item.querySelector(".setting-toggle");
       const open = item.dataset.setting === name;
       button.setAttribute("aria-expanded", String(open));
       show($(button.getAttribute("aria-controls")), open);
     });
   }
-  all("[data-setting]").forEach(item => item.querySelector(".setting-toggle").addEventListener("click", event => {
+  all(".setting").forEach(item => item.querySelector(".setting-toggle").addEventListener("click", event => {
     openSetting(event.currentTarget.getAttribute("aria-expanded") === "true" ? "" : item.dataset.setting);
   }));
   $("homeAlert").addEventListener("click", () => { location.hash = "setari"; openSetting("connections"); });
@@ -50,6 +50,60 @@
     if (refused) { event.preventDefault(); event.stopPropagation(); }
   }, true);
 
+  // Each rule keeps its own save from app.js. The server reads and writes the settings as a whole,
+  // so two saves at the same moment could undo each other: the second one waits.
+  let savedAt = 0;
+  document.addEventListener("click", event => {
+    if (!event.target.closest || !event.target.closest(".save")) return;
+    if (Date.now() - savedAt < 1500) { event.preventDefault(); event.stopPropagation(); return; }
+    savedAt = Date.now();
+  }, true);
+
+  // − and + only edit the draft, exactly as typing does; nothing is sent before "Salvează".
+  const RULES = {
+    buy: { input: "maxBuyPriceInput", min: 60, max: 95, digits: 2, bad: "Între 60 și 95¢, cu cel mult două zecimale." },
+    sell: { input: "minSellPriceInput", min: 80, max: 99.99, digits: 2, bad: "Între 80 și 99,99¢, cu cel mult două zecimale." },
+    minute: { input: "minuteInput", min: 1, max: 90, digits: 0, bad: "Un minut întreg, între 1 și 90." },
+  };
+  const number = value => Number(String(value).trim().replace(",", "."));
+  const type = (node, value) => { node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };
+  all(".step").forEach(button => button.addEventListener("click", () => {
+    const rule = RULES[button.closest("[data-setting]").dataset.setting], input = $(rule.input);
+    const now = number(input.value), step = Number(button.dataset.step);
+    const next = Math.min(rule.max, Math.max(rule.min, (Number.isFinite(now) ? now : rule.min) + step));
+    type(input, next.toFixed(rule.digits));
+  }));
+  $("stakeAll").addEventListener("click", () => type($("stakeSlider"), "5001"));
+  $("stakeFixed").addEventListener("click", () => {
+    if ($("stakeSlider").value !== "5001") return;
+    // Starts from the whole-dollar balance, so the draft can only be lowered to something the bot can pay.
+    const balance = Math.floor(amountOf($("polymarketBalanceAvailable").textContent));
+    type($("stakeSlider"), String(Math.min(5000, Math.max(1, balance || 1))));
+  });
+
+  // "1.234,56 USDC" or "−0,48 $" as app.js writes them.
+  const amountOf = value => Number(String(value).replace(/[^0-9,−-]/g, "").replace("−", "-").replace(",", "."));
+  const dollars = value => (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+  const tone = (node, value) => { node.classList.toggle("positive", value > 0); node.classList.toggle("negative", value < 0); };
+  const element = (tag, className, content) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content != null) node.textContent = content;
+    return node;
+  };
+
+  // Chance of a goal in the rest of the match when it is still 0-0, λ from 2.9 up. Measured in
+  // AlohaScan (Istoric) on 25.12.2026; shown only as a guide, the bot does not use it.
+  const STILL_00 = [[15, 94.8], [20, 93.8], [25, 93.0], [30, 91.6], [35, 90.0], [40, 88.5], [45, 84.5], [60, 74.6]];
+  function chanceAt(minute) {
+    const last = STILL_00[STILL_00.length - 1];
+    if (!(minute >= STILL_00[0][0]) || minute > last[0]) return null;
+    const i = STILL_00.findIndex(([m]) => m >= minute), [m1, p1] = STILL_00[i];
+    if (m1 === minute) return p1;
+    const [m0, p0] = STILL_00[i - 1];
+    return p0 + (p1 - p0) * (minute - m0) / (m1 - m0);
+  }
+
   const plain = value => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   const shortPrice = value => value.replace(/[.,]00(?=¢)/, "");
   const inProgress = card => {
@@ -60,57 +114,103 @@
 
   function header() {
     const status = $("botControlStatus").textContent;
-    const offline = $("headerDot").classList.contains("offline");
-    const titles = { ACTIV: "Bot pornit", INACTIV: "Bot oprit", "SE PORNEȘTE": "Botul pornește…", "SE OPREȘTE": "Botul se oprește…" };
+    const offline = $("headerDot").classList.contains("offline"), online = $("headerDot").classList.contains("online");
+    const titles = { ACTIV: "Activ", INACTIV: "Oprit", "SE PORNEȘTE": "Pornește…", "SE OPREȘTE": "Se oprește…" };
     put($("botTitle"), titles[status] || "Se încarcă…");
-    $("headerDot").classList.toggle("bot-on", !offline && status === "ACTIV");
-    show($("headerState"), offline);
+    put($("connText"), offline ? "Fără conexiune" : online ? "Conectat" : "Se conectează…");
+    const card = $("botTitle").closest(".power-card");
+    card.classList.toggle("is-on", !offline && status === "ACTIV");
+    card.classList.toggle("is-off", status === "INACTIV");
     const stopping = !stop.disabled || (status !== "INACTIV" && Boolean(titles[status]));
     if (stop.hidden === stopping) { swappedAt = Date.now(); show(stop, stopping); show(start, !stopping); }
   }
 
+  const zone = { timeZone: "Europe/Stockholm" };
+  const dayOf = time => new Date(time).toLocaleDateString("en-CA", zone);
+  const DAYS = ["Du", "Lu", "Ma", "Mi", "Jo", "Vi", "Sâ"];
+  let chosenDay = "";
+  function dayLabel(day) {
+    if (day === dayOf(Date.now())) return "Azi";
+    if (day === dayOf(Date.now() + 864e5)) return "Mâine";
+    const date = new Date(day + "T12:00:00Z");
+    return Number.isNaN(date.getTime()) ? "Fără dată" : DAYS[date.getUTCDay()] + " " + date.getUTCDate();
+  }
   function matches() {
     const cards = all(".next-match", $("nextMatchDetails"));
     const live = cards.filter(inProgress), next = cards.filter(card => !inProgress(card));
+    const today = dayOf(Date.now()), limit = number($("maxBuyPriceInput").value), days = new Map();
     cards.forEach(card => {
-      card.classList.toggle("is-live", live.includes(card));
-      const heading = card === live[0] ? "Live" : card === next[0] ? "Urmează" : "";
-      if (heading) { if (card.dataset.heading !== heading) card.dataset.heading = heading; }
-      else if (card.dataset.heading) delete card.dataset.heading;
+      const kickoff = Number(card.querySelector(".match-countdown").dataset.kickoff);
+      const isLive = live.includes(card), day = isLive ? today : kickoff ? dayOf(kickoff) : "-";
+      days.set(day, (days.get(day) || 0) + 1);
+      if (card.dataset.day !== day) card.dataset.day = day;
+      card.classList.toggle("is-live", isLive);
+      const lambda = number(card.querySelector(".match-lambda").textContent.replace("λ", ""));
+      card.querySelector(".match-lambda").classList.toggle("is-low", lambda < 2.9);
+      const price = card.querySelector(".match-price");
+      price.classList.toggle("is-hit", amountOf(price.textContent) > 0 && amountOf(price.textContent) <= limit);
+      const competition = card.querySelector(".match-competition"), parts = competition.textContent.split(" · ");
+      const country = parts.length > 1 ? parts[0].toLowerCase().replace(/-/g, " ").replace(/(^|\s)\S/g, letter => letter.toUpperCase()) : "";
+      const label = (parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]) + (country ? " · " + country : "");
+      if (competition.dataset.label !== label) competition.dataset.label = label;
     });
+    const order = Array.from(days.keys()).sort((a, b) => a === "-" ? 1 : b === "-" ? -1 : a < b ? -1 : 1);
+    if (!days.has(chosenDay)) chosenDay = "";
+    const shown = chosenDay || order[0] || "";
+    cards.forEach(card => card.classList.toggle("is-away", card.dataset.day !== shown));
+    const bar = $("matchDays"), key = shown + "|" + live.length + "|" + order.map(day => dayLabel(day) + days.get(day)).join("|");
+    show(bar, order.length > 0);
+    if (bar.dataset.key !== key) {
+      bar.dataset.key = key;
+      const left = bar.scrollLeft;
+      bar.replaceChildren(...order.map(day => {
+        const chip = element("button", "", dayLabel(day));
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", String(day === shown));
+        if (day === today && live.length) chip.prepend(element("i", "chip-live"));
+        chip.append(element("b", "", String(days.get(day))));
+        chip.addEventListener("click", () => { chosenDay = day; matches(); window.scrollTo(0, 0); });
+        return chip;
+      }));
+      bar.scrollLeft = left;
+    }
     return { cards, live, next };
   }
 
   function homeMatch({ live, next }) {
     const byKickoff = next.slice().sort((a, b) =>
       Number(a.querySelector(".match-countdown").dataset.kickoff || Infinity) - Number(b.querySelector(".match-countdown").dataset.kickoff || Infinity));
-    const card = byKickoff[0] || live[0];
-    put($("homeMatchLabel"), card && !byKickoff[0] ? "Meci live" : "Următorul meci");
+    const card = live[0] || byKickoff[0];
+    put($("homeMatchLabel"), live[0] ? (live.length > 1 ? "Meciuri live: " + live.length : "Meci live") : "Următorul meci");
+    put($("homeMatchLambda"), card ? card.querySelector(".match-lambda").textContent : "");
+    $("homeMatchLambda").classList.toggle("is-low", Boolean(card) && card.querySelector(".match-lambda").classList.contains("is-low"));
     const teams = $("homeMatchTeams");
-    const key = card ? ["home", "away"].map(side => {
-      const logo = card.querySelector("." + side + " .match-team-logo");
-      return teamName(card, side) + "|" + (logo.hidden ? "" : logo.getAttribute("src") || "");
-    }).join("|") : "";
+    const logoOf = side => { const logo = card.querySelector("." + side + " .match-team-logo"); return logo.hidden ? "" : logo.getAttribute("src") || ""; };
+    const key = card ? ["home", "away"].map(side => teamName(card, side) + "|" + logoOf(side)).join("|") : "";
     if (teams.dataset.key !== key) {
       teams.dataset.key = key;
       teams.replaceChildren();
       if (!card) teams.textContent = "Niciun meci în listă";
-      else ["home", "away"].forEach((side, index) => {
-        const logo = card.querySelector("." + side + " .match-team-logo");
-        if (index) teams.append("–");
-        if (!logo.hidden && logo.getAttribute("src")) {
-          const small = document.createElement("img");
-          small.alt = ""; small.referrerPolicy = "no-referrer"; small.src = logo.getAttribute("src");
-          teams.append(small);
-        }
-        const name = document.createElement("span");
-        name.textContent = teamName(card, side);
-        teams.append(name);
-      });
+      else {
+        const side = name => {
+          const node = element("span", "hm-side");
+          if (logoOf(name)) {
+            const logo = element("img");
+            logo.alt = ""; logo.referrerPolicy = "no-referrer"; logo.src = logoOf(name);
+            node.append(logo);
+          }
+          node.append(element("span", "", teamName(card, name)));
+          return node;
+        };
+        const middle = element("span", "hm-mid");
+        middle.append(element("b", "hm-time"), element("small", "hm-info"));
+        teams.append(side("home"), middle, side("away"));
+      }
     }
-    put($("homeMatchTime"), !card ? "" : byKickoff[0] ? card.querySelector(".match-countdown").textContent
-      : card.querySelector(".match-score").textContent);
-    put($("homeMatchPrice"), card ? card.querySelector(".match-price").textContent : "");
+    if (!card) return;
+    const minute = card.querySelector(".min-val"), price = card.querySelector(".match-price").textContent;
+    put(teams.querySelector(".hm-time"), live[0] ? card.querySelector(".match-score").textContent : card.querySelector(".match-countdown").textContent);
+    put(teams.querySelector(".hm-info"), [live[0] ? (minute ? minute.textContent : "LIVE") : card.querySelector(".match-date-time").textContent, price === "—" ? "" : price].filter(Boolean).join(" · "));
   }
 
   function position({ live }) {
@@ -128,30 +228,51 @@
     const [, reserve, hours, wallet] = $("withdrawalSummary").textContent.split(" · ");
     const enabled = Boolean(wallet);
     const every = !hours ? "" : hours === "1h" ? "la fiecare oră" : "la fiecare " + parseInt(hours, 10) + " ore";
-    const info = enabled ? "Păstrează " + reserve + ", " + every : reserve ? "Oprită" : "—";
     const count = $("withdrawalCountdown"), time = count.hidden ? "" : count.querySelector("strong").textContent;
-    const label = count.querySelector("small").textContent;
+    const running = count.querySelector("small").textContent === "ÎN CURS";
     put($("withdrawalTitle"), enabled ? "Retragere în " + wallet : "Retragere automată");
-    put($("homeWithdrawalTitle"), enabled ? "Retragere în " + wallet : "Retragere automată");
-    put($("withdrawalInfo"), label === "ÎN CURS" ? "Transfer în curs" : enabled ? info : "Alege Modifică pentru a o porni.");
-    put($("homeWithdrawalInfo"), label === "ÎN CURS" ? "Transfer în curs" : info);
-    put($("homeWithdrawalTime"), time === "SE VERIFICĂ" ? "Se verifică" : time);
-    show($("withdrawalOff"), !enabled && Boolean(reserve));
-    put($("withdrawalToggle"), $("withdrawalToggle").getAttribute("aria-expanded") === "true" ? "Închide" : "Modifică");
+    put($("withdrawalInfo"), running ? "Transfer în curs" : enabled ? "Păstrează " + reserve + ", " + every : "Tot ce trece de soldul păstrat pleacă automat în portofelul ales.");
+    put($("withdrawalRowValue"), !reserve ? "—" : !enabled ? "oprită" : running ? "în curs" : time === "SE VERIFICĂ" ? "se verifică" : time || "pornită");
+    $("withdrawalRowValue").classList.toggle("on", enabled);
   }
 
   function settings() {
     all("[data-from]").forEach(node => {
-      const save = node.closest("[data-setting]").querySelector(".btn-main");
-      const value = $(node.dataset.from).textContent;
-      put(node, save.disabled ? shortPrice(value).replace(" MIN", "'") : "nesalvat");
-      node.classList.toggle("warn", !save.disabled);
+      const rule = $(node.dataset.from).closest("[data-setting]"), value = $(node.dataset.from).textContent;
+      const unsaved = !rule.querySelector(".save").disabled;
+      put(node, unsaved ? "nesalvat" : value === "Nelimitat" ? "tot soldul" : shortPrice(value).replace(" MIN", "'"));
+      node.classList.toggle("warn", unsaved);
     });
+    Object.entries(RULES).forEach(([name, rule]) => {
+      const note = document.querySelector('[data-setting="' + name + '"] .bad');
+      // app.js writes "—" for a draft it refuses; before the first data the value is "—" too.
+      const refused = document.querySelector('[data-setting="' + name + '"] strong').textContent === "—" && $("headerDot").classList.contains("online") && $("maxBuyPriceValue").dataset.seen === "1";
+      put(note, refused ? rule.bad : "");
+      show(note, refused);
+    });
+    if ($("maxBuyPriceValue").textContent !== "—" && !$("maxBuyPriceValue").dataset.seen) $("maxBuyPriceValue").dataset.seen = "1";
+    const everything = $("stakeSlider").value === "5001";
+    $("stakeAll").setAttribute("aria-pressed", String(everything));
+    $("stakeFixed").setAttribute("aria-pressed", String(!everything));
+    show($("stakeRow"), !everything);
+    const stakeNote = document.querySelector('[data-setting="stake"] .bad'), stakeBad = !everything && $("stakeCurrentValue").textContent === "—" && $("maxBuyPriceValue").dataset.seen === "1";
+    put(stakeNote, stakeBad ? "O sumă întreagă, între 1 și 5.000 USDC." : "");
+    show(stakeNote, stakeBad);
+
+    const minute = number($("minuteInput").value), buy = number($("maxBuyPriceInput").value), sell = number($("minSellPriceInput").value);
+    const chance = chanceAt(minute), need = 100 * buy / sell, odds = $("minuteOdds");
+    const visible = chance != null && need > 0 && need <= 100;
+    show(odds, visible);
+    if (visible) {
+      put(odds, "Încă 0–0 la minutul " + minute + ": mai cade gol în " + Math.round(chance) + "% din meciuri (λ de la 2.9). La prețurile tale ai nevoie de " + Math.round(need) + "%.");
+      odds.classList.toggle("is-good", chance > need);
+    }
+
     const options = all(".telegram-option-input");
     const master = $("telegramMasterToggle");
     const on = options.filter(input => input.checked).length;
     const off = master.checked === false;
-    put($("telegramRowValue"), master.disabled ? "—" : off ? "Oprite" : on === options.length ? "Toate" : on + " din " + options.length);
+    put($("telegramRowValue"), master.disabled ? "—" : off ? "oprite" : on === options.length ? "toate" : on + " din " + options.length);
     $("telegramRowValue").classList.toggle("warn", off);
 
     const services = all("#connectivityContent .connection-status");
@@ -159,14 +280,68 @@
     // Right after a restart the services are only "not checked yet": that is not an alert.
     const names = down.filter(node => !["NEVERIFICAT", "UNKNOWN"].includes(node.textContent))
       .map(node => node.previousElementSibling.textContent);
-    put($("connectionsRowValue"), !services.length ? "—" : down.length ? (services.length - down.length) + " din " + services.length : "Toate merg");
+    put($("connectionsRowValue"), !services.length ? "—" : (services.length - down.length) + " din " + services.length);
     $("connectionsRowValue").classList.toggle("warn", down.length > 0);
+    $("connectionsRowValue").classList.toggle("on", services.length > 0 && !down.length);
     show($("homeAlert"), names.length > 0);
     put($("homeAlert"), names.length ? "Fără conexiune: " + names.join(", ") : "");
   }
 
+  // One card per bet instead of one row per fill. app.js lists the last 20 operations, newest first.
   function history() {
-    all(".history-result").forEach(node => node.classList.toggle("is-gain", node.textContent.startsWith("+")));
+    const rows = all(".history-row", $("historyList")), root = $("bets");
+    const key = rows.map(row => row.textContent).join("|");
+    if (root.dataset.key === key) return;
+    root.dataset.key = key;
+    const bets = new Map();
+    rows.forEach(row => {
+      const name = row.querySelector("strong").textContent, [kind, when = ""] = row.querySelector(".history-main span").textContent.split(" · ");
+      const result = row.querySelector(".history-result").textContent;
+      if (!bets.has(name)) bets.set(name, { name, day: when.split(",")[0], profit: null, lines: new Map() });
+      const bet = bets.get(name), gain = result.endsWith("$") ? amountOf(result) : null;
+      if (gain != null) bet.profit = (bet.profit || 0) + gain;
+      const line = bet.lines.get(kind) || { kind, when, times: 0, amount: 0 };
+      line.times += 1;
+      if (gain == null && Number.isFinite(amountOf(result))) line.amount += amountOf(result);
+      bet.lines.set(kind, line);
+    });
+    const list = Array.from(bets.values());
+    // With a full list the oldest bet may have lost some of its operations: it is shown, not added up.
+    if (rows.length >= 20 && list.length > 1) list[list.length - 1].partial = true;
+    const closed = list.filter(bet => bet.profit != null && !bet.partial);
+    const total = closed.reduce((sum, bet) => sum + bet.profit, 0), won = closed.filter(bet => bet.profit > 0).length;
+    show($("betsHero"), closed.length > 0);
+    put($("betsTotal"), dollars(total)); tone($("betsTotal"), total);
+    put($("betsLabel"), closed.length === 1 ? "Ultimul pariu" : "Ultimele " + closed.length + " pariuri");
+    put($("betsInfo"), won + " din " + closed.length + (won === 1 ? " câștigat" : " câștigate"));
+    put($("homeBets"), closed.length ? dollars(total) : "—"); tone($("homeBets"), closed.length ? total : 0);
+    put($("homeWins"), closed.length ? won + " din " + closed.length : "—");
+
+    const short = time => new Date(time).toLocaleString("ro-RO", { ...zone, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).split(",")[0];
+    const today = short(Date.now()), yesterday = short(Date.now() - 864e5);
+    const verbs = { "Cumpărare": "Cumpărat", "Vânzare": "Vândut", "Încasare": "Încasat", "Pierdut": "Pierdut" };
+    root.replaceChildren();
+    let day = null, group = null;
+    list.forEach(bet => {
+      if (bet.day !== day) {
+        day = bet.day;
+        root.append(element("h2", "group", day === today ? "Azi" : day === yesterday ? "Ieri" : day.replace(/\.$/, "")));
+        group = element("div", "bet-group"); root.append(group);
+      }
+      const card = element("article", "bet"), head = element("div", "bet-head"), profit = element("b", "", bet.profit == null ? "deschis" : dollars(bet.profit));
+      tone(profit, bet.profit || 0);
+      head.append(element("strong", "", bet.name.replace(" vs ", " – ")), profit);
+      card.append(head);
+      Array.from(bet.lines.values()).reverse().forEach(line => {
+        const text = element("p", "", (verbs[line.kind] || line.kind) + " ");
+        const [date, hour = ""] = line.when.split(", ");
+        text.append(element("b", "", (date === bet.day ? "" : date + " ") + hour));
+        const extra = [line.amount ? line.amount.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDC" : "", line.times > 1 ? "în " + line.times + " tranșe" : ""].filter(Boolean).join(" · ");
+        if (extra) text.append(" · " + extra);
+        card.append(text);
+      });
+      group.append(card);
+    });
   }
 
   function sync() {
