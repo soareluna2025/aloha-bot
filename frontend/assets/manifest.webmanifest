@@ -9,8 +9,14 @@
   "theme_color": "#000000",
   "icons": [
     {
-      "src": "/assets/icons/aloha-bot.png",
-      "sizes": "1254x1254",
+      "src": "/assets/icons/aloha-bot-verde-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/aloha-bot-verde-512.png",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     }
