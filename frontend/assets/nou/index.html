@@ -9,9 +9,9 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-verde-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-verde-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=3">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=4">
   <!-- The commands and the data come from the same script as the main page. -->
-  <script src="/assets/js/app.js?v=unlinked-wallet-v1" defer></script>
+  <script src="/assets/js/app.js?v=active-inactive-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=1" defer></script>
   <script src="/assets/nou/nou.js?v=1" defer></script>
 </head>
@@ -74,8 +74,8 @@
           <div class="mini"><span>Adresa salvată</span><b id="withdrawalAddress">—</b></div>
           <div class="mini"><span>Rețea</span><b id="withdrawalNetwork">—</b></div>
           <div hidden><span id="withdrawalReserveSummary"></span><span id="withdrawalFrequencySummary"></span><span id="withdrawalWalletSummary"></span></div>
-          <button class="btn btn-main wide" type="button" id="withdrawalActivate">Salvează și activează</button>
-          <button class="btn btn-red wide" type="button" id="withdrawalStop" disabled>Oprește retragerea</button>
+          <div class="withdrawal-actions"><button class="btn" type="button" id="withdrawalActivate" aria-pressed="false">Activ</button>
+          <button class="btn" type="button" id="withdrawalStop" aria-pressed="false" disabled>Inactiv</button></div>
         </div>
         <p class="hint" id="withdrawalNotice">Se încarcă starea retragerii…</p>
       </div>

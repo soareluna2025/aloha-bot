@@ -1298,6 +1298,12 @@
     const changed = Boolean(data) && (wallet !== data.wallet || withdrawalReserve.value === "" ||
       Number(withdrawalReserve.value) !== Number(data.reserve_usdc) ||
       withdrawalIntervals[Number(withdrawalFrequency.value)] !== Number(data.interval_hours));
+    // The lit button is the state right now; the other one changes it. A change made while the
+    // automation runs is not in force until it is saved, so the first button says so.
+    const enabled = Boolean(data && data.enabled);
+    $("withdrawalActivate").setAttribute("aria-pressed", String(enabled && !changed));
+    $("withdrawalStop").setAttribute("aria-pressed", String(Boolean(data) && !enabled));
+    text("withdrawalActivate", enabled && changed ? "Salvează" : "Activ");
     $("withdrawalStop").disabled = !data || !data.enabled || withdrawalPending;
     $("withdrawalActivate").disabled = !data || withdrawalPending || wallets[wallet] === null || (data.enabled && !changed);
   }

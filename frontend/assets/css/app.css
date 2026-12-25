@@ -515,3 +515,11 @@ html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
 
 /* WITHDRAWAL — a chosen wallet without an address on the server: the same border, in red. */
 .withdrawal-card .withdrawal-wallet.is-unlinked[data-wallet][aria-pressed="true"]{border:2px solid var(--red)!important;box-shadow:0 0 0 1px var(--red),inset 0 0 0 1px rgba(255,102,114,.22)!important}
+
+/* WITHDRAWAL — Activ / Inactiv: always side by side, the state in force is lit. */
+.withdrawal-card .withdrawal-actions{grid-template-columns:1fr 1fr}
+.withdrawal-card .withdrawal-actions button{min-height:46px;font-size:14px;text-transform:uppercase}
+.withdrawal-card .withdrawal-actions button[aria-pressed="true"]:disabled{opacity:1}
+.withdrawal-card #withdrawalActivate[aria-pressed="true"]{background:var(--ac);color:#00231b}
+.withdrawal-card #withdrawalStop{border-color:var(--red);background:rgba(255,102,114,.08);color:var(--red)}
+.withdrawal-card #withdrawalStop[aria-pressed="true"]{border-color:var(--mu2);background:rgba(138,155,184,.22);color:var(--tx)}
