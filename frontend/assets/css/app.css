@@ -499,6 +499,16 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 html,body{scrollbar-width:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
 
-/* WITHDRAWAL — places for the new wallets; each gets its own image, like Exodus and Wirex. */
-.withdrawal-card .withdrawal-wallet:is([data-wallet="MetaMask"],[data-wallet="Phantom"],[data-wallet="Ledger"],[data-wallet="MEXC"]) .withdrawal-wallet-logo{display:none}
-.withdrawal-card .withdrawal-wallet[aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
+/* WITHDRAWAL — the other destinations: the same card, size and green border as Wirex. */
+.withdrawal-card .withdrawal-wallet[data-wallet="MetaMask"]{background-image:url("/assets/images/metamask-banner.jpeg");background-size:cover;background-position:center}
+.withdrawal-card .withdrawal-wallet[data-wallet="Phantom"]{background-image:url("/assets/images/phantom-banner.jpeg");background-size:cover;background-position:center}
+.withdrawal-card .withdrawal-wallet[data-wallet="Ledger"]{background-image:url("/assets/images/ledger-banner.jpeg");background-size:cover;background-position:center}
+.withdrawal-card .withdrawal-wallet[data-wallet="MEXC"]{background-image:url("/assets/images/mexc-banner.jpeg");background-size:cover;background-position:center}
+.withdrawal-card .withdrawal-wallet[data-wallet="MetaMask"] .withdrawal-wallet-logo,.withdrawal-card .withdrawal-wallet[data-wallet="MetaMask"]>span:last-child,
+.withdrawal-card .withdrawal-wallet[data-wallet="Phantom"] .withdrawal-wallet-logo,.withdrawal-card .withdrawal-wallet[data-wallet="Phantom"]>span:last-child,
+.withdrawal-card .withdrawal-wallet[data-wallet="Ledger"] .withdrawal-wallet-logo,.withdrawal-card .withdrawal-wallet[data-wallet="Ledger"]>span:last-child,
+.withdrawal-card .withdrawal-wallet[data-wallet="MEXC"] .withdrawal-wallet-logo,.withdrawal-card .withdrawal-wallet[data-wallet="MEXC"]>span:last-child{display:none!important}
+.withdrawal-card .withdrawal-wallet[data-wallet="MetaMask"][aria-pressed="true"],
+.withdrawal-card .withdrawal-wallet[data-wallet="Phantom"][aria-pressed="true"],
+.withdrawal-card .withdrawal-wallet[data-wallet="Ledger"][aria-pressed="true"],
+.withdrawal-card .withdrawal-wallet[data-wallet="MEXC"][aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
