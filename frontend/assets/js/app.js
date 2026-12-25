@@ -563,6 +563,10 @@
       const awaitingRedeem = items.find(item => positionSize(item) > 0 && item.redeemable === true &&
         Number(item.current_value ?? item.currentValue ?? 0) > 0) || null;
       const displayed = active || awaitingRedeem;
+      // Money in open bets, next to the wallet balance; empty while it is not known.
+      const inPlay = items.filter(item => positionSize(item) > 0 && (!isTerminalPosition(item) || item === awaitingRedeem))
+        .reduce((sum, item) => sum + Number(item.current_value ?? item.currentValue ?? item.value ?? NaN), 0);
+      $("polymarketBalanceTotal").dataset.inPlay = positions.status === "synced" && Number.isFinite(inPlay) ? inPlay.toFixed(2) : "";
       if (!displayed) {
         if (positionStatus) {
           positionStatus.textContent = positions.status === "synced" ? "" : "NESINCRONIZAT";

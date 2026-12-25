@@ -48,9 +48,26 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .hero{margin-bottom:12px;padding:15px 18px 16px;border-radius:18px;border:1px solid rgba(var(--pk-a),.4);background:linear-gradient(135deg,rgba(var(--pk-a),.13),rgba(var(--pk-b),.05))}
 .hero-value{display:block;margin-top:3px;font-size:38px;font-weight:800;line-height:46px;letter-spacing:-1.2px;overflow-wrap:anywhere}
 .hero p{font-size:14px;color:#dbe4f5}
-.three{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-.three small,.four small{display:block;font-size:12px;font-weight:500;color:var(--mu)}
-.three b{display:block;margin-top:3px;font-size:16px;font-weight:800;white-space:nowrap}
+.sold{position:relative;overflow:hidden;isolation:isolate;padding:22px 16px 16px;border:0;border-radius:24px;text-align:center;background:radial-gradient(120% 90% at 50% 0,#06382f 0%,#02110f 52%,#000 100%);box-shadow:0 14px 30px -24px rgba(var(--pk-a),.5)}
+.sold::before{content:"";position:absolute;inset:0 0 auto;height:150px;z-index:-1;background:url("/assets/nou/valuri.jpg") center/cover no-repeat;opacity:.2;-webkit-mask:linear-gradient(#000,transparent);mask:linear-gradient(#000,transparent)}
+.sold::after{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;background:linear-gradient(150deg,rgba(95,245,214,.75),rgba(var(--pk-a),.14) 38%,rgba(255,255,255,.05) 62%,rgba(var(--pk-a),.45));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.sold-coin{display:block;width:56px;height:56px;margin:0 auto 10px;border-radius:50%;box-shadow:0 0 0 6px rgba(255,255,255,.05),0 0 34px rgba(var(--pk-a),.38)}
+.sold-label{display:block;font-size:13px;font-weight:500;color:#9fb0cf}
+.sold-value{display:block;margin-top:2px;font-size:52px;line-height:58px;font-weight:700;letter-spacing:-2px;white-space:nowrap}
+.sold-value em{font-size:.65em;font-style:normal;letter-spacing:-1px;color:#7f91b3}
+.sold-value small{margin-left:8px;font-size:15px;font-weight:600;letter-spacing:0;color:#9fb0cf}
+.sold-value.is-long{font-size:42px}
+.sold-bar{height:5px;margin:14px 8px 8px;border-radius:3px;overflow:hidden;background:var(--sold-play)}
+.sold{--sold-play:#f5b83d}
+.sold-bar i{display:block;height:100%;background:linear-gradient(90deg,#0fb593,#5ff5d6);transition:width .4s}
+.sold-bar.is-off{background:rgba(255,255,255,.1)}.sold-bar.is-off i{visibility:hidden}
+.sold-split{display:flex;justify-content:space-between;gap:10px;margin:0 8px;font-size:13px;color:#8295b8}
+.sold-split b{color:var(--tx)}.sold-split .is-on b{color:var(--sold-play)}
+.sold-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.sold-tiles>*{padding:10px 4px 11px;border-radius:14px;background:rgba(255,255,255,.045)}
+.sold-tiles small{display:block;font-size:12px;font-weight:500;color:#8295b8;white-space:nowrap}
+.sold-tiles b{display:block;margin-top:4px;font-size:15px;white-space:nowrap}
+.four small{display:block;font-size:12px;font-weight:500;color:var(--mu)}
 .card{display:block;margin-bottom:12px;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
 .four{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:8px;margin-top:9px}
 .four b{display:block;margin-top:2px;font-size:16px;font-weight:800;color:var(--tx);white-space:nowrap}
@@ -217,7 +234,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .login-error{min-height:22px;margin-top:10px;color:var(--red);font-size:14px}
 .toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:auto;padding:13px 15px;border:1px solid rgba(var(--pk-a),.4);border-radius:14px;background:#06120f}
 @media(prefers-reduced-motion:reduce){.min-dot,.chip-live{animation:none}.chev{transition:none}}
-@media(max-width:374px){.hero-value{font-size:32px}.three b,.four b{font-size:14px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
+@media(max-width:374px){.hero-value{font-size:32px}.sold{padding:20px 12px 12px}.sold-value{font-size:44px}.sold-value.is-long{font-size:34px}.sold-tiles{gap:6px}.sold-tiles small{font-size:11px}.sold-tiles b{font-size:13px}.four b{font-size:14px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
 
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
 html,body{scrollbar-width:none}

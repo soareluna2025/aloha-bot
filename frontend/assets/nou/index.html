@@ -10,13 +10,13 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-verde-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-verde-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=7">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=8">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=1" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=2" media="(min-width:1024px)">
   <!-- The commands and the data come from the same script as the main page. -->
-  <script src="/assets/js/app.js?v=no-frequency-text-v1" defer></script>
+  <script src="/assets/js/app.js?v=in-play-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=5" defer></script>
+  <script src="/assets/nou/nou.js?v=6" defer></script>
 </head>
 <body>
   <header class="top">
@@ -33,12 +33,15 @@
         <button class="btn power power-start" id="startButton" type="button" disabled>Pornește</button>
         <button class="btn power power-stop" id="stopButton" type="button" disabled hidden>Oprește</button>
       </div>
-      <div class="hero">
-        <span class="k">Sold total</span>
-        <strong class="hero-value" id="polymarketBalanceTotal">—</strong>
-        <p>Disponibil <b id="polymarketBalanceAvailable">—</b></p>
-        <div class="three"><a href="#operatiuni"><small>Ultimele pariuri</small><b id="homeBets">—</b></a><div><small>Tot contul</small><b class="zero" id="polymarketTotalPnl">—</b></div><a href="#operatiuni"><small>Câștigate</small><b id="homeWins">—</b></a></div>
-        <span id="polymarketAccountState" hidden></span>
+      <div class="hero sold">
+        <img class="sold-coin" src="/assets/nou/usdc.png" alt="" width="56" height="56">
+        <span class="sold-label">Sold total</span>
+        <strong class="sold-value" id="soldValue"><span id="soldWhole">—</span><em id="soldCents"></em><small id="soldUnit"></small></strong>
+        <div class="sold-bar" id="soldBar" aria-hidden="true"><i></i></div>
+        <div class="sold-split"><span><b id="soldFree">—</b> disponibil</span><span id="soldPlay"><b id="soldInPlay">—</b> în pariu</span></div>
+        <div class="sold-tiles"><a href="#operatiuni"><small>Ultimele pariuri</small><b id="homeBets">—</b></a><a href="#operatiuni"><small>Câștigate</small><b id="homeWins">—</b></a><div><small>Tot contul</small><b class="zero" id="polymarketTotalPnl">—</b></div></div>
+        <!-- app.js writes the wallet here; nou.js shows it above together with the open bet. -->
+        <span hidden><span id="polymarketBalanceTotal">—</span><span id="polymarketBalanceAvailable">—</span><span id="polymarketAccountState"></span></span>
       </div>
       <div id="polymarketConnectRow" hidden><button class="btn btn-main wide" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button></div>
       <div class="card position" id="positionCard">

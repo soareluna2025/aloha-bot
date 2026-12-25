@@ -244,6 +244,28 @@
     $("withdrawalRowValue").classList.toggle("on", enabled);
   }
 
+  // The wallet and the money in open bets, on one card: wallet + bets = total.
+  function sold() {
+    const wallet = $("polymarketBalanceTotal"), cash = amountOf(wallet.textContent), free = amountOf($("polymarketBalanceAvailable").textContent);
+    const synced = /\d/.test(wallet.textContent), known = synced && wallet.dataset.inPlay !== "" && wallet.dataset.inPlay != null;
+    const bets = known ? Number(wallet.dataset.inPlay) : 0, total = cash + bets;
+    const available = /\d/.test($("polymarketBalanceAvailable").textContent) ? free : cash;
+    const plain2 = value => value.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const [whole, cents] = synced ? plain2(total).split(",") : ["—", ""];
+    put($("soldWhole"), whole);
+    put($("soldCents"), cents ? "," + cents : "");
+    put($("soldUnit"), synced ? "USDC" : "");
+    $("soldValue").classList.toggle("is-long", whole.length > 5);
+    // A buy order still waiting also holds money: it is not available, so it counts as in play.
+    const playing = Math.max(0, total - available);
+    put($("soldFree"), synced ? plain2(available) : "—");
+    put($("soldInPlay"), known ? plain2(playing) : "—");
+    $("soldPlay").classList.toggle("is-on", known && playing >= 0.01);
+    $("soldBar").classList.toggle("is-off", !synced || total <= 0);
+    const width = (total > 0 ? Math.round(1000 * available / total) / 10 : 0) + "%", bar = $("soldBar").firstElementChild;
+    if (bar.style.width !== width) bar.style.width = width;
+  }
+
   function settings() {
     all("[data-from]").forEach(node => {
       const rule = $(node.dataset.from).closest("[data-setting]"), value = $(node.dataset.from).textContent;
@@ -358,6 +380,7 @@
     homeMatch(list);
     position(list);
     withdrawal();
+    sold();
     settings();
     history();
   }
