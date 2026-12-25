@@ -182,57 +182,44 @@
     return { cards, live, next };
   }
 
+  // Makes "copy" identical to "source" and touches only what differs, so logos and the pulsing dot never restart.
+  function mirror(source, copy) {
+    if (source.nodeType !== 1) { if (copy.nodeValue !== source.nodeValue) copy.nodeValue = source.nodeValue; return; }
+    Array.from(copy.attributes).forEach(({ name }) => { if (!source.hasAttribute(name)) copy.removeAttribute(name); });
+    Array.from(source.attributes).forEach(({ name, value }) => {
+      const wanted = name === "class" ? value.split(/\s+/).filter(item => item !== "is-away").join(" ") : value;
+      if (copy.getAttribute(name) !== wanted) copy.setAttribute(name, wanted);
+    });
+    const from = Array.from(source.childNodes), to = Array.from(copy.childNodes);
+    from.forEach((node, index) => {
+      if (!to[index]) copy.append(node.cloneNode(true));
+      else if (to[index].nodeName !== node.nodeName) to[index].replaceWith(node.cloneNode(true));
+      else mirror(node, to[index]);
+    });
+    to.slice(from.length).forEach(node => node.remove());
+  }
+
+  // The first tab shows the very card from "Meciuri": the live match, otherwise the next one.
+  let homeSource = null;
   function homeMatch({ live, next }) {
     const byKickoff = next.slice().sort((a, b) =>
       Number(a.querySelector(".match-countdown").dataset.kickoff || Infinity) - Number(b.querySelector(".match-countdown").dataset.kickoff || Infinity));
-    const card = live[0] || byKickoff[0];
+    const card = homeSource = live[0] || byKickoff[0] || null;
+    const root = $("homeMatchCard"), copy = root.firstElementChild;
     put($("homeMatchLabel"), live[0] ? (live.length > 1 ? "Meciuri live: " + live.length : "Meci live") : "Următorul meci");
-    put($("homeMatchLambda"), card ? card.querySelector(".match-lambda").textContent : "");
-    $("homeMatchLambda").classList.toggle("is-low", Boolean(card) && card.querySelector(".match-lambda").classList.contains("is-low"));
-    const teams = $("homeMatchTeams");
-    const logoOf = side => { const logo = card.querySelector("." + side + " .match-team-logo"); return logo.hidden ? "" : logo.getAttribute("src") || ""; };
-    const key = card ? ["home", "away"].map(side => teamName(card, side) + "|" + logoOf(side)).join("|") : "";
-    if (teams.dataset.key !== key) {
-      teams.dataset.key = key;
-      teams.replaceChildren();
-      if (!card) teams.textContent = "Niciun meci în listă";
-      else {
-        const side = name => {
-          const node = element("span", "hm-side");
-          if (logoOf(name)) {
-            const logo = element("img");
-            logo.alt = ""; logo.referrerPolicy = "no-referrer"; logo.src = logoOf(name);
-            node.append(logo);
-          }
-          node.append(element("span", "", teamName(card, name)));
-          return node;
-        };
-        const middle = element("span", "hm-mid");
-        middle.append(element("b", "hm-time"), element("small", "hm-info"));
-        teams.append(side("home"), middle, side("away"));
-      }
-    }
-    show($("homeMatchPrices"), Boolean(card));
-    if (!card) return;
-    const minute = card.querySelector(".min-val"), dot = card.querySelector(".min-dot"), price = card.querySelector(".match-price").textContent;
-    put(teams.querySelector(".hm-time"), live[0] ? card.querySelector(".match-score").textContent : card.querySelector(".match-countdown").textContent);
-    teams.classList.toggle("is-live", Boolean(live[0]));
-    const info = teams.querySelector(".hm-info");
-    put(info, live[0] ? (minute ? minute.textContent : "LIVE") : card.querySelector(".match-date-time").textContent);
-    // Same colour as the minute in the match list; the dot turns grey there when no new data arrives.
-    const colour = live[0] && minute ? minute.style.color : "";
-    if (info.style.color !== colour) info.style.color = colour;
-    info.classList.toggle("has-dot", Boolean(live[0] && dot));
-    info.classList.toggle("is-stale", Boolean(live[0] && dot && dot.classList.contains("is-stale")));
-    // The price now, the saved buying limit and the distance between them (above the limit the bot does not buy).
-    const unsaved = !$("saveBuyPriceButton").disabled;
-    const limit = unsaved ? NaN : parseFloat($("maxBuyPriceValue").textContent), gap = Math.round((amountOf(price) - limit) * 100) / 100;
-    const known = price !== "—" && Number.isFinite(gap), cents = value => String(value).replace(".", ",") + "¢";
-    put($("homeMatchPrice"), shortPrice(price));
-    put($("homeMatchLimit"), unsaved ? "nesalvat" : Number.isFinite(limit) ? cents(limit) : "—");
-    put($("homeMatchGap"), known ? (gap > 0 ? "+" : gap < 0 ? "−" : "") + cents(Math.abs(gap)) : "—");
-    $("homeMatchGap").className = !known ? "" : gap > 0 ? "is-over" : "is-hit";
+    show($("homeMatchNone"), !card);
+    if (!card) { if (copy) copy.remove(); return; }
+    if (copy && copy.dataset.matchId === card.dataset.matchId) { mirror(card, copy); return; }
+    const fresh = card.cloneNode(true);
+    fresh.classList.remove("is-away");
+    root.replaceChildren(fresh);
   }
+  // Logos on a hidden tab are not loaded, so a broken one is noticed here first; the original then shows the initials.
+  $("homeMatchCard").addEventListener("error", event => {
+    const side = event.target.closest(".match-side"), name = side && (side.classList.contains("home") ? "home" : "away");
+    const logo = name && homeSource && homeSource.querySelector("." + name + " .match-team-logo");
+    if (logo && !logo.hidden && logo.getAttribute("src") === event.target.getAttribute("src")) logo.dispatchEvent(new Event("error"));
+  }, true);
 
   function position({ live }) {
     const root = $("polymarketOpenPosition");

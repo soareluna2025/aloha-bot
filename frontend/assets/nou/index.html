@@ -10,13 +10,13 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-verde-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-verde-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=6">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=7">
   <!-- Wide screens only; a phone never applies it. -->
   <link rel="stylesheet" href="/assets/nou/laptop.css?v=1" media="(min-width:1024px)">
   <!-- The commands and the data come from the same script as the main page. -->
   <script src="/assets/js/app.js?v=no-frequency-text-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=4" defer></script>
+  <script src="/assets/nou/nou.js?v=5" defer></script>
 </head>
 <body>
   <header class="top">
@@ -47,7 +47,7 @@
         <div id="polymarketOpenPosition"><span class="account-empty">Se așteaptă datele.</span></div>
         <p class="position-none" id="positionNone" hidden>Niciuna acum</p>
       </div>
-      <a class="card home-match" href="#meciuri"><span class="k"><span id="homeMatchLabel">Următorul meci</span><span id="homeMatchLambda"></span></span><span id="homeMatchTeams">Niciun meci în listă</span><span class="three" id="homeMatchPrices" hidden><span><small>Preț Over 0.5</small><b id="homeMatchPrice">—</b></span><span><small>Cumpără la</small><b id="homeMatchLimit">—</b></span><span><small>Diferență</small><b id="homeMatchGap">—</b></span></span></a>
+      <a class="home-match" href="#meciuri"><span class="k" id="homeMatchLabel">Următorul meci</span><div id="homeMatchCard"></div><span class="card" id="homeMatchNone">Niciun meci în listă</span></a>
       <a class="card" href="#setari"><span class="k">Regulile botului</span><span class="four"><span><small>Cumpără la</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>Miză</small><b data-from="stakeCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
     </section>
 

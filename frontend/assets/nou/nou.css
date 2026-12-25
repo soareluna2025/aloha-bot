@@ -66,24 +66,9 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .account-position-metrics span{display:block;margin-bottom:2px;color:var(--mu);font-size:12px;text-transform:lowercase}
 .account-position-metrics span::first-letter{text-transform:uppercase}
 .account-position-delta{font-size:19px;font-weight:800}
-#homeMatchLambda{color:var(--pk);font-weight:800}
-#homeMatchTeams{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start;gap:10px;margin-top:10px;font-weight:700}
-#homeMatchTeams:not([data-key*="|"]){display:block}
-.hm-side{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;text-align:center;font-size:15px;font-weight:800;line-height:19px;overflow-wrap:anywhere}
-.hm-side img{width:48px;height:48px;object-fit:contain}
-.hm-mid{padding-top:3px;text-align:center}
-.hm-time{display:block;font-size:20px;font-weight:800;color:var(--pk);white-space:nowrap}
-.hm-info{display:block;margin-top:3px;font-size:14px;font-weight:700;color:var(--mu);white-space:nowrap}
-.is-live>.hm-mid .hm-time{font-size:36px;line-height:40px;letter-spacing:-.8px;color:var(--tx)}
-.is-live>.hm-mid .hm-info{position:relative;display:inline-flex;align-items:center;gap:6px;height:28px;margin-top:6px;padding:0 11px;border-radius:9px;overflow:hidden;font-size:15px;font-weight:800;color:var(--good)}
-.is-live>.hm-mid .hm-info::after{content:"";position:absolute;inset:0;background:currentColor;opacity:.13}
-.hm-info.has-dot::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-.hm-info.is-stale::before{background:var(--mu)}
-.home-match .three b{font-size:21px;line-height:26px}
-.home-match .three>span:last-child{text-align:right}
-#homeMatchLimit{color:var(--pk)}
-#homeMatchGap.is-over{color:var(--warn)}
-#homeMatchGap.is-hit{color:var(--good)}
+.home-match{display:block;margin:16px 0 12px}
+.home-match>.k{margin:0 4px 8px}
+#homeMatchNone{display:block;margin:0;font-weight:700}
 
 /* Matches: one card per match, days in the row above */
 .days{display:flex;gap:8px;margin:0 -12px 14px;padding:0 12px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
@@ -232,7 +217,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .login-error{min-height:22px;margin-top:10px;color:var(--red);font-size:14px}
 .toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:auto;padding:13px 15px;border:1px solid rgba(var(--pk-a),.4);border-radius:14px;background:#06120f}
 @media(prefers-reduced-motion:reduce){.min-dot,.chip-live{animation:none}.chev{transition:none}}
-@media(max-width:374px){.hero-value{font-size:32px}.three b,.four b{font-size:14px}.home-match .three b{font-size:18px}.hm-side{font-size:12.5px;line-height:16px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
+@media(max-width:374px){.hero-value{font-size:32px}.three b,.four b{font-size:14px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
 
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
 html,body{scrollbar-width:none}
