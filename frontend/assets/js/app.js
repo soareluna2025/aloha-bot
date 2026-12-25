@@ -1224,13 +1224,12 @@
     return new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 2 }).format(amount) + " USDC";
   };
   const withdrawalIntervals = [1, 2, 3, 4, 5, 6, 12, 24];
-  const withdrawalFrequencyValue = $("withdrawalFrequencyValue");
   const updateWithdrawalSummary = () => {
     const hours = withdrawalIntervals[Number(withdrawalFrequency.value)];
     const intervalLabel = "La fiecare " + hours + (hours === 1 ? " oră" : " ore");
     $("withdrawalReserveSummary").textContent = formatWithdrawalAmount(withdrawalReserve.value);
     $("withdrawalFrequencySummary").textContent = intervalLabel;
-    withdrawalFrequencyValue.textContent = intervalLabel;
+    text("withdrawalFrequencyValue", intervalLabel); // only the new interface shows it by the slider
     withdrawalFrequency.setAttribute("aria-valuetext", hours + (hours === 1 ? " oră" : " ore"));
   };
   withdrawalToggle.addEventListener("click", () => {
