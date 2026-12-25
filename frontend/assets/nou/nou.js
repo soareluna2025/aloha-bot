@@ -212,10 +212,26 @@
         teams.append(side("home"), middle, side("away"));
       }
     }
+    show($("homeMatchPrices"), Boolean(card));
     if (!card) return;
-    const minute = card.querySelector(".min-val"), price = card.querySelector(".match-price").textContent;
+    const minute = card.querySelector(".min-val"), dot = card.querySelector(".min-dot"), price = card.querySelector(".match-price").textContent;
     put(teams.querySelector(".hm-time"), live[0] ? card.querySelector(".match-score").textContent : card.querySelector(".match-countdown").textContent);
-    put(teams.querySelector(".hm-info"), [live[0] ? (minute ? minute.textContent : "LIVE") : card.querySelector(".match-date-time").textContent, price === "—" ? "" : price].filter(Boolean).join(" · "));
+    teams.classList.toggle("is-live", Boolean(live[0]));
+    const info = teams.querySelector(".hm-info");
+    put(info, live[0] ? (minute ? minute.textContent : "LIVE") : card.querySelector(".match-date-time").textContent);
+    // Same colour as the minute in the match list; the dot turns grey there when no new data arrives.
+    const colour = live[0] && minute ? minute.style.color : "";
+    if (info.style.color !== colour) info.style.color = colour;
+    info.classList.toggle("has-dot", Boolean(live[0] && dot));
+    info.classList.toggle("is-stale", Boolean(live[0] && dot && dot.classList.contains("is-stale")));
+    // The price now, the saved buying limit and the distance between them (above the limit the bot does not buy).
+    const unsaved = !$("saveBuyPriceButton").disabled;
+    const limit = unsaved ? NaN : parseFloat($("maxBuyPriceValue").textContent), gap = Math.round((amountOf(price) - limit) * 100) / 100;
+    const known = price !== "—" && Number.isFinite(gap), cents = value => String(value).replace(".", ",") + "¢";
+    put($("homeMatchPrice"), shortPrice(price));
+    put($("homeMatchLimit"), unsaved ? "nesalvat" : Number.isFinite(limit) ? cents(limit) : "—");
+    put($("homeMatchGap"), known ? (gap > 0 ? "+" : gap < 0 ? "−" : "") + cents(Math.abs(gap)) : "—");
+    $("homeMatchGap").className = !known ? "" : gap > 0 ? "is-over" : "is-hit";
   }
 
   function position({ live }) {
