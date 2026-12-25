@@ -181,3 +181,5 @@ main{width:min(100%,560px);margin:0 auto;padding:0 18px calc(92px + env(safe-are
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
 html,body{scrollbar-width:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
+
+.withdrawal-wallet.is-unlinked[aria-pressed=true]{border-color:var(--red);color:var(--red)}

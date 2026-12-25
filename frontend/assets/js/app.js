@@ -1247,6 +1247,7 @@
         item.setAttribute("aria-pressed", String(item === button));
       });
       $("withdrawalWalletSummary").textContent = button.dataset.wallet;
+      updateWithdrawalControls();
     });
   });
   let withdrawalDirty = false;
@@ -1259,6 +1260,8 @@
   withdrawalReserve.addEventListener("input", markWithdrawalDirty);
   withdrawalFrequency.addEventListener("input", markWithdrawalDirty);
   document.querySelectorAll(".withdrawal-wallet").forEach(button => button.addEventListener("click", markWithdrawalDirty));
+  withdrawalReserve.addEventListener("input", () => updateWithdrawalControls());
+  withdrawalFrequency.addEventListener("input", () => updateWithdrawalControls());
   // The bar of the closed card counts down to the next automatic check.
   let withdrawalState = null;
   function withdrawalCountdown(data, now) {
@@ -1282,6 +1285,22 @@
     node.classList.toggle("is-soon", shown.soon === true);
   }
   window.setInterval(paintWithdrawalCountdown, 1000);
+  // A wallet without an address on the server is marked and cannot be activated. While the
+  // automation runs, SAVE opens only for a real change, so a stray tap cannot restart the hour.
+  function updateWithdrawalControls() {
+    const data = withdrawalState;
+    const wallets = (data && data.wallets) || {};
+    document.querySelectorAll(".withdrawal-wallet").forEach(button => {
+      button.classList.toggle("is-unlinked", wallets[button.dataset.wallet] === null);
+    });
+    const wallet = selectedWithdrawalWallet();
+    text("withdrawalAddress", (wallet && wallets[wallet]) || "Neconfigurată");
+    const changed = Boolean(data) && (wallet !== data.wallet || withdrawalReserve.value === "" ||
+      Number(withdrawalReserve.value) !== Number(data.reserve_usdc) ||
+      withdrawalIntervals[Number(withdrawalFrequency.value)] !== Number(data.interval_hours));
+    $("withdrawalStop").disabled = !data || !data.enabled || withdrawalPending;
+    $("withdrawalActivate").disabled = !data || withdrawalPending || wallets[wallet] === null || (data.enabled && !changed);
+  }
   function renderWithdrawal(data) {
     if (!data) return;
     withdrawalState = data;
@@ -1298,19 +1317,18 @@
     text("withdrawalSummary", "REAL · " + (data.enabled
       ? formatWithdrawalAmount(data.reserve_usdc) + " · " + data.interval_hours + "h · " + data.wallet
       : "OPRITĂ"));
-    text("withdrawalAddress", data.address_masked || "Neconfigurată");
     text("withdrawalNetwork", data.network + " · " + data.token);
     withdrawalNotice.textContent = "Transfer REAL, de minimum 2 USDC. " + (data.pending_amount_usdc
       ? "În curs: " + data.pending_amount_usdc + " USDC. "
       : "") + (data.last_result
       ? "Ultima verificare: " + data.last_result
       : (data.enabled ? "Prima verificare după intervalul ales." : ""));
-    $("withdrawalStop").disabled = !data.enabled || withdrawalPending;
-    $("withdrawalActivate").disabled = withdrawalPending;
+    updateWithdrawalControls();
   }
   async function sendWithdrawal(path, method, body, done) {
     if (withdrawalPending) return;
     withdrawalPending = true;
+    updateWithdrawalControls();
     try {
       const response = await fetchWithTimeout(API_BASE + path, {
         method, headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),

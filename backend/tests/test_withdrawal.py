@@ -121,6 +121,12 @@ class WithdrawalTests(unittest.TestCase):
                 os.environ[name] = address
                 withdrawal.save(self.db, dict(SETTINGS, wallet=wallet), NOW)
                 self.assertEqual(withdrawal._address(wallet), address)
+                self.assertEqual(withdrawal.status(self.db)["wallets"][wallet], address[:6] + "…" + address[-4:])
+
+    def test_the_card_learns_which_wallets_have_no_address(self):
+        wallets = withdrawal.status(self.db)["wallets"]
+        self.assertEqual(list(wallets), list(withdrawal.WALLETS))
+        self.assertEqual([name for name, address in wallets.items() if address], ["Exodus"])
 
     def test_old_simulation_settings_never_send(self):
         withdrawal.save(self.db, SETTINGS, NOW)

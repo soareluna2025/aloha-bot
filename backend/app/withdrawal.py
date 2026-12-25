@@ -109,16 +109,21 @@ def _address(wallet: str | None) -> str | None:
     return value if bridge.is_address(value) else None
 
 
+def _masked(wallet: str | None) -> str | None:
+    address = _address(wallet)
+    return f"{address[:6]}…{address[-4:]}" if address else None
+
+
 def status(database: Any) -> dict[str, Any]:
     row = _row(database)
-    address = _address(row["wallet"])
     pending = transfers(database, only_open=True, limit=1)
     return {
         "mode": "real",
         "reserve_usdc": row["reserve_usdc"], "interval_hours": row["interval_hours"],
         "wallet": row["wallet"], "enabled": _armed(row),
         "network": "Polygon", "token": "USDC",
-        "address_masked": f"{address[:6]}…{address[-4:]}" if address else None,
+        "address_masked": _masked(row["wallet"]),
+        "wallets": {wallet: _masked(wallet) for wallet in WALLETS},  # None: no address on the server yet
         "next_run_at_utc": row["next_run_at_utc"], "last_run_at_utc": row["last_run_at_utc"],
         "last_result": row["last_result"] if row["armed_mode"] == "real" else None,
         "pending_amount_usdc": pending[0]["amount_usdc"] if pending else None,

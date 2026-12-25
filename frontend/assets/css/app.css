@@ -512,3 +512,6 @@ html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
 .withdrawal-card .withdrawal-wallet[data-wallet="Phantom"][aria-pressed="true"],
 .withdrawal-card .withdrawal-wallet[data-wallet="Ledger"][aria-pressed="true"],
 .withdrawal-card .withdrawal-wallet[data-wallet="MEXC"][aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
+
+/* WITHDRAWAL — a chosen wallet without an address on the server: the same border, in red. */
+.withdrawal-card .withdrawal-wallet.is-unlinked[data-wallet][aria-pressed="true"]{border:2px solid var(--red)!important;box-shadow:0 0 0 1px var(--red),inset 0 0 0 1px rgba(255,102,114,.22)!important}
