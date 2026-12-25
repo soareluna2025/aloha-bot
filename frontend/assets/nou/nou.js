@@ -9,10 +9,14 @@
 
   // Tabs live in the address (#meciuri), so the back gesture works too.
   const pages = all("[data-page]");
+  // On a wide screen (laptop.css) the first tab also shows the matches and the bets beside the summary.
+  const wide = window.matchMedia("(min-width:1024px)");
   function openTab() {
     const wanted = location.hash.slice(1);
     const current = pages.some(page => page.dataset.page === wanted) ? wanted : "acasa";
-    pages.forEach(page => show(page, page.dataset.page === current));
+    const together = wide.matches && current === "acasa";
+    document.body.dataset.tabOpen = current;
+    pages.forEach(page => show(page, page.dataset.page === current || (together && page.dataset.page !== "setari")));
     all("[data-tab]").forEach(tab => {
       if (tab.dataset.tab === current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
@@ -20,6 +24,7 @@
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", openTab);
+  wide.addEventListener("change", openTab);
   openTab();
 
   // These lists are always open here.

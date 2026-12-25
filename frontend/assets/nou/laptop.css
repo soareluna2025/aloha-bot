@@ -1,0 +1,74 @@
+/* Aloha-Bot on a wide screen. Loaded only from 1024px up, so the phone keeps nou.css alone.
+   Menu on the left; the first tab shows the summary, the matches and the bets on one screen. */
+:root{--sb:200px}
+body{padding-left:var(--sb)}
+.top{position:fixed;left:0;top:0;bottom:0;width:var(--sb);height:auto;padding:0;border:0;border-right:1px solid rgba(var(--pk-a),.28);align-items:flex-end;justify-content:center;background:linear-gradient(#000 50%,transparent 85%,rgba(0,0,0,.6)),#000 url("/assets/nou/valuri.jpg") right bottom/auto 240px no-repeat}
+.top-logo{left:0;top:0;bottom:auto;-webkit-mask-image:linear-gradient(90deg,#000 48%,transparent 66%);mask-image:linear-gradient(90deg,#000 48%,transparent 66%)}
+.top::after{content:"";position:absolute;left:0;right:0;top:57px;height:1px;background:rgba(var(--pk-a),.28)}
+.pill{width:calc(var(--sb) - 28px);justify-content:center;margin-bottom:14px}
+.tabs{left:0;right:auto;top:58px;bottom:auto;width:var(--sb);height:auto;flex-direction:column;gap:4px;padding:14px 10px;border:0;border-radius:0;background:none;box-shadow:none}
+.tab,.tab[aria-current]{flex:0 0 46px;justify-content:flex-start;gap:12px;padding:0 13px;border-radius:12px;font-size:15px}
+.tab{color:#a9b6d0}
+.tab span{display:block}
+.tab:hover{background:rgba(255,255,255,.06)}
+.tab[aria-current]{background:linear-gradient(135deg,rgba(var(--pk-a),.24),rgba(var(--pk-b),.12))}
+main{width:min(100%,820px);padding:18px 20px 24px}
+.toast{left:calc(var(--sb) + 20px);right:20px;bottom:20px}
+button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
+*{scrollbar-width:thin;scrollbar-color:rgba(143,160,196,.4) transparent}
+
+/* One line per match: time | home | countdown or score | away | price | lambda */
+.matches{gap:0}
+.days{margin:0 0 6px;padding:0;overflow:visible}
+.days button{flex:0 0 auto;height:40px}
+.next-match,.next-match.is-live{grid-template-columns:58px minmax(0,1fr) 112px minmax(0,1fr) 78px 64px;grid-template-areas:"date home mid away price lam" "date comp comp comp upd upd";gap:1px 12px;min-height:62px;padding:8px 10px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
+.next-match.is-live{border-radius:14px;border:1px solid rgba(255,77,94,.5);background:linear-gradient(135deg,rgba(255,77,94,.12),rgba(var(--pk-b),.04))}
+.match-date{text-align:left}
+.match-side{align-self:center;flex-direction:row;gap:9px}
+.match-side.home{flex-direction:row-reverse;text-align:right}
+.match-side.away{text-align:left}
+.match-crest-row{min-height:0;flex:0 0 auto}
+.match-team-logo{width:26px;height:26px}
+.team-logo-fallback{width:26px;height:26px;font-size:9px}
+.match-competition{text-align:center}
+.match-competition::after{font-size:12px;font-weight:500;line-height:15px}
+.match-center{gap:0}
+.match-score{font-size:20px;line-height:23px}
+.next-match:not(.is-live) .match-score{display:none}
+.match-price{grid-area:price;justify-self:end;font-size:17px;line-height:22px}
+.match-lambda{grid-area:lam;font-size:16px}
+.match-price-updated{grid-area:upd;justify-self:end;max-width:none;text-align:right;white-space:nowrap}
+
+/* The first tab: everything on one screen, each list scrolls on its own */
+@media (min-width:1200px){
+  [data-tab-open=acasa] main{width:100%;height:100vh;display:grid;grid-template-columns:1fr 1.1fr 1fr;grid-template-rows:auto auto auto minmax(0,1fr);gap:0 14px;padding-bottom:18px}
+  [data-tab-open=acasa] [data-page=acasa]{display:contents}
+  [data-tab-open=acasa] main>[hidden]{display:none}
+  #homeAlert,#polymarketConnectRow{grid-column:1/-1}
+  #homeAlert{grid-row:1}
+  [data-tab-open=acasa] .power-card{grid-area:2/1}
+  [data-tab-open=acasa] .hero:not(#betsHero){grid-area:2/2;padding:12px 18px 13px}
+  [data-tab-open=acasa] .hero:not(#betsHero) .hero-value{margin:0;font-size:31px;line-height:38px}
+  [data-tab-open=acasa] .hero:not(#betsHero) .three{margin-top:9px;padding-top:9px}
+  [data-tab-open=acasa] a.card[href="#setari"]{grid-area:2/3;display:flex;flex-direction:column;justify-content:center}
+  [data-tab-open=acasa] .home-match{display:none}
+  [data-tab-open=acasa] .position{grid-area:3/3}
+  [data-tab-open=acasa] [data-page=meciuri]{grid-area:3/1/5/3}
+  [data-tab-open=acasa] [data-page=operatiuni]{grid-area:4/3}
+  [data-tab-open=acasa] [data-page=meciuri],[data-tab-open=acasa] [data-page=operatiuni]{min-height:0;overflow-y:auto;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.03)}
+  [data-tab-open=acasa] .days{position:sticky;top:-12px;z-index:1;margin:-12px -2px 4px;padding:12px 2px 6px;background:#080808}
+  [data-tab-open=acasa] #betsHero{display:none}
+  [data-tab-open=acasa] .bet-group{border:0;border-radius:0;background:none}
+  [data-tab-open=acasa] .bet{padding:10px 4px}
+  [data-tab-open=acasa] #bets .group{margin:12px 4px 2px}
+  [data-tab-open=acasa] #bets .group:first-child{margin-top:0}
+}
+@media (max-width:1199px){[data-tab-open=acasa] [data-page=operatiuni],[data-tab-open=acasa] .home-match{display:none}}
+[data-tab-open=meciuri] main{width:min(100%,1080px)}
+/* Settings: the rules on the left, the rest on the right */
+@media (min-width:1100px){
+  [data-tab-open=setari] main{width:min(100%,1160px)}
+  [data-page=setari]{columns:2;column-gap:36px}
+  [data-page=setari] .group:nth-of-type(2){break-before:column;margin-top:2px}
+  .rule{break-inside:avoid}
+}
