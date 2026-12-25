@@ -41,7 +41,7 @@ from .market_prices import (
     market_prices_enabled, run_market_price_monitor, stream_connected,
 )
 from .bot_note import bot_note
-from . import control_messages, login_guard, notifications, withdrawal
+from . import control_messages, login_guard, notifications, team_links, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
@@ -252,6 +252,8 @@ async def handle_telegram_command(command_text: str, user_id: str, chat_id: str,
 
 
 TELEGRAM.command_handler = handle_telegram_command
+TELEGRAM.keyboard_reader = lambda event_id: team_links.keyboard_for(DB, event_id)
+TELEGRAM.button_handler = lambda data: team_links.handle(DB, data)
 
 
 def _paper_display_number(value: Any, places: int = 2) -> str:

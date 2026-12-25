@@ -45,6 +45,9 @@ class TelegramService:
         self._command_polling_healthy = False
         self._last_command_poll_monotonic: float | None = None
         self._update_callback = None
+        # Optional buttons: which ones a message gets, and what a tap on one of them does.
+        self.keyboard_reader = None
+        self.button_handler = None
         # Optional async reader of the wallet total, used by the SELL message.
         self.balance_reader = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -165,13 +168,16 @@ class TelegramService:
         await self._request("getMe")
         await self._request("getChat", {"chat_id": self.chat_id})
 
-    async def send_message(self, message: str, event_id: str | None = None) -> str | None:
+    async def send_message(self, message: str, event_id: str | None = None,
+                           keyboard: list[list[dict[str, str]]] | None = None) -> str | None:
         text = f"{message}\nRef: {event_id}" if event_id else message
         payload = {
             "chat_id": self.chat_id,
             "text": text[:4000],
             "disable_web_page_preview": True,
         }
+        if keyboard:
+            payload["reply_markup"] = {"inline_keyboard": keyboard}
         if "<b>" in text and "</b>" in text:
             payload["parse_mode"] = "HTML"
         try:
@@ -202,6 +208,43 @@ class TelegramService:
                 LOGGER.warning("Balance for the SELL message is unavailable: %s", type(exc).__name__)
         return with_balance(message, balance)
 
+    def _keyboard(self, event_id: str) -> dict[str, Any]:
+        """Extra arguments for send_message. A failed read only drops the buttons."""
+        if self.keyboard_reader is None or not self.authorized_user_id:
+            return {}
+        try:
+            keyboard = self.keyboard_reader(event_id)
+        except Exception as exc:
+            LOGGER.warning("Telegram buttons unavailable: %s", type(exc).__name__)
+            return {}
+        return {"keyboard": keyboard} if keyboard else {}
+
+    async def _button(self, update_id: int, query: dict[str, Any]) -> None:
+        """One tap on a button, accepted only from the authorized user in the configured chat."""
+        message = query.get("message") if isinstance(query.get("message"), dict) else {}
+        chat_id = str((message.get("chat") or {}).get("id") or "")
+        sender_id = str((query.get("from") or {}).get("id") or "")
+        data = str(query.get("data") or "")
+        allowed = sender_id == self.authorized_user_id and chat_id == self.chat_id
+        self._audit_command("telegram_button_received" if allowed else "telegram_button_refused",
+                            {"update_id": update_id, "data": data[:64]})
+        try:
+            await self._request("answerCallbackQuery", {"callback_query_id": str(query.get("id") or "")})
+        except TelegramRequestError as exc:
+            LOGGER.warning("Telegram button answer failed: %s", exc)  # only the small clock on the button
+        if not allowed or self.button_handler is None:
+            return
+        text, keyboard = await asyncio.to_thread(self.button_handler, data)
+        try:
+            await self._request("editMessageText", {
+                "chat_id": self.chat_id, "message_id": message.get("message_id"), "text": text[:4000],
+                "parse_mode": "HTML", "disable_web_page_preview": True,
+                "reply_markup": {"inline_keyboard": keyboard or []},
+            })
+        except TelegramRequestError as exc:
+            if "not modified" not in str(exc):  # the same button tapped twice
+                await self.send_message(text, keyboard=keyboard)
+
     async def _wait(self, seconds: float) -> None:
         try:
             await asyncio.wait_for(self._stop.wait(), timeout=max(0.1, seconds))
@@ -227,7 +270,7 @@ class TelegramService:
             return 0
         offset = self.database.get_telegram_update_offset()
         data = await self._request("getUpdates", {
-            "offset": offset, "timeout": 0, "allowed_updates": ["message"],
+            "offset": offset, "timeout": 0, "allowed_updates": ["message", "callback_query"],
         })
         updates = data.get("result") if isinstance(data, dict) else None
         if not isinstance(updates, list):
@@ -243,6 +286,15 @@ class TelegramService:
             try:
                 update_id = int(update["update_id"])
             except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(update.get("callback_query"), dict):
+                # Counted first: a tap that fails is repeated by the user, never by a restart.
+                self.database.set_telegram_update_offset(update_id + 1, utc_now())
+                processed += 1
+                try:
+                    await self._button(update_id, update["callback_query"])
+                except Exception as exc:
+                    LOGGER.warning("Telegram button failed: %s", type(exc).__name__)
                 continue
             message = update.get("message") if isinstance(update.get("message"), dict) else {}
             sender = message.get("from") if isinstance(message.get("from"), dict) else {}
@@ -316,7 +368,7 @@ class TelegramService:
                     self._last_command_poll_monotonic = None
                     self._set_connectivity("degraded", f"Telegram command polling failed: {type(exc).__name__}")
                     LOGGER.warning("Telegram command polling failed: %s", exc)
-            await self._wait(5)
+            await self._wait(2)
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -355,7 +407,8 @@ class TelegramService:
                 if self._stop.is_set():
                     break
                 try:
-                    message_id = await self.send_message(await self._complete(notification["message"]))
+                    message_id = await self.send_message(
+                        await self._complete(notification["message"]), **self._keyboard(notification["event_id"]))
                     self.database.mark_telegram_notification_sent(
                         notification["id"], utc_now(), message_id
                     )

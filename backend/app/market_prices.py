@@ -12,7 +12,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
-from . import telegram_texts
+from . import team_links, telegram_texts
 from .market_stream import MarketBookState, MarketStream
 from .match_eligibility import within_selection_window
 from .private_market_data import default_market_data, parse_order_book
@@ -95,6 +95,10 @@ def _notify_names(database: Any, matches: list[dict[str, Any]], results: dict[st
         for learned in result.get("learned_names") or []:
             enqueue(f"live-error:v1:alias:{source_id}:{learned}", telegram_texts.name_learned(title, learned), at)
         if result.get("candidates"):
+            try:
+                team_links.offer(database, match, list(result["candidates"]))
+            except Exception as exc:  # the message matters more than its buttons
+                LOGGER.warning("Link buttons unavailable: %s", type(exc).__name__)
             enqueue(f"live-error:v1:nomatch:{source_id}",
                     telegram_texts.no_event(title, list(result["candidates"])), at)
 

@@ -57,6 +57,11 @@ class AliasStore:
             LOGGER.warning("Team alias not saved: %s", type(exc).__name__)
             return False
 
+    def forget_pair(self, aloha: frozenset[str], polymarket: frozenset[str]) -> int:
+        with closing(self._connect()) as conn, conn:
+            return conn.execute("DELETE FROM team_aliases WHERE aloha_key=? AND polymarket_key=?",
+                                (alias_key(aloha), alias_key(polymarket))).rowcount
+
     def forget(self, aloha: frozenset[str]) -> int:
         with closing(self._connect()) as conn, conn:
             return conn.execute("DELETE FROM team_aliases WHERE aloha_key=?", (alias_key(aloha),)).rowcount

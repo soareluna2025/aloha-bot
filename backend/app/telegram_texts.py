@@ -325,4 +325,5 @@ def name_learned(title: str, learned: str) -> str:
 
 def no_event(title: str, candidates: list[str]) -> str:
     return alert("🔍", "FĂRĂ EVENIMENT POLYMARKET", _bold_match(title), "La aceeași oră există:",
-                 *(f"• {safe(item)}" for item in candidates[:15]))
+                 *(f"• {safe(item)}" for item in candidates[:15]),
+                 "Dacă unul este meciul tău, apasă pe el.")

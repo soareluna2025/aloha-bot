@@ -153,6 +153,39 @@ def _normalize_team(name: str) -> frozenset[str]:
     return frozenset(meaningful or tokens)
 
 
+# Azerbaijani and Turkish letters that Polymarket writes the English way: Şahdağ is Shahdag there.
+# Only a name that really has these letters gets other spellings, so Aston never becomes Ashton.
+_ENGLISH_SOUNDS = {"ş": ("s", "sh"), "ç": ("c", "ch"), "ğ": ("g", "gh")}
+_AZERBAIJANI_SOUNDS = {"ə": ("a", "e"), "x": ("x", "kh"), "c": ("c", "j")}
+MAX_SPELLINGS = 16
+
+
+@lru_cache(maxsize=10_000)
+def _spellings(name: str) -> tuple[frozenset[str], ...]:
+    text = unicodedata.normalize("NFC", name).casefold()
+    sounds = dict(_ENGLISH_SOUNDS)
+    if "ə" in text:
+        sounds.update(_AZERBAIJANI_SOUNDS)
+    texts = [text]
+    for letter, options in sounds.items():
+        if letter in text and len(texts) * len(options) <= MAX_SPELLINGS:
+            texts = [item.replace(letter, option) for option in options for item in texts]
+    return tuple(dict.fromkeys([_normalize_team(name), *map(_normalize_team, texts)]))
+
+
+def spellings(name: Any) -> tuple[frozenset[str], ...]:
+    """The name as written first, then its English spellings."""
+    return _spellings(str(name or ""))
+
+
+def name_matches(ours: str, theirs: str) -> bool:
+    return any(_sets_match(item, normalize_team(theirs)) for item in spellings(ours))
+
+
+def shares_word(ours: str, theirs: str) -> bool:
+    return any(_shares_distinctive_word(item, normalize_team(theirs)) for item in spellings(ours))
+
+
 def _text_tokens(text: str) -> frozenset[str]:
     return normalize_team(text)
 
@@ -268,19 +301,21 @@ def _known_name(name, side, aliases):
     return _sets_match(name, side) or side in aliases.get(alias_key(name), ())
 
 
-def _strict_order(home, away, sides, aliases):
+def _strict_order(homes, aways, sides, aliases):
+    """``homes`` and ``aways`` are the spellings of each team; any of them may match its side."""
     for first, second in (sides, sides[::-1]):
-        if _known_name(home, first, aliases) and _known_name(away, second, aliases):
+        if (any(_known_name(home, first, aliases) for home in homes)
+                and any(_known_name(away, second, aliases) for away in aways)):
             return first, second
     return None
 
 
-def _anchor_order(home, away, sides):
+def _anchor_order(homes, aways, sides):
     for first, second in (sides, sides[::-1]):
-        if _squad(home) != _squad(first) or _squad(away) != _squad(second):
+        if _squad(homes[0]) != _squad(first) or _squad(aways[0]) != _squad(second):
             continue
-        if ((home == first and _shares_distinctive_word(away, second))
-                or (away == second and _shares_distinctive_word(home, first))):
+        if ((first in homes and any(_shares_distinctive_word(away, second) for away in aways))
+                or (second in aways and any(_shares_distinctive_word(home, first) for home in homes))):
             return first, second
     return None
 
@@ -293,6 +328,8 @@ def find_event_for_match(match, events, aliases=None):
     aliases = aliases or {}
     home = normalize_team((match.get("home_team") or {}).get("name"))
     away = normalize_team((match.get("away_team") or {}).get("name"))
+    homes = spellings((match.get("home_team") or {}).get("name"))
+    aways = spellings((match.get("away_team") or {}).get("name"))
     kickoff = _timestamp(match.get("kickoff_utc"))
     if not home or not away or kickoff is None:
         return None, "match_identity_incomplete"
@@ -304,15 +341,16 @@ def find_event_for_match(match, events, aliases=None):
         sides = _event_sides(event)
         if sides is None:
             tokens = _text_tokens(_event_text(event))
-            if _sets_match(home, tokens) and _sets_match(away, tokens):
+            if (any(_sets_match(item, tokens) for item in homes)
+                    and any(_sets_match(item, tokens) for item in aways)):
                 groups.setdefault(_slug_base(event), []).append(event)
             continue
-        found = _strict_order(home, away, sides, aliases)
+        found = _strict_order(homes, aways, sides, aliases)
         if found:
             groups.setdefault(_slug_base(event), []).append(event)
             order[_slug_base(event)] = found
         elif abs(start - kickoff) <= ANCHOR_START_TOLERANCE:
-            found = _anchor_order(home, away, sides)
+            found = _anchor_order(homes, aways, sides)
             if found:
                 anchored.setdefault(_slug_base(event), []).append(event)
                 order[_slug_base(event)] = found
@@ -337,8 +375,8 @@ def same_time_candidates(match, events, limit=5):
     kickoff = _timestamp(match.get("kickoff_utc"))
     if kickoff is None:
         return []
-    ours = normalize_team((match.get("home_team") or {}).get("name")) | normalize_team(
-        (match.get("away_team") or {}).get("name"))
+    ours = frozenset().union(*spellings((match.get("home_team") or {}).get("name")),
+                             *spellings((match.get("away_team") or {}).get("name")))
     scored = {}
     for event in events:
         start = _event_start(event)
