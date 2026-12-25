@@ -19,6 +19,10 @@ def change(asset, value):
         {"asset_id": asset, "side": "BUY", "price": "0.40", "size": "5", "sequence": {"epoch": "e", "value": value}}]}}
 
 
+def best_ask(asset, ask):
+    return {"type": "best_bid_ask", "payload": {"asset_id": asset, "best_ask": ask}}
+
+
 class Handle:
     dropped = 0
 
@@ -102,6 +106,27 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.25)
         self.assertEqual(["a"], self.priced())
         self.assertEqual(2, len(venue.handles["a"]))
+
+    async def test_a_price_that_arrives_in_two_messages_needs_no_new_subscription(self):
+        venue = Venue()
+        await self.start(["a", "b"], venue, settle_timeout=0.05)
+        handle, = venue.handles["a"]
+        handle.queue.put_nowait(best_ask("a", "0.88"))
+        await asyncio.sleep(0.01)
+        self.assertEqual(["b"], self.priced())  # never the old price while the new one is on its way
+        handle.queue.put_nowait({"type": "price_change", "payload": {"price_changes": [
+            {"asset_id": "a", "side": "SELL", "price": "0.88", "size": "5", "sequence": {"epoch": "e", "value": 101}}]}})
+        await asyncio.sleep(0.15)
+        self.assertEqual("0.88", self.state.snapshot("a", T0)["book"]["best_ask"])
+        self.assertEqual(1, len(venue.handles["a"]))
+
+    async def test_a_price_that_is_never_explained_renews_only_that_market(self):
+        venue = Venue()
+        await self.start(["a", "b"], venue, settle_timeout=0.05)
+        venue.handles["a"][0].queue.put_nowait(best_ask("a", "0.88"))
+        await asyncio.sleep(0.2)
+        self.assertEqual((2, 1), (len(venue.handles["a"]), len(venue.handles["b"])))
+        self.assertEqual(["a", "b"], self.priced())
 
     async def test_changes_before_the_first_book_are_skipped(self):
         venue = Venue(silent=["a"])

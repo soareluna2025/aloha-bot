@@ -130,8 +130,23 @@ class BookRulesTests(unittest.TestCase):
         self.assertEqual(state.apply(ok, T0 + timedelta(seconds=10)), set())
         self.assertTrue(state.snapshot(ASSET, T0 + timedelta(seconds=20))["quote_valid"])
         bad = {"type": "best_bid_ask", "payload": {"asset_id": ASSET, "best_ask": "0.80"}}
-        self.assertEqual(state.apply(bad, T0), {ASSET})
-        self.assertEqual(state.snapshot(ASSET, T0)["reason"], "best_ask_mismatch")
+        self.assertEqual(state.apply(bad, T0), set())
+        # No quote until the levels explain the announced price ...
+        self.assertEqual(state.snapshot(ASSET, T0)["reason"], "best_ask_settling")
+        state.apply(change("0.82", "5", sequence=seq(11)), T0)
+        self.assertFalse(state.snapshot(ASSET, T0)["quote_valid"])
+        # ... and the right one as soon as they do.
+        state.apply(change("0.80", "5", sequence=seq(12)), T0)
+        snap = state.snapshot(ASSET, T0)
+        self.assertTrue(snap["quote_valid"])
+        self.assertEqual(snap["book"]["best_ask"], "0.80")
+
+    def test_rest_does_not_judge_a_book_that_is_about_to_change(self):
+        state = fresh_state()
+        state.apply({"type": "best_bid_ask", "payload": {"asset_id": ASSET, "best_ask": "0.80"}}, T0)
+        rest = {"depth_valid": True, "tick_size": "0.001", "asks": [{"price": "0.80", "size": "5"}]}
+        self.assertFalse(state.reconcile(ASSET, rest, T0))
+        self.assertEqual(state.snapshot(ASSET, T0)["reason"], "best_ask_settling")
 
     def test_resolved_market_is_permanently_invalid(self):
         state = fresh_state()

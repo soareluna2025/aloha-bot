@@ -11,8 +11,10 @@ subscription handle that is an async iterator with an idempotent ``close()`` and
 * ``OrderBookSequence(epoch, value)``: value must be exactly previous + 1 inside one
   epoch; a skipped value, a new epoch or a missing sequence on a book that has one
   marks the book invalid and asks for a resubscribe (fresh snapshot);
-* a ``best_bid_ask`` that disagrees with the book, a ``market_resolved`` event, dropped
-  events or a lost connection invalidate the book;
+* a ``best_bid_ask`` may arrive just before the ``price_change`` it belongs to: until the
+  two agree there is no quote, and if they still disagree after a moment the market is
+  resubscribed;
+* a ``market_resolved`` event, dropped events or a lost connection invalidate the book;
 * a quote is valid only while it was confirmed by an event or by a REST reconciliation
   no longer than ``max_age_seconds`` ago (default 15 s, the planner's own limit). A
   quiet market therefore needs periodic reconciliation, never a silent assumption.
@@ -41,6 +43,8 @@ QUICK_RESYNC_SECONDS = 0.2
 FOLLOW_SECONDS = 0.1
 RECONCILE_PARALLEL = 5
 REPORT_SECONDS = 60.0
+# How long a best ask may wait for the price change that explains it.
+SETTLE_SECONDS = 0.5
 
 LOGGER = logging.getLogger("uvicorn.error")  # the only logger whose INFO lines reach the journal
 
@@ -88,6 +92,9 @@ class _Book:
         self.sequence: tuple[str, int] | None = None
         self.confirmed_at: datetime | None = None
         self.invalid: str | None = "no_snapshot"
+        self.expected_ask: Decimal | None = None  # announced, not yet explained by the levels
+        self.waits = 0  # how many times a best ask had to wait
+        self.settled = 0  # and how many of those were explained
 
 
 class MarketBookState:
@@ -124,6 +131,14 @@ class MarketBookState:
         """Why the book cannot be used; None while it can."""
         book = self._books.get(str(asset_id))
         return None if book is None else book.invalid
+
+    def settling(self, asset_id: str) -> int | None:
+        """The number of the current wait: a best ask was announced, the levels do not show it yet."""
+        book = self._books.get(str(asset_id))
+        return book.waits if book is not None and book.invalid is None and book.expected_ask is not None else None
+
+    def settled(self) -> int:
+        return sum(book.settled for book in self._books.values())
 
     def has_book(self, asset_id: str) -> bool:
         book = self._books.get(str(asset_id))
@@ -172,7 +187,7 @@ class MarketBookState:
             return {asset_id}
         book.asks, book.tick = asks, tick
         book.sequence = _sequence(payload.get("sequence"))
-        book.confirmed_at, book.invalid = now, None
+        book.confirmed_at, book.invalid, book.expected_ask = now, None, None
         return set()
 
     def _on_price_change(self, payload: dict[str, Any], now: datetime) -> set[str]:
@@ -211,6 +226,9 @@ class MarketBookState:
                 else:
                     book.asks[price] = size
             book.confirmed_at = now
+            if book.expected_ask is not None and book.asks and min(book.asks) == book.expected_ask:
+                book.expected_ask = None
+                book.settled += 1
         return resync
 
     def _on_best_bid_ask(self, payload: dict[str, Any], now: datetime) -> set[str]:
@@ -220,8 +238,13 @@ class MarketBookState:
         if book is None or book.invalid is not None or ask is None:
             return set()
         if not book.asks or min(book.asks) != ask:
-            book.invalid, book.sequence = "best_ask_mismatch", None
-            return {asset_id}
+            if book.expected_ask is None:
+                book.waits += 1
+            book.expected_ask = ask
+            return set()
+        if book.expected_ask is not None:
+            book.expected_ask = None
+            book.settled += 1
         book.confirmed_at = now
         return set()
 
@@ -243,6 +266,8 @@ class MarketBookState:
             # An invalid book is only rebuilt from its own fresh stream snapshot: REST
             # data of unknown ordering must not be mixed with later stream updates.
             return False
+        if book.expected_ask is not None:
+            return False  # the levels are about to change; the next pass judges them
         if not book.asks or min(book.asks) != min(asks) or book.tick != tick:
             book.invalid, book.sequence = "rest_mismatch", None
             return False
@@ -258,6 +283,8 @@ class MarketBookState:
             return {"quote_valid": False, "quote_connection": None, "quote_confirmed_at_utc": None,
                     "reason": "asset_not_tracked", "book": empty}
         reason = book.invalid
+        if reason is None and book.expected_ask is not None:
+            reason = "best_ask_settling"
         if reason is None and not book.asks:
             reason = "no_asks"
         if reason is None and (book.confirmed_at is None or now - book.confirmed_at > self.max_age):
@@ -329,6 +356,7 @@ class MarketStream:
         reconcile_seconds: float = 8.0,
         on_update: Callable[[], Awaitable[Any]] | None = None,
         snapshot_timeout: float = SNAPSHOT_TIMEOUT_SECONDS,
+        settle_timeout: float = SETTLE_SECONDS,
         name: str = "",
     ) -> None:
         self._client = client
@@ -340,6 +368,7 @@ class MarketStream:
         self._reconcile_seconds = reconcile_seconds
         self._on_update = on_update
         self._snapshot_timeout = snapshot_timeout
+        self._settle_timeout = settle_timeout
         self._name = name
         self._open: set[str] = set()
         self._resync: dict[str, asyncio.Event] = {}
@@ -410,7 +439,8 @@ class MarketStream:
             self._open.add(asset_id)
             booked = asyncio.Event()
             guards = [asyncio.create_task(self._close_when(resync, handle)),
-                      asyncio.create_task(self._close_without_book(booked, handle))]
+                      asyncio.create_task(self._close_without_book(booked, handle)),
+                      asyncio.create_task(self._close_unsettled(asset_id, handle))]
             dropped = int(getattr(handle, "dropped", 0) or 0)
             async for event in handle:
                 needs_book = self._state.apply(event, self._clock())
@@ -436,6 +466,8 @@ class MarketStream:
                     reason = "rest_mismatch"
                 elif not has_book:
                     reason = "no_snapshot"
+                elif self._state.settling(asset_id) is not None:
+                    reason = "best_ask_mismatch"
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # connection lost, rejected, timed out ...
@@ -462,6 +494,21 @@ class MarketStream:
             with contextlib.suppress(Exception):
                 await handle.close()
 
+    async def _close_unsettled(self, asset_id: str, handle: Any) -> None:
+        loop = asyncio.get_running_loop()
+        current, since = None, 0.0
+        while True:
+            await asyncio.sleep(self._settle_timeout / 5)
+            wait = self._state.settling(asset_id)
+            if wait != current:  # none, or a new one: every wait has its own time
+                current, since = wait, loop.time()
+            elif wait is None:
+                continue
+            elif loop.time() - since >= self._settle_timeout:
+                with contextlib.suppress(Exception):
+                    await handle.close()
+                return
+
     async def _reconcile_loop(self, stop: asyncio.Event) -> None:
         assert self._reconcile_book is not None
         # A few at a time: one by one, a long list takes longer than the 15 s freshness limit.
@@ -485,16 +532,19 @@ class MarketStream:
 
     async def _report_loop(self, stop: asyncio.Event) -> None:
         """One log line a minute, only when some market had to be resubscribed."""
+        before = 0
         while not stop.is_set():
             await self._sleep(stop, REPORT_SECONDS)
+            settled = self._state.settled()
+            waited, before = max(0, settled - before), settled
             if not self._reasons:
                 continue
             reasons, self._reasons = self._reasons, Counter()
             now, assets = self._clock(), self._state.tracked()
             ready = sum(self._state.snapshot(asset, now)["quote_valid"] is True for asset in assets)
-            LOGGER.info("Live prices%s: %d resubscribed in the last minute (%s); %d of %d markets have a price",
+            LOGGER.info("Live prices%s: %d resubscribed in the last minute (%s), %d price moves settled; %d of %d markets have a price",
                         f" [{self._name}]" if self._name else "", sum(reasons.values()),
-                        ", ".join(f"{reason} {count}" for reason, count in reasons.most_common()), ready, len(assets))
+                        ", ".join(f"{reason} {count}" for reason, count in reasons.most_common()), waited, ready, len(assets))
 
     @staticmethod
     async def _sleep(stop: asyncio.Event, seconds: float) -> None:
