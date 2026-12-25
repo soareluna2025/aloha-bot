@@ -262,23 +262,33 @@ class LiveTradingEngine:
         # A client without a stream (test doubles) keeps the REST quote; the real one always has it.
         if not assets or (self.market_stream_factory is MarketStream and not hasattr(sdk, "subscribe")):
             return markets
-        if assets != self._market_stream_assets or self._market_stream_task is None or self._market_stream_task.done():
+        if self._market_stream_task is None or self._market_stream_task.done():
             await self._stop_market_stream()
             state = MarketBookState(list(assets))
+            added = set(assets)
             stop = asyncio.Event()
             async def reconcile(asset_id):
                 raw = await sdk.get_order_book(asset_id=asset_id)
                 return parse_order_book(raw, datetime.now(timezone.utc))
-            stream = self.market_stream_factory(sdk, state, reconcile_book=reconcile)
+            stream = self.market_stream_factory(sdk, state, reconcile_book=reconcile, name="cumpărare")
             self._market_stream_state = state
             self._market_stream_stop = stop
             self._market_stream_assets = assets
             self._market_stream_task = asyncio.create_task(stream.run(stop))
-        state = self._market_stream_state
+        else:
+            # A match that starts, scores or ends changes the list: the others keep their live price.
+            state = self._market_stream_state
+            added = set(assets) - set(self._market_stream_assets)
+            for asset in set(self._market_stream_assets) - set(assets):
+                state.untrack(asset)
+            for asset in added:
+                state.track(asset)
+            self._market_stream_assets = assets
         snapshots = {}
         for attempt in range(20):
             snapshots = {asset: state.snapshot(asset, datetime.now(timezone.utc)) for asset in assets}
-            if all(item.get("quote_valid") is True for item in snapshots.values()):
+            # Only a new market is waited for: one without a price must not slow down the others.
+            if all(snapshots[asset].get("quote_valid") is True for asset in added):
                 break
             if attempt < 19:
                 await asyncio.sleep(0.05)

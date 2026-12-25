@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import logging
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Awaitable, Callable
@@ -32,6 +34,15 @@ from .private_market_data import _iso, to_plain
 
 MAX_QUOTE_AGE_SECONDS = 15
 DEFAULT_RECONNECT_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
+SNAPSHOT_TIMEOUT_SECONDS = 10.0
+# A market that worked at least this long is resubscribed almost at once.
+STEADY_SECONDS = 10.0
+QUICK_RESYNC_SECONDS = 0.2
+FOLLOW_SECONDS = 0.1
+RECONCILE_PARALLEL = 5
+REPORT_SECONDS = 60.0
+
+LOGGER = logging.getLogger("uvicorn.error")  # the only logger whose INFO lines reach the journal
 
 
 def _dec(value: Any) -> Decimal | None:
@@ -100,6 +111,23 @@ class MarketBookState:
         for book in self._books.values():
             book.invalid = reason
             book.sequence = None
+
+    def invalidate(self, asset_id: str, reason: str) -> None:
+        book = self._books.get(str(asset_id))
+        if book is not None and book.invalid != "market_resolved":
+            book.invalid, book.sequence = reason, None
+
+    def book(self, asset_id: str) -> _Book | None:
+        return self._books.get(str(asset_id))
+
+    def reason(self, asset_id: str) -> str | None:
+        """Why the book cannot be used; None while it can."""
+        book = self._books.get(str(asset_id))
+        return None if book is None else book.invalid
+
+    def has_book(self, asset_id: str) -> bool:
+        book = self._books.get(str(asset_id))
+        return book is not None and book.invalid is None
 
     # ------------------------------------------------------------------ events
     def apply(self, event: Any, now: datetime) -> set[str]:
@@ -277,7 +305,12 @@ def _default_spec_factory(asset_ids: list[str]) -> Any:
 
 
 class MarketStream:
-    """Keeps one subscription alive, feeds ``MarketBookState`` and reconciles via REST.
+    """Keeps one subscription PER MARKET alive, feeds ``MarketBookState`` and reconciles via REST.
+
+    The SDK multiplexes every subscription onto one socket and Polymarket sends a full book
+    whenever an outcome is added, so a gap, a mismatch or a lost handle in one market is
+    repaired by resubscribing that market alone; the prices of the others never stop.
+    Markets tracked or untracked in the state while running are followed without a restart.
 
     ``reconcile_book`` is an optional async callable ``asset_id -> parsed REST book``
     (same shape as ``parse_order_book``). It runs every ``reconcile_seconds`` for each
@@ -295,6 +328,8 @@ class MarketStream:
         reconcile_book: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
         reconcile_seconds: float = 8.0,
         on_update: Callable[[], Awaitable[Any]] | None = None,
+        snapshot_timeout: float = SNAPSHOT_TIMEOUT_SECONDS,
+        name: str = "",
     ) -> None:
         self._client = client
         self._state = state
@@ -304,51 +339,85 @@ class MarketStream:
         self._reconcile_book = reconcile_book
         self._reconcile_seconds = reconcile_seconds
         self._on_update = on_update
-        self.connected = False
+        self._snapshot_timeout = snapshot_timeout
+        self._name = name
+        self._open: set[str] = set()
+        self._resync: dict[str, asyncio.Event] = {}
+        self._reasons: Counter[str] = Counter()
         self.last_error: str | None = None
         self.reconnects = 0
-        self._resync_requested = asyncio.Event()
+
+    @property
+    def connected(self) -> bool:
+        """At least one market has a live subscription."""
+        return bool(self._open)
 
     async def run(self, stop: asyncio.Event) -> None:
         reconciler = (asyncio.create_task(self._reconcile_loop(stop)) if self._reconcile_book else None)
-        attempt = 0
+        reporter = asyncio.create_task(self._report_loop(stop))
+        markets: dict[str, tuple[object, asyncio.Task]] = {}
         try:
             while not stop.is_set():
-                assets = self._state.tracked()
-                if not assets:
-                    await self._sleep(stop, 1.0)
-                    continue
-                healthy = await self._session(assets, stop)
-                self._resync_requested.clear()
-                self.connected = False
-                self._state.invalidate_all(self.last_error or "stream_ended")
-                if stop.is_set():
-                    break
-                attempt = 0 if healthy else attempt + 1
-                self.reconnects += 1
-                await self._sleep(stop, self._delays[min(attempt, len(self._delays) - 1)])
+                # A market untracked and tracked again has a new, empty book: it needs a new subscription.
+                wanted = {asset: self._state.book(asset) for asset in self._state.tracked()}
+                await self._end([markets.pop(asset)[1] for asset in list(markets)
+                                 if markets[asset][0] is not wanted.get(asset) or markets[asset][1].done()])
+                for asset, book in wanted.items():
+                    if asset not in markets:
+                        markets[asset] = (book, asyncio.create_task(self._follow(asset, stop)))
+                await self._sleep(stop, FOLLOW_SECONDS)
         finally:
-            if reconciler is not None:
-                reconciler.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await reconciler
+            await self._end([*(task for _, task in markets.values()), reporter, *([reconciler] if reconciler else [])])
+            self._open.clear()
+            self._state.invalidate_all(self.last_error or "stream_ended")
 
-    async def _session(self, assets: list[str], stop: asyncio.Event) -> bool:
-        """One subscription. True when it delivered at least one usable event."""
-        delivered = False
+    @staticmethod
+    async def _end(tasks: list[asyncio.Task]) -> None:
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _follow(self, asset_id: str, stop: asyncio.Event) -> None:
+        """Keeps one market subscribed until it is untracked or the stream stops."""
+        loop = asyncio.get_running_loop()
+        attempt = 0
+        while not stop.is_set():
+            started = loop.time()
+            delivered, reason = await self._session(asset_id)
+            self._state.invalidate(asset_id, reason)
+            if stop.is_set():
+                return
+            self.last_error = reason
+            self.reconnects += 1
+            self._reasons[reason] += 1
+            attempt = 0 if delivered else attempt + 1
+            delay = self._delays[min(attempt, len(self._delays) - 1)]
+            if delivered and loop.time() - started >= STEADY_SECONDS:
+                delay = min(delay, QUICK_RESYNC_SECONDS)  # it was working: only a fresh book is needed
+            await self._sleep(stop, delay)
+
+    async def _session(self, asset_id: str) -> tuple[bool, str]:
+        """One subscription of one market: (delivered at least one event, why it ended)."""
+        delivered = has_book = False
+        reason = "stream_ended"
         handle = None
-        closer = None
-        resync_closer = None
+        resync = self._resync[asset_id] = asyncio.Event()
+        guards: list[asyncio.Task] = []
         try:
-            result = self._client.subscribe(self._spec_factory(assets))
+            result = self._client.subscribe(self._spec_factory([asset_id]))
             handle = await result if inspect.isawaitable(result) else result
-            self.connected, self.last_error = True, None
-            closer = asyncio.create_task(self._close_on_stop(stop, handle))
-            resync_closer = asyncio.create_task(self._close_on_resync(self._resync_requested, handle))
+            self._open.add(asset_id)
+            booked = asyncio.Event()
+            guards = [asyncio.create_task(self._close_when(resync, handle)),
+                      asyncio.create_task(self._close_without_book(booked, handle))]
             dropped = int(getattr(handle, "dropped", 0) or 0)
             async for event in handle:
-                resync = self._state.apply(event, self._clock())
+                needs_book = self._state.apply(event, self._clock())
                 delivered = True
+                if not has_book and self._state.has_book(asset_id):
+                    has_book = True
+                    booked.set()
                 if self._on_update is not None:
                     try:
                         await self._on_update()
@@ -356,55 +425,76 @@ class MarketStream:
                         self.last_error = f"update:{type(exc).__name__}"
                 now_dropped = int(getattr(handle, "dropped", 0) or 0)
                 if now_dropped > dropped:
-                    self.last_error = "events_dropped"
+                    reason = "events_dropped"
                     break
-                if resync:
-                    self.last_error = "resync_requested"
+                # Changes that arrive before this subscription's own snapshot are simply skipped.
+                if has_book and asset_id in needs_book:
+                    reason = self._state.reason(asset_id) or "resync_requested"
                     break
+            else:
+                if resync.is_set():
+                    reason = "rest_mismatch"
+                elif not has_book:
+                    reason = "no_snapshot"
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # connection lost, rejected, timed out ...
-            self.last_error = f"{type(exc).__name__}"
+            reason = type(exc).__name__
         finally:
-            if closer is not None:
-                closer.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await closer
-            if resync_closer is not None:
-                resync_closer.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await resync_closer
+            self._open.discard(asset_id)
+            for guard in guards:
+                guard.cancel()
             if handle is not None:
                 with contextlib.suppress(Exception):
                     await handle.close()
-        return delivered
+        return delivered, reason
 
-    async def _close_on_resync(self, requested: asyncio.Event, handle: Any) -> None:
+    @staticmethod
+    async def _close_when(requested: asyncio.Event, handle: Any) -> None:
         await requested.wait()
         with contextlib.suppress(Exception):
             await handle.close()
 
-    async def _close_on_stop(self, stop: asyncio.Event, handle: Any) -> None:
-        await stop.wait()
-        with contextlib.suppress(Exception):
-            await handle.close()
+    async def _close_without_book(self, booked: asyncio.Event, handle: Any) -> None:
+        try:
+            await asyncio.wait_for(booked.wait(), timeout=self._snapshot_timeout)
+        except asyncio.TimeoutError:
+            with contextlib.suppress(Exception):
+                await handle.close()
 
     async def _reconcile_loop(self, stop: asyncio.Event) -> None:
         assert self._reconcile_book is not None
-        while not stop.is_set():
-            for asset_id in self._state.tracked():
-                if stop.is_set():
-                    return
+        # A few at a time: one by one, a long list takes longer than the 15 s freshness limit.
+        limit = asyncio.Semaphore(RECONCILE_PARALLEL)
+
+        async def confirm(asset_id: str) -> None:
+            async with limit:
                 try:
                     rest_book = await self._reconcile_book(asset_id)
                     synced = self._state.reconcile(asset_id, rest_book, self._clock())
-                    if not synced and self._state.snapshot(asset_id, self._clock()).get("reason") == "rest_mismatch":
-                        self._resync_requested.set()
+                    if not synced and self._state.reason(asset_id) == "rest_mismatch" and asset_id in self._resync:
+                        self._resync[asset_id].set()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
                     self.last_error = f"reconcile:{type(exc).__name__}"
+
+        while not stop.is_set():
+            await asyncio.gather(*(confirm(asset_id) for asset_id in self._state.tracked()))
             await self._sleep(stop, self._reconcile_seconds)
+
+    async def _report_loop(self, stop: asyncio.Event) -> None:
+        """One log line a minute, only when some market had to be resubscribed."""
+        while not stop.is_set():
+            await self._sleep(stop, REPORT_SECONDS)
+            if not self._reasons:
+                continue
+            reasons, self._reasons = self._reasons, Counter()
+            now, assets = self._clock(), self._state.tracked()
+            ready = sum(self._state.snapshot(asset, now)["quote_valid"] is True for asset in assets)
+            LOGGER.info("Live prices%s: %d resubscribed in the last minute (%s); %d of %d markets have a price",
+                        f" [{self._name}]" if self._name else "", sum(reasons.values()),
+                        ", ".join(f"{reason} {count}" for reason, count in reasons.most_common()), ready, len(assets))
 
     @staticmethod
     async def _sleep(stop: asyncio.Event, seconds: float) -> None:

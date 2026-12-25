@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -131,6 +132,32 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
                 await engine._maybe_buy(self.sdk, self.now, self.stamp)
                 self.assertFalse(engine.last_entry_decisions["1001"]["eligible"])
                 self.assertEqual(self.sdk.post_calls, [])
+
+    async def test_a_match_that_ends_does_not_restart_the_prices_of_the_others(self):
+        started = []
+
+        def factory(sdk, state, **kwargs):
+            started.append(state)
+            return FakeMarketStream(state, self.now, "0.86")
+        engine = self.engine(FakeMarketData({}), market_stream_factory=factory)
+        one = {**matched_market(self.stamp), "yes_asset_id": "111"}
+        two = {**matched_market(self.stamp), "yes_asset_id": "222"}
+        await engine._markets_with_websocket(self.sdk, {"1": one, "2": two}, self.now)
+        markets = await engine._markets_with_websocket(self.sdk, {"1": one}, self.now)
+        self.assertEqual(1, len(started))
+        self.assertEqual(["111"], started[0].tracked())
+        self.assertTrue(markets["1"]["quote_valid"])
+
+    async def test_a_known_market_without_a_price_does_not_slow_down_the_scan(self):
+        engine = self.engine(FakeMarketData({}), market_stream_factory=self.stream_factory("0.86"))
+        markets = {"1": {**matched_market(self.stamp), "yes_asset_id": "111"},
+                   "2": {**matched_market(self.stamp), "yes_asset_id": "222"}}  # never gets a book
+        await engine._markets_with_websocket(self.sdk, markets, self.now)
+        started = asyncio.get_running_loop().time()
+        result = await engine._markets_with_websocket(self.sdk, markets, self.now)
+        self.assertLess(asyncio.get_running_loop().time() - started, 0.2)
+        self.assertTrue(result["1"]["quote_valid"])
+        self.assertFalse(result["2"]["quote_valid"])
 
     async def test_unmatched_market_records_reason_and_does_nothing(self):
         data = FakeMarketData({"1001": {"status": "unmatched", "reason": "event_not_found"}})

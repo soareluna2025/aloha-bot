@@ -153,7 +153,7 @@ def apply_stream_quotes(target: dict[str, Any], state: MarketBookState, now: dat
 
 
 class _LiveQuotes:
-    """One stream for the matched assets; restarted only when that set changes."""
+    """One stream for the matched assets; markets join and leave it without a restart."""
 
     def __init__(self, target: dict[str, Any], clock: Callable[[], datetime],
                  on_change: Callable[[], Awaitable[Any]] | None) -> None:
@@ -176,7 +176,14 @@ class _LiveQuotes:
 
     async def follow(self, sdk: Any) -> None:
         assets = set((self._target.get("assets") or {}).values())
-        if assets != self._assets or (self._task is not None and self._task.done()):
+        if assets and self._assets and self._task is not None and not self._task.done():
+            # The list changes with every match added or finished: only those markets move.
+            for asset in self._assets - assets:
+                self._state.untrack(asset)
+            for asset in assets - self._assets:
+                self._state.track(asset)
+            self._assets = assets
+        elif assets != self._assets or (self._task is not None and self._task.done()):
             await self.close()
             self._assets = assets
             if assets:
@@ -186,7 +193,7 @@ class _LiveQuotes:
                 self._state = MarketBookState(sorted(assets))
                 self._stop = asyncio.Event()
                 stream = self._stream = MarketStream(sdk, self._state, clock=self._clock,
-                                      reconcile_book=reconcile, on_update=self._updated)
+                                      reconcile_book=reconcile, on_update=self._updated, name="afișare")
                 self._task = asyncio.create_task(stream.run(self._stop), name="polymarket-market-stream")
         # The REST pass just rewrote the items; keep the newer stream prices on top.
         apply_stream_quotes(self._target, self._state, self._clock())
