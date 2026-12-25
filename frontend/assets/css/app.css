@@ -494,3 +494,7 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .withdrawal-countdown small{color:var(--mu2);font-size:9px;font-weight:900;letter-spacing:.6px}
 .withdrawal-countdown strong{color:#fff;font-size:17px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
 .withdrawal-countdown.is-soon strong{color:var(--ac)}
+
+/* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
+html,body{scrollbar-width:none}
+html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}

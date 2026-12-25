@@ -177,3 +177,7 @@ main{width:min(100%,560px);margin:0 auto;padding:0 18px calc(92px + env(safe-are
 .login-card input{width:100%;height:48px;padding:0 14px;border:1px solid #2b3a57;border-radius:12px;background:none;font-size:17px}
 .login-error{min-height:22px;margin-top:10px;color:var(--red);font-size:14px}
 .toast{position:fixed;left:18px;right:18px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:auto;padding:13px 15px;border:1px solid #2b3a57;border-radius:12px;background:var(--soft)}
+
+/* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
+html,body{scrollbar-width:none}
+html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
