@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -106,6 +107,20 @@ class WithdrawalTests(unittest.TestCase):
         self.bridge.found = [old, dict(old, createdTimeMs=int((NOW + timedelta(hours=3)).timestamp() * 1000))]
         self.assertTrue(self.follow_at(4))
         self.assertEqual(withdrawal.transfers(self.db)[0]["status"], "completed")
+
+    def test_every_wallet_on_the_card_goes_to_its_own_address(self):
+        page = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'data-wallet="([^"]+)"', page), list(withdrawal.WALLETS))
+        for number, wallet in enumerate(withdrawal.WALLETS, start=4):
+            address = "0x" + str(number) * 40
+            name = "ALOHABOT_WITHDRAW_ADDRESS_" + wallet.upper()
+            with mock.patch.dict(os.environ):
+                os.environ.pop(name, None)
+                with self.assertRaisesRegex(ValueError, wallet):
+                    withdrawal.save(self.db, dict(SETTINGS, wallet=wallet), NOW)
+                os.environ[name] = address
+                withdrawal.save(self.db, dict(SETTINGS, wallet=wallet), NOW)
+                self.assertEqual(withdrawal._address(wallet), address)
 
     def test_old_simulation_settings_never_send(self):
         withdrawal.save(self.db, SETTINGS, NOW)

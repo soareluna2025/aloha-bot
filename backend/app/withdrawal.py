@@ -29,7 +29,7 @@ from .telegram_texts import alert, safe, withdrawal_message
 LOGGER = logging.getLogger(__name__)
 
 INTERVAL_HOURS = (1, 2, 3, 4, 5, 6, 12, 24)
-WALLETS = ("Exodus", "Wirex")
+WALLETS = ("Exodus", "Wirex", "MetaMask", "Phantom", "Ledger", "MEXC")
 MINIMUM_AMOUNT = Decimal("2")  # below the Bridge minimum the money would stay stuck
 MAXIMUM_AMOUNT = Decimal("5000")  # per transfer; the rest goes at the next interval
 POLL_SECONDS = 30

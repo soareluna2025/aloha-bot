@@ -498,3 +498,12 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
 html,body{scrollbar-width:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
+
+/* WITHDRAWAL — the other destinations: the same card as Exodus and Wirex, with the name on it. */
+.withdrawal-card .withdrawal-wallet:is([data-wallet="MetaMask"],[data-wallet="Phantom"],[data-wallet="Ledger"],[data-wallet="MEXC"]){border-color:rgba(255,255,255,.2);font-size:19px;font-weight:800;letter-spacing:.2px;color:#fff}
+.withdrawal-card .withdrawal-wallet:is([data-wallet="MetaMask"],[data-wallet="Phantom"],[data-wallet="Ledger"],[data-wallet="MEXC"]) .withdrawal-wallet-logo{display:none}
+.withdrawal-card .withdrawal-wallet[data-wallet="MetaMask"]{background:linear-gradient(135deg,#2b1206,#a8480f)}
+.withdrawal-card .withdrawal-wallet[data-wallet="Phantom"]{background:linear-gradient(135deg,#1d1440,#6a55c4)}
+.withdrawal-card .withdrawal-wallet[data-wallet="Ledger"]{background:linear-gradient(135deg,#050505,#3a3d42)}
+.withdrawal-card .withdrawal-wallet[data-wallet="MEXC"]{background:linear-gradient(135deg,#04102e,#1b50b8)}
+.withdrawal-card .withdrawal-wallet[aria-pressed="true"]{border:2px solid var(--ac)!important;box-shadow:0 0 0 1px var(--ac),inset 0 0 0 1px rgba(0,212,168,.22)!important}
