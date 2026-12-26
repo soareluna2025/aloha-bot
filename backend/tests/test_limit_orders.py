@@ -212,6 +212,57 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(seen, [first["source_match_id"], "2001"])
 
+    async def test_better_price_is_bought_at_once_then_sold_at_the_limit(self):
+        engine = self.start()
+        engine.market_data_factory = lambda sdk: FakeMarketData({"1001": matched_market(self.stamp, ask="0.80")})
+        await self.cycle(engine)
+        order = self.sdk.create_calls[0]
+        self.assertEqual((order["side"], order["price"], order["post_only"]), ("BUY", "0.80", False))
+        self.sdk.account_trades.append({
+            "id": "t-1", "status": "CONFIRMED", "taker_order_id": "order-1", "trader_side": "TAKER",
+            "side": "BUY", "size": order["size"], "price": "0.80", "fee_rate_bps": "300",
+            "matched_at": "2026-12-21T10:00:00Z", "maker_orders": []})
+        self.sdk.open_orders.clear()
+        for _ in range(3):
+            await self.cycle(engine)
+        self.assertEqual(len(self.sdk.post_calls), 2)
+        self.assertEqual((self.sdk.post_calls[1]["side"], self.sdk.post_calls[1]["size"]), ("SELL", order["size"]))
+        invested = Decimal(self.rows("SELECT original_invested FROM live_position_metadata")[0]["original_invested"])
+        self.assertLessEqual(invested, Decimal("100"))
+        self.assertGreater(invested, Decimal("99.9"))
+
+    async def test_better_price_that_vanished_is_cancelled_and_planned_again(self):
+        engine = self.start()
+        engine.market_data_factory = lambda sdk: FakeMarketData({"1001": matched_market(self.stamp, ask="0.80")})
+        await self.cycle(engine)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
+    async def test_lowest_price_below_the_slider_wins_over_the_earlier_match(self):
+        import json
+        engine = self.start()
+        with self.db.connection() as conn:
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(selected_matches)")]
+            row = dict(conn.execute("SELECT * FROM selected_matches").fetchone())
+            for number in (2001, 2002):
+                payload = {**json.loads(row["payload_json"]), "source_match_id": str(number),
+                           "source": {**json.loads(row["payload_json"])["source"], "fixture_id": number}}
+                copy = {**row, "source_match_id": str(number), "payload_json": json.dumps(payload)}
+                copy = {key: value for key, value in copy.items() if key != "id"}
+                conn.execute(f"INSERT INTO selected_matches ({','.join(copy)}) VALUES ({','.join('?' * len(copy))})",
+                             tuple(copy.values()))
+                state = dict(conn.execute("SELECT * FROM match_eligibility WHERE source_match_id='1001'").fetchone())
+                state = {**state, "source_match_id": str(number)}
+                conn.execute(f"INSERT INTO match_eligibility ({','.join(state)}) VALUES ({','.join('?' * len(state))})",
+                             tuple(state.values()))
+        self.assertTrue(columns)
+        engine.market_data_factory = lambda sdk: FakeMarketData({
+            "1001": matched_market(self.stamp, ask="0.86"),
+            "2001": {**matched_market(self.stamp, ask="0.84"), "yes_asset_id": "222"},
+            "2002": {**matched_market(self.stamp, ask="0.78"), "yes_asset_id": "333"}})
+        await self.cycle(engine)
+        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("333", "0.78")])
+
     async def test_rejected_buy_is_tried_three_times_thirty_seconds_apart(self):
         engine = self.start()
 
@@ -267,15 +318,20 @@ class LimitPlanningTests(unittest.TestCase):
     settings = {"max_buy_price_cents_x100": 9000, "stake_mode": "fixed",
                 "stake_amount_usdc": 10, "exclude_minute": 70}
 
-    def plan(self, ask, minute=20, stake=10, **settings):
+    def plan(self, ask, minute=20, stake=10, asks=None, fee_info=..., **settings):
         stamp = "2026-12-21T10:00:00Z"
         from datetime import datetime
         match = {"source_match_id": "1", "source": {"fixture_id": 1}, "kickoff_utc": stamp,
                  "updated_at_utc": stamp, "status": "live", "status_short": "1H", "minute": minute,
                  "home": {"name": "A"}, "away": {"name": "B"},
                  "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0}}
+        market = matched_market(stamp, ask=ask)
+        if asks:
+            market["book"]["asks"] = [{"price": price, "size": size} for price, size in asks]
+        if fee_info is not ...:
+            market["fee_info"] = fee_info
         return plan_limit_entry(
-            match, matched_market(stamp, ask=ask),
+            match, market,
             {**self.settings, "stake_amount_usdc": stake, **settings}, Decimal("100"),
             datetime.fromisoformat("2026-12-21T10:00:01+00:00"))
 
@@ -283,7 +339,28 @@ class LimitPlanningTests(unittest.TestCase):
         self.assertFalse(self.plan("0.92").decision.eligible)
         self.assertEqual(self.plan("0.91").price, Decimal("0.90"))
         self.assertTrue(self.plan("0.91").decision.eligible)
-        self.assertFalse(self.plan("0.90").decision.eligible)
+        self.assertTrue(self.plan("0.91").post_only)
+
+    def test_price_at_or_below_the_slider_is_taken_at_once_fee_included(self):
+        for ask in ("0.90", "0.86", "0.60"):
+            with self.subTest(ask=ask):
+                plan = self.plan(ask)
+                self.assertTrue(plan.decision.eligible)
+                self.assertFalse(plan.post_only)
+                self.assertEqual(plan.price, Decimal(ask))
+                fee = Decimal("0.03") * plan.price * (1 - plan.price)
+                self.assertLessEqual(plan.size * (plan.price + fee), Decimal("10"))
+                self.assertGreater((plan.size + Decimal("0.01")) * (plan.price + fee), Decimal("10"))
+
+    def test_few_shares_at_the_best_price_reach_for_the_next_levels_but_never_above_the_slider(self):
+        self.assertEqual(self.plan("0.86", asks=[("0.86", "2"), ("0.88", "50")]).price, Decimal("0.88"))
+        self.assertEqual(self.plan("0.86", asks=[("0.88", "50"), ("0.86", "500")]).price, Decimal("0.86"))
+        self.assertEqual(self.plan("0.86", asks=[("0.86", "2"), ("0.95", "500")]).price, Decimal("0.90"))
+
+    def test_suspiciously_low_price_and_unknown_fee_buy_nothing(self):
+        self.assertEqual(self.plan("0.59").decision.reason, "ask_suspiciously_low")
+        self.assertEqual(self.plan("0.86", fee_info=None).decision.reason, "fee_schedule_unknown")
+        self.assertTrue(self.plan("0.91", fee_info=None).decision.eligible)
 
     def test_exclusion_minute_comes_from_settings(self):
         self.assertTrue(self.plan("0.91", minute=65).decision.eligible)

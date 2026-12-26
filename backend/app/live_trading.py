@@ -221,6 +221,9 @@ def plan_live_entry(
 
 # The resting BUY is placed once the best ask is within this distance above the limit.
 LIMIT_BUY_TRIGGER_OFFSET = Decimal("0.01")
+# Below the lowest price the BUY slider allows (60 cents) a 0-0 match is not a bargain but a sign that
+# something is wrong (match stopped, our data late): such an ask is never taken.
+LOWEST_BUY_PRICE = Decimal("0.60")
 SHARE_STEP = Decimal("0.01")
 
 
@@ -230,6 +233,7 @@ class LimitEntryPlan:
     price: Decimal
     size: Decimal
     asset_id: str
+    post_only: bool = True
 
 
 def limit_buy_price(settings: dict[str, Any], tick_size: Decimal) -> Decimal:
@@ -245,7 +249,11 @@ def plan_limit_entry(
     match: dict[str, Any], market: dict[str, Any] | None, settings: dict[str, Any],
     available_balance: Decimal, now: Any = None,
 ) -> LimitEntryPlan:
-    """Post-only resting BUY at the slider price, armed when the ask is one cent above it."""
+    """The BUY for one match, never above the slider price.
+
+    Ask one cent above the slider: a post-only order rests at the slider price (no fee).
+    Ask already at or below it: the better price is taken at once (the taker fee fits in the stake).
+    """
     if not isinstance(market, dict):
         raise ValueError("matched market data is required")
     book = market.get("book") if isinstance(market.get("book"), dict) else {}
@@ -266,29 +274,65 @@ def plan_limit_entry(
 
     if not decision.eligible:
         return LimitEntryPlan(decision, price, Decimal("0"), "")
-    if decision.best_ask <= price:
-        # A bid here would take liquidity (and pay the fee); wait for the ask to be above the limit.
-        return rejected("ask_already_at_or_below_limit")
+    if decision.best_ask < LOWEST_BUY_PRICE:
+        return rejected("ask_suspiciously_low")
     asset_id = str(market.get("yes_asset_id") or "")
     if not asset_id:
         raise ValueError("authorized YES asset ID is missing")
     budget = resolve_stake_budget(settings, available_balance)
-    size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
+    post_only = decision.best_ask > price
+    if post_only:
+        size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
+    else:
+        taken = _better_price(book["asks"], price, budget, market.get("fee_info"))
+        if taken is None:
+            return rejected("fee_schedule_unknown")
+        price, size = taken
     minimum = _decimal(book.get("min_order_size"))
     if minimum is None or minimum <= 0:
         return rejected("minimum_order_size_unknown")
     if size < minimum:
         return rejected("stake_below_polymarket_minimum")
-    return LimitEntryPlan(decision, price, size, asset_id)
+    return LimitEntryPlan(decision, price, size, asset_id, post_only)
+
+
+def _better_price(
+    asks: list[dict[str, Any]], limit: Decimal, budget: Decimal, fee_info: Any,
+) -> tuple[Decimal, Decimal] | None:
+    """Lowest price up to ``limit`` with enough shares on offer for the whole stake, and that size.
+
+    The size pays price plus fee at that price, so filling cheaper levels first only costs less.
+    With too few shares on offer the order is placed at the limit and its rest waits there.
+    """
+    info = fee_info if isinstance(fee_info, dict) else {}
+    rate, exponent = _decimal(info.get("rate")), _decimal(info.get("exponent"))
+    if info.get("supported") is not True or rate is None or exponent is None or rate < 0 or exponent < 0:
+        return None
+
+    def affordable(price: Decimal) -> Decimal:
+        fee = rate * (price * (Decimal("1") - price)) ** exponent
+        return (budget / (price + fee)).quantize(SHARE_STEP, rounding=ROUND_DOWN)
+
+    offered = Decimal("0")
+    levels = sorted((Decimal(str(level["price"])), Decimal(str(level["size"]))) for level in asks)
+    for price, shares in levels:
+        if price > limit:
+            break
+        offered += shares
+        size = affordable(price)
+        if offered >= size:
+            return price, size
+    return limit, affordable(limit)
 
 
 def build_limit_arguments(
     asset_id: str, side: Literal["BUY", "SELL"], price: Decimal, size: Decimal,
+    *, post_only: bool | None = None,
 ) -> dict[str, Any]:
     if not asset_id or side not in {"BUY", "SELL"} or not Decimal("0") < price < Decimal("1") or size <= 0:
         raise ValueError("invalid limit order")
     return {"asset_id": asset_id, "side": side, "price": str(price), "size": str(size),
-            "post_only": side == "BUY"}
+            "post_only": side == "BUY" if post_only is None else post_only}
 
 
 def parse_order_fill(trade: Any, order_id: str) -> LiveFill | None:

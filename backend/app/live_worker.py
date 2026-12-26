@@ -115,6 +115,16 @@ def _match_name(match: dict[str, Any]) -> str:
     return f"{home.get('name') or 'Home'} vs {away.get('name') or 'Away'}"
 
 
+def _better_price_rank(market: dict[str, Any] | None, settings: dict[str, Any]) -> tuple[int, Decimal]:
+    """(0, ask) when the ask is at or below the BUY slider, else (1, 0): a stable sort does the rest."""
+    try:
+        ask = Decimal(str(((market or {}).get("book") or {})["best_ask"]))
+        limit = Decimal(int(settings["max_buy_price_cents_x100"])) / Decimal("10000")
+        return (0, ask) if ask <= limit else (1, Decimal("0"))
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return (1, Decimal("0"))
+
+
 def parse_order_book_meta(book: Any) -> tuple[Decimal, Decimal] | None:
     """Tick and minimum size of a book; asks may be empty when we only want to sell."""
     data = to_plain(book)
@@ -946,6 +956,9 @@ class LiveTradingEngine:
                    (str(item.get("source_match_id") or "") for item in candidates) if key in current]
         now = _utc_now()
         now_text = _iso(now)
+        # A price already at or below BUY comes first, the lowest one ahead; the others keep their order.
+        matches.sort(key=lambda item: _better_price_rank(
+            markets.get(str(item.get("source_match_id") or "")), settings))
         for match in matches:
             if self._bot_state() != "running":
                 return
@@ -996,7 +1009,8 @@ class LiveTradingEngine:
                 return
             if self._bot_state() != "running":
                 return
-            arguments = build_limit_arguments(plan.asset_id, "BUY", plan.price, plan.size)
+            arguments = build_limit_arguments(
+                plan.asset_id, "BUY", plan.price, plan.size, post_only=plan.post_only)
             market_id = str(market.get("market_id") or "")
             condition_id = str(market.get("condition_id") or "")
             asset_id = str(market.get("yes_asset_id") or "")
