@@ -5,15 +5,8 @@ from typing import Any
 
 GOAL_CONFIRMATION_SECONDS = 300
 DEFAULT_MAX_MATCH_MINUTE = 70
-# A match the owner sent by hand after kick-off: his choice replaces the minute slider for it.
-SENT_LIVE_MAX_MINUTE = 90
 FINISHED_STATUSES = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
 FINISHED_SHORTS = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
-
-
-def minute_limit_for(match: dict[str, Any], slider_minute: int) -> int:
-    """The exclusion minute of one match: the slider, or minute 90 when it was sent by hand after kick-off."""
-    return SENT_LIVE_MAX_MINUTE if match.get("ignore_minute_limit") is True else slider_minute
 
 
 def _parse_utc(value: str | None) -> datetime | None:
@@ -78,9 +71,6 @@ def advance_eligibility(
     while the score is 0-0.
     """
     previous = previous or {}
-    max_match_minute = minute_limit_for(match, max_match_minute)
-    if previous.get("reason") == "minute_limit_exceeded" and match.get("ignore_minute_limit") is True:
-        previous = {}  # sent again by hand: judged from its latest data, under the new limit
     previous_state = str(previous.get("state") or "eligible")
     previous_reason = previous.get("reason")
     now = _parse_utc(now_utc) or datetime.now(timezone.utc)

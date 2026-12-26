@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import notifications, telegram_texts
-from .match_eligibility import advance_eligibility, minute_limit_for, within_selection_window
+from .match_eligibility import advance_eligibility, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
 
@@ -1663,8 +1663,8 @@ class Database:
                         started.astimezone(timezone.utc) - updated.astimezone(timezone.utc)
                     ).total_seconds()
                     from .paper import MAX_MATCH_AGE_SECONDS
-                    minute_limit = minute_limit_for(match, int(conn.execute(
-                        "SELECT exclude_minute FROM bot_settings WHERE id=1").fetchone()[0]))
+                    minute_limit = int(conn.execute(
+                        "SELECT exclude_minute FROM bot_settings WHERE id=1").fetchone()[0])
                     valid_snapshot = (
                         source_id == str(snapshot["match_id"])
                         and bool(source_id) and fixture_id == source_id
