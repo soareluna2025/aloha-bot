@@ -643,6 +643,22 @@ class LiveTradingEngine:
                 LOGGER.exception("Could not sync LIVE position %s", position_id)
                 self._enqueue_error(position_id, "sync_" + type(exc).__name__)
 
+    def _close_dust_positions(self, now_text: str) -> None:
+        """Close a position whose rest is too small to sell, or it would keep the bot from buying."""
+        pending = {str(item.get("position_id")) for item in self.database.live_orders_requiring_reconciliation()}
+        for position in self.database.live_open_positions():
+            position_id = str(position["id"])
+            left = Decimal(str(position.get("filled_shares") or "0"))
+            if (not Decimal("0") < left < SHARE_DUST or position_id in pending
+                    or str(position.get("redeem_status") or "not_started") != "not_started"):
+                continue
+            try:
+                self.database.align_live_position_shares(position_id, Decimal("0"), now_text)
+                LOGGER.info("Closed LIVE position %s, unsellable rest of %s shares", position_id, left)
+            except Exception as exc:
+                LOGGER.exception("Could not close the rest of LIVE position %s", position_id)
+                self._enqueue_error(position_id, "dust_" + type(exc).__name__)
+
     async def _resolve_unknown_redeem(
         self, sdk: Any, position: dict[str, Any], now: datetime, now_text: str,
     ) -> None:
@@ -859,6 +875,7 @@ class LiveTradingEngine:
         if state_after_reconcile != "running":
             return
 
+        self._close_dust_positions(now_text)
         await self._sync_positions(sdk, now, now_text)
         await self._watch_resting_buys(sdk, now)
         pending = self.database.live_orders_requiring_reconciliation()

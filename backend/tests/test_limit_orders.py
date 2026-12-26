@@ -120,6 +120,25 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual([row["status"] for row in self.rows("SELECT status FROM positions")][:1], ["closed"])
 
+    async def test_unsellable_rest_closes_at_once_and_frees_the_bot(self):
+        engine = self.start()
+        await self.cycle(engine)
+        self.sdk.fill("order-1", "117.639999")
+        self.sdk.open_orders.clear()
+        with self.db.connection() as conn:  # past the settling time of the BUY
+            conn.execute("UPDATE live_order_metadata SET submitted_at_utc=?",
+                         ((self.now - timedelta(hours=1)).isoformat(),))
+        for _ in range(3):
+            await self.cycle(engine)
+        self.assertEqual((self.sdk.post_calls[-1]["side"], self.sdk.post_calls[-1]["size"]), ("SELL", "117.63"))
+        self.sdk.fill("order-2", "117.63")
+        for _ in range(2):
+            await self.cycle(engine)
+        self.assertEqual(self.rows("SELECT status,filled_shares FROM positions"),
+                         [{"status": "closed", "filled_shares": "0"}])
+        self.assertEqual(self.db.live_open_positions(), [])
+        self.assertEqual(len(self.sdk.post_calls), 2)
+
     async def test_partial_buy_keeps_resting_and_no_sell_until_finished(self):
         engine = self.start()
         await self.cycle(engine)

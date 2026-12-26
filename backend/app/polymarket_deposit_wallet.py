@@ -8,10 +8,12 @@ confirmed with the exact boolean value deployed=true.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx
 from eth_account import Account
@@ -20,6 +22,7 @@ from polymarket import ApiKeyCreds, AsyncSecureClient
 from polymarket._internal.actions.relayer.approvals import (
     get_trading_approvals_state as get_onchain_trading_approvals_state,
 )
+from polymarket.errors import TransportError
 
 from .polymarket_private_auth import (
     CLOB_BASE,
@@ -29,6 +32,8 @@ from .polymarket_private_auth import (
     load_credentials,
 )
 from .polymarket_secret_store import read_credential
+
+LOGGER = logging.getLogger(__name__)
 
 RELAYER_BASE = "https://relayer-v2.polymarket.com"
 OWNER_PRIVATE_KEY_CREDENTIAL = "polymarket-owner-private-key"
@@ -123,6 +128,25 @@ async def require_saved_clob_credentials_active(
         raise RuntimeError(
             "Saved CLOB API credentials are not confirmed active; SDK initialization was blocked."
         )
+
+
+# Polymarket closes every connection after 10,000 requests; the read in flight is lost with it.
+READ_RETRY_WAITS_SECONDS = (0.0, 0.5)
+
+
+async def read_with_retry(read: Callable[[], Awaitable[Any]]) -> Any:
+    """Repeat a READ whose connection dropped; the last failure is raised as before.
+
+    Only for reads. Orders, cancellations, redemptions and transfers never go through here:
+    a lost answer does not mean that they did not happen.
+    """
+    for wait in READ_RETRY_WAITS_SECONDS:
+        try:
+            return await read()
+        except TransportError as exc:
+            LOGGER.info("Polymarket read repeated after a dropped connection: %s", type(exc).__name__)
+            await asyncio.sleep(wait)
+    return await read()
 
 
 class PolymarketDepositWalletSDK:
@@ -246,7 +270,8 @@ class PolymarketDepositWalletSDK:
         return str(self._client.wallet_type)
 
     async def get_collateral_balance_allowance(self) -> Any:
-        return await self._client.get_balance_allowance(asset_type="COLLATERAL")
+        return await read_with_retry(
+            lambda: self._client.get_balance_allowance(asset_type="COLLATERAL"))
 
     def list_positions(self, **filters: Any) -> Any:
         return self._client.list_positions(**filters)
@@ -263,30 +288,32 @@ class PolymarketDepositWalletSDK:
     def list_account_trades(self, **filters: Any) -> Any:
         return self._client.list_account_trades(**filters)
 
-    async def _collect(self, paginator: Any) -> list[Any]:
-        """Collect every SDK cursor page; never silently truncate wallet state."""
-        items: list[Any] = []
-        async for item in paginator.iter_items():
-            items.append(item)
-        return items
+    async def _collect(self, paginator: Callable[[], Any]) -> list[Any]:
+        """Collect every SDK cursor page; never silently truncate wallet state.
+
+        Takes a function, so a repeated read starts again from the first page.
+        """
+        async def read() -> list[Any]:
+            return [item async for item in paginator().iter_items()]
+        return await read_with_retry(read)
 
     async def list_positions_all(self) -> list[Any]:
         return await self._collect(
-            self._client.list_positions(user=self.wallet_address, full_history=True)
+            lambda: self._client.list_positions(user=self.wallet_address, full_history=True)
         )
 
     async def list_wallet_open_orders_all(self) -> list[Any]:
-        return await self._collect(self._client.list_wallet_open_orders())
+        return await self._collect(lambda: self._client.list_wallet_open_orders())
 
     async def list_account_trades_all(self, *, asset_id: str | None = None,
                                       market: str | None = None,
                                       after: str | None = None) -> list[Any]:
         return await self._collect(
-            self._client.list_account_trades(asset_id=asset_id, market=market, after=after)
+            lambda: self._client.list_account_trades(asset_id=asset_id, market=market, after=after)
         )
 
     async def list_activity_all(self) -> list[Any]:
-        return await self._collect(self._client.list_activity(user=self.wallet_address, full_history=True))
+        return await self._collect(lambda: self._client.list_activity(user=self.wallet_address, full_history=True))
 
     async def list_recent_activity(self, limit: int = 50) -> list[Any]:
         """Newest activity only, for the dashboard; stops early instead of reading the full history."""
@@ -299,7 +326,7 @@ class PolymarketDepositWalletSDK:
 
     async def list_market_redeems(self, condition_id: str) -> list[Any]:
         """Every redemption of one market that Polymarket recorded for this wallet."""
-        return await self._collect(self._client.list_activity(
+        return await self._collect(lambda: self._client.list_activity(
             user=self.wallet_address, condition_id=condition_id,
             activity_types=["REDEEM"], full_history=True,
         ))
@@ -332,11 +359,11 @@ class PolymarketDepositWalletSDK:
 
     async def get_market(self, **kwargs: Any) -> Any:
         """Keyword-only like the SDK: id=..., slug=... or url=..."""
-        return await self._client.get_market(**kwargs)
+        return await read_with_retry(lambda: self._client.get_market(**kwargs))
 
     async def get_order_book(self, **kwargs: Any) -> Any:
         """Keyword-only like the SDK: asset_id=... (or token_id=...)."""
-        return await self._client.get_order_book(**kwargs)
+        return await read_with_retry(lambda: self._client.get_order_book(**kwargs))
 
     def subscribe(self, spec: Any) -> Any:
         """Read-only market stream (order book events); never places or changes orders."""
@@ -360,7 +387,7 @@ class PolymarketDepositWalletSDK:
         return await self._client.post_order(signed_order)
 
     async def get_order(self, order_id: str) -> Any:
-        return await self._client.get_order(order_id=order_id)
+        return await read_with_retry(lambda: self._client.get_order(order_id=order_id))
 
     async def cancel_wallet_orders(self, order_ids: list[str]) -> Any:
         return await self._client.cancel_wallet_orders(order_ids=order_ids)
