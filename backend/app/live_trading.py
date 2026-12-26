@@ -221,9 +221,9 @@ def plan_live_entry(
 
 # The resting BUY is placed once the best ask is within this distance above the limit.
 LIMIT_BUY_TRIGGER_OFFSET = Decimal("0.01")
-# Below the lowest price the BUY slider allows (60 cents) a 0-0 match is not a bargain but a sign that
-# something is wrong (match stopped, our data late): such an ask is never taken.
-LOWEST_BUY_PRICE = Decimal("0.60")
+# A better price (ask at or below the slider) is ordered one cent above the ask, never above the slider:
+# it fills at the ask, and a one-cent move while the order travels does not lose it.
+BETTER_PRICE_MARGIN = Decimal("0.01")
 SHARE_STEP = Decimal("0.01")
 
 
@@ -252,7 +252,8 @@ def plan_limit_entry(
     """The BUY for one match, never above the slider price.
 
     Ask one cent above the slider: a post-only order rests at the slider price (no fee).
-    Ask already at or below it: the better price is taken at once (the taker fee fits in the stake).
+    Ask already at or below it: the better price is taken at once, whatever it is (the taker fee fits
+    in the stake). Only the match itself (minute, goal, red card) ends the search.
     """
     if not isinstance(market, dict):
         raise ValueError("matched market data is required")
@@ -274,8 +275,6 @@ def plan_limit_entry(
 
     if not decision.eligible:
         return LimitEntryPlan(decision, price, Decimal("0"), "")
-    if decision.best_ask < LOWEST_BUY_PRICE:
-        return rejected("ask_suspiciously_low")
     asset_id = str(market.get("yes_asset_id") or "")
     if not asset_id:
         raise ValueError("authorized YES asset ID is missing")
@@ -284,10 +283,12 @@ def plan_limit_entry(
     if post_only:
         size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
     else:
-        taken = _better_price(book["asks"], price, budget, market.get("fee_info"))
-        if taken is None:
+        price = min(price, decision.best_ask + BETTER_PRICE_MARGIN)
+        price = (price / tick).to_integral_value(rounding=ROUND_DOWN) * tick
+        cost = _cost_per_share(price, market.get("fee_info"))
+        if cost is None:
             return rejected("fee_schedule_unknown")
-        price, size = taken
+        size = (budget / cost).quantize(SHARE_STEP, rounding=ROUND_DOWN)
     minimum = _decimal(book.get("min_order_size"))
     if minimum is None or minimum <= 0:
         return rejected("minimum_order_size_unknown")
@@ -296,33 +297,13 @@ def plan_limit_entry(
     return LimitEntryPlan(decision, price, size, asset_id, post_only)
 
 
-def _better_price(
-    asks: list[dict[str, Any]], limit: Decimal, budget: Decimal, fee_info: Any,
-) -> tuple[Decimal, Decimal] | None:
-    """Lowest price up to ``limit`` with enough shares on offer for the whole stake, and that size.
-
-    The size pays price plus fee at that price, so filling cheaper levels first only costs less.
-    With too few shares on offer the order is placed at the limit and its rest waits there.
-    """
+def _cost_per_share(price: Decimal, fee_info: Any) -> Decimal | None:
+    """The most one share can cost up to ``price`` when it is taken at once: price plus fee."""
     info = fee_info if isinstance(fee_info, dict) else {}
     rate, exponent = _decimal(info.get("rate")), _decimal(info.get("exponent"))
     if info.get("supported") is not True or rate is None or exponent is None or rate < 0 or exponent < 0:
         return None
-
-    def affordable(price: Decimal) -> Decimal:
-        fee = rate * (price * (Decimal("1") - price)) ** exponent
-        return (budget / (price + fee)).quantize(SHARE_STEP, rounding=ROUND_DOWN)
-
-    offered = Decimal("0")
-    levels = sorted((Decimal(str(level["price"])), Decimal(str(level["size"]))) for level in asks)
-    for price, shares in levels:
-        if price > limit:
-            break
-        offered += shares
-        size = affordable(price)
-        if offered >= size:
-            return price, size
-    return limit, affordable(limit)
+    return price + rate * (price * (Decimal("1") - price)) ** exponent
 
 
 def build_limit_arguments(

@@ -24,7 +24,6 @@ _REASONS = {
     "red_card_data_missing": "lipsesc datele despre cartonașe",
     "minute_limit_reached": "a trecut de minutul setat",
     "match_data_stale_or_unsynchronized": "Aloha nu a trimis date noi",
-    "ask_suspiciously_low": "prețul este sub 60¢, prea mic pentru un 0-0 normal",
     "fee_schedule_unknown": "comisionul pieței nu poate fi verificat",
     "entry_price_above_configured_limit": "prețul este prea sus față de BUY",
     "stake_below_polymarket_minimum": "suma este sub minimul Polymarket",

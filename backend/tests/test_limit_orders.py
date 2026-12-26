@@ -5,7 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from backend.app.live_trading import parse_order_fill, plan_limit_entry
-from backend.app.live_worker import LiveTradingEngine
+from backend.app.live_worker import LiveTradingEngine, _better_price_rank
 from backend.tests.test_live_worker import FakeSDK, FakeTelegram
 from backend.tests.test_live_worker_market_data import (
     FakeMarketData, WorkerMarketDataTests, matched_market,
@@ -217,7 +217,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         engine.market_data_factory = lambda sdk: FakeMarketData({"1001": matched_market(self.stamp, ask="0.80")})
         await self.cycle(engine)
         order = self.sdk.create_calls[0]
-        self.assertEqual((order["side"], order["price"], order["post_only"]), ("BUY", "0.80", False))
+        self.assertEqual((order["side"], order["price"], order["post_only"]), ("BUY", "0.81", False))
         self.sdk.account_trades.append({
             "id": "t-1", "status": "CONFIRMED", "taker_order_id": "order-1", "trader_side": "TAKER",
             "side": "BUY", "size": order["size"], "price": "0.80", "fee_rate_bps": "300",
@@ -229,7 +229,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.sdk.post_calls[1]["side"], self.sdk.post_calls[1]["size"]), ("SELL", order["size"]))
         invested = Decimal(self.rows("SELECT original_invested FROM live_position_metadata")[0]["original_invested"])
         self.assertLessEqual(invested, Decimal("100"))
-        self.assertGreater(invested, Decimal("99.9"))
+        self.assertGreater(invested, Decimal("98"))   # one cent of margin stays in the wallet
 
     async def test_better_price_that_vanished_is_cancelled_and_planned_again(self):
         engine = self.start()
@@ -261,7 +261,15 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             "2001": {**matched_market(self.stamp, ask="0.84"), "yes_asset_id": "222"},
             "2002": {**matched_market(self.stamp, ask="0.78"), "yes_asset_id": "333"}})
         await self.cycle(engine)
-        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("333", "0.78")])
+        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("333", "0.79")])
+
+    async def test_equal_better_prices_take_the_first_match_in_the_list(self):
+        engine = self.start()
+        first = self.db.eligible_selected_matches()[0]
+        ranks = [_better_price_rank(matched_market(self.stamp, ask=ask), self.db.get_bot_settings())
+                 for ask in ("0.86", "0.77", "0.77", "0.85", "0.90")]
+        self.assertEqual(sorted(range(5), key=lambda index: ranks[index]), [1, 2, 3, 0, 4])
+        self.assertTrue(first and engine)
 
     async def test_rejected_buy_is_tried_three_times_thirty_seconds_apart(self):
         engine = self.start()
@@ -318,16 +326,14 @@ class LimitPlanningTests(unittest.TestCase):
     settings = {"max_buy_price_cents_x100": 9000, "stake_mode": "fixed",
                 "stake_amount_usdc": 10, "exclude_minute": 70}
 
-    def plan(self, ask, minute=20, stake=10, asks=None, fee_info=..., **settings):
+    def plan(self, ask, minute=20, stake=10, fee_info=..., score=None, cards=None, **settings):
         stamp = "2026-12-21T10:00:00Z"
         from datetime import datetime
         match = {"source_match_id": "1", "source": {"fixture_id": 1}, "kickoff_utc": stamp,
                  "updated_at_utc": stamp, "status": "live", "status_short": "1H", "minute": minute,
                  "home": {"name": "A"}, "away": {"name": "B"},
-                 "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0}}
+                 "score": score or {"home": 0, "away": 0}, "cards": cards or {"home_red": 0, "away_red": 0}}
         market = matched_market(stamp, ask=ask)
-        if asks:
-            market["book"]["asks"] = [{"price": price, "size": size} for price, size in asks]
         if fee_info is not ...:
             market["fee_info"] = fee_info
         return plan_limit_entry(
@@ -341,24 +347,23 @@ class LimitPlanningTests(unittest.TestCase):
         self.assertTrue(self.plan("0.91").decision.eligible)
         self.assertTrue(self.plan("0.91").post_only)
 
-    def test_price_at_or_below_the_slider_is_taken_at_once_fee_included(self):
-        for ask in ("0.90", "0.86", "0.60"):
+    def test_better_price_is_ordered_one_cent_above_the_ask_fee_included(self):
+        for ask, ordered in (("0.90", "0.90"), ("0.89", "0.90"), ("0.77", "0.78"), ("0.30", "0.31")):
             with self.subTest(ask=ask):
                 plan = self.plan(ask)
                 self.assertTrue(plan.decision.eligible)
                 self.assertFalse(plan.post_only)
-                self.assertEqual(plan.price, Decimal(ask))
+                self.assertEqual(plan.price, Decimal(ordered))
                 fee = Decimal("0.03") * plan.price * (1 - plan.price)
                 self.assertLessEqual(plan.size * (plan.price + fee), Decimal("10"))
                 self.assertGreater((plan.size + Decimal("0.01")) * (plan.price + fee), Decimal("10"))
 
-    def test_few_shares_at_the_best_price_reach_for_the_next_levels_but_never_above_the_slider(self):
-        self.assertEqual(self.plan("0.86", asks=[("0.86", "2"), ("0.88", "50")]).price, Decimal("0.88"))
-        self.assertEqual(self.plan("0.86", asks=[("0.88", "50"), ("0.86", "500")]).price, Decimal("0.86"))
-        self.assertEqual(self.plan("0.86", asks=[("0.86", "2"), ("0.95", "500")]).price, Decimal("0.90"))
+    def test_better_price_still_obeys_minute_goal_and_red_card(self):
+        self.assertFalse(self.plan("0.77", minute=70).decision.eligible)
+        self.assertFalse(self.plan("0.77", score={"home": 1, "away": 0}).decision.eligible)
+        self.assertFalse(self.plan("0.77", cards={"home_red": 0, "away_red": 1}).decision.eligible)
 
-    def test_suspiciously_low_price_and_unknown_fee_buy_nothing(self):
-        self.assertEqual(self.plan("0.59").decision.reason, "ask_suspiciously_low")
+    def test_unknown_fee_takes_nothing_but_the_resting_order_still_works(self):
         self.assertEqual(self.plan("0.86", fee_info=None).decision.reason, "fee_schedule_unknown")
         self.assertTrue(self.plan("0.91", fee_info=None).decision.eligible)
 
