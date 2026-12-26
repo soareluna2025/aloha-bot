@@ -53,6 +53,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .sold::before{content:"";position:absolute;inset:0 0 auto;height:150px;z-index:-1;background:url("/assets/nou/valuri-bot.jpg") center/cover no-repeat;opacity:.2;-webkit-mask:linear-gradient(#000,transparent);mask:linear-gradient(#000,transparent)}
 .sold::after{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;background:linear-gradient(150deg,rgba(255,226,110,.75),rgba(var(--pk-a),.14) 38%,rgba(255,255,255,.05) 62%,rgba(var(--pk-a),.45));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 .sold-coin{display:block;width:56px;height:56px;margin:0 auto 10px;border-radius:50%;box-shadow:0 0 0 6px rgba(255,255,255,.05),0 0 34px rgba(var(--pk-a),.38)}
+.sold-euro{position:absolute;right:18px;top:16px;font-size:14px;line-height:18px;font-weight:700;color:var(--pk)}
 .sold-label{display:block;font-size:13px;font-weight:500;color:#9fb0cf}
 .sold-value{display:block;margin-top:2px;font-size:52px;line-height:58px;font-weight:700;letter-spacing:-2px;white-space:nowrap}
 .sold-value em{font-size:.65em;font-style:normal;letter-spacing:-1px;color:#7f91b3}

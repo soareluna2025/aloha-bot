@@ -247,6 +247,19 @@
     $("withdrawalRowValue").classList.toggle("on", enabled);
   }
 
+  // The euro amount is only shown: the server reads the rate every 6 hours; without a rate there is no amount.
+  let euro = null, euroAsked = 0;
+  async function loadEuro() {
+    if (!$("loginOverlay").hidden || Date.now() - euroAsked < 6e5) return;
+    euroAsked = Date.now();
+    try {
+      const response = await fetch("/api/v1/fx", { credentials: "same-origin", cache: "no-store" });
+      const rate = response.ok ? (await response.json()).rate : null;
+      euro = rate > 0 ? rate : null;
+      sold();
+    } catch (_) { /* the last rate stays */ }
+  }
+
   // The wallet and the money in open bets, on one card: wallet + bets = total.
   function sold() {
     const wallet = $("polymarketBalanceTotal"), cash = amountOf(wallet.textContent), free = amountOf($("polymarketBalanceAvailable").textContent);
@@ -258,6 +271,9 @@
     put($("soldWhole"), whole);
     put($("soldCents"), cents ? "," + cents : "");
     put($("soldUnit"), synced ? "USDC" : "");
+    show($("soldEuro"), synced && euro != null);
+    put($("soldEuro"), synced && euro != null ? plain2(total * euro) + " €" : "");
+    loadEuro();
     $("soldValue").classList.toggle("is-long", whole.length > 5);
     // A buy order still waiting also holds money: it is not available, so it counts as in play.
     const playing = Math.max(0, total - available);

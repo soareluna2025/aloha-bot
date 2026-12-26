@@ -25,6 +25,7 @@ from pydantic import ValidationError
 
 from .aloha import AlohaMatchBatch
 from .db import Database
+from .fx import EuroRate
 from .paper import PaperEngine
 from .telegram import TelegramService
 from .match_eligibility import within_selection_window
@@ -492,6 +493,7 @@ app = FastAPI(
 # The dashboard is opened from a phone: page, script and data travel compressed.
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 app.include_router(polymarket_account_router)
+EURO_RATE = EuroRate()
 
 
 class DashboardSockets:
@@ -695,6 +697,12 @@ async def get_dashboard() -> dict:
         return await asyncio.to_thread(dashboard_snapshot)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Dashboard data unavailable") from exc
+
+
+@app.get("/api/v1/fx", dependencies=[Depends(require_api_token)])
+async def euro_rate() -> dict[str, Any]:
+    """Only for showing the balance in euro."""
+    return await EURO_RATE.current()
 
 
 @app.post("/api/v1/integration/aloha/matches")
