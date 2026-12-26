@@ -28,7 +28,7 @@ class DroppingPages:
 
 class ReadRetryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        patcher = patch.object(wallet, "READ_RETRY_WAITS_SECONDS", (0.0, 0.0))
+        patcher = patch.object(wallet, "READ_RETRY_WAITS_SECONDS", (0.0,) * len(wallet.READ_RETRY_WAITS_SECONDS))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -43,7 +43,7 @@ class ReadRetryTests(unittest.IsolatedAsyncioTestCase):
         sdk = wallet.PolymarketDepositWalletSDK(SimpleNamespace(list_wallet_open_orders=pages))
         with self.assertRaises(TransportError):
             await sdk.list_wallet_open_orders_all()
-        self.assertEqual(pages.reads, 3)
+        self.assertEqual(pages.reads, 5)
 
     async def test_other_errors_are_not_repeated(self):
         client = SimpleNamespace(get_order_book=AsyncMock(side_effect=ValueError("bad")))

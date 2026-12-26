@@ -131,7 +131,8 @@ async def require_saved_clob_credentials_active(
 
 
 # Polymarket closes every connection after 10,000 requests; the read in flight is lost with it.
-READ_RETRY_WAITS_SECONDS = (0.0, 0.5)
+# Five tries in about four seconds; after that the engine's own cycle keeps trying.
+READ_RETRY_WAITS_SECONDS = (0.0, 0.5, 1.0, 2.0)
 
 
 async def read_with_retry(read: Callable[[], Awaitable[Any]]) -> Any:

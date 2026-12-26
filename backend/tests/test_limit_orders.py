@@ -168,6 +168,33 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
+    async def test_started_match_follows_the_slider_even_when_it_is_raised_later(self):
+        engine = self.start()
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=60)
+        self.set_match(minute=65, status_short="2H")
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.post_calls, [])
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=70)
+        engine._last_entry_scan_at = None
+        await self.cycle(engine)
+        self.assertEqual([call["side"] for call in self.sdk.post_calls], ["BUY"])
+        self.set_match(minute=70)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
+    async def test_connection_alert_only_after_a_minute_of_failures(self):
+        from unittest.mock import patch
+        engine = self.start()
+        for seconds, alerts in ((0, 0), (30, 0), (61, 1), (400, 1), (430, 1), (470, 2)):
+            with patch("backend.app.live_worker._utc_now", return_value=self.now + timedelta(seconds=seconds)):
+                with patch.object(engine.telegram, "enqueue") as sent:
+                    engine._enqueue_error("order-1", "TransportError")
+                self.alerts = getattr(self, "alerts", 0) + sent.call_count
+                self.assertEqual(self.alerts, alerts, seconds)
+        with patch.object(engine.telegram, "enqueue") as sent:
+            engine._enqueue_error("order-1", "ValueError")
+        self.assertEqual(sent.call_count, 1)
+
     async def test_fractional_slider_price_does_not_loop_on_a_one_cent_market(self):
         engine = self.start()
         self.db.update_bot_settings(85, self.stamp, max_buy_price_cents_x100=8550)

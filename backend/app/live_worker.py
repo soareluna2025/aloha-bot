@@ -53,6 +53,9 @@ RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
 ORDER_RETRY_SECONDS = 30
 # How often open positions are compared with the wallet and the account trades.
 POSITION_SYNC_SECONDS = 10
+# Polymarket unreachable: keep trying silently this long before the Telegram alert.
+CONNECTION_ALERT_SECONDS = 60
+CONNECTION_FAULT_GAP_SECONDS = 120
 # The wallet must show fewer shares for this long, over several reads, before the database follows.
 WALLET_SHORTFALL_SECONDS = 300
 WALLET_SHORTFALL_READS = 3
@@ -185,6 +188,7 @@ class LiveTradingEngine:
         self._market_stream_stop = None
         self._market_stream_assets = ()
         self.last_entry_decisions: dict[str, dict[str, Any]] = {}
+        self._connection_faults: dict[str, tuple[datetime, datetime]] = {}
         self.telegram = telegram
         self.sdk_factory = sdk_factory or PolymarketDepositWalletSDK.connect_from_server_credentials
         self.geoblock_checker = geoblock_checker or fetch_geoblock_state
@@ -1304,8 +1308,20 @@ class LiveTradingEngine:
             else:
                 self._refused_sells.pop(position_id, None)
 
+    def _connection_fault_is_brief(self, key: str, now: datetime) -> bool:
+        """True until the same step has kept failing for CONNECTION_ALERT_SECONDS."""
+        first, last = self._connection_faults.get(key, (now, now))
+        if (now - last).total_seconds() > CONNECTION_FAULT_GAP_SECONDS:
+            first = now  # it worked in between: a new fault
+        self._connection_faults[key] = (first, now)
+        return (now - first).total_seconds() < CONNECTION_ALERT_SECONDS
+
     def _enqueue_error(self, identity: str, reason: str) -> None:
-        stamp = _iso(_utc_now())
+        now = _utc_now()
+        # A dropped connection is only worth a message when repeating did not help.
+        if reason.endswith("TransportError") and self._connection_fault_is_brief(f"{identity}:{reason}", now):
+            return
+        stamp = _iso(now)
         # One alert per hour and cause: a fault that returns tomorrow is reported again.
         event_id = f"live-error:v1:{identity}:{reason}:{stamp[:13]}"
         try:
