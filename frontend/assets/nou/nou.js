@@ -7,6 +7,9 @@
   const put = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   const show = (node, visible) => { if (node.hidden === visible) node.hidden = !visible; };
 
+  // On a phone only <main> scrolls (nou.css), on a wide screen the page does.
+  const toTop = () => { document.querySelector("main").scrollTop = 0; window.scrollTo(0, 0); };
+
   // Tabs live in the address (#meciuri), so the back gesture works too.
   const pages = all("[data-page]");
   // On a wide screen (laptop.css) the first tab also shows the matches and the bets beside the summary.
@@ -21,7 +24,7 @@
       if (tab.dataset.tab === current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     });
-    window.scrollTo(0, 0);
+    toTop();
   }
   window.addEventListener("hashchange", openTab);
   wide.addEventListener("change", openTab);
@@ -174,7 +177,7 @@
         chip.setAttribute("aria-pressed", String(day === shown));
         if (day === today && live.length) chip.prepend(element("i", "chip-live"));
         chip.append(element("b", "", String(days.get(day))));
-        chip.addEventListener("click", () => { chosenDay = day; matches(); window.scrollTo(0, 0); });
+        chip.addEventListener("click", () => { chosenDay = day; matches(); toTop(); });
         return chip;
       }));
       bar.scrollLeft = left;

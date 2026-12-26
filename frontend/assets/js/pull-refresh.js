@@ -17,6 +17,10 @@
   spinner.append(ring);
   document.body.append(spinner);
 
+  // The new interface scrolls inside <main> on a phone; the old one scrolls the page.
+  const main = document.querySelector("main");
+  const atTop = () => window.scrollY <= 0 && (!main || main.scrollTop <= 0);
+
   let startX = 0, startY = 0, distance = 0, pulling = false, loading = false;
 
   function draw(dy) {
@@ -57,7 +61,7 @@
 
   document.addEventListener("touchstart", event => {
     if (loading) return;
-    pulling = event.touches.length === 1 && window.scrollY <= 0 && !event.target.closest("input");
+    pulling = event.touches.length === 1 && atTop() && !event.target.closest("input");
     if (!pulling) { cancel(); return; }
     startX = event.touches[0].clientX;
     startY = event.touches[0].clientY;
@@ -66,7 +70,7 @@
   document.addEventListener("touchmove", event => {
     if (!pulling || loading) return;
     const dx = event.touches[0].clientX - startX, dy = event.touches[0].clientY - startY;
-    if (event.touches.length > 1 || window.scrollY > 0 || (distance === 0 && Math.abs(dx) > Math.abs(dy))) { cancel(); return; }
+    if (event.touches.length > 1 || !atTop() || (distance === 0 && Math.abs(dx) > Math.abs(dy))) { cancel(); return; }
     distance = Math.max(0, dy);
     draw(distance);
   }, { passive: true });
