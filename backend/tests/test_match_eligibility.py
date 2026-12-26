@@ -24,6 +24,20 @@ class MatchEligibilityTests(unittest.TestCase):
         self.assertFalse(within_selection_window(too_far, now))
         self.assertFalse(within_selection_window(too_old, now))
 
+    def test_match_sent_by_hand_after_kickoff_ignores_the_slider_until_minute_90(self):
+        late = {**self.match, "status_short": "2H", "minute": 72}
+        out = advance_eligibility(late, None, "2026-12-15T10:00:00Z", max_match_minute=55)
+        self.assertEqual(out["reason"], "minute_limit_exceeded")
+        forced = {**late, "ignore_minute_limit": True}
+        self.assertEqual(advance_eligibility(forced, out, "2026-12-15T10:00:10Z", max_match_minute=55)["state"], "eligible")
+        self.assertEqual(advance_eligibility(
+            {**forced, "minute": 90}, None, "2026-12-15T10:20:00Z", max_match_minute=55)["reason"], "minute_limit_exceeded")
+        # Only a real True counts, and a red card still ends it for good.
+        self.assertEqual(advance_eligibility(
+            {**late, "ignore_minute_limit": "false"}, None, "2026-12-15T10:00:00Z", max_match_minute=55)["state"], "disqualified")
+        red = advance_eligibility({**forced, "cards": {"home_red": 1, "away_red": 0}}, None, "2026-12-15T10:00:00Z")
+        self.assertEqual(advance_eligibility(forced, red, "2026-12-15T10:01:00Z")["reason"], "red_card")
+
     def test_yellow_cards_do_not_disqualify_match(self):
         state = advance_eligibility(self.match, None, "2026-12-15T10:00:00Z")
         self.assertEqual(state["state"], "eligible")

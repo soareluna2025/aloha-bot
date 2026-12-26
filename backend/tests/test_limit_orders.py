@@ -168,6 +168,25 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
+    async def test_match_sent_by_hand_is_bought_past_the_slider_minute_and_kept(self):
+        engine = self.start()
+        self.set_match(minute=72, status_short="2H", ignore_minute_limit=True)
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=55)
+        for _ in range(2):
+            await self.cycle(engine)
+        self.assertEqual([call["side"] for call in self.sdk.post_calls], ["BUY"])
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.set_match(minute=90)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
+    async def test_same_minute_without_the_hand_sent_mark_is_not_bought(self):
+        engine = self.start()
+        self.set_match(minute=72, status_short="2H")
+        self.db.update_bot_settings(85, self.stamp, exclude_minute=55)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.post_calls, [])
+
     async def test_fractional_slider_price_does_not_loop_on_a_one_cent_market(self):
         engine = self.start()
         self.db.update_bot_settings(85, self.stamp, max_buy_price_cents_x100=8550)
