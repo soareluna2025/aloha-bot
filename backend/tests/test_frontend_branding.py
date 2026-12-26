@@ -22,6 +22,12 @@ class BrandingTests(unittest.TestCase):
             self.assertEqual(self.png_size(touch.group(1)), (180, 180))
             self.assertTrue((FRONTEND / re.search(r'rel="icon"[^>]*href="/([^"]+)"', page).group(1)).is_file())
 
+    def test_search_engines_are_told_not_to_list_the_bot(self):
+        for page in ("index.html", "assets/nou/index.html"):
+            self.assertIn('name="robots" content="noindex, nofollow, noarchive"', (FRONTEND / page).read_text(encoding="utf-8"))
+        main = (FRONTEND.parent / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('"X-Robots-Tag": "noindex, nofollow, noarchive"', main)
+
     def test_manifest_is_valid_and_points_to_served_icon(self):
         manifest = json.loads((FRONTEND / "assets" / "manifest.webmanifest").read_text(encoding="utf-8"))
         self.assertEqual(manifest["display"], "standalone")

@@ -1182,4 +1182,5 @@ def frontend_index():
     index = FRONTEND / "index.html"
     if not index.is_file():
         raise HTTPException(status_code=404, detail="Frontend not installed")
-    return FileResponse(index)
+    # Google, Bing etc. must not list the bot.
+    return FileResponse(index, headers={"X-Robots-Tag": "noindex, nofollow, noarchive"})
