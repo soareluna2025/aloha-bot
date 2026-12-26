@@ -133,7 +133,8 @@ class PaperRulesTests(unittest.TestCase):
         self.assertEqual(evaluate_entry_candidate(match(red=(0, 1)), market(), NOW).reason, "red_card_present")
 
     def test_stale_match_or_quote_blocks_entry(self):
-        old = NOW - timedelta(seconds=31)
+        self.assertTrue(evaluate_entry_candidate(match(updated=NOW - timedelta(seconds=10)), market(), NOW).eligible)
+        old = NOW - timedelta(seconds=11)
         self.assertEqual(evaluate_entry_candidate(match(updated=old), market(), NOW).reason, "match_data_stale_or_unsynchronized")
         self.assertEqual(evaluate_entry_candidate(match(), market(updated=NOW - timedelta(seconds=16)), NOW).reason, "market_quote_stale_or_unsynchronized")
 

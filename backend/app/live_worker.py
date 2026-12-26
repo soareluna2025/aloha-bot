@@ -47,7 +47,7 @@ def _clob_approvals_confirmed(approvals):
 DRY_RUN_SCAN_SECONDS = 15
 # With execution on, the price has to be seen while it is still inside the one-cent entry window.
 LIVE_SCAN_SECONDS = 1
-# A resting BUY is pulled when AlohaScan has been silent for this long (placing needs 30 s).
+# A resting BUY is pulled when AlohaScan has been silent for this long (placing needs 10 s).
 RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
 # Pause before re-sending an order for the same match or position after an attempt.
 ORDER_RETRY_SECONDS = 30

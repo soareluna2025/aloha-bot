@@ -9,7 +9,8 @@ from typing import Callable, Any
 MAX_ENTRY_PRICE = Decimal("0.85")
 MIN_EXIT_BID = Decimal("0.99")
 MAX_LIVE_MINUTE = 70
-MAX_MATCH_AGE_SECONDS = 30
+# AlohaScan confirms every live match about every 2 s; older than this, the link is broken.
+MAX_MATCH_AGE_SECONDS = 10
 MAX_QUOTE_AGE_SECONDS = 15
 # AlohaScan runs on another server: a stamp a few seconds "in the future" is clock drift, not bad data.
 CLOCK_SKEW_SECONDS = 5
