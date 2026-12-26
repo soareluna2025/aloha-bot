@@ -115,14 +115,30 @@ def _match_name(match: dict[str, Any]) -> str:
     return f"{home.get('name') or 'Home'} vs {away.get('name') or 'Away'}"
 
 
-def _better_price_rank(market: dict[str, Any] | None, settings: dict[str, Any]) -> tuple[int, Decimal]:
-    """(0, ask) when the ask is at or below the BUY slider, else (1, 0): a stable sort does the rest."""
+def _match_lambda(match: dict[str, Any]) -> Decimal | None:
+    """AlohaScan's lambda for the match; None when it is missing or unusable."""
+    try:
+        value = Decimal(str(match["lambda_total"]))
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return None
+    return value if value.is_finite() and value > 0 else None
+
+
+def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
     try:
         ask = Decimal(str(((market or {}).get("book") or {})["best_ask"]))
-        limit = Decimal(int(settings["max_buy_price_cents_x100"])) / Decimal("10000")
-        return (0, ask) if ask <= limit else (1, Decimal("0"))
     except (ArithmeticError, KeyError, TypeError, ValueError):
-        return (1, Decimal("0"))
+        return None
+    return ask if ask.is_finite() else None
+
+
+def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal]:
+    """Highest lambda first, then the lowest ask; a stable sort keeps the list order for the rest.
+
+    Whether the price fits the BUY slider is not decided here: plan_limit_entry skips those that don't.
+    """
+    value, ask = _match_lambda(match), _market_ask(market)
+    return (-value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
 
 
 def parse_order_book_meta(book: Any) -> tuple[Decimal, Decimal] | None:
@@ -956,9 +972,9 @@ class LiveTradingEngine:
                    (str(item.get("source_match_id") or "") for item in candidates) if key in current]
         now = _utc_now()
         now_text = _iso(now)
-        # A price already at or below BUY comes first, the lowest one ahead; the others keep their order.
-        matches.sort(key=lambda item: _better_price_rank(
-            markets.get(str(item.get("source_match_id") or "")), settings))
+        # The highest lambda comes first; at equal lambda the lowest price, then the list order.
+        matches.sort(key=lambda item: _entry_rank(
+            item, markets.get(str(item.get("source_match_id") or ""))))
         for match in matches:
             if self._bot_state() != "running":
                 return
@@ -1042,7 +1058,48 @@ class LiveTradingEngine:
                     self._rejected_buys[source_id] = (used + 1, now)
                 else:
                     self._rejected_buys.pop(source_id, None)
+            self._record_choice(match, matches, markets, settings, available, now, now_text)
             return
+
+    def _record_choice(
+        self, chosen: dict[str, Any], matches: list[dict[str, Any]], markets: dict[str, Any],
+        settings: dict[str, Any], available: Decimal, now: datetime, now_text: str,
+    ) -> None:
+        """Write to the audit log why this match was bought and why each other live one was not.
+
+        Runs after the order was sent, and a failure here never reaches the trading cycle.
+        """
+        try:
+            chosen_id = str(chosen.get("source_match_id") or "")
+            chosen_lambda = _match_lambda(chosen) or Decimal("0")
+            details = []
+            for match in matches:
+                source_id = str(match.get("source_match_id") or "")
+                market, ask, value = markets.get(source_id), _market_ask(markets.get(source_id)), _match_lambda(match)
+                if source_id == chosen_id:
+                    reason = "chosen"
+                elif self._rejected_buys.get(source_id, (0, now))[0] >= REJECTED_BUY_ATTEMPTS:
+                    reason = "buy_attempts_used_up"
+                elif not market or market.get("status") != "matched":
+                    reason = str((market or {}).get("reason") or "market_not_resolved")
+                else:
+                    try:
+                        reason = str(plan_limit_entry(match, market, settings, available, now).decision.reason)
+                    except Exception as exc:
+                        reason = "entry_plan_" + type(exc).__name__
+                    if reason == "eligible":
+                        reason = "lower_lambda" if (value or Decimal("0")) < chosen_lambda else "same_lambda_not_first"
+                details.append({
+                    "match": _match_name(match), "source_match_id": source_id, "reason": reason,
+                    "lambda": str(value) if value is not None else None,
+                    "ask": str(ask) if ask is not None else None, "minute": match.get("minute"),
+                    "chosen_match_id": chosen_id,
+                })
+            # The chosen match is written last, so the newest-first activity list opens with it.
+            details.sort(key=lambda item: item["reason"] == "chosen")
+            self.database.record_match_choices(details, now_text)
+        except Exception:
+            LOGGER.exception("Could not record why the match was chosen")
 
     def _spend_attempt(self, source_id: str, now: datetime) -> None:
         self._rejected_buys[source_id] = (self._rejected_buys.get(source_id, (0, now))[0] + 1, now)

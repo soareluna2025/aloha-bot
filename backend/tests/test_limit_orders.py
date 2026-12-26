@@ -5,7 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from backend.app.live_trading import parse_order_fill, plan_limit_entry
-from backend.app.live_worker import LiveTradingEngine, _better_price_rank
+from backend.app.live_worker import LiveTradingEngine, _entry_rank
 from backend.tests.test_live_worker import FakeSDK, FakeTelegram
 from backend.tests.test_live_worker_market_data import (
     FakeMarketData, WorkerMarketDataTests, matched_market,
@@ -238,38 +238,75 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
-    async def test_lowest_price_below_the_slider_wins_over_the_earlier_match(self):
+    def add_matches(self, lambdas):
+        """Set lambda on match 1001 and add copies of it, one per extra id."""
         import json
-        engine = self.start()
         with self.db.connection() as conn:
-            columns = [row[1] for row in conn.execute("PRAGMA table_info(selected_matches)")]
             row = dict(conn.execute("SELECT * FROM selected_matches").fetchone())
-            for number in (2001, 2002):
-                payload = {**json.loads(row["payload_json"]), "source_match_id": str(number),
-                           "source": {**json.loads(row["payload_json"])["source"], "fixture_id": number}}
-                copy = {**row, "source_match_id": str(number), "payload_json": json.dumps(payload)}
-                copy = {key: value for key, value in copy.items() if key != "id"}
-                conn.execute(f"INSERT INTO selected_matches ({','.join(copy)}) VALUES ({','.join('?' * len(copy))})",
-                             tuple(copy.values()))
-                state = dict(conn.execute("SELECT * FROM match_eligibility WHERE source_match_id='1001'").fetchone())
-                state = {**state, "source_match_id": str(number)}
-                conn.execute(f"INSERT INTO match_eligibility ({','.join(state)}) VALUES ({','.join('?' * len(state))})",
-                             tuple(state.values()))
-        self.assertTrue(columns)
-        engine.market_data_factory = lambda sdk: FakeMarketData({
-            "1001": matched_market(self.stamp, ask="0.86"),
-            "2001": {**matched_market(self.stamp, ask="0.84"), "yes_asset_id": "222"},
-            "2002": {**matched_market(self.stamp, ask="0.78"), "yes_asset_id": "333"}})
-        await self.cycle(engine)
-        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("333", "0.79")])
+            state = dict(conn.execute("SELECT * FROM match_eligibility WHERE source_match_id='1001'").fetchone())
+            base = json.loads(row["payload_json"])
+            for number, value in lambdas.items():
+                payload = {**base, "source_match_id": number, "lambda_total": value,
+                           "source": {**base["source"], "fixture_id": int(number)}}
+                if number == "1001":
+                    conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='1001'",
+                                 (json.dumps(payload),))
+                    continue
+                copy = {**row, "source_match_id": number, "payload_json": json.dumps(payload)}
+                copy.pop("id", None)
+                for table, values in (("selected_matches", copy),
+                                      ("match_eligibility", {**state, "source_match_id": number})):
+                    conn.execute(f"INSERT INTO {table} ({','.join(values)}) VALUES ({','.join('?' * len(values))})",
+                                 tuple(values.values()))
 
-    async def test_equal_better_prices_take_the_first_match_in_the_list(self):
+    def markets(self, **asks):
+        return FakeMarketData({key[1:]: {**matched_market(self.stamp, ask=ask), "yes_asset_id": key[1:]}
+                               for key, ask in asks.items()})
+
+    def choices(self):
+        import json
+        return {item["source_match_id"]: item for item in (
+            json.loads(row["detail"]) for row in
+            self.rows("SELECT detail FROM audit_log WHERE event_type='live_match_choice'"))}
+
+    async def test_highest_lambda_wins_over_the_lowest_price_and_the_earlier_match(self):
         engine = self.start()
-        first = self.db.eligible_selected_matches()[0]
-        ranks = [_better_price_rank(matched_market(self.stamp, ask=ask), self.db.get_bot_settings())
-                 for ask in ("0.86", "0.77", "0.77", "0.85", "0.90")]
-        self.assertEqual(sorted(range(5), key=lambda index: ranks[index]), [1, 2, 3, 0, 4])
-        self.assertTrue(first and engine)
+        self.add_matches({"1001": 3.15, "2001": 3.85, "2002": 3.0})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84", m2002="0.70")
+        await self.cycle(engine)
+        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("2001", "0.85")])
+
+    async def test_highest_lambda_above_the_price_limit_is_skipped(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.15, "2001": 3.85})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97")
+        await self.cycle(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["1001"])
+        self.assertEqual(self.choices()["2001"]["reason"], "entry_price_above_configured_limit")
+
+    async def test_every_compared_match_is_saved_with_its_reason(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.15, "2001": 3.85, "2002": 3.85, "2003": 3.5})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.80", m2002="0.84")
+        await self.cycle(engine)
+        saved = self.choices()
+        self.assertEqual({key: item["reason"] for key, item in saved.items()}, {
+            "1001": "lower_lambda", "2001": "chosen", "2002": "same_lambda_not_first",
+            "2003": "market_not_resolved"})
+        self.assertEqual((saved["2001"]["lambda"], saved["2001"]["ask"]), ("3.85", "0.80"))
+        self.assertTrue(all(item["chosen_match_id"] == "2001" for item in saved.values()))
+
+    async def test_a_failed_choice_record_never_disturbs_the_order(self):
+        engine = self.start()
+        self.db.record_match_choices = lambda *args: 1 / 0
+        with self.assertLogs("backend.app.live_worker", "ERROR"):
+            await self.cycle(engine)
+        self.assertEqual(len(self.sdk.post_calls), 1)
+
+    async def test_rank_is_lambda_then_price_then_list_order_with_missing_lambda_last(self):
+        cases = [(None, "0.70"), (3.1, "0.86"), (3.4, "0.88"), (3.4, "0.85"), (3.4, "0.85"), ("x", "0.60")]
+        ranks = [_entry_rank({"lambda_total": value}, matched_market(self.stamp, ask=ask)) for value, ask in cases]
+        self.assertEqual(sorted(range(6), key=lambda index: ranks[index]), [3, 4, 2, 1, 5, 0])
 
     async def test_rejected_buy_is_tried_three_times_thirty_seconds_apart(self):
         engine = self.start()

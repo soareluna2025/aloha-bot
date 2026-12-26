@@ -443,6 +443,15 @@ class Database:
             result.append(payload)
         return result
 
+    def record_match_choices(self, details: list[dict[str, Any]], now_utc: str) -> None:
+        """One audit row per live match compared for a BUY, with the reason it was or was not chosen."""
+        with self.connection() as conn:
+            conn.executemany(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                [("live_match_choice", json.dumps(item, separators=(",", ":"), ensure_ascii=False), now_utc)
+                 for item in details],
+            )
+
     def eligible_selected_matches(self) -> list[dict[str, Any]]:
         """Return only fixtures with an explicit eligible record; missing state is never tradable."""
         with self.connection() as conn:
