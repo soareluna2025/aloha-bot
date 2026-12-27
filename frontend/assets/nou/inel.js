@@ -95,7 +95,7 @@ window.AlohaInel = function (canvas, burst) {
     // Scrolled away: the explosion still opens on the screen, not above it.
     const y = Math.min(H - 60, Math.max(120, box.top + box.height / 2));
     b.setTransform(dpr, 0, 0, dpr, 0, 0); b.globalCompositeOperation = "source-over"; b.clearRect(0, 0, W, H);
-    b.fillStyle = "rgba(0,0,0," + 0.55 * clamp(v * 8) * (1 - clamp((v - 1.4) / 0.6)) + ")"; b.fillRect(0, 0, W, H);
+    b.fillStyle = "rgba(0,0,0," + 0.72 * clamp(v * 8) * (1 - clamp((v - 1.4) / 0.6)) + ")"; b.fillRect(0, 0, W, H);
     b.globalCompositeOperation = "lighter";
     glow(b, x, y, 330 * unit, "34,197,94", 0.75 * Math.exp(-v * 1.6));
     const rays = 0.2 * Math.exp(-v * 1.6);
@@ -139,10 +139,11 @@ window.AlohaInel = function (canvas, burst) {
     if (flash > 0.01) { b.fillStyle = "rgba(200,255,220," + flash + ")"; b.fillRect(0, 0, W, H); }
   }
 
-  function step(dt) {
+  function step(dt, exploding) {
     const near = (value, target, speed) => Math.abs(target - value) < 0.002 ? target : value + (target - value) * (1 - Math.exp(-dt * speed));
     const mode = goalTo.mode;
-    now.held = near(now.held, goalTo.held ? 1 : 0, 4);
+    // A quick sale must not turn the ring gold behind the green explosion: the colour changes after it.
+    now.held = near(now.held, goalTo.held || exploding ? 1 : 0, exploding ? 12 : 2.5);
     now.live = near(now.live, mode === "idle" ? 0 : 1, 4);
     now.minute = near(now.minute, goalTo.minute, 3);
     now.won = near(now.won, mode === "won" ? 1 : 0, 5);
@@ -170,7 +171,7 @@ window.AlohaInel = function (canvas, burst) {
     // 30 frames are enough while nothing happens.
     if (!exploding && goalTo.mode !== "won" && now.pulse === 0 && time - drawn < 30) return;
     const passed = Math.min(0.1, (time - drawn) / 1000); drawn = time;
-    step(passed); clock += passed;
+    step(passed, exploding); clock += passed;
     ring(calm.matches ? 0 : clock, exploding && !calm.matches ? u : -1);
     if (exploding && u >= HOLD) { burst.hidden = false; explosion(u - HOLD); }
     else if (!burst.hidden) { burst.hidden = true; sparks = []; }
