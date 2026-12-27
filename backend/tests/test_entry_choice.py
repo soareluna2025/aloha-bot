@@ -37,11 +37,20 @@ class NextChoiceTests(unittest.TestCase):
 
     def test_the_highest_average_is_skipped_when_it_breaks_a_rule(self):
         for broken in ({"score": {"home": 1, "away": 0}}, {"cards": {"home_red": 1, "away_red": 0}}, {"minute": 50},
-                       {"status": "half_time", "status_short": "HT"}, {"updated_at_utc": "2026-12-27T15:19:40Z"}):
+                       {"status": "half_time", "status_short": "BT"}, {"status": "interrupted", "status_short": "INT"}, {"updated_at_utc": "2026-12-27T15:19:40Z"}):
             self.assertEqual(choose([match(1, 0.9, **broken), match(2, 0.1)]), "2", broken)
         for quote in ({"best_ask": "0.90"}, {"quoted": False, "best_ask": None}, {"source": "stale"}):
             self.assertEqual(choose([match(1, 0.9), match(2, 0.1)], m1=quote), "2", quote)
         self.assertEqual(choose([match(1, 0.9), match(2, 0.1)], m1={"best_ask": "0.89"}), "1")  # rests at the limit
+
+    def test_half_time_counts_like_play(self):
+        pause = {"status": "half_time", "status_short": "HT", "minute": 45}
+        self.assertEqual(choose([match(1, 0.9, **pause), match(2, 0.1)]), "1")
+        self.assertEqual(choose([match(1, 0.1, **pause), match(2, 0.9)]), "2")
+        for broken in ({"score": {"home": 1, "away": 0}}, {"cards": {"home_red": 0, "away_red": 1}}, {"updated_at_utc": "2026-12-27T15:19:40Z"}):
+            self.assertIsNone(choose([match(1, 0.9, **{**pause, **broken})]), broken)
+        self.assertIsNone(next_choice([match(1, 0.9, **pause)], {"1": {"quoted": True, "best_ask": "0.80", "source": "websocket"}},
+                                      {**SETTINGS, "exclude_minute": 45}, Decimal("0.01"), NOW))
 
     def test_nothing_is_coloured_when_nothing_can_be_bought(self):
         self.assertIsNone(choose([]))

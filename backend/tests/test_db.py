@@ -632,6 +632,32 @@ class DatabaseFoundationTests(unittest.TestCase):
                     ).fetchone()
                 self.assertEqual(order["status"], "pending_submit")
 
+    def test_half_time_passes_the_last_check_before_the_order_but_other_breaks_do_not(self):
+        for short, status, accepted in (("HT", "half_time", True), ("BT", "half_time", False), ("INT", "interrupted", False)):
+            with self.subTest(short=short), tempfile.TemporaryDirectory() as tmp:
+                db = Database(Path(tmp) / "pause.sqlite3")
+                db.initialize()
+                stamp = "2026-12-17T10:00:00Z"
+                with db.connection() as conn:
+                    conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+                mark_live_eligible(db, "5102", stamp)
+                intent = db.prepare_live_buy_intent(
+                    idempotency_key="live-buy:pause", source_match_id="5102", match_name="Home vs Away",
+                    market="Over 0.5 Goals YES", market_id="market-5102", condition_id="condition-5102",
+                    asset_id="asset-5102", match_payload={"source_match_id": "5102"},
+                    request={"side": "BUY"}, now_utc=stamp,
+                )
+                with db.connection() as conn:
+                    payload = json.loads(conn.execute(
+                        "SELECT payload_json FROM selected_matches WHERE source_match_id='5102'").fetchone()[0])
+                    payload.update(status=status, status_short=short, minute=45)
+                    conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='5102'", (json.dumps(payload),))
+                if accepted:
+                    db.mark_live_order_submission_started(intent["order_id"], stamp)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "latest match is no longer"):
+                        db.mark_live_order_submission_started(intent["order_id"], stamp)
+
     def test_live_submission_boundary_is_persisted_before_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-submitting.sqlite3")

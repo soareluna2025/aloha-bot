@@ -45,6 +45,13 @@ def _fresh(value: Any, now: datetime, max_age: int) -> bool:
     return -CLOCK_SKEW_SECONDS <= age <= max_age
 
 
+def match_under_way(match: dict[str, Any]) -> bool:
+    """The match can be bought now: being played or at half time (HT). Any other break is not accepted."""
+    status = str(match.get("status") or "").strip().casefold().replace("-", "_")
+    short = str(match.get("status_short") or "").strip().upper()
+    return status in {"live", "in_play", "inplay"} or short in {"1H", "HT", "2H", "ET", "LIVE"}
+
+
 @dataclass(frozen=True)
 class EntryDecision:
     source_match_id: str
@@ -96,9 +103,7 @@ def evaluate_entry_candidate(
     kickoff = _timestamp(match.get("kickoff_utc"))
     if kickoff is None:
         return EntryDecision(source_id, False, "kickoff_missing_or_invalid", fixture_id=fixture_id)
-    status = str(match.get("status") or "").strip().casefold().replace("-", "_")
-    status_short = str(match.get("status_short") or "").strip().upper()
-    if status not in {"live", "in_play", "inplay"} and status_short not in {"1H", "2H", "ET", "LIVE"}:
+    if not match_under_way(match):
         return EntryDecision(source_id, False, "match_not_live", kickoff.isoformat(), fixture_id)
 
     if not _fresh(match.get("updated_at_utc"), current, MAX_MATCH_AGE_SECONDS):

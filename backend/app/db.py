@@ -1647,8 +1647,6 @@ class Database:
                     cards = match.get("cards") if isinstance(match, dict) else None
                     source_id = str(match.get("source_match_id") or "")
                     fixture_id = str((source or {}).get("fixture_id") or "")
-                    status = str(match.get("status") or "").strip().casefold().replace("-", "_")
-                    status_short = str(match.get("status_short") or "").strip().upper()
                     home_score, away_score = int(score["home"]), int(score["away"])
                     home_red, away_red = int(cards["home_red"]), int(cards["away_red"])
                     minute = int(match.get("minute"))
@@ -1662,14 +1660,13 @@ class Database:
                     age_seconds = (
                         started.astimezone(timezone.utc) - updated.astimezone(timezone.utc)
                     ).total_seconds()
-                    from .paper import MAX_MATCH_AGE_SECONDS
+                    from .paper import MAX_MATCH_AGE_SECONDS, match_under_way
                     minute_limit = int(conn.execute(
                         "SELECT exclude_minute FROM bot_settings WHERE id=1").fetchone()[0])
                     valid_snapshot = (
                         source_id == str(snapshot["match_id"])
                         and bool(source_id) and fixture_id == source_id
-                        and (status in {"live", "in_play", "inplay"}
-                             or status_short in {"1H", "2H", "ET", "LIVE"})
+                        and match_under_way(match)
                         and home_score == 0 and away_score == 0
                         and home_red == 0 and away_red == 0
                         and 0 <= minute + added_time < minute_limit
