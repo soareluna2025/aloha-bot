@@ -109,7 +109,6 @@ class AlohaIngestionApiTests(unittest.TestCase):
         newer["matches"][0]["updated_at_utc"] = "2026-12-14T23:34:10Z"
         newer["matches"][0]["minute"] = 34
         newer["matches"][0]["lambda_total"] = 9.99
-        newer["matches"][0]["lambda_live"] = 1.603
         newer["matches"][0]["lambda_v2_total"] = 8.88
         newer["matches"][0]["lambda_home"] = 9.1
         newer["matches"][0]["lambda_away"] = 9.2
@@ -120,7 +119,6 @@ class AlohaIngestionApiTests(unittest.TestCase):
         dashboard = self.client.get("/api/v1/dashboard").json()
         self.assertEqual(dashboard["next_match"]["elapsed_minute"], 34)
         self.assertEqual(dashboard["next_match"]["lambda_total"], 2.37)
-        self.assertEqual(dashboard["next_match"]["lambda_live"], 1.603)   # the live one does follow the minute
         for forbidden in ("lambda_v2_total", "lambda_home", "lambda_away"):
             self.assertNotIn(forbidden, dashboard["next_match"])
         self.assertEqual(dashboard["next_match"]["red_cards"], {"home": 0, "away": 0})

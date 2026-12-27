@@ -284,8 +284,8 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
-    def add_matches(self, lambdas, live=None):
-        """Set lambda on match 1001 and add copies of it, one per extra id; live = the lambda after kick-off."""
+    def add_matches(self, lambdas):
+        """Set lambda on match 1001 and add copies of it, one per extra id."""
         import json
         with self.db.connection() as conn:
             row = dict(conn.execute("SELECT * FROM selected_matches").fetchone())
@@ -293,7 +293,6 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             base = json.loads(row["payload_json"])
             for number, value in lambdas.items():
                 payload = {**base, "source_match_id": number, "lambda_total": value,
-                           "lambda_live": (live or {}).get(number),
                            "source": {**base["source"], "fixture_id": int(number)}}
                 if number == "1001":
                     conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='1001'",
@@ -322,37 +321,6 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84", m2002="0.70")
         await self.cycle(engine)
         self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("2001", "0.85")])
-
-    async def test_live_lambda_beats_a_higher_pre_match_lambda_late_in_the_match(self):
-        engine = self.start()
-        self.add_matches({"1001": 3.60, "2001": 3.10}, live={"1001": 1.998, "2001": 2.703})
-        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84")
-        await self.cycle(engine)
-        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["2001"])
-        saved = self.choices()
-        self.assertEqual((saved["2001"]["lambda"], saved["2001"]["lambda_start"]), ("2.703", "3.1"))
-        self.assertEqual((saved["1001"]["reason"], saved["1001"]["lambda"]), ("lower_lambda", "1.998"))
-
-    async def test_the_third_decimal_decides(self):
-        engine = self.start()
-        self.add_matches({"1001": 3.27, "2001": 3.27}, live={"1001": 2.451, "2001": 2.452})
-        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84")
-        await self.cycle(engine)
-        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["2001"])
-
-    async def test_a_single_match_is_bought_however_low_its_live_lambda(self):
-        engine = self.start()
-        self.add_matches({"1001": 2.9}, live={"1001": 0.4})
-        await self.cycle(engine)
-        self.assertEqual(len(self.sdk.create_calls), 1)
-
-    async def test_a_match_without_live_lambda_never_wins_with_its_pre_match_one(self):
-        engine = self.start()
-        self.add_matches({"1001": 3.90, "2001": 3.10}, live={"2001": 2.1})
-        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84")
-        await self.cycle(engine)
-        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["2001"])
-        self.assertEqual(self.choices()["1001"]["reason"], "lower_lambda")
 
     async def test_highest_lambda_above_the_price_limit_is_skipped(self):
         engine = self.start()

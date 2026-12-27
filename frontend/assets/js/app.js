@@ -379,11 +379,9 @@
           : "Prima citire a cotațiilor private nu a rulat încă.";
         els.price.title = "Cotație indisponibilă.";
       }
-      // Dupa start, λ din acest minut (trei zecimale); pana atunci, λ dinainte de meci.
-      const isLambda = value => value !== null && value !== undefined && Number.isFinite(Number(value));
-      els.lambda.textContent = isLambda(item.lambda_live) ? "λ " + Number(item.lambda_live).toFixed(3)
-        : isLambda(item.lambda_total) ? "λ " + Number(item.lambda_total).toFixed(2) : "λ —";
-      els.lambda.dataset.start = isLambda(item.lambda_total) ? String(item.lambda_total) : "";
+      const lambdaValue = item.lambda_total;
+      els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
+        ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
       const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
       const kickoffLabel = formatKickoff(kickoff);
       els.dateTime.textContent = kickoffLabel.time;

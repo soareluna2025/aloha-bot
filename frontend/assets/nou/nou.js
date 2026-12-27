@@ -153,9 +153,8 @@
       days.set(day, (days.get(day) || 0) + 1);
       if (card.dataset.day !== day) card.dataset.day = day;
       card.classList.toggle("is-live", isLive);
-      // Culoarea arata cat de bun era meciul la start; altfel orice meci live ar parea slab, fiindca λ scade cu minutul.
-      const lambdaNode = card.querySelector(".match-lambda");
-      lambdaNode.classList.toggle("is-low", number(lambdaNode.dataset.start || lambdaNode.textContent.replace("λ", "")) < 2.9);
+      const lambda = number(card.querySelector(".match-lambda").textContent.replace("λ", ""));
+      card.querySelector(".match-lambda").classList.toggle("is-low", lambda < 2.9);
       const price = card.querySelector(".match-price");
       price.classList.toggle("is-hit", amountOf(price.textContent) > 0 && amountOf(price.textContent) <= limit);
       const competition = card.querySelector(".match-competition"), parts = competition.textContent.split(" · ");

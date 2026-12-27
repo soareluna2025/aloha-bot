@@ -118,22 +118,13 @@ def _match_name(match: dict[str, Any]) -> str:
     return f"{home.get('name') or 'Home'} vs {away.get('name') or 'Away'}"
 
 
-def _lambda_field(match: dict[str, Any], field: str) -> Decimal | None:
+def _match_lambda(match: dict[str, Any]) -> Decimal | None:
+    """AlohaScan's lambda for the match; None when it is missing or unusable."""
     try:
-        value = Decimal(str(match[field]))
+        value = Decimal(str(match["lambda_total"]))
     except (ArithmeticError, KeyError, TypeError, ValueError):
         return None
     return value if value.is_finite() and value > 0 else None
-
-
-def _match_lambda(match: dict[str, Any]) -> Decimal | None:
-    """The lambda to choose by; None when it is missing or unusable.
-
-    Once a match has started AlohaScan also sends lambda_live: its lambda v2 times the share of goals
-    usually still to come at that minute. Without it, the pre-match lambda_total, as before.
-    """
-    live = _lambda_field(match, "lambda_live")
-    return live if live is not None else _lambda_field(match, "lambda_total")
 
 
 def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
@@ -144,17 +135,13 @@ def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
     return ask if ask.is_finite() else None
 
 
-def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[int, Decimal, Decimal]:
+def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal]:
     """Highest lambda first, then the lowest ask; a stable sort keeps the list order for the rest.
-
-    A pre-match lambda never competes with a live one: it did not go down with the minutes, so it would
-    win unfairly. When no match has a live lambda, all rank by the pre-match one, as before.
 
     Whether the price fits the BUY slider is not decided here: plan_limit_entry skips those that don't.
     """
     value, ask = _match_lambda(match), _market_ask(market)
-    return (0 if _lambda_field(match, "lambda_live") is not None else 1,
-            -value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
+    return (-value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
 
 
 def parse_order_book_meta(book: Any) -> tuple[Decimal, Decimal] | None:
@@ -1105,7 +1092,7 @@ class LiveTradingEngine:
         """
         try:
             chosen_id = str(chosen.get("source_match_id") or "")
-            chosen_rank = _entry_rank(chosen, None)[:2]
+            chosen_lambda = _match_lambda(chosen) or Decimal("0")
             details = []
             for match in matches:
                 source_id = str(match.get("source_match_id") or "")
@@ -1122,11 +1109,10 @@ class LiveTradingEngine:
                     except Exception as exc:
                         reason = "entry_plan_" + type(exc).__name__
                     if reason == "eligible":
-                        reason = "lower_lambda" if _entry_rank(match, None)[:2] > chosen_rank else "same_lambda_not_first"
+                        reason = "lower_lambda" if (value or Decimal("0")) < chosen_lambda else "same_lambda_not_first"
                 details.append({
                     "match": _match_name(match), "source_match_id": source_id, "reason": reason,
                     "lambda": str(value) if value is not None else None,
-                    "lambda_start": str(match["lambda_total"]) if match.get("lambda_total") is not None else None,
                     "ask": str(ask) if ask is not None else None, "minute": match.get("minute"),
                     "chosen_match_id": chosen_id,
                 })
