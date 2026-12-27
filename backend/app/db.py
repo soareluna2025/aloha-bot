@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import notifications, telegram_texts
-from .match_eligibility import advance_eligibility, within_selection_window
+from .match_eligibility import advance_eligibility, match_minute, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
 
@@ -1649,8 +1649,7 @@ class Database:
                     fixture_id = str((source or {}).get("fixture_id") or "")
                     home_score, away_score = int(score["home"]), int(score["away"])
                     home_red, away_red = int(cards["home_red"]), int(cards["away_red"])
-                    minute = int(match.get("minute"))
-                    added_time = int(match.get("added_time") or 0)
+                    minute = match_minute(match)
                     updated = datetime.fromisoformat(
                         str(match.get("updated_at_utc") or "").replace("Z", "+00:00")
                     )
@@ -1669,7 +1668,7 @@ class Database:
                         and match_under_way(match)
                         and home_score == 0 and away_score == 0
                         and home_red == 0 and away_red == 0
-                        and 0 <= minute + added_time < minute_limit
+                        and 0 <= minute < minute_limit
                         and -5 <= age_seconds <= MAX_MATCH_AGE_SECONDS
                     )
                 except (KeyError, TypeError, ValueError, AttributeError):

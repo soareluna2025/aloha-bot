@@ -32,6 +32,20 @@ def _card_counts(match: dict[str, Any]) -> tuple[int, int]:
         return 0, 0
 
 
+def match_minute(match: dict[str, Any]) -> int | None:
+    """The minute compared with the MINUTE setting; None when unknown, ValueError/TypeError when unusable.
+
+    First-half stoppage time (45+5) and half time count as minute 45, so a long first half does not
+    use up a limit meant for the second one. Later stoppage time is added as before.
+    """
+    raw = match.get("minute", match.get("elapsed_minute"))
+    if raw is None:
+        return None
+    minute, added = int(raw), int(match.get("added_time") or 0)
+    # Only the added time is left out: a wrong minute (first half, minute 70) still stops the buy.
+    return minute if str(match.get("status_short") or "").strip().upper() in {"1H", "HT"} else minute + added
+
+
 def within_selection_window(
     match: dict[str, Any],
     now_utc: datetime | None = None,
@@ -119,9 +133,7 @@ def advance_eligibility(
             return {"state": "disqualified", "reason": "invalid_score", "goal_detected_at_utc": None}
 
     try:
-        minute = match.get("minute", match.get("elapsed_minute"))
-        added_time = match.get("added_time") or 0
-        effective_minute = int(minute) + int(added_time) if minute is not None else None
+        effective_minute = match_minute(match)
     except (TypeError, ValueError):
         return {"state": "disqualified", "reason": "invalid_match_minute", "goal_detected_at_utc": None}
 

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Callable, Any
 
+from .match_eligibility import match_minute
+
 MAX_ENTRY_PRICE = Decimal("0.85")
 MIN_EXIT_BID = Decimal("0.99")
 MAX_LIVE_MINUTE = 70
@@ -123,10 +125,10 @@ def evaluate_entry_candidate(
         return EntryDecision(source_id, False, "red_card_data_invalid", kickoff.isoformat(), fixture_id)
 
     try:
-        minute = int(match.get("minute"))
-        added_time = int(match.get("added_time") or 0)
-        effective_minute = minute + added_time
+        effective_minute = match_minute(match)
     except (TypeError, ValueError):
+        effective_minute = None
+    if effective_minute is None:
         return EntryDecision(source_id, False, "match_minute_missing_or_invalid", kickoff.isoformat(), fixture_id)
     if max_live_minute <= 0 or effective_minute < 0 or effective_minute >= max_live_minute:
         return EntryDecision(source_id, False, "minute_limit_reached", kickoff.isoformat(), fixture_id)

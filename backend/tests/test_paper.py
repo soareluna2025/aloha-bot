@@ -123,9 +123,9 @@ class PaperRulesTests(unittest.TestCase):
         )
 
     def test_added_time_counts_toward_seventy_minute_cutoff(self):
-        decision = evaluate_entry_candidate(match(minute=69, added_time=1), market(), NOW)
+        decision = evaluate_entry_candidate({**match(minute=69, added_time=1), "status_short": "2H"}, market(), NOW)
         self.assertEqual(decision.reason, "minute_limit_reached")
-        below = evaluate_entry_candidate(match(minute=68, added_time=1), market(), NOW)
+        below = evaluate_entry_candidate({**match(minute=68, added_time=1), "status_short": "2H"}, market(), NOW)
         self.assertTrue(below.eligible)
 
     def test_score_or_red_card_blocks_entry(self):

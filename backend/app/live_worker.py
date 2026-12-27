@@ -23,7 +23,7 @@ from .live_trading import (
     parse_account_trade,
     is_trade_for_order,
 )
-from .match_eligibility import within_selection_window
+from .match_eligibility import match_minute, within_selection_window
 from .paper import evaluate_entry_candidate
 from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
@@ -1137,7 +1137,7 @@ class LiveTradingEngine:
                 return "goal"
             if int(cards["home_red"]) or int(cards["away_red"]):
                 return "red_card"
-            if int(match["minute"]) + int(match.get("added_time") or 0) >= int(self.database.get_bot_settings()["exclude_minute"]):
+            if match_minute(match) >= int(self.database.get_bot_settings()["exclude_minute"]):
                 return "minute_limit"
             updated = datetime.fromisoformat(str(match["updated_at_utc"]).replace("Z", "+00:00"))
             if (now - updated).total_seconds() > RESTING_BUY_MAX_DATA_AGE_SECONDS:
