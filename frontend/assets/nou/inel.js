@@ -97,7 +97,7 @@ window.AlohaInel = function (canvas, burst) {
     b.setTransform(dpr, 0, 0, dpr, 0, 0); b.globalCompositeOperation = "source-over"; b.clearRect(0, 0, W, H);
     b.fillStyle = "rgba(0,0,0," + 0.55 * clamp(v * 8) * (1 - clamp((v - 1.4) / 0.6)) + ")"; b.fillRect(0, 0, W, H);
     b.globalCompositeOperation = "lighter";
-    glow(b, x, y, 330 * unit, "255,170,40", 0.75 * Math.exp(-v * 1.6));
+    glow(b, x, y, 330 * unit, "34,197,94", 0.75 * Math.exp(-v * 1.6));
     const rays = 0.2 * Math.exp(-v * 1.6);
     if (rays > 0.01) {
       b.beginPath();
@@ -106,13 +106,13 @@ window.AlohaInel = function (canvas, burst) {
         b.moveTo(x + Math.cos(a) * 60 * unit, y + Math.sin(a) * 60 * unit);
         b.lineTo(x + Math.cos(a - d) * far, y + Math.sin(a - d) * far); b.lineTo(x + Math.cos(a + d) * far, y + Math.sin(a + d) * far);
       }
-      b.fillStyle = "rgba(255,190,60," + rays + ")"; b.fill();
+      b.fillStyle = "rgba(60,220,120," + rays + ")"; b.fill();
     }
     for (let k = 0; k < 3; k++) {
       const q = (v - k * 0.13) / 1.7;
       if (q <= 0 || q >= 1) continue;
       b.beginPath(); b.arc(x, y, (80 + ease(q) * 600) * unit, 0, TAU);
-      b.lineWidth = (k ? 7 : 22) * (1 - q) * unit; b.strokeStyle = "rgba(255," + (200 - k * 30) + ",90," + 0.65 * (1 - q) + ")"; b.stroke();
+      b.lineWidth = (k ? 7 : 22) * (1 - q) * unit; b.strokeStyle = "rgba(" + (110 - k * 35) + "," + (235 - k * 20) + ",140," + 0.65 * (1 - q) + ")"; b.stroke();
     }
     const at = (p, q) => 95 + p.v * (1 - Math.exp(-2.1 * q)) / 2.1, before = Math.max(0, v - 0.05);
     b.lineCap = "round";
@@ -122,7 +122,7 @@ window.AlohaInel = function (canvas, burst) {
       const d0 = at(p, before) * unit, d1 = at(p, v) * unit;
       b.beginPath();
       b.moveTo(x + p.c * d0, y + p.s * d0 + 90 * before * before); b.lineTo(x + p.c * d1, y + p.s * d1 + 90 * v * v);
-      b.lineWidth = p.z * (0.6 + life) * unit; b.strokeStyle = "hsla(" + p.h + ",100%," + (58 + 30 * life * p.r) + "%," + life + ")"; b.stroke();
+      b.lineWidth = p.z * (0.6 + life) * unit; b.strokeStyle = "hsla(" + p.h + ",80%," + (50 + 36 * life * p.r) + "%," + life + ")"; b.stroke();
     });
     b.globalCompositeOperation = "source-over";
     const fade = 1 - clamp((v - 1.35) / 0.35);
@@ -130,13 +130,13 @@ window.AlohaInel = function (canvas, burst) {
       const zoom = (v < 0.22 ? 2.6 - 1.6 * ease(v / 0.22) : 1 + 0.05 * v) * unit;
       b.save(); b.translate(x, y + 34 * zoom); b.scale(zoom, zoom); b.globalAlpha = fade;
       b.font = "italic 900 104px -apple-system,BlinkMacSystemFont,Inter,sans-serif"; b.textAlign = "center"; b.lineJoin = "round";
-      b.lineWidth = 9; b.strokeStyle = "rgba(60,25,0,.8)"; b.strokeText("GOL!", 0, 0);
+      b.lineWidth = 9; b.strokeStyle = "rgba(0,40,18,.85)"; b.strokeText("GOL!", 0, 0);
       const fill = b.createLinearGradient(0, -78, 0, 0);
-      fill.addColorStop(0, "#fff"); fill.addColorStop(0.5, "#ffe36b"); fill.addColorStop(1, "#ff9d12");
+      fill.addColorStop(0, "#fff"); fill.addColorStop(0.5, "#7df0a6"); fill.addColorStop(1, "#16a34a");
       b.fillStyle = fill; b.fillText("GOL!", 0, 0); b.restore();
     }
     const flash = 0.7 * Math.exp(-v * 7);
-    if (flash > 0.01) { b.fillStyle = "rgba(255,236,190," + flash + ")"; b.fillRect(0, 0, W, H); }
+    if (flash > 0.01) { b.fillStyle = "rgba(200,255,220," + flash + ")"; b.fillRect(0, 0, W, H); }
   }
 
   function step(dt) {
@@ -188,7 +188,7 @@ window.AlohaInel = function (canvas, burst) {
       const count = calm.matches ? 0 : [420, 240, 120][level];
       sparks = Array.from({ length: count }, () => {
         const a = Math.random() * TAU;
-        return { c: Math.cos(a), s: Math.sin(a), v: 140 + Math.random() * Math.random() * 820, z: 0.6 + Math.random() * 1.9, l: 0.8 + Math.random() * 2.2, h: 30 + Math.random() * 16, r: Math.random() };
+        return { c: Math.cos(a), s: Math.sin(a), v: 140 + Math.random() * Math.random() * 820, z: 0.6 + Math.random() * 1.9, l: 0.8 + Math.random() * 2.2, h: 134 + Math.random() * 18, r: Math.random() };
       });
       goalAt = performance.now();
       return (HOLD + 1.4) * 1000;
