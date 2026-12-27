@@ -46,6 +46,8 @@ h2{font-size:11px;font-weight:900;color:var(--mu2);letter-spacing:1px;text-trans
 .match-team{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
 .team-flag{font-size:25px;line-height:1;display:block;min-height:27px}
 .match-lambda{margin-top:8px;text-align:center;color:var(--ac);font-size:13px;font-weight:900;letter-spacing:.3px}
+.next-match.is-choice{border-color:#22c55e}
+.is-choice .match-average{color:#22c55e}
 .match-average:not(:empty)::before{content:"media "}
 .match-action{text-align:center;color:var(--mu2);font-size:11px}
 .action-part{margin:0 4px}

@@ -112,6 +112,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .is-live .match-average::before{content:"Media"}
 .is-live .match-lambda::before{content:"λ"}
 .is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}
+.next-match.is-live.is-choice{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
 .next-match.is-away{display:none}
 .match-meta,.match-teams{display:contents}
 .match-competition{grid-area:comp;min-width:0;font-size:0}
@@ -140,6 +141,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .match-price-updated{grid-area:foot;justify-self:center;max-width:46%;text-align:center;font-size:11px;line-height:14px;color:#7486ab}
 .match-lambda{grid-area:foot;justify-self:end;font-size:17px;font-weight:800;color:var(--pk)}
 .match-average{grid-area:avg;font-size:20px;font-weight:800;color:var(--tx)}
+.is-choice .match-average{color:var(--good)}
 .match-action{grid-area:act;display:flex;justify-content:center;gap:6px;min-width:0}
 .match-average:empty,.match-action:empty{display:none}
 .action-part{padding:4px 9px;border-radius:9px;background:rgba(255,255,255,.06);font-size:12px;line-height:16px;color:#aab6cf;white-space:nowrap}

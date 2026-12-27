@@ -353,6 +353,7 @@
       let card = existing.get(key);
       if (!card) card = createCard();
       card.dataset.matchId = key;
+      card.classList.toggle("is-choice", Boolean(state.nextChoice) && state.nextChoice === key);
       const els = card._matchElements;
       const homeTeam = item.home && typeof item.home === "object" ? item.home : {};
       const awayTeam = item.away && typeof item.away === "object" ? item.away : {};
@@ -1112,6 +1113,7 @@
     const currency = (snapshot.active_position && snapshot.active_position.currency) || "USDC";
     renderBot(bot);
     renderPosition(snapshot.active_position || null, currency);
+    state.nextChoice = snapshot.next_choice || null;
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
     renderWithdrawal(snapshot.withdrawal);

@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from . import control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
+from .entry_choice import _entry_rank, _market_ask, _match_average, _match_lambda
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import SHARE_DUST, find_redeem_transaction, record_outside_sales
 from .live_trading import (
@@ -116,45 +117,6 @@ def _match_name(match: dict[str, Any]) -> str:
     if not isinstance(away, dict):
         away = {"name": away}
     return f"{home.get('name') or 'Home'} vs {away.get('name') or 'Away'}"
-
-
-def _match_lambda(match: dict[str, Any]) -> Decimal | None:
-    """AlohaScan's lambda for the match; None when it is missing or unusable."""
-    try:
-        value = Decimal(str(match["lambda_total"]))
-    except (ArithmeticError, KeyError, TypeError, ValueError):
-        return None
-    return value if value.is_finite() and value > 0 else None
-
-
-def _match_average(match: dict[str, Any]) -> Decimal | None:
-    """AlohaScan's action average (points / minute); None when there are no live statistics."""
-    try:
-        value = Decimal(str(match["action"]["average"]))
-    except (ArithmeticError, KeyError, TypeError, ValueError):
-        return None
-    return value if value.is_finite() and value >= 0 else None
-
-
-def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
-    try:
-        ask = Decimal(str(((market or {}).get("book") or {})["best_ask"]))
-    except (ArithmeticError, KeyError, TypeError, ValueError):
-        return None
-    return ask if ask.is_finite() else None
-
-
-def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal, Decimal]:
-    """Highest action average first; only at equal averages the highest lambda, then the lowest ask.
-
-    A match without an average comes after every match that has one, even 0. A stable sort keeps
-    the list order for the rest.
-
-    Whether the price fits the BUY slider is not decided here: plan_limit_entry skips those that don't.
-    """
-    average, value, ask = _match_average(match), _match_lambda(match), _market_ask(market)
-    return (-average if average is not None else Decimal("1"),
-            -value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
 
 
 def parse_order_book_meta(book: Any) -> tuple[Decimal, Decimal] | None:

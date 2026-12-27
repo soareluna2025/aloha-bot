@@ -23,6 +23,7 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
 .days button{flex:0 0 auto;height:40px}
 .next-match,.next-match.is-live{grid-template-columns:58px minmax(0,1fr) 112px minmax(0,1fr) 230px 78px 64px;grid-template-areas:"date home mid away avg price lam" "date comp comp comp act upd upd";gap:1px 12px;min-height:62px;padding:8px 10px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
 .next-match.is-live{border-radius:14px;border:1px solid rgba(255,77,94,.5);background:linear-gradient(135deg,rgba(255,77,94,.12),rgba(var(--pk-b),.04))}
+.next-match.is-live.is-choice{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
 .match-date{text-align:left}
 .match-side{align-self:center;flex-direction:row;gap:9px}
 .match-side.home{flex-direction:row-reverse;text-align:right}

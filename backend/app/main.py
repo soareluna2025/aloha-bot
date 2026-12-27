@@ -42,6 +42,8 @@ from .market_prices import (
     market_prices_enabled, run_market_price_monitor, stream_connected,
 )
 from .bot_note import bot_note
+from .entry_choice import next_choice
+from .live_trading import LIMIT_BUY_TRIGGER_OFFSET
 from . import control_messages, login_guard, notifications, team_links, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
@@ -581,6 +583,15 @@ def dashboard_snapshot() -> dict:
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
     attach_quotes(data, now)
+    try:
+        data["next_choice"] = next_choice(
+            DB.eligible_selected_matches(),
+            {str(item.get("source_match_id")): item.get("market_quote") or {}
+             for item in data.get("selected_matches") or []},
+            DB.get_bot_settings(), LIMIT_BUY_TRIGGER_OFFSET, now)
+    except Exception:  # only a colour on the screen: never worth losing the dashboard for
+        LOGGER.exception("Could not work out the next choice")
+        data["next_choice"] = None
     aloha_check = data.get("connectivity", {}).get("aloha_api", {})
     checked_at = aloha_check.get("checked_at_utc")
     if checked_at and aloha_check.get("status") == "connected":
