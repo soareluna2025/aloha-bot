@@ -209,7 +209,8 @@
       Number(a.querySelector(".match-countdown").dataset.kickoff || Infinity) - Number(b.querySelector(".match-countdown").dataset.kickoff || Infinity));
     const card = homeSource = live[0] || byKickoff[0] || null;
     const root = $("homeMatchCard"), copy = root.firstElementChild;
-    put($("homeMatchLabel"), live[0] ? (live.length > 1 ? "Meciuri live: " + live.length : "Meci live") : "Următorul meci");
+    // A live card says "LIVE" by itself; only a match still to come needs the words.
+    show($("homeMatchLabel"), !live[0]);
     show($("homeMatchNone"), !card);
     if (!card) { if (copy) copy.remove(); return; }
     if (copy && copy.dataset.matchId === card.dataset.matchId) { mirror(card, copy); return; }

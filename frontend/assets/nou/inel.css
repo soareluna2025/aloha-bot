@@ -46,22 +46,21 @@
 .sold-ring .ring-split{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;margin-bottom:18px}
 .sold-ring .ring-split>span:last-child{grid-column:3;text-align:right}
 @media (max-width:374px){.ring-value{font-size:54px;line-height:58px}}
-/* Laptop: the ring stays small, with the figures beside it, so the matches keep their room */
+/* Laptop: the ring in the middle of the card, the match on its left, the prices on its right, the euro in the corner */
 @media (min-width:1200px){
-  [data-tab-open=acasa] .sold-ring{grid-area:2/2/3/4;display:grid;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);grid-template-columns:210px minmax(0,1fr);grid-template-rows:1fr repeat(5,auto) 1fr;column-gap:26px;align-items:center;margin-bottom:12px}
+  [data-tab-open=acasa] .sold-ring{grid-area:2/2/3/4;position:relative;display:grid;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);grid-template-columns:minmax(0,1fr) 210px minmax(0,1fr);grid-template-rows:1fr repeat(5,auto) 1fr;column-gap:26px;align-items:center;margin-bottom:12px}
   [data-tab-open=acasa] .power-card,[data-tab-open=acasa] a.card[href="#setari"]{grid-area:2/1;height:calc(50% - 12px)}
   [data-tab-open=acasa] a.card[href="#setari"]{align-self:end}
-  [data-tab-open=acasa] .sold-ring .ring{grid-area:1/1/8/2;width:210px}
-  [data-tab-open=acasa] .sold-ring>*{grid-column:2}
-  [data-tab-open=acasa] .sold-ring .ring-top{grid-row:2;font-size:15px;line-height:24px;min-height:0}
+  [data-tab-open=acasa] .sold-ring .ring{grid-area:1/2/8/3;width:210px}
+  [data-tab-open=acasa] .sold-ring>*{grid-column:3}
+  [data-tab-open=acasa] .sold-ring .ring-top{grid-area:1/1/8/2;margin:0;font-size:14px;line-height:18px;min-height:0}
   [data-tab-open=acasa] .sold-ring .ring-top b{font-size:28px;line-height:32px}
   [data-tab-open=acasa] .sold-ring .ring-top img,[data-tab-open=acasa] .sold-ring .ring-top i{width:40px;height:40px}
   [data-tab-open=acasa] .sold-ring .ring-prices{grid-row:3;margin:4px 0}
   [data-tab-open=acasa] .sold-ring .ring-prices strong{font-size:26px;line-height:30px}
   [data-tab-open=acasa] .sold-ring .ring-event{grid-row:4;margin:0;font-size:14px;height:22px}
   [data-tab-open=acasa] .sold-ring .ring-split{grid-row:5;margin:0}
-  /* Without a bet there is only the balance: it stays in the middle, not beside an empty half. */
-  [data-tab-open=acasa] .sold-ring:has(.ring-split.is-off){grid-template-columns:210px auto;justify-content:center}
+  [data-tab-open=acasa] .sold-ring .ring-euro{position:absolute;top:12px;left:14px;grid-area:auto}
   .sold-ring .ring-coin{width:34px;height:34px;margin-bottom:3px}
   .sold-ring .ring-value{font-size:32px;line-height:34px;letter-spacing:-1px}
   .sold-ring .ring-value.is-long{font-size:27px}.sold-ring .ring-value.is-longer{font-size:22px}
