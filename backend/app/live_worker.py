@@ -135,13 +135,13 @@ def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
     return ask if ask.is_finite() else None
 
 
-def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal]:
-    """Highest lambda first, then the lowest ask; a stable sort keeps the list order for the rest.
+def _entry_rank(market: dict[str, Any] | None) -> Decimal:
+    """Lowest ask first; a stable sort keeps the list order for the rest. Lambda takes no part in the choice.
 
     Whether the price fits the BUY slider is not decided here: plan_limit_entry skips those that don't.
     """
-    value, ask = _match_lambda(match), _market_ask(market)
-    return (-value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
+    ask = _market_ask(market)
+    return ask if ask is not None else Decimal("2")
 
 
 def parse_order_book_meta(book: Any) -> tuple[Decimal, Decimal] | None:
@@ -993,9 +993,8 @@ class LiveTradingEngine:
                    (str(item.get("source_match_id") or "") for item in candidates) if key in current]
         now = _utc_now()
         now_text = _iso(now)
-        # The highest lambda comes first; at equal lambda the lowest price, then the list order.
-        matches.sort(key=lambda item: _entry_rank(
-            item, markets.get(str(item.get("source_match_id") or ""))))
+        # The lowest price comes first; at equal prices, the list order. Lambda does not decide.
+        matches.sort(key=lambda item: _entry_rank(markets.get(str(item.get("source_match_id") or ""))))
         for match in matches:
             if self._bot_state() != "running":
                 return
@@ -1092,7 +1091,7 @@ class LiveTradingEngine:
         """
         try:
             chosen_id = str(chosen.get("source_match_id") or "")
-            chosen_lambda = _match_lambda(chosen) or Decimal("0")
+            chosen_rank = _entry_rank(markets.get(chosen_id))
             details = []
             for match in matches:
                 source_id = str(match.get("source_match_id") or "")
@@ -1109,7 +1108,7 @@ class LiveTradingEngine:
                     except Exception as exc:
                         reason = "entry_plan_" + type(exc).__name__
                     if reason == "eligible":
-                        reason = "lower_lambda" if (value or Decimal("0")) < chosen_lambda else "same_lambda_not_first"
+                        reason = "higher_price" if _entry_rank(market) > chosen_rank else "same_price_not_first"
                 details.append({
                     "match": _match_name(match), "source_match_id": source_id, "reason": reason,
                     "lambda": str(value) if value is not None else None,

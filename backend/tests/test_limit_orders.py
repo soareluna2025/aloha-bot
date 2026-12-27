@@ -315,14 +315,14 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             json.loads(row["detail"]) for row in
             self.rows("SELECT detail FROM audit_log WHERE event_type='live_match_choice'"))}
 
-    async def test_highest_lambda_wins_over_the_lowest_price_and_the_earlier_match(self):
+    async def test_lowest_price_wins_and_lambda_does_not_decide(self):
         engine = self.start()
         self.add_matches({"1001": 3.15, "2001": 3.85, "2002": 3.0})
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84", m2002="0.70")
         await self.cycle(engine)
-        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("2001", "0.85")])
+        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.create_calls], [("2002", "0.71")])
 
-    async def test_highest_lambda_above_the_price_limit_is_skipped(self):
+    async def test_a_match_above_the_price_limit_is_skipped(self):
         engine = self.start()
         self.add_matches({"1001": 3.15, "2001": 3.85})
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97")
@@ -337,10 +337,10 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         saved = self.choices()
         self.assertEqual({key: item["reason"] for key, item in saved.items()}, {
-            "1001": "lower_lambda", "2001": "chosen", "2002": "same_lambda_not_first",
+            "1001": "chosen", "2001": "same_price_not_first", "2002": "higher_price",
             "2003": "market_not_resolved"})
         self.assertEqual((saved["2001"]["lambda"], saved["2001"]["ask"]), ("3.85", "0.80"))
-        self.assertTrue(all(item["chosen_match_id"] == "2001" for item in saved.values()))
+        self.assertTrue(all(item["chosen_match_id"] == "1001" for item in saved.values()))
 
     async def test_a_failed_choice_record_never_disturbs_the_order(self):
         engine = self.start()
@@ -349,10 +349,10 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             await self.cycle(engine)
         self.assertEqual(len(self.sdk.post_calls), 1)
 
-    async def test_rank_is_lambda_then_price_then_list_order_with_missing_lambda_last(self):
-        cases = [(None, "0.70"), (3.1, "0.86"), (3.4, "0.88"), (3.4, "0.85"), (3.4, "0.85"), ("x", "0.60")]
-        ranks = [_entry_rank({"lambda_total": value}, matched_market(self.stamp, ask=ask)) for value, ask in cases]
-        self.assertEqual(sorted(range(6), key=lambda index: ranks[index]), [3, 4, 2, 1, 5, 0])
+    async def test_rank_is_price_then_list_order_with_missing_price_last(self):
+        ranks = [_entry_rank(matched_market(self.stamp, ask=ask)) for ask in ("0.86", "0.70", "0.85", "0.70")]
+        ranks.append(_entry_rank(None))
+        self.assertEqual(sorted(range(5), key=lambda index: ranks[index]), [1, 3, 2, 0, 4])
 
     async def test_rejected_buy_is_tried_three_times_thirty_seconds_apart(self):
         engine = self.start()
