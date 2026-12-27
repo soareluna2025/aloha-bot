@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="/assets/nou/nou.css?v=14">
   <!-- Wide screens only; a phone never applies it. -->
   <link rel="stylesheet" href="/assets/nou/laptop.css?v=8" media="(min-width:1024px)">
-  <link rel="stylesheet" href="/assets/nou/inel.css?v=2">
+  <link rel="stylesheet" href="/assets/nou/inel.css?v=3">
   <!-- The commands and the data come from the same script as the main page. -->
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=2" defer></script>
@@ -43,11 +43,10 @@
         <section class="ring" aria-label="Sold total">
           <canvas id="ring" aria-hidden="true"></canvas>
           <div class="ring-core" id="core"><img class="ring-coin" src="/assets/nou/usdc.png?v=2" alt="USDC" width="56" height="56"><strong class="ring-value" id="total">—</strong><span class="ring-under" id="under"></span></div>
-          <span class="ring-euro" id="soldEuro" hidden></span>
         </section>
         <div class="ring-prices is-away" id="prices"><span><small>Cumpărat</small><b id="bought">—</b></span><strong id="price">—</strong><span><small>Vinde la</small><b id="sellAt">—</b></span></div>
         <p class="ring-event" id="event" role="status" aria-live="polite"></p>
-        <div class="sold-split ring-split is-off" id="soldSplit"><span><b id="free">—</b> disponibil</span><span><b id="inPlay">—</b> în pariu</span></div>
+        <div class="sold-split ring-split is-off" id="soldSplit"><span><b id="free">—</b> disponibil</span><strong class="ring-euro" id="soldEuro" hidden></strong><span><b id="inPlay">—</b> în pariu</span></div>
         <!-- app.js writes the wallet here; the ring above gets it from the same snapshot (sold-inel.js). -->
         <span hidden><span id="polymarketBalanceTotal">—</span><span id="polymarketBalanceAvailable">—</span><span id="polymarketAccountState"></span></span>
       </div>
