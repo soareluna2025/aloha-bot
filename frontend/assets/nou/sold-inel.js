@@ -39,18 +39,31 @@ window.AlohaSold = (() => {
     if (message && !stays) eventTimer = window.setTimeout(() => put("event", ""), 2500);
   }
 
-  // view: mode, home, away, score, line, minute, total, free, inPlay, bought, price, sellAt, profit
+  // A team: its crest, or its first letters when there is none, as on the match cards.
+  function side(team, logo) {
+    const box = document.createElement("span"), letters = document.createElement("i"), label = document.createElement("span");
+    letters.textContent = team.trim().slice(0, 3).toUpperCase(); label.textContent = team;
+    box.append(letters, label);
+    if (logo) {
+      const crest = document.createElement("img");
+      crest.alt = ""; crest.referrerPolicy = "no-referrer";
+      crest.addEventListener("load", () => letters.replaceWith(crest), { once: true });
+      crest.src = logo;
+    }
+    return box;
+  }
+
+  // view: mode, home, homeLogo, away, score, line, minute, total, free, inPlay, bought, price, sellAt, profit
   let view = {}, holding = false, holdTimer = 0;
   function paint(slow) {
-    const line = $("matchLine"), key = [view.home, view.score, view.away, view.line].join("|");
+    const line = $("matchLine"), key = [view.home, view.away, view.homeLogo, view.awayLogo, view.line].join("|");
     if (line.dataset.key !== key) {
       line.dataset.key = key;
-      if (view.home) {
-        const score = document.createElement("b"); score.textContent = view.score || "–";
-        line.replaceChildren(view.home, score, view.away);
-      } else line.textContent = view.line || "";
+      if (view.home) line.replaceChildren(side(view.home, view.homeLogo), document.createElement("b"), side(view.away, view.awayLogo));
+      else line.textContent = view.line || "";
     }
-    line.className = "ring-top" + (view.home ? view.mode === "won" ? " is-goal" : "" : " is-quiet");
+    if (view.home) { const score = line.querySelector("b"); if (score.textContent !== (view.score || "–")) score.textContent = view.score || "–"; }
+    line.className = "ring-top" + (view.home ? " is-match" : "") + (view.mode === "won" ? " is-goal" : view.mode === "idle" ? " is-quiet" : "");
     $("prices").classList.toggle("is-away", view.mode === "idle");
     $("prices").classList.toggle("is-won", view.mode === "won");
     put("price", cents(view.price)); put("bought", cents(view.bought)); put("sellAt", cents(view.sellAt));
@@ -81,6 +94,7 @@ window.AlohaSold = (() => {
   const closed = item => item.redeemable === true || item.archived === true ||
     ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(String(item.status || "").trim().toUpperCase());
   const goals = match => match && match.score && known(match.score.home) && known(match.score.away) ? Number(match.score.home) + Number(match.score.away) : null;
+  const crest = team => team && typeof team === "object" ? String(team.logo || team.logo_url || "") : "";
   const name = team => team && typeof team === "object" ? team.name || "" : String(team || "");
 
   function read(data) {
@@ -112,6 +126,7 @@ window.AlohaSold = (() => {
       real.view = {
         ...base, mode: real.goals > 0 ? "won" : "live", minute: real.minute, sellAt,
         home: match ? name(match.home) : "", away: match ? name(match.away) : "", line: title,
+        homeLogo: match ? crest(match.home) : "", awayLogo: match ? crest(match.away) : "",
         score: now != null ? match.score.home + " – " + match.score.away : "",
         price: shares > 0 && known(value) ? value / shares * 100 : null, bought: shares > 0 && known(invested) ? invested / shares * 100 : null,
       };

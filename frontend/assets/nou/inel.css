@@ -1,18 +1,24 @@
 /* The balance ring: the first tab (index.html) and its test page (proba.html). The rest comes from nou.css. */
 .ring-top{min-height:33px;margin:2px 0 0;line-height:33px;text-align:center;font-size:17px;font-weight:600}
 .ring-top.is-quiet{color:var(--mu);font-weight:500}
-.ring-top b{margin:0 10px;font-size:23px;white-space:nowrap}
+.ring-top.is-match{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;line-height:20px;font-size:15px}
+.ring-top.is-match>span{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.ring-top.is-match>span>span{overflow-wrap:anywhere}
+.ring-top img{width:52px;height:52px;object-fit:contain}
+.ring-top i{display:grid;place-items:center;width:52px;height:52px;border:1px solid var(--line);border-radius:50%;color:var(--mu);font-size:13px;font-style:normal;font-weight:700}
+.ring-top b{margin:0 8px;font-size:36px;line-height:44px;letter-spacing:-.5px;white-space:nowrap}
 .ring-top.is-goal b{color:var(--pk)}
 .ring{position:relative;width:100%;max-width:430px;margin:0 auto}
 .ring::before{content:"";display:block;padding-top:100%}
 .ring canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 .ring-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none;transition:opacity .25s}
 .ring-core.is-away{opacity:0}
-.ring-label{font-size:15px;font-weight:500;color:#b3bccf}
+.ring-coin{width:56px;height:56px;margin-bottom:6px;border-radius:50%;box-shadow:0 0 26px rgba(39,117,202,.55)}
+.ring-euro{position:absolute;top:8px;right:2px;padding:4px 12px;border:1px solid rgba(var(--pk-a),.32);border-radius:12px;background:rgba(20,13,0,.85);color:var(--pk);font-size:15px;font-weight:700}
 .ring-value{font-size:62px;line-height:66px;font-weight:750;letter-spacing:-2.4px;white-space:nowrap}
 .ring-value.is-long{font-size:46px;letter-spacing:-1.6px}
 .ring-value.is-longer{font-size:36px;letter-spacing:-1.2px}
-.ring-unit{margin-top:4px;font-size:15px;font-weight:700;color:var(--pk)}
+.ring-under:empty{display:none}
 .ring-under{height:28px;margin-top:4px;font-size:21px;line-height:28px;font-weight:700;color:#ffa63d}
 .ring-under.is-won{color:var(--good)}.ring-under.is-lost{color:var(--mu);font-size:16px}
 .ring-prices{display:flex;align-items:center;justify-content:space-between;margin:0 14px;transition:opacity .4s}
@@ -36,9 +42,7 @@
 /* First tab: the ring takes the place of the old balance card */
 .sold-ring{margin:0 0 14px}
 .sold-ring .ring{max-width:372px}
-.sold-ring .ring-top.is-quiet,.sold-ring .ring-prices.is-away,.sold-ring .ring-event:empty,.sold-ring .ring-split.is-off{display:none}
-.sold-ring .ring-unit em{margin-left:8px;font-style:normal;font-weight:500;color:#9fb0cf}
-.sold-ring .sold-tiles{margin-top:4px}
+.sold-ring .ring-top.is-quiet,.sold-ring .ring-prices.is-away,.sold-ring .ring-prices.is-away+.ring-event,.sold-ring .ring-split.is-off{display:none}
 @media (max-width:374px){.ring-value{font-size:54px;line-height:58px}}
 /* Laptop: the ring stays small, with the figures beside it, so the matches keep their room */
 @media (min-width:1200px){
@@ -48,13 +52,14 @@
   [data-tab-open=acasa] .sold-ring .ring{grid-area:1/1/8/2;width:210px}
   [data-tab-open=acasa] .sold-ring>*{grid-column:2}
   [data-tab-open=acasa] .sold-ring .ring-top{grid-row:2;font-size:15px;line-height:24px;min-height:0}
-  [data-tab-open=acasa] .sold-ring .ring-top b{font-size:18px;margin:0 6px}
+  [data-tab-open=acasa] .sold-ring .ring-top b{font-size:28px;line-height:32px}
+  [data-tab-open=acasa] .sold-ring .ring-top img,[data-tab-open=acasa] .sold-ring .ring-top i{width:40px;height:40px}
   [data-tab-open=acasa] .sold-ring .ring-prices{grid-row:3;margin:4px 0}
   [data-tab-open=acasa] .sold-ring .ring-prices strong{font-size:26px;line-height:30px}
   [data-tab-open=acasa] .sold-ring .ring-event{grid-row:4;margin:0;font-size:14px;height:22px}
   [data-tab-open=acasa] .sold-ring .ring-split{grid-row:5;margin:0}
-  [data-tab-open=acasa] .sold-ring .sold-tiles{grid-row:6;align-self:start;margin-top:10px}
-  .sold-ring .ring-label{font-size:12px}.sold-ring .ring-value{font-size:32px;line-height:34px;letter-spacing:-1px}
+  .sold-ring .ring-coin{width:34px;height:34px;margin-bottom:3px}.sold-ring .ring-euro{top:8px;right:-14px;font-size:13px;padding:2px 9px}
+  .sold-ring .ring-value{font-size:32px;line-height:34px;letter-spacing:-1px}
   .sold-ring .ring-value.is-long{font-size:27px}.sold-ring .ring-value.is-longer{font-size:22px}
-  .sold-ring .ring-unit{margin:0;font-size:12px}.sold-ring .ring-under{margin:0;height:20px;font-size:14px;line-height:20px}
+  .sold-ring .ring-under{margin:0;height:20px;font-size:14px;line-height:20px}
 }

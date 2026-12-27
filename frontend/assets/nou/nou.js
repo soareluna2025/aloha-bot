@@ -347,8 +347,6 @@
     put($("betsTotal"), dollars(total)); tone($("betsTotal"), total);
     put($("betsLabel"), closed.length === 1 ? "Ultimul pariu" : "Ultimele " + closed.length + " pariuri");
     put($("betsInfo"), won + " din " + closed.length + (won === 1 ? " câștigat" : " câștigate"));
-    put($("homeBets"), closed.length ? dollars(total) : "—"); tone($("homeBets"), closed.length ? total : 0);
-    put($("homeWins"), closed.length ? won + " din " + closed.length : "—");
 
     const short = time => new Date(time).toLocaleString("ro-RO", { ...zone, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).split(",")[0];
     const today = short(Date.now()), yesterday = short(Date.now() - 864e5);
