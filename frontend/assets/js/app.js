@@ -322,12 +322,13 @@
       const competition = make("strong", "match-competition");
       const price = make("strong", "match-price");
       const lambda = make("strong", "match-lambda");
-      const average = make("span", "match-average");
+      const average = make("strong", "match-average");
+      const action = make("div", "match-action");
       const date = make("div", "match-date");
       const dateTime = make("span", "match-date-time");
       const dateDay = make("span", "match-date-day");
       date.append(dateTime, dateDay);
-      meta.append(competition, lambda, average, date);
+      meta.append(competition, lambda, average, action, date);
       const teams = make("div", "match-teams");
       const priceUpdated = make("span", "match-price-updated");
       const home = createTeam("home");
@@ -338,7 +339,7 @@
       const away = createTeam("away");
       teams.append(price, home, center, away);
       card.append(meta, teams, priceUpdated);
-      card._matchElements = { competition, price, priceUpdated, lambda, average, dateTime, dateDay, home, away, countdown, score };
+      card._matchElements = { competition, price, priceUpdated, lambda, average, action, dateTime, dateDay, home, away, countdown, score };
       return card;
     };
 
@@ -381,14 +382,30 @@
         els.price.title = "Cotație indisponibilă.";
       }
       const lambdaValue = item.lambda_total;
-      els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
-        ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
+      const lambdaText = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
+        ? Number(lambdaValue).toFixed(2) : "—";
+      if (els.lambda.textContent !== "λ " + lambdaText) {
+        const sign = make("span", "lambda-sign");
+        sign.textContent = "λ ";
+        els.lambda.replaceChildren(sign, lambdaText);
+      }
       const action = item.action && typeof item.action === "object" ? item.action : null;
       const playing = liveCodes.has(String(item.status_short || "").toUpperCase()) || pausedCodes.has(String(item.status_short || "").toUpperCase());
       els.average.textContent = !playing ? "" : action && Number.isFinite(Number(action.average))
-        ? "media " + Number(action.average).toFixed(2).replace(".", ",") + " · " + action.points + " puncte" : "fără medie";
-      els.average.title = action
-        ? action.points + " puncte: " + action.shots_on_target + " șuturi pe poartă, " + action.other_shots + " alte șuturi, " + action.corners + " cornere" : "";
+        ? Number(action.average).toFixed(2).replace(".", ",") : "—";
+      els.average.title = action ? action.points + " puncte strânse" : "";
+      const parts = !playing ? [] : action
+        ? [[action.shots_on_target, "pe poartă"], [action.other_shots, "alte șuturi"], [action.corners, "cornere"]] : [["", "fără statistici live"]];
+      const partsKey = JSON.stringify(parts);
+      if (els.action.dataset.key !== partsKey) {
+        els.action.dataset.key = partsKey;
+        els.action.replaceChildren(...parts.map(([count, label]) => {
+          const part = make("span", "action-part");
+          if (count !== "") { const number = make("b", ""); number.textContent = String(count); part.append(number, " "); }
+          part.append(label);
+          return part;
+        }));
+      }
       const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
       const kickoffLabel = formatKickoff(kickoff);
       els.dateTime.textContent = kickoffLabel.time;

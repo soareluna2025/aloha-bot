@@ -21,9 +21,8 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
 .matches{gap:0}
 .days{margin:0 0 6px;padding:0;overflow:visible}
 .days button{flex:0 0 auto;height:40px}
-.next-match,.next-match.is-live{grid-template-columns:58px minmax(0,1fr) 112px minmax(0,1fr) 78px 64px;grid-template-areas:"date home mid away price lam" "date comp comp comp upd upd";gap:1px 12px;min-height:62px;padding:8px 10px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
+.next-match,.next-match.is-live{grid-template-columns:58px minmax(0,1fr) 112px minmax(0,1fr) 230px 78px 64px;grid-template-areas:"date home mid away avg price lam" "date comp comp comp act upd upd";gap:1px 12px;min-height:62px;padding:8px 10px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
 .next-match.is-live{border-radius:14px;border:1px solid rgba(255,77,94,.5);background:linear-gradient(135deg,rgba(255,77,94,.12),rgba(var(--pk-b),.04))}
-.next-match.is-live{grid-template-areas:"date home mid away price lam" "date comp comp comp upd upd" "date avg avg avg upd upd"}
 .match-date{text-align:left}
 .match-side{align-self:center;flex-direction:row;gap:9px}
 .match-side.home{flex-direction:row-reverse;text-align:right}
@@ -38,7 +37,16 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
 .next-match:not(.is-live) .match-score{display:none}
 .match-price{grid-area:price;justify-self:end;font-size:17px;line-height:22px}
 .match-lambda{grid-area:lam;font-size:16px}
-.match-average{font-size:13px;line-height:16px}
+.match-average{justify-self:center;font-size:17px;line-height:22px}
+.is-live .match-price,.is-live .match-average,.is-live .match-lambda{display:block;align-self:center;padding:0;border:0;font-size:17px;line-height:22px}
+.is-live .match-price,.is-live .match-lambda{justify-self:end}
+.is-live .lambda-sign{display:inline}
+.is-live .match-average{justify-self:center;margin:0}
+.is-live .match-price::before,.is-live .match-lambda::before{content:none}
+.is-live .match-average::before{content:"Media ";font-size:12px}
+.is-live .match-price-updated{margin:0;font-size:11px}
+.match-action{gap:12px}
+.action-part{padding:0;background:none}
 .match-price-updated{grid-area:upd;justify-self:end;max-width:none;text-align:right;white-space:nowrap}
 
 /* The first tab: everything on one screen, each list scrolls on its own */

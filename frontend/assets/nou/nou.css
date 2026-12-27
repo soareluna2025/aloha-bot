@@ -100,7 +100,18 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .matches{display:flex;flex-direction:column;gap:12px}
 .next-match{order:2;display:grid;grid-template-columns:minmax(0,1fr) minmax(98px,auto) minmax(0,1fr);grid-template-areas:"comp comp date" "home mid away" "foot foot foot";gap:12px 8px;align-items:center;padding:13px 14px 12px;border-radius:18px;border:1px solid rgba(var(--pk-a),.34);background:linear-gradient(135deg,rgba(var(--pk-a),.13),rgba(var(--pk-b),.04))}
 .next-match.is-live{order:1;border-color:rgba(255,77,94,.5);background:linear-gradient(135deg,rgba(255,77,94,.12),rgba(var(--pk-b),.04))}
-.next-match.is-live{grid-template-areas:"comp comp date" "home mid away" "avg avg avg" "foot foot foot"}
+.next-match.is-live{grid-template-areas:"comp comp date" "home mid away" "price avg lam" "act act act" "upd upd upd"}
+/* Live: price, action average and lambda side by side, each with its own small title */
+.is-live .match-price,.is-live .match-average,.is-live .match-lambda{align-self:stretch;justify-self:stretch;display:flex;flex-direction:column;align-items:center;gap:3px;padding:12px 0 0;border-top:1px solid rgba(255,255,255,.1);font-size:20px;line-height:24px}
+.is-live .match-average{margin:0 -8px;font-size:25px}
+.is-live .lambda-sign{display:none}
+.is-live .match-price{grid-area:price}
+.is-live .match-lambda{grid-area:lam}
+.is-live .match-price::before,.is-live .match-average::before,.is-live .match-lambda::before{font-size:11px;line-height:14px;font-weight:600;color:var(--mu)}
+.is-live .match-price::before{content:"Preț"}
+.is-live .match-average::before{content:"Media"}
+.is-live .match-lambda::before{content:"λ"}
+.is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}
 .next-match.is-away{display:none}
 .match-meta,.match-teams{display:contents}
 .match-competition{grid-area:comp;min-width:0;font-size:0}
@@ -128,8 +139,11 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .match-price.is-hit{color:var(--good)}
 .match-price-updated{grid-area:foot;justify-self:center;max-width:46%;text-align:center;font-size:11px;line-height:14px;color:#7486ab}
 .match-lambda{grid-area:foot;justify-self:end;font-size:17px;font-weight:800;color:var(--pk)}
-.match-average{grid-area:avg;justify-self:center;font-size:15px;font-weight:800;line-height:18px;color:var(--tx)}
-.match-average:empty{display:none}
+.match-average{grid-area:avg;font-size:20px;font-weight:800;color:var(--tx)}
+.match-action{grid-area:act;display:flex;justify-content:center;gap:6px;min-width:0}
+.match-average:empty,.match-action:empty{display:none}
+.action-part{padding:4px 9px;border-radius:9px;background:rgba(255,255,255,.06);font-size:12px;line-height:16px;color:#aab6cf;white-space:nowrap}
+.action-part b{color:var(--tx);font-weight:800}
 .red-card-marker{position:relative;width:12px;height:17px;border-radius:2px;background:var(--red)}
 .red-card-count{position:absolute;right:-7px;top:-8px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--tx);color:#000;font-size:11px;line-height:15px;text-align:center;font-weight:700}
 
