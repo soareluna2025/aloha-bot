@@ -310,18 +310,38 @@ def _strict_order(homes, aways, sides, aliases):
     return None
 
 
+def _core(tokens):
+    """Without club initials: "SS Arezzo" == "Arezzo", "L.R. Vicenza" == "Vicenza". Squad markers (B, W, II) stay."""
+    return frozenset(t for t in tokens if len(t) > 2 or not t.isalpha() or _SQUAD_MARKER.match(t)) or tokens
+
+
 def _anchor_order(homes, aways, sides):
     for first, second in (sides, sides[::-1]):
         if _squad(homes[0]) != _squad(first) or _squad(aways[0]) != _squad(second):
             continue
-        if ((first in homes and any(_shares_distinctive_word(away, second) for away in aways))
-                or (second in aways and any(_shares_distinctive_word(home, first) for home in homes))):
+        same_home = _core(first) in {_core(home) for home in homes}
+        same_away = _core(second) in {_core(away) for away in aways}
+        if ((same_home and any(_shares_distinctive_word(away, second) for away in aways))
+                or (same_away and any(_shares_distinctive_word(home, first) for home in homes))):
+            return first, second
+    return None
+
+
+def _linked_order(homes, aways, sides, aliases):
+    """AlohaScan already found this event: one recognizable team is enough, but the squads must be the same."""
+    for first, second in (sides, sides[::-1]):
+        if _squad(homes[0]) != _squad(first) or _squad(aways[0]) != _squad(second):
+            continue
+        if any(_known_name(ours, theirs, aliases) or _shares_distinctive_word(ours, theirs)
+               for names, theirs in ((homes, first), (aways, second)) for ours in names):
             return first, second
     return None
 
 
 def find_event_for_match(match, events, aliases=None):
-    """Full name match (or learned name) first; the anchor rule only when nothing else matches.
+    """The event AlohaScan linked (``polymarket_slug``), else a full name match (or learned name), else the anchor rule.
+
+    A link never beats the names: if they point to another event the match stays without a price.
 
     The returned event carries ``matched_sides``: the event's own (home, away) name tokens.
     """
@@ -333,6 +353,9 @@ def find_event_for_match(match, events, aliases=None):
     kickoff = _timestamp(match.get("kickoff_utc"))
     if not home or not away or kickoff is None:
         return None, "match_identity_incomplete"
+    slug = str(match.get("polymarket_slug") or "")
+    wanted = _slug_base({"slug": slug}) if slug else None
+    linked, linked_order = [], None
     groups, anchored, order = {}, {}, {}
     for event in events:
         start = _event_start(event)
@@ -345,6 +368,11 @@ def find_event_for_match(match, events, aliases=None):
                     and any(_sets_match(item, tokens) for item in aways)):
                 groups.setdefault(_slug_base(event), []).append(event)
             continue
+        if wanted and _slug_base(event) == wanted:
+            linked_by = _linked_order(homes, aways, sides, aliases)
+            if linked_by:
+                linked.append(event)
+                linked_order = linked_order or linked_by
         found = _strict_order(homes, aways, sides, aliases)
         if found:
             groups.setdefault(_slug_base(event), []).append(event)
@@ -354,6 +382,12 @@ def find_event_for_match(match, events, aliases=None):
             if found:
                 anchored.setdefault(_slug_base(event), []).append(event)
                 order[_slug_base(event)] = found
+    if linked:
+        if groups and wanted not in groups:
+            return None, "event_ambiguous"
+        event = dict(linked[0] if len(linked) == 1 else _merge_group(linked))
+        event["matched_sides"] = linked_order
+        return event, "event_matched"
     used_anchor = not groups
     groups = groups or anchored
     if not groups:
