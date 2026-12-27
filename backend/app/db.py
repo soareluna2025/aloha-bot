@@ -2184,6 +2184,7 @@ class Database:
                 "country_code": away.get("country_code") or away.get("iso2") or competition.get("country_code"),
             },
             "lambda_total": payload.get("lambda_total"),
+            "lambda_live": payload.get("lambda_live"),
             "competition": competition.get("name") or competition.get("country") or (
                 competition_value if isinstance(competition_value, str) else "Competiție necunoscută"
             ),
