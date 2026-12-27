@@ -322,11 +322,12 @@
       const competition = make("strong", "match-competition");
       const price = make("strong", "match-price");
       const lambda = make("strong", "match-lambda");
+      const average = make("span", "match-average");
       const date = make("div", "match-date");
       const dateTime = make("span", "match-date-time");
       const dateDay = make("span", "match-date-day");
       date.append(dateTime, dateDay);
-      meta.append(competition, lambda, date);
+      meta.append(competition, lambda, average, date);
       const teams = make("div", "match-teams");
       const priceUpdated = make("span", "match-price-updated");
       const home = createTeam("home");
@@ -337,7 +338,7 @@
       const away = createTeam("away");
       teams.append(price, home, center, away);
       card.append(meta, teams, priceUpdated);
-      card._matchElements = { competition, price, priceUpdated, lambda, dateTime, dateDay, home, away, countdown, score };
+      card._matchElements = { competition, price, priceUpdated, lambda, average, dateTime, dateDay, home, away, countdown, score };
       return card;
     };
 
@@ -382,6 +383,12 @@
       const lambdaValue = item.lambda_total;
       els.lambda.textContent = lambdaValue !== null && lambdaValue !== undefined && Number.isFinite(Number(lambdaValue))
         ? "λ " + Number(lambdaValue).toFixed(2) : "λ —";
+      const action = item.action && typeof item.action === "object" ? item.action : null;
+      const playing = liveCodes.has(String(item.status_short || "").toUpperCase()) || pausedCodes.has(String(item.status_short || "").toUpperCase());
+      els.average.textContent = !playing ? "" : action && Number.isFinite(Number(action.average))
+        ? "media " + Number(action.average).toFixed(2).replace(".", ",") + " · " + action.points + " puncte" : "fără medie";
+      els.average.title = action
+        ? action.points + " puncte: " + action.shots_on_target + " șuturi pe poartă, " + action.other_shots + " alte șuturi, " + action.corners + " cornere" : "";
       const kickoff = item.kickoff_utc ? new Date(item.kickoff_utc) : null;
       const kickoffLabel = formatKickoff(kickoff);
       els.dateTime.textContent = kickoffLabel.time;

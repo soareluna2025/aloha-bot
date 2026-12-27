@@ -284,8 +284,8 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
-    def add_matches(self, lambdas):
-        """Set lambda on match 1001 and add copies of it, one per extra id."""
+    def add_matches(self, lambdas, averages=None):
+        """Set lambda (and the action average) on match 1001 and add copies of it, one per extra id."""
         import json
         with self.db.connection() as conn:
             row = dict(conn.execute("SELECT * FROM selected_matches").fetchone())
@@ -294,6 +294,8 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             for number, value in lambdas.items():
                 payload = {**base, "source_match_id": number, "lambda_total": value,
                            "source": {**base["source"], "fixture_id": int(number)}}
+                if (averages or {}).get(number) is not None:
+                    payload["action"] = {"average": averages[number], "points": 10}
                 if number == "1001":
                     conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='1001'",
                                  (json.dumps(payload),))
@@ -315,7 +317,41 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             json.loads(row["detail"]) for row in
             self.rows("SELECT detail FROM audit_log WHERE event_type='live_match_choice'"))}
 
-    async def test_highest_lambda_wins_over_the_lowest_price_and_the_earlier_match(self):
+    async def test_highest_average_wins_over_lambda_and_price(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.9, "2001": 2.95, "2002": 3.5, "2003": 4.2},
+                         {"1001": 0.3, "2001": 0.7, "2002": 0.0})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.70", m2001="0.84", m2002="0.75", m2003="0.60")
+        await self.cycle(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["2001"])
+        saved = self.choices()
+        self.assertEqual({key: item["reason"] for key, item in saved.items()}, {
+            "1001": "lower_average", "2001": "chosen", "2002": "lower_average", "2003": "no_average"})
+        self.assertEqual((saved["2001"]["average"], saved["2003"]["average"]), ("0.7", None))
+
+    async def test_equal_averages_are_decided_by_the_highest_lambda(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.15, "2001": 3.85, "2002": 4.5}, {"1001": 0.55, "2001": 0.55, "2002": 0.54})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.70", m2001="0.84", m2002="0.70")
+        await self.cycle(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["2001"])
+        self.assertEqual(self.choices()["1001"]["reason"], "same_average_lower_lambda")
+
+    async def test_highest_average_never_skips_a_rule(self):
+        """Too expensive, or with a red card: the next average is bought instead."""
+        import json
+        engine = self.start()
+        self.add_matches({"1001": 3.0, "2001": 3.9, "2002": 3.9}, {"1001": 0.2, "2001": 1.5, "2002": 1.2})
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT payload_json FROM selected_matches WHERE source_match_id='2002'").fetchone()
+            payload = json.loads(row["payload_json"])
+            payload["cards"] = {**payload["cards"], "home_red": 1}
+            conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='2002'", (json.dumps(payload),))
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97", m2002="0.80")
+        await self.cycle(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["1001"])
+
+    async def test_without_averages_highest_lambda_wins_over_the_lowest_price_and_the_earlier_match(self):
         engine = self.start()
         self.add_matches({"1001": 3.15, "2001": 3.85, "2002": 3.0})
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.84", m2002="0.70")
@@ -337,7 +373,8 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         saved = self.choices()
         self.assertEqual({key: item["reason"] for key, item in saved.items()}, {
-            "1001": "lower_lambda", "2001": "chosen", "2002": "same_lambda_not_first",
+            "1001": "same_average_lower_lambda", "2001": "chosen",
+            "2002": "same_average_and_lambda_not_first",
             "2003": "market_not_resolved"})
         self.assertEqual((saved["2001"]["lambda"], saved["2001"]["ask"]), ("3.85", "0.80"))
         self.assertTrue(all(item["chosen_match_id"] == "2001" for item in saved.values()))
@@ -353,6 +390,9 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         cases = [(None, "0.70"), (3.1, "0.86"), (3.4, "0.88"), (3.4, "0.85"), (3.4, "0.85"), ("x", "0.60")]
         ranks = [_entry_rank({"lambda_total": value}, matched_market(self.stamp, ask=ask)) for value, ask in cases]
         self.assertEqual(sorted(range(6), key=lambda index: ranks[index]), [3, 4, 2, 1, 5, 0])
+        for broken in (None, {}, "x", {"average": None}, {"average": "x"}, {"average": -1}, {"average": "NaN"}):
+            self.assertEqual(_entry_rank({"action": broken, "lambda_total": 3}, None)[0], 1)
+        self.assertEqual(_entry_rank({"action": {"average": 0}}, None)[0], 0)
 
     async def test_rejected_buy_is_tried_three_times_thirty_seconds_apart(self):
         engine = self.start()

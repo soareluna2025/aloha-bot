@@ -33,6 +33,7 @@ The receiver accepts the fields sent by AlohaScan's `fromPick()` and `applyFixtu
   "away_team": { "id": 193, "name": "Orlando City", "logo": "https://example.test/away.png", "country": "USA", "country_code": "US" },
   "lambda_total": 2.37,
   "lambda_v2_total": 3.42,
+  "action": { "average": 0.67, "points": 10, "shots_on_target": 2, "other_shots": 2, "corners": 2 },
   "kickoff_utc": "2026-12-14T23:00:00Z",
   "pick": { "market": "over_0_5", "probability": 0.91 },
   "status": "live",
@@ -59,6 +60,7 @@ The original AlohaScan payload is retained in SQLite. The dashboard gets a deriv
 - Top-level `lambda_total` → `lambda_total`; it remains a separate original field and is never `pick.probability`/`p_cal`.
 - Top-level `lambda_v2_total` → `lambda_v2_total`; this is the exact Lambda V2 Total supplied by AlohaScan. The Bot stores and displays it without calculation or substitution.
 - Both non-null Lambda fields are preserved across subsequent live snapshots. If initially null, the first later non-null value is accepted and then preserved.
+- `action` (null before kick-off, after the match, or without live statistics) → `action`. `average` = (3 × shots on target + other shots + corners, both teams) ÷ the match minute, at least 15; calculated by AlohaScan. The bot buys the eligible match with the highest `average`; only at equal averages the highest `lambda_total` decides. A match without `action` comes last.
 - `competition.name` → `competition`
 - `minute` → `elapsed_minute`
 - `cards.home_red` / `cards.away_red` → `red_cards.home` / `red_cards.away`

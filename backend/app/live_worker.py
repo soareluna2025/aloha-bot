@@ -127,6 +127,15 @@ def _match_lambda(match: dict[str, Any]) -> Decimal | None:
     return value if value.is_finite() and value > 0 else None
 
 
+def _match_average(match: dict[str, Any]) -> Decimal | None:
+    """AlohaScan's action average (points / minute); None when there are no live statistics."""
+    try:
+        value = Decimal(str(match["action"]["average"]))
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return None
+    return value if value.is_finite() and value >= 0 else None
+
+
 def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
     try:
         ask = Decimal(str(((market or {}).get("book") or {})["best_ask"]))
@@ -135,13 +144,17 @@ def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
     return ask if ask.is_finite() else None
 
 
-def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal]:
-    """Highest lambda first, then the lowest ask; a stable sort keeps the list order for the rest.
+def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal, Decimal]:
+    """Highest action average first; only at equal averages the highest lambda, then the lowest ask.
+
+    A match without an average comes after every match that has one, even 0. A stable sort keeps
+    the list order for the rest.
 
     Whether the price fits the BUY slider is not decided here: plan_limit_entry skips those that don't.
     """
-    value, ask = _match_lambda(match), _market_ask(market)
-    return (-value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
+    average, value, ask = _match_average(match), _match_lambda(match), _market_ask(market)
+    return (-average if average is not None else Decimal("1"),
+            -value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
 
 
 def parse_order_book_meta(book: Any) -> tuple[Decimal, Decimal] | None:
@@ -993,7 +1006,7 @@ class LiveTradingEngine:
                    (str(item.get("source_match_id") or "") for item in candidates) if key in current]
         now = _utc_now()
         now_text = _iso(now)
-        # The highest lambda comes first; at equal lambda the lowest price, then the list order.
+        # The highest action average comes first; only at equal averages the highest lambda decides.
         matches.sort(key=lambda item: _entry_rank(
             item, markets.get(str(item.get("source_match_id") or ""))))
         for match in matches:
@@ -1092,11 +1105,12 @@ class LiveTradingEngine:
         """
         try:
             chosen_id = str(chosen.get("source_match_id") or "")
-            chosen_lambda = _match_lambda(chosen) or Decimal("0")
+            chosen_average, chosen_lambda = _match_average(chosen), _match_lambda(chosen) or Decimal("0")
             details = []
             for match in matches:
                 source_id = str(match.get("source_match_id") or "")
                 market, ask, value = markets.get(source_id), _market_ask(markets.get(source_id)), _match_lambda(match)
+                average = _match_average(match)
                 if source_id == chosen_id:
                     reason = "chosen"
                 elif self._rejected_buys.get(source_id, (0, now))[0] >= REJECTED_BUY_ATTEMPTS:
@@ -1109,9 +1123,15 @@ class LiveTradingEngine:
                     except Exception as exc:
                         reason = "entry_plan_" + type(exc).__name__
                     if reason == "eligible":
-                        reason = "lower_lambda" if (value or Decimal("0")) < chosen_lambda else "same_lambda_not_first"
+                        if average != chosen_average:
+                            reason = "no_average" if average is None else "lower_average"
+                        elif (value or Decimal("0")) < chosen_lambda:
+                            reason = "same_average_lower_lambda"
+                        else:
+                            reason = "same_average_and_lambda_not_first"
                 details.append({
                     "match": _match_name(match), "source_match_id": source_id, "reason": reason,
+                    "average": str(average) if average is not None else None,
                     "lambda": str(value) if value is not None else None,
                     "ask": str(ask) if ask is not None else None, "minute": match.get("minute"),
                     "chosen_match_id": chosen_id,

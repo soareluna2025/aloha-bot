@@ -196,6 +196,7 @@ def matches(limit: int = 100) -> Any:
             "away": (match.get("away_team") or {}).get("name"), "kickoff_utc": match.get("kickoff_utc"),
             "status": match.get("status_short") or match.get("status"), "minute": match.get("minute"),
             "score": match.get("score"), "cards": match.get("cards"), "lambda_total": match.get("lambda_total"),
+            "action": match.get("action"),
             "eligibility": item["state"], "reason": item["reason"], "data_seconds_ago": age(match.get("updated_at_utc")),
         })
     return result
