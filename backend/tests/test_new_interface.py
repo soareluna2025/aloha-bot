@@ -36,6 +36,13 @@ class NewInterfaceTests(unittest.TestCase):
         pattern = r'/assets/js/app\.js\?v=[^"]+'
         self.assertEqual(re.findall(pattern, self.new), re.findall(pattern, self.old))
 
+    def test_the_ring_test_page_has_its_fields_and_sends_no_command(self):
+        page, script = read("assets/nou/proba.html"), read("assets/nou/proba.js")
+        used = set(re.findall(r'(?:\$|put)\("([A-Za-z]+)"', script))
+        self.assertEqual(used - set(ids(page)), set())
+        self.assertEqual(set(re.findall(r'/api/v1/[a-z/]+', script)), {"/api/v1/dashboard", "/api/v1/auth/login"})
+        self.assertNotIn("app.js", page)
+
 
 if __name__ == "__main__":
     unittest.main()

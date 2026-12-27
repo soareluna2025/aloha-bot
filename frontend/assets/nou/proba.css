@@ -1,0 +1,34 @@
+/* Only for the test page of the balance ring (proba.html); the rest comes from nou.css. */
+.ring-top{min-height:33px;margin:2px 0 0;line-height:33px;text-align:center;font-size:17px;font-weight:600}
+.ring-top.is-quiet{color:var(--mu);font-weight:500}
+.ring-top b{margin:0 10px;font-size:23px;white-space:nowrap}
+.ring-top.is-goal b{color:var(--pk)}
+.ring{position:relative;width:100%;max-width:430px;margin:0 auto}
+.ring::before{content:"";display:block;padding-top:100%}
+.ring canvas{position:absolute;top:0;left:0;width:100%;height:100%}
+.ring-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none;transition:opacity .25s}
+.ring-core.is-away{opacity:0}
+.ring-label{font-size:15px;font-weight:500;color:#b3bccf}
+.ring-value{font-size:62px;line-height:66px;font-weight:750;letter-spacing:-2.4px;white-space:nowrap}
+.ring-value.is-long{font-size:46px;letter-spacing:-1.6px}
+.ring-value.is-longer{font-size:36px;letter-spacing:-1.2px}
+.ring-unit{margin-top:4px;font-size:15px;font-weight:700;color:var(--pk)}
+.ring-under{height:28px;margin-top:4px;font-size:21px;line-height:28px;font-weight:700;color:#ffa63d}
+.ring-under.is-won{color:var(--good)}.ring-under.is-lost{color:var(--mu);font-size:16px}
+.ring-prices{display:flex;align-items:center;justify-content:space-between;margin:0 14px;transition:opacity .4s}
+.ring-prices.is-away{opacity:0}
+.ring-prices>span{width:84px}.ring-prices>span:last-child{text-align:right}
+.ring-prices small{display:block;font-size:13px;color:var(--mu)}
+.ring-prices b{font-size:17px}
+.ring-prices strong{font-size:38px;line-height:44px}
+.ring-prices.is-won strong{color:var(--good)}
+.ring-event{height:26px;margin:6px 0 10px;text-align:center;font-size:17px;font-weight:700;color:var(--pk)}
+.ring-event.is-won{color:var(--good)}
+.ring-split{margin:0 14px 16px}
+.ring-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.ring-buttons .btn{padding:0 8px}
+.card>.k{margin-bottom:12px}
+.ring-login input{display:block;width:100%;height:46px;margin-bottom:10px;padding:0 14px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.05);font-size:16px}
+.ring-login .hint{margin-top:8px}.ring-login .hint:empty{display:none}
+.ring-burst{position:fixed;top:0;left:0;z-index:15;width:100%;height:100%;pointer-events:none}
+main{padding-bottom:calc(30px + env(safe-area-inset-bottom))}

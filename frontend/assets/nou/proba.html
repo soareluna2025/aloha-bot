@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
+  <title>Aloha-Bot · probă</title>
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=12">
+  <link rel="stylesheet" href="/assets/nou/proba.css?v=1">
+  <script src="/assets/nou/inel.js?v=1" defer></script>
+  <script src="/assets/nou/proba.js?v=1" defer></script>
+</head>
+<body>
+  <header class="top">
+    <img class="top-logo" src="/assets/nou/logo-bot.jpg" alt="Aloha-Bot" width="300" height="57">
+    <span class="pill"><span class="state-dot" id="dot" aria-hidden="true"></span><span id="link">Se conectează…</span></span>
+  </header>
+
+  <main>
+    <p class="ring-top" id="matchLine">Se încarcă…</p>
+    <section class="ring" aria-label="Sold total">
+      <canvas id="ring" aria-hidden="true"></canvas>
+      <div class="ring-core" id="core">
+        <span class="ring-label">Sold total</span>
+        <strong class="ring-value" id="total">—</strong>
+        <span class="ring-unit">USDC</span>
+        <span class="ring-under" id="under"></span>
+      </div>
+    </section>
+    <div class="ring-prices" id="prices">
+      <span><small>Cumpărat</small><b id="bought">—</b></span>
+      <strong id="price">—</strong>
+      <span><small>Vinde la</small><b id="sellAt">—</b></span>
+    </div>
+    <p class="ring-event" id="event" role="status" aria-live="polite"></p>
+    <div class="sold-split ring-split"><span><b id="free">—</b> disponibil</span><span><b id="inPlay">—</b> în pariu</span></div>
+
+    <form class="card ring-login" id="login" hidden>
+      <span class="k">Pentru datele reale, conectează-te</span>
+      <input id="password" type="password" placeholder="Parola Aloha-Bot" autocomplete="current-password" required maxlength="1024">
+      <button class="btn btn-main" type="submit">Conectare</button>
+      <p class="hint" id="loginNote" role="alert"></p>
+    </form>
+
+    <section class="card" aria-label="Probă">
+      <span class="k"><span id="source">Date reale</span><span id="speed"></span></span>
+      <button class="btn btn-main wide" type="button" data-demo="story">Toată povestea, cu gol</button>
+      <div class="ring-buttons">
+        <button class="btn" type="button" data-demo="idle">Fără pariu</button>
+        <button class="btn" type="button" data-demo="bet">Pariu deschis</button>
+        <button class="btn" type="button" data-demo="shot">Șut pe poartă</button>
+        <button class="btn" type="button" data-demo="corner">Corner</button>
+        <button class="btn" type="button" data-demo="goal">Gol</button>
+        <button class="btn" type="button" data-demo="nil">Final 0–0</button>
+      </div>
+      <button class="btn wide" type="button" data-demo="real" id="real" hidden>Înapoi la datele reale</button>
+      <p class="hint">Butoanele schimbă doar desenul, cu sume de exemplu. Pagina nu poate cumpăra, vinde, porni sau opri botul.</p>
+    </section>
+    <a class="row" href="/assets/nou/index.html"><span class="row-title">Înapoi la Aloha-Bot</span><span class="chev" aria-hidden="true"></span></a>
+  </main>
+  <canvas class="ring-burst" id="burst" aria-hidden="true" hidden></canvas>
+</body>
+</html>
