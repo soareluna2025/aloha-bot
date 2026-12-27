@@ -53,7 +53,7 @@ window.AlohaSold = (() => {
     return box;
   }
 
-  // view: mode, home, homeLogo, away, score, line, minute, total, free, inPlay, bought, price, sellAt, profit
+  // view: mode, held (shares in the account), home, homeLogo, away, score, line, minute, total, free, inPlay, bought, price, sellAt, profit
   let view = {}, holding = false, holdTimer = 0;
   function paint(slow) {
     const line = $("matchLine"), key = [view.home, view.away, view.homeLogo, view.awayLogo, view.line].join("|");
@@ -74,14 +74,14 @@ window.AlohaSold = (() => {
     const won = known(view.profit) && view.profit > 0;
     put("under", won ? "+" + two(view.profit) + " $" : view.mode === "lost" ? "Final 0–0" : view.mode === "live" && known(view.minute) ? view.minute + "'" : "");
     $("under").className = "ring-under" + (won ? " is-won" : view.mode === "lost" ? " is-lost" : "");
-    ring.set(view.mode, view.minute);
+    ring.set(view.mode, view.minute, view.held);
     total(view.total, slow);
   }
   function release() { window.clearTimeout(holdTimer); holding = false; $("core").classList.remove("is-away"); }
   function explode() {
     release();
     holding = true;
-    ring.set("won", view.minute);
+    ring.set("won", view.minute, view.held);
     const wait = ring.goal();
     window.setTimeout(() => { if (holding) $("core").classList.add("is-away"); }, 250);
     holdTimer = window.setTimeout(() => { release(); paint(true); }, wait);
@@ -124,7 +124,7 @@ window.AlohaSold = (() => {
       const shares = size(open), value = worth(open);
       if (match && known(match.elapsed_minute)) real.minute = Number(match.elapsed_minute);
       real.view = {
-        ...base, mode: real.goals > 0 ? "won" : "live", minute: real.minute, sellAt,
+        ...base, held: true, mode: real.goals > 0 ? "won" : "live", minute: real.minute, sellAt,
         home: match ? name(match.home) : "", away: match ? name(match.away) : "", line: title,
         homeLogo: match ? crest(match.home) : "", awayLogo: match ? crest(match.away) : "",
         score: now != null ? match.score.home + " – " + match.score.away : "",
@@ -140,7 +140,7 @@ window.AlohaSold = (() => {
       const profit = known(real.start) ? all - real.start : null, lost = profit != null && profit < 0 && !(real.goals > 0);
       if (!real.closedAt) { real.closedAt = Date.now(); say(lost ? "" : "Pariu încheiat", true); }
       if (Date.now() - real.closedAt < 60000) {
-        view = { ...real.view, ...base, mode: lost ? "lost" : "won", profit }; paint(true);
+        view = { ...real.view, ...base, held: false, mode: lost ? "lost" : "won", profit }; paint(true);
         return;
       }
       real = null;

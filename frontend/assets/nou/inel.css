@@ -19,7 +19,7 @@
 .ring-value.is-long{font-size:46px;letter-spacing:-1.6px}
 .ring-value.is-longer{font-size:36px;letter-spacing:-1.2px}
 .ring-under:empty{display:none}
-.ring-under{height:28px;margin-top:4px;font-size:21px;line-height:28px;font-weight:700;color:#ffa63d}
+.ring-under{height:28px;margin-top:4px;font-size:21px;line-height:28px;font-weight:700;color:var(--good)}
 .ring-under.is-won{color:var(--good)}.ring-under.is-lost{color:var(--mu);font-size:16px}
 .ring-prices{display:flex;align-items:center;justify-content:space-between;margin:0 14px;transition:opacity .4s}
 .ring-prices.is-away{opacity:0}
@@ -60,6 +60,8 @@
   [data-tab-open=acasa] .sold-ring .ring-prices strong{font-size:26px;line-height:30px}
   [data-tab-open=acasa] .sold-ring .ring-event{grid-row:4;margin:0;font-size:14px;height:22px}
   [data-tab-open=acasa] .sold-ring .ring-split{grid-row:5;margin:0}
+  /* Without a bet there is only the balance: it stays in the middle, not beside an empty half. */
+  [data-tab-open=acasa] .sold-ring:has(.ring-split.is-off){grid-template-columns:210px auto;justify-content:center}
   .sold-ring .ring-coin{width:34px;height:34px;margin-bottom:3px}
   .sold-ring .ring-value{font-size:32px;line-height:34px;letter-spacing:-1px}
   .sold-ring .ring-value.is-long{font-size:27px}.sold-ring .ring-value.is-longer{font-size:22px}

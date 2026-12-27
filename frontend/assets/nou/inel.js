@@ -12,8 +12,8 @@ window.AlohaInel = function (canvas, burst) {
   const orbit = Array.from({ length: 60 }, () => ({ a: Math.random() * TAU, w: 0.08 + Math.random() * 0.25, d: Math.random(), z: 0.5 + Math.random() * 1.1, p: Math.random() * TAU }));
 
   // mode: idle (no bet), live (bet open), won (after a goal), lost (0-0 at the end)
-  const goalTo = { mode: "idle", minute: 0 };
-  const now = { live: 0, minute: 0, won: 0, lost: 0, pulse: 0 };
+  const goalTo = { mode: "idle", minute: 0, held: false };
+  const now = { held: 0, live: 0, minute: 0, won: 0, lost: 0, pulse: 0 };
   let sparks = [], goalAt = -1e9, last = 0, drawn = 0, clock = 0, size = 0, ratio = 1;
   // Level 0 is the full drawing; a phone that cannot keep up gets fewer ribbons and sparks.
   let level = 0, slow = 0, fps = 0, frames = 0, counted = 0;
@@ -39,12 +39,13 @@ window.AlohaInel = function (canvas, burst) {
     const w = size, h = canvas.clientHeight, x = w / 2, y = h / 2, unit = w / 390, R = 132 * unit;
     const boom = u >= HOLD, v = u - HOLD, hold = u >= 0 && !boom ? ease(u / HOLD) : 0;
     const after = boom ? Math.exp(-v * 1.5) * ease(v * 6) : 0;
-    const heat = now.live * clamp((now.minute - 15) / 65) * (1 - now.won), hue = 38 - 19 * heat;
+    // Gold while the bot looks for a match; the green of the "Activ" card from the moment it holds shares.
+    const held = now.held, hue = 38 + 104 * held, sat = 100 - 24 * held;
     const bright = (1 - now.lost * 0.8) * (1 - hold * 0.5);
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
     g.globalCompositeOperation = "lighter";
-    glow(g, x, y, w * 0.5, heat > 0.5 ? "220,90,15" : "215,130,20", (0.15 + 0.13 * now.live + 0.25 * now.pulse + 0.12 * now.won + 0.5 * after) * bright);
+    glow(g, x, y, w * 0.5, held > 0.5 ? "34,197,94" : "215,130,20", (0.15 + 0.13 * now.live + 0.25 * now.pulse + 0.12 * now.won + 0.5 * after) * bright);
 
     const rr = R * (1 - 0.12 * hold) + (now.pulse * 6 + after * 8) * unit;
     const swing = ((7 + 9 * now.live + 11 * now.pulse) * (1 - hold * 0.7) * (1 - now.lost * 0.85) + after * 34) * unit;
@@ -58,12 +59,12 @@ window.AlohaInel = function (canvas, burst) {
         if (j) g.lineTo(x + COS[j] * q, y + SIN[j] * q); else g.moveTo(x + COS[j] * q, y + SIN[j] * q);
       }
       const alpha = (0.1 + 0.1 * now.live + 0.2 * now.pulse + 0.06 * now.won + 0.25 * after) * bright * 13 / ribbons;
-      if (level === 0) { g.strokeStyle = "hsla(" + (hue - i * 0.6) + ",100%,55%," + alpha * 0.28 + ")"; g.lineWidth = 5 * unit; g.stroke(); }
-      g.strokeStyle = "hsla(" + (hue + 3) + ",100%," + (60 + i) + "%," + Math.min(1, alpha * 1.6) + ")"; g.lineWidth = 0.9 * unit; g.stroke();
+      if (level === 0) { g.strokeStyle = "hsla(" + (hue - i * 0.6) + "," + sat + "%,50%," + alpha * 0.28 + ")"; g.lineWidth = 5 * unit; g.stroke(); }
+      g.strokeStyle = "hsla(" + (hue + 3) + "," + sat + "%," + (60 - 4 * held + i) + "%," + Math.min(1, alpha * 1.6) + ")"; g.lineWidth = 0.9 * unit; g.stroke();
     }
     orbit.slice(0, [60, 36, 18][level]).forEach(e => {
       const a = e.a + t * e.w, q = rr + (6 + e.d * 50 + Math.sin(t + e.p) * 4) * unit;
-      g.fillStyle = "hsla(" + hue + ",100%,70%," + (0.3 + 0.3 * Math.sin(t * 2 + e.p)) * bright * (1 - now.lost) + ")";
+      g.fillStyle = "hsla(" + hue + "," + sat + "%,66%," + (0.3 + 0.3 * Math.sin(t * 2 + e.p)) * bright * (1 - now.lost) + ")";
       g.beginPath(); g.arc(x + Math.cos(a) * q, y + Math.sin(a) * q, e.z * unit, 0, TAU); g.fill();
     });
 
@@ -78,12 +79,12 @@ window.AlohaInel = function (canvas, burst) {
     };
     const lit = Math.round(Math.min(90, now.won > 0.01 ? Math.max(now.minute, now.won * 90) : now.minute) * Math.max(now.live, now.won));
     marks(lit, 90, rr - 12 * unit, rr - 2 * unit);
-    g.lineWidth = 2.8 * unit; g.strokeStyle = "rgba(120,92,30,.45)"; g.stroke();
+    g.lineWidth = 2.8 * unit; g.strokeStyle = held > 0.5 ? "rgba(34,110,62,.45)" : "rgba(120,92,30,.45)"; g.stroke();
     if (lit > 0) {
       marks(0, lit, rr - 12 * unit, rr + (2 + 3 * now.pulse) * unit);
       const alpha = 1 - now.lost * 0.72;
-      g.lineWidth = 7.5 * unit; g.strokeStyle = "hsla(" + hue + ",100%,50%," + 0.16 * alpha + ")"; g.stroke();
-      g.lineWidth = 2.8 * unit; g.strokeStyle = "hsla(" + hue + "," + (100 - now.lost * 60) + "%,58%," + alpha * (1 - hold * 0.5) + ")"; g.stroke();
+      g.lineWidth = 7.5 * unit; g.strokeStyle = "hsla(" + hue + "," + sat + "%,48%," + 0.16 * alpha + ")"; g.stroke();
+      g.lineWidth = 2.8 * unit; g.strokeStyle = "hsla(" + hue + "," + (sat - now.lost * 60) + "%," + (58 - 6 * held) + "%," + alpha * (1 - hold * 0.5) + ")"; g.stroke();
     }
   }
 
@@ -141,6 +142,7 @@ window.AlohaInel = function (canvas, burst) {
   function step(dt) {
     const near = (value, target, speed) => Math.abs(target - value) < 0.002 ? target : value + (target - value) * (1 - Math.exp(-dt * speed));
     const mode = goalTo.mode;
+    now.held = near(now.held, goalTo.held ? 1 : 0, 4);
     now.live = near(now.live, mode === "idle" ? 0 : 1, 4);
     now.minute = near(now.minute, goalTo.minute, 3);
     now.won = near(now.won, mode === "won" ? 1 : 0, 5);
@@ -176,7 +178,8 @@ window.AlohaInel = function (canvas, burst) {
   window.requestAnimationFrame(time => { last = drawn = counted = time; frame(time); });
 
   return {
-    set(mode, minute) { goalTo.mode = mode; if (Number.isFinite(minute)) goalTo.minute = clamp(minute / 90) * 90; },
+    // held: there are shares in the account right now, so the ring is green.
+    set(mode, minute, held) { goalTo.mode = mode; goalTo.held = Boolean(held); if (Number.isFinite(minute)) goalTo.minute = clamp(minute / 90) * 90; },
     pulse(strength) { now.pulse = Math.max(now.pulse, strength); },
     // Returns after how many ms the word "GOL!" is gone and the numbers may move.
     goal() {

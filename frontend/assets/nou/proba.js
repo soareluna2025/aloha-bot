@@ -10,7 +10,7 @@
   const draw = (next, slow) => { view = next; sold.show(next, slow); };
   const SHARES = 56.82, CASH = 0.12;
   const example = (mode, minute, price, extra) => ({
-    mode, minute, price, home: mode === "idle" ? "" : "Echipa A", away: "Echipa B", score: "0 – 0", line: "Caut meciul potrivit",
+    mode, minute, price, held: mode === "live", home: mode === "idle" ? "" : "Echipa A", away: "Echipa B", score: "0 – 0", line: "Caut meciul potrivit",
     bought: 88, sellAt: 99, free: mode === "idle" ? 50.12 : CASH, inPlay: mode === "idle" ? 0 : SHARES * price / 100,
     total: mode === "idle" ? 50.12 : CASH + SHARES * price / 100, ...extra,
   });
