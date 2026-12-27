@@ -1126,6 +1126,8 @@
     renderStakeSettings(snapshot.bot_settings);
     renderMinuteSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
+    // The balance ring of the new interface (sold-inel.js) listens to this; nothing else does.
+    document.dispatchEvent(new CustomEvent("aloha:dashboard", { detail: snapshot }));
   }
 
   async function refresh() {

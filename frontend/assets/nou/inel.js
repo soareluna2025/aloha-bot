@@ -1,5 +1,5 @@
 // The balance ring: 90 marks, one per minute, gold ribbons around them and the explosion at a goal.
-// It only draws. It reads no data and sends no command; proba.js tells it what to show.
+// It only draws. It reads no data and sends no command; sold-inel.js tells it what to show.
 window.AlohaInel = function (canvas, burst) {
   "use strict";
   const TAU = Math.PI * 2, HOLD = 0.35, BURST = 3.4, SEG = 96;
@@ -90,7 +90,9 @@ window.AlohaInel = function (canvas, burst) {
   function explosion(v) {
     const W = window.innerWidth, H = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, [1.5, 1.25, 1][level]);
     if (burst.width !== Math.round(W * dpr) || burst.height !== Math.round(H * dpr)) { burst.width = Math.round(W * dpr); burst.height = Math.round(H * dpr); }
-    const box = canvas.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2, unit = box.width / 390;
+    const box = canvas.getBoundingClientRect(), unit = box.width / 390, x = box.left + box.width / 2;
+    // Scrolled away: the explosion still opens on the screen, not above it.
+    const y = Math.min(H - 60, Math.max(120, box.top + box.height / 2));
     b.setTransform(dpr, 0, 0, dpr, 0, 0); b.globalCompositeOperation = "source-over"; b.clearRect(0, 0, W, H);
     b.fillStyle = "rgba(0,0,0," + 0.55 * clamp(v * 8) * (1 - clamp((v - 1.4) / 0.6)) + ")"; b.fillRect(0, 0, W, H);
     b.globalCompositeOperation = "lighter";
@@ -149,8 +151,9 @@ window.AlohaInel = function (canvas, burst) {
   function measure(time, dt) {
     frames += 1;
     if (time - counted >= 1000) { fps = Math.round(frames * 1000 / (time - counted)); frames = 0; counted = time; }
+    // Low Power Mode on an iPhone gives 30 even frames, which is fine: only slower ones count.
     // Steps down only after a full second of slow frames; it never goes back up by itself.
-    slow = dt > 0.03 && dt < 0.25 ? slow + dt : Math.max(0, slow - dt);
+    slow = dt > 0.045 && dt < 0.25 ? slow + dt : Math.max(0, slow - dt);
     if (slow > 1 && level < 2) { level += 1; slow = 0; }
   }
 
@@ -177,6 +180,8 @@ window.AlohaInel = function (canvas, burst) {
     pulse(strength) { now.pulse = Math.max(now.pulse, strength); },
     // Returns after how many ms the word "GOL!" is gone and the numbers may move.
     goal() {
+      // Another tab is open: no explosion over it, the balance simply shows the result.
+      if (!canvas.offsetParent) return 0;
       const count = calm.matches ? 0 : [420, 240, 120][level];
       sparks = Array.from({ length: count }, () => {
         const a = Math.random() * TAU;

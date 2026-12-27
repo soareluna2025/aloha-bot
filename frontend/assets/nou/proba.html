@@ -7,12 +7,13 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <title>Aloha-Bot · probă</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=12">
-  <link rel="stylesheet" href="/assets/nou/proba.css?v=1">
-  <script src="/assets/nou/inel.js?v=1" defer></script>
-  <script src="/assets/nou/proba.js?v=1" defer></script>
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=13">
+  <link rel="stylesheet" href="/assets/nou/inel.css?v=1">
+  <script src="/assets/nou/inel.js?v=2" defer></script>
+  <script src="/assets/nou/sold-inel.js?v=1" defer></script>
+  <script src="/assets/nou/proba.js?v=2" defer></script>
 </head>
-<body>
+<body class="is-try">
   <header class="top">
     <img class="top-logo" src="/assets/nou/logo-bot.jpg" alt="Aloha-Bot" width="300" height="57">
     <span class="pill"><span class="state-dot" id="dot" aria-hidden="true"></span><span id="link">Se conectează…</span></span>
@@ -37,14 +38,14 @@
     <p class="ring-event" id="event" role="status" aria-live="polite"></p>
     <div class="sold-split ring-split"><span><b id="free">—</b> disponibil</span><span><b id="inPlay">—</b> în pariu</span></div>
 
-    <form class="card ring-login" id="login" hidden>
+    <form class="card ring-login ring-try" id="login" hidden>
       <span class="k">Pentru datele reale, conectează-te</span>
       <input id="password" type="password" placeholder="Parola Aloha-Bot" autocomplete="current-password" required maxlength="1024">
       <button class="btn btn-main" type="submit">Conectare</button>
       <p class="hint" id="loginNote" role="alert"></p>
     </form>
 
-    <section class="card" aria-label="Probă">
+    <section class="card ring-try" aria-label="Probă">
       <span class="k"><span id="source">Date reale</span><span id="speed"></span></span>
       <button class="btn btn-main wide" type="button" data-demo="story">Toată povestea, cu gol</button>
       <div class="ring-buttons">

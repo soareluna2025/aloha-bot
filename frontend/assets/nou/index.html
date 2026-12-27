@@ -11,13 +11,17 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=12">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=13">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=6" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=7" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/inel.css?v=1">
   <!-- The commands and the data come from the same script as the main page. -->
-  <script src="/assets/js/app.js?v=media-v1" defer></script>
+  <!-- Before app.js, so the ring hears the first data. -->
+  <script src="/assets/nou/inel.js?v=2" defer></script>
+  <script src="/assets/nou/sold-inel.js?v=1" defer></script>
+  <script src="/assets/js/app.js?v=inel-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
-  <script src="/assets/nou/nou.js?v=8" defer></script>
+  <script src="/assets/nou/nou.js?v=9" defer></script>
 </head>
 <body>
   <header class="top">
@@ -34,15 +38,17 @@
         <button class="btn power power-start" id="startButton" type="button" disabled>Pornește</button>
         <button class="btn power power-stop" id="stopButton" type="button" disabled hidden>Oprește</button>
       </div>
-      <div class="hero sold">
-        <img class="sold-coin" src="/assets/nou/usdc.png" alt="" width="56" height="56">
-        <span class="sold-euro" id="soldEuro" hidden></span>
-        <span class="sold-label">Sold total</span>
-        <strong class="sold-value" id="soldValue"><span id="soldWhole">—</span><em id="soldCents"></em><small id="soldUnit"></small></strong>
-        <div class="sold-bar" id="soldBar" aria-hidden="true"><i></i></div>
-        <div class="sold-split"><span><b id="soldFree">—</b> disponibil</span><span id="soldPlay"><b id="soldInPlay">—</b> în pariu</span></div>
+      <div class="sold-ring" id="soldCard">
+        <p class="ring-top is-quiet" id="matchLine"></p>
+        <section class="ring" aria-label="Sold total">
+          <canvas id="ring" aria-hidden="true"></canvas>
+          <div class="ring-core" id="core"><span class="ring-label">Sold total</span><strong class="ring-value" id="total">—</strong><span class="ring-unit">USDC<em id="soldEuro" hidden></em></span><span class="ring-under" id="under"></span></div>
+        </section>
+        <div class="ring-prices is-away" id="prices"><span><small>Cumpărat</small><b id="bought">—</b></span><strong id="price">—</strong><span><small>Vinde la</small><b id="sellAt">—</b></span></div>
+        <p class="ring-event" id="event" role="status" aria-live="polite"></p>
+        <div class="sold-split ring-split is-off" id="soldSplit"><span><b id="free">—</b> disponibil</span><span><b id="inPlay">—</b> în pariu</span></div>
         <div class="sold-tiles"><a href="#operatiuni"><small>Ultimele pariuri</small><b id="homeBets">—</b></a><a href="#operatiuni"><small>Câștigate</small><b id="homeWins">—</b></a><div><small>Tot contul</small><b class="zero" id="polymarketTotalPnl">—</b></div></div>
-        <!-- app.js writes the wallet here; nou.js shows it above together with the open bet. -->
+        <!-- app.js writes the wallet here; the ring above gets it from the same snapshot (sold-inel.js). -->
         <span hidden><span id="polymarketBalanceTotal">—</span><span id="polymarketBalanceAvailable">—</span><span id="polymarketAccountState"></span></span>
       </div>
       <div id="polymarketConnectRow" hidden><button class="btn btn-main wide" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button></div>
@@ -50,7 +56,6 @@
         <div class="position-head"><span class="k">Poziție deschisă</span><span id="positionLive"></span></div>
         <span id="polymarketPositionStatus" hidden></span>
         <div id="polymarketOpenPosition"><span class="account-empty">Se așteaptă datele.</span></div>
-        <p class="position-none" id="positionNone" hidden>Niciuna acum</p>
       </div>
       <a class="home-match" href="#meciuri"><span class="k" id="homeMatchLabel">Următorul meci</span><div id="homeMatchCard"></div><span class="card" id="homeMatchNone">Niciun meci în listă</span></a>
       <a class="card" href="#setari"><span class="k">Regulile botului</span><span class="four"><span><small>Cumpără la</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>Miză</small><b data-from="stakeCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
@@ -222,6 +227,7 @@
     <div hidden><span id="positionMeta"></span><div id="positionEmpty"></div><div id="positionDetails"><span id="positionMatch"></span><span id="positionMarket"></span><span id="positionPrice"></span><span id="positionShares"></span><span id="positionInvested"></span><span id="positionMinute"></span></div></div>
   </main>
 
+  <canvas class="ring-burst" id="burst" aria-hidden="true" hidden></canvas>
   <nav class="tabs" aria-label="Meniu"><a class="tab" href="#acasa" data-tab="acasa" aria-label="Acasă"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg><span>Acasă</span></a><a class="tab" href="#meciuri" data-tab="meciuri" aria-label="Meciuri"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M3.5 10h17M8 2.8v4M16 2.8v4"/></svg><span>Meciuri</span></a><a class="tab" href="#operatiuni" data-tab="operatiuni" aria-label="Operațiuni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19.5V4.5M7 4.5L3.5 8M7 4.5L10.5 8M17 4.5v15M17 19.5l-3.5-3.5M17 19.5l3.5-3.5"/></svg><span>Operațiuni</span></a><a class="tab" href="#setari" data-tab="setari" aria-label="Setări"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.4"/><circle cx="8.5" cy="17" r="2.4"/></svg><span>Setări</span></a></nav>
 
   <section class="login-overlay" id="loginOverlay" aria-labelledby="loginTitle" hidden>

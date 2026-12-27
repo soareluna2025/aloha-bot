@@ -228,7 +228,8 @@
     const root = $("polymarketOpenPosition");
     const title = root.querySelector(".account-position-title");
     $("positionCard").classList.toggle("is-open", Boolean(title));
-    show($("positionNone"), root.childElementCount === 0);
+    // Without a bet the ring says it all; the details come back with the next one.
+    show($("positionCard"), root.childElementCount > 0);
     const wanted = title ? plain(title.textContent) : "";
     const card = wanted && live.find(item => ["home", "away"].every(side => wanted.includes(plain(teamName(item, side)))));
     const minute = card && card.querySelector(".min-val");
@@ -260,29 +261,12 @@
     } catch (_) { /* the last rate stays */ }
   }
 
-  // The wallet and the money in open bets, on one card: wallet + bets = total.
+  // The balance itself is drawn by sold-inel.js; here only its value in euro.
   function sold() {
-    const wallet = $("polymarketBalanceTotal"), cash = amountOf(wallet.textContent), free = amountOf($("polymarketBalanceAvailable").textContent);
-    const synced = /\d/.test(wallet.textContent), known = synced && wallet.dataset.inPlay !== "" && wallet.dataset.inPlay != null;
-    const bets = known ? Number(wallet.dataset.inPlay) : 0, total = cash + bets;
-    const available = /\d/.test($("polymarketBalanceAvailable").textContent) ? free : cash;
-    const plain2 = value => value.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const [whole, cents] = synced ? plain2(total).split(",") : ["—", ""];
-    put($("soldWhole"), whole);
-    put($("soldCents"), cents ? "," + cents : "");
-    put($("soldUnit"), synced ? "USDC" : "");
-    show($("soldEuro"), synced && euro != null);
-    put($("soldEuro"), synced && euro != null ? plain2(total * euro) + " €" : "");
+    const wallet = $("polymarketBalanceTotal"), synced = /\d/.test(wallet.textContent) && euro != null;
+    show($("soldEuro"), synced);
+    put($("soldEuro"), synced ? ((amountOf(wallet.textContent) + Number(wallet.dataset.inPlay || 0)) * euro).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €" : "");
     loadEuro();
-    $("soldValue").classList.toggle("is-long", whole.length > 5);
-    // A buy order still waiting also holds money: it is not available, so it counts as in play.
-    const playing = Math.max(0, total - available);
-    put($("soldFree"), synced ? plain2(available) : "—");
-    put($("soldInPlay"), known ? plain2(playing) : "—");
-    $("soldPlay").classList.toggle("is-on", known && playing >= 0.01);
-    $("soldBar").classList.toggle("is-off", !synced || total <= 0);
-    const width = (total > 0 ? Math.round(1000 * available / total) / 10 : 0) + "%", bar = $("soldBar").firstElementChild;
-    if (bar.style.width !== width) bar.style.width = width;
   }
 
   function settings() {
@@ -405,8 +389,9 @@
   }
   let queued = false;
   // Follows what app.js writes; put() and show() skip equal values, so this settles by itself.
-  new MutationObserver(() => {
-    if (queued) return;
+  new MutationObserver(records => {
+    // The running number and the ring change many times a second and nothing here depends on them.
+    if (queued || records.every(({ target }) => $("soldCard").contains(target) && !target.id.startsWith("polymarket"))) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; sync(); });
   }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "disabled", "hidden", "src"] });

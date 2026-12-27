@@ -36,12 +36,19 @@ class NewInterfaceTests(unittest.TestCase):
         pattern = r'/assets/js/app\.js\?v=[^"]+'
         self.assertEqual(re.findall(pattern, self.new), re.findall(pattern, self.old))
 
-    def test_the_ring_test_page_has_its_fields_and_sends_no_command(self):
-        page, script = read("assets/nou/proba.html"), read("assets/nou/proba.js")
-        used = set(re.findall(r'(?:\$|put)\("([A-Za-z]+)"', script))
-        self.assertEqual(used - set(ids(page)), set())
+    def test_the_balance_ring_has_its_fields_on_both_pages_and_sends_no_command(self):
+        trial, ring, script = read("assets/nou/proba.html"), read("assets/nou/sold-inel.js"), read("assets/nou/proba.js")
+        fields = lambda text: set(re.findall(r'(?:\$|put)\("([A-Za-z]+)"', text)) - {"soldSplit"}
+        self.assertEqual(fields(ring) - set(ids(self.new)), set())
+        self.assertEqual((fields(ring) | fields(script)) - set(ids(trial)), set())
+        self.assertNotIn("fetch(", ring + read("assets/nou/inel.js"))
         self.assertEqual(set(re.findall(r'/api/v1/[a-z/]+', script)), {"/api/v1/dashboard", "/api/v1/auth/login"})
-        self.assertNotIn("app.js", page)
+        self.assertNotIn("app.js", trial)
+
+    def test_the_ring_listens_before_the_shared_script_speaks(self):
+        self.assertLess(self.new.index("sold-inel.js"), self.new.index("/assets/js/app.js"))
+        self.assertIn('CustomEvent("aloha:dashboard"', read("assets/js/app.js"))
+        self.assertIn('addEventListener("aloha:dashboard"', read("assets/nou/sold-inel.js"))
 
 
 if __name__ == "__main__":
