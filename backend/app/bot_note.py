@@ -20,6 +20,7 @@ _REASONS = {
     "eligible": "îndeplinește condițiile",
     "match_not_live": "așteaptă să înceapă",
     "score_not_0_0": "scorul nu mai este 0-0",
+    "score_channel_down": "canalul de scor Polymarket nu răspunde",
     "red_card_present": "are cartonaș roșu",
     "red_card_data_missing": "lipsesc datele despre cartonașe",
     "minute_limit_reached": "a trecut de minutul setat",

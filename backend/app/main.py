@@ -48,6 +48,7 @@ from . import control_messages, login_guard, notifications, team_links, withdraw
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import LiveTradingEngine, LiveTradingPreflightError
+from .score_feed import ScoreFeed
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
@@ -64,8 +65,10 @@ ALOHA_SCHEMA_VALIDATOR = Draft202012Validator(ALOHA_SCHEMA, format_checker=Forma
 DB = Database()
 TELEGRAM = TelegramService(DB)
 PAPER = PaperEngine(DB)
+SCORE_FEED = ScoreFeed(DB.selected_matches)
 LIVE_ENGINE = LiveTradingEngine(
     DB, None, TELEGRAM, execution_enabled=_real_order_execution_configured(),
+    score_blocker=SCORE_FEED.blocker,
 )
 HEALTH_MONITOR = HealthMonitor(
     DB, account_status=polymarket_account_status,
@@ -435,6 +438,7 @@ async def lifespan(_: FastAPI):
     # The engine loop idles while the bot is stopped. With execution off (the default) it only
     # plans entries after START and never sends an order.
     live_engine_worker = asyncio.create_task(LIVE_ENGINE.run(), name="live-engine")
+    score_feed_worker = asyncio.create_task(SCORE_FEED.run(), name="polymarket-score")
     telegram_worker = asyncio.create_task(TELEGRAM.run(), name="telegram-outbox")
     health_monitor = asyncio.create_task(run_health_monitor(HEALTH_MONITOR), name="health-monitor")
     match_feed_cleaner = asyncio.create_task(clean_match_feed(), name="match-feed-cleanup")
@@ -442,6 +446,7 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         live_engine_worker.cancel()
+        score_feed_worker.cancel()
         account_positions_monitor.cancel()
         withdrawal_monitor.cancel()
         health_monitor.cancel()
@@ -473,7 +478,7 @@ async def lifespan(_: FastAPI):
             except asyncio.CancelledError:
                 pass
         for worker in (live_engine_worker, account_positions_monitor, withdrawal_monitor, health_monitor,
-                       match_feed_cleaner):
+                       match_feed_cleaner, score_feed_worker):
             try:
                 await worker
             except asyncio.CancelledError:
@@ -585,7 +590,7 @@ def dashboard_snapshot() -> dict:
     attach_quotes(data, now)
     try:
         data["next_choice"] = next_choice(
-            DB.eligible_selected_matches(),
+            [item for item in DB.eligible_selected_matches() if SCORE_FEED.blocker(item) is None],
             {str(item.get("source_match_id")): item.get("market_quote") or {}
              for item in data.get("selected_matches") or []},
             DB.get_bot_settings(), LIMIT_BUY_TRIGGER_OFFSET, now)

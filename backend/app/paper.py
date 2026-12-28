@@ -13,6 +13,11 @@ MIN_EXIT_BID = Decimal("0.99")
 MAX_LIVE_MINUTE = 70
 # AlohaScan confirms every live match about every 2 s; older than this, the link is broken.
 MAX_MATCH_AGE_SECONDS = 10
+# AlohaScan's temporary live source (GOAL API, 28.12.2026) reports about once a minute; at half time even
+# less often. The goal then comes from Polymarket's own channel (score_feed.py), which has to be alive.
+TEMPORARY_LIVE_SOURCE = "goal-api"
+TEMPORARY_MATCH_AGE_SECONDS = 90
+TEMPORARY_HALF_TIME_AGE_SECONDS = 150
 MAX_QUOTE_AGE_SECONDS = 15
 # AlohaScan runs on another server: a stamp a few seconds "in the future" is clock drift, not bad data.
 CLOCK_SKEW_SECONDS = 5
@@ -45,6 +50,14 @@ def _fresh(value: Any, now: datetime, max_age: int) -> bool:
         return False
     age = (now - stamp).total_seconds()
     return -CLOCK_SKEW_SECONDS <= age <= max_age
+
+
+def match_max_age(match: dict[str, Any]) -> int:
+    """How old AlohaScan's reading may be for a BUY; 10 s unless the temporary source is on."""
+    if match.get("live_source") != TEMPORARY_LIVE_SOURCE:
+        return MAX_MATCH_AGE_SECONDS
+    half_time = str(match.get("status_short") or "").strip().upper() == "HT"
+    return TEMPORARY_HALF_TIME_AGE_SECONDS if half_time else TEMPORARY_MATCH_AGE_SECONDS
 
 
 def match_under_way(match: dict[str, Any]) -> bool:
@@ -108,7 +121,7 @@ def evaluate_entry_candidate(
     if not match_under_way(match):
         return EntryDecision(source_id, False, "match_not_live", kickoff.isoformat(), fixture_id)
 
-    if not _fresh(match.get("updated_at_utc"), current, MAX_MATCH_AGE_SECONDS):
+    if not _fresh(match.get("updated_at_utc"), current, match_max_age(match)):
         return EntryDecision(source_id, False, "match_data_stale_or_unsynchronized", kickoff.isoformat(), fixture_id)
 
     score = match.get("score") if isinstance(match.get("score"), dict) else {}
@@ -116,7 +129,8 @@ def evaluate_entry_candidate(
         return EntryDecision(source_id, False, "score_not_0_0", kickoff.isoformat(), fixture_id)
 
     cards = match.get("cards") if isinstance(match.get("cards"), dict) else {}
-    if cards.get("home_red") is None or cards.get("away_red") is None:
+    # The temporary source without its live channel: red cards are not known, so they are not zero.
+    if match.get("live_source") == TEMPORARY_LIVE_SOURCE + "-no-cards" or cards.get("home_red") is None or cards.get("away_red") is None:
         return EntryDecision(source_id, False, "red_card_data_missing", kickoff.isoformat(), fixture_id)
     try:
         if int(cards["home_red"]) != 0 or int(cards["away_red"]) != 0:

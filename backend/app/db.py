@@ -1659,7 +1659,7 @@ class Database:
                     age_seconds = (
                         started.astimezone(timezone.utc) - updated.astimezone(timezone.utc)
                     ).total_seconds()
-                    from .paper import MAX_MATCH_AGE_SECONDS, match_under_way
+                    from .paper import match_max_age, match_under_way
                     minute_limit = int(conn.execute(
                         "SELECT exclude_minute FROM bot_settings WHERE id=1").fetchone()[0])
                     valid_snapshot = (
@@ -1669,7 +1669,7 @@ class Database:
                         and home_score == 0 and away_score == 0
                         and home_red == 0 and away_red == 0
                         and 0 <= minute < minute_limit
-                        and -5 <= age_seconds <= MAX_MATCH_AGE_SECONDS
+                        and -5 <= age_seconds <= match_max_age(match)
                     )
                 except (KeyError, TypeError, ValueError, AttributeError):
                     valid_snapshot = False

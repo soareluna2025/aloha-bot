@@ -24,7 +24,7 @@ from .live_trading import (
     is_trade_for_order,
 )
 from .match_eligibility import match_minute, within_selection_window
-from .paper import evaluate_entry_candidate
+from .paper import evaluate_entry_candidate, match_max_age
 from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
     fetch_geoblock_state,
@@ -151,8 +151,11 @@ class LiveTradingEngine:
         market_data_factory: Callable[[Any], Any] | None = None,
         market_stream_factory: Callable[..., Any] | None = None,
         execution_enabled: bool = False,
+        score_blocker: Callable[[dict[str, Any]], str | None] | None = None,
     ) -> None:
         self.database = database
+        # Goals seen directly on Polymarket (score_feed.py); None = no such source.
+        self.score_blocker = score_blocker or (lambda match: None)
         # Real order submission is OFF unless a caller opts in explicitly. With it off the
         # worker still plans entries from private market data, but only records the decision.
         self.execution_enabled = execution_enabled is True
@@ -978,6 +981,12 @@ class LiveTradingEngine:
             used = self._rejected_buys.get(source_id, (0, now))[0]
             if used >= REJECTED_BUY_ATTEMPTS:
                 continue
+            scored = self.score_blocker(match)
+            if scored is not None:  # a goal that came while the prices were read
+                self.last_entry_decisions[source_id] = {"eligible": False, "reason": scored, "at_utc": now_text}
+                if source_id == held:
+                    self._spend_attempt(source_id, now)
+                continue
             market = markets.get(source_id)
             if not market or market.get("status") != "matched":
                 self.last_entry_decisions[source_id] = {
@@ -1030,7 +1039,7 @@ class LiveTradingEngine:
                 continue
             # STOP and the final BUY sign+POST sequence are mutually exclusive.
             async with self._entry_lock:
-                if self._bot_state() != "running":
+                if self._bot_state() != "running" or self.score_blocker(match) is not None:
                     return
                 intent = self.database.prepare_live_buy_intent(
                     idempotency_key=f"live-buy:v2:{source_id}:{market_id}:{now_text}",
@@ -1112,7 +1121,7 @@ class LiveTradingEngine:
         decision = evaluate_entry_candidate(
             match, None, now,
             max_live_minute=int(self.database.get_bot_settings()["exclude_minute"]))
-        return None if decision.reason == "market_data_missing" else decision.reason
+        return self.score_blocker(match) if decision.reason == "market_data_missing" else decision.reason
 
     def _may_attempt(self, key: str, now: datetime) -> bool:
         previous = self._last_attempt.get(key)
@@ -1135,12 +1144,14 @@ class LiveTradingEngine:
         try:
             if int(score["home"]) or int(score["away"]):
                 return "goal"
+            if self.score_blocker(match) == "score_not_0_0":
+                return "goal"
             if int(cards["home_red"]) or int(cards["away_red"]):
                 return "red_card"
             if match_minute(match) >= int(self.database.get_bot_settings()["exclude_minute"]):
                 return "minute_limit"
             updated = datetime.fromisoformat(str(match["updated_at_utc"]).replace("Z", "+00:00"))
-            if (now - updated).total_seconds() > RESTING_BUY_MAX_DATA_AGE_SECONDS:
+            if (now - updated).total_seconds() > max(RESTING_BUY_MAX_DATA_AGE_SECONDS, match_max_age(match)):
                 return "match_data_stale"
         except (KeyError, TypeError, ValueError):
             return "match_data_invalid"
