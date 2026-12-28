@@ -721,6 +721,14 @@ async def euro_rate() -> dict[str, Any]:
     return await EURO_RATE.current()
 
 
+def aloha_rules() -> dict:
+    """The sliders AlohaScan follows: minute, BUY and the ask up to which a BUY is tried (LIMIT_BUY_TRIGGER_OFFSET)."""
+    settings = DB.get_bot_settings()
+    buy = int(settings["max_buy_price_cents_x100"]) / 100
+    return {"exclude_minute": int(settings["exclude_minute"]), "buy_cents": buy,
+            "max_entry_cents": buy + float(LIMIT_BUY_TRIGGER_OFFSET * 100)}
+
+
 @app.post("/api/v1/integration/aloha/matches")
 async def receive_aloha_matches(payload: dict, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
@@ -779,8 +787,8 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             "received_at_utc": received_at,
             "matches_received": len(normalized),
             **counts,
-            # AlohaScan keeps matches here only up to the owner's own slider.
-            "exclude_minute": await asyncio.to_thread(DB.exclude_minute),
+            # AlohaScan chooses its three matches by the owner's own sliders.
+            **await asyncio.to_thread(aloha_rules),
         }
     except Exception as exc:
         LOGGER.exception("Aloha match batch persistence failed")
@@ -1126,10 +1134,6 @@ async def _start_bot_impl() -> dict:
                          control_messages.started(DB, utc_now()))
     except Exception:
         LOGGER.exception("Could not enqueue Telegram START notification")
-    try:
-        DB.maybe_enqueue_live_queue_low_notification(now)
-    except Exception:
-        LOGGER.exception("Could not enqueue low-match Telegram warning on LIVE start")
     await sockets.request_dashboard_update()
     return {"state": "running", "message": "LIVE bot pornit.", "preflight": preflight}
 

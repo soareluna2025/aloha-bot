@@ -175,7 +175,6 @@ class LiveTradingEngine:
         self._stop = asyncio.Event()
         self._last_geoblock_check: datetime | None = None
         self._last_entry_scan_at: datetime | None = None
-        self._last_queue_alert_check: datetime | None = None
         self._trading_allowed = False
         self._geoblock_allowed = False
         self._last_gate_blocker: str | None = None
@@ -837,15 +836,6 @@ class LiveTradingEngine:
             return
         if state_after_gate != "running":
             return
-        if (
-            self._last_queue_alert_check is None
-            or (now - self._last_queue_alert_check).total_seconds() >= 5
-        ):
-            self._last_queue_alert_check = now
-            try:
-                self.database.maybe_enqueue_live_queue_low_notification(now_text)
-            except Exception:
-                LOGGER.exception("Could not evaluate the LIVE low-match Telegram warning")
 
         await self._reconcile_pending(sdk, now_text)
 

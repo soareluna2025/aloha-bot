@@ -63,7 +63,6 @@ _FIXED = (
     ("live-error:v1:worker:", "safety_block"),
     ("live-error:v1:sync:", "position_blocked"),
     ("live-error:v1:stop-cancel:", "order_failed"),
-    ("live-queue-low:v1:", None),
     ("paper-buy:v2:", None),
     ("paper-sell:v2:", None),
     ("synthetic-paper-buy:", None),

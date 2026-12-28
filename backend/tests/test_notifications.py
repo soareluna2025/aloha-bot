@@ -49,7 +49,7 @@ class CatalogueTests(unittest.TestCase):
             "live-error:v1:execution-gate:closed_only_mode:2026-12-24T20": "safety_block",
             "live-error:v1:wallet:untracked_open_orders:2026-12-24T20": "safety_block",
             "live-error:v1:p:redeem_outcome_unknown:2026-12-24T20": "position_blocked",
-            "live-error:v1:nomatch:9": None, "live-queue-low:v1:4": None,
+            "live-error:v1:nomatch:9": None,
             "service:telegram:disconnected": notifications.UNKNOWN, "notify:v1:nothing:x": notifications.UNKNOWN,
         }
         for event, option in expected.items():
@@ -84,13 +84,9 @@ class GateTests(DatabaseCase):
 
     def test_the_general_switch_stops_everything_except_a_requested_test(self):
         self.db.update_notification_settings({"master": False}, NOW)
-        for event in ("live-error:v1:uncertain:o", "live-queue-low:v1:1", "notify-test:v1:websocket:1"):
+        for event in ("live-error:v1:uncertain:o", "live-error:v1:nomatch:1", "notify-test:v1:websocket:1"):
             self.db.enqueue_telegram_notification(event, "m", NOW)
         self.assertEqual(self.claimed(), ["notify-test:v1:websocket:1"])
-
-    def test_the_ten_matches_message_is_delivered(self):
-        self.db.enqueue_telegram_notification("live-queue-low:v1:1", "m", NOW)
-        self.assertEqual(self.claimed(), ["live-queue-low:v1:1"])
 
     def test_the_claim_limit_and_the_retry_time_still_apply(self):
         for index in range(4):

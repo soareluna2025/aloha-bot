@@ -186,6 +186,8 @@
       card.querySelector(".match-lambda").classList.toggle("is-low", lambda < 2.9);
       const price = card.querySelector(".match-price");
       price.classList.toggle("is-hit", amountOf(price.textContent) > 0 && amountOf(price.textContent) <= limit);
+      // The bot tries up to one cent above BUY; beyond that the match waits for a lower price.
+      price.classList.toggle("is-over", limit > 0 && amountOf(price.textContent) > limit + 1);
       const competition = card.querySelector(".match-competition"), parts = competition.textContent.split(" · ");
       const country = parts.length > 1 ? parts[0].toLowerCase().replace(/-/g, " ").replace(/(^|\s)\S/g, letter => letter.toUpperCase()) : "";
       const label = (parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]) + (country ? " · " + country : "");

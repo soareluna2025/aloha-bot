@@ -110,6 +110,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .is-live .match-lambda{grid-area:lam}
 .is-live .match-price::before,.is-live .match-average::before,.is-live .match-lambda::before{font-size:11px;line-height:14px;font-weight:600;color:var(--mu)}
 .is-live .match-price::before{content:"Preț"}
+.is-live .match-price.is-over::before{content:"Peste BUY";color:#ffbe28}
 .is-live .match-average::before{content:"Media"}
 .is-live .match-lambda::before{content:"λ"}
 .is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}

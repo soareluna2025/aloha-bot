@@ -313,12 +313,6 @@ def balance_changed(gap: Decimal, balance: Decimal) -> str:
 
 # ---- match list -------------------------------------------------------------------------------
 
-def queue_low(remaining: int) -> str:
-    left = ("Nu a mai rămas niciun meci în listă" if remaining == 0 else "În listă a rămas 1 meci" if remaining == 1
-            else f"În listă au rămas {remaining} meciuri")
-    return alert("📋", "LISTA SE TERMINĂ", left, "Pregătește următoarele meciuri.")
-
-
 def name_learned(title: str, learned: str) -> str:
     return alert("🔗", "NUME ASOCIAT AUTOMAT", _bold_match(title), safe(learned), "Verifică în Polymarket.")
 
