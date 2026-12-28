@@ -49,7 +49,7 @@
 
   // START and STOP share one place. A double tap must never stop the bot and start it again.
   const start = $("startButton"), stop = $("stopButton");
-  let swappedAt = 0, slid = false;
+  let swappedAt = 0, slid = false, look = "", tipUntil = 0;
   const bar = window.AlohaButon($("powerCard"), () => { slid = true; start.click(); slid = false; }, () => header());
   document.addEventListener("click", event => {
     const button = event.target.closest && event.target.closest(".power");
@@ -122,16 +122,42 @@
   };
   const teamName = (card, side) => card.querySelector("." + side + " .match-team-name").textContent;
 
+  // "Sydney – Macarthur: așteaptă să înceapă (verificate 23 meciuri)." -> the match, then the reason.
+  function message() {
+    const text = $("botNote").textContent.trim().replace(/\.$/, ""), cut = text.indexOf(": ");
+    const why = (cut < 0 ? "" : text.slice(cut + 2)).replace(/ \(verificate (\d+) meciuri\)$/, " · $1 verificate");
+    return { head: cut < 0 ? text : text.slice(0, cut), why };
+  }
+
   function header() {
     const status = $("botControlStatus").textContent;
     const offline = $("headerDot").classList.contains("offline"), online = $("headerDot").classList.contains("online");
     const titles = { ACTIV: "Pornit", INACTIV: "Oprit", "SE PORNEȘTE": "Pornește…", "SE OPREȘTE": "Se oprește…" };
     put($("connText"), offline ? "Fără conexiune" : online ? "Conectat" : "Se conectează…");
     const looks = { ACTIV: "on", INACTIV: "off", "SE PORNEȘTE": "start", "SE OPREȘTE": "stop" };
-    bar.set(looks[status] || "wait", offline);
+    const next = looks[status] || "wait", note = message();
+    // Right after a start the bar first says how to stop, then what the bot is doing.
+    if (next === "on" && (look === "off" || look === "start")) { tipUntil = Date.now() + 4000; window.setTimeout(header, 4100); }
+    look = next;
+    bar.set(next, offline);
     const sent = bar.waiting() && status === "INACTIV";
-    put($("botTitle"), sent ? titles["SE PORNEȘTE"] : titles[status] || "Se încarcă…");
-    put($("botHint"), offline ? "fără conexiune" : sent ? "" : status === "INACTIV" ? (start.disabled ? "" : "glisează ca să pornești") : stop.disabled ? "" : "apasă ca să oprești");
+    const title = sent ? titles["SE PORNEȘTE"] : titles[status] || "Se încarcă…";
+    const told = next === "on" && !offline && Boolean(note.head) && Date.now() >= tipUntil;
+    let hint = "";
+    if (offline) hint = "fără conexiune";
+    else if (told) hint = note.head.length > 27 ? note.why.replace(/ · \d+ verificate$/, "") : note.why;
+    else if (sent) hint = "";
+    else if (next === "start" || next === "stop") hint = note.why || note.head;
+    else if (next === "on") hint = stop.disabled ? "" : "apasă ca să oprești";
+    else if (next === "off") hint = note.head ? "nu pornește: " + (note.why || note.head) : start.disabled ? "" : "glisează ca să pornești";
+    const card = $("powerCard");
+    card.classList.toggle("has-note", told);
+    card.classList.toggle("is-long", told && note.head.length > 27);
+    // Two lines of reason need the room of the small line; the green button still says it runs.
+    show($("botState"), told && hint.length <= 40 && note.head.length <= 27);
+    put($("botState"), title);
+    put($("botTitle"), told ? note.head : title);
+    put($("botHint"), hint);
     const stopping = !stop.disabled || (status !== "INACTIV" && Boolean(titles[status]));
     if (stop.hidden === stopping) { swappedAt = Date.now(); show(stop, stopping); show(start, !stopping); }
   }

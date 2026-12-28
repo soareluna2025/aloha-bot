@@ -50,7 +50,6 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
   #homeAlert,#polymarketConnectRow{grid-column:1/-1}
   #homeAlert{grid-row:1}
   [data-tab-open=acasa] .power-card{grid-area:2/1}
-  [data-tab-open=acasa] .power-note{grid-area:2/1;align-self:start;margin:70px 14px 0}
   [data-tab-open=acasa] a.card[href="#setari"]{grid-area:2/3;display:flex;flex-direction:column;justify-content:center}
   [data-tab-open=acasa] .home-match{display:none}
   [data-tab-open=acasa] .position{grid-area:3/3}

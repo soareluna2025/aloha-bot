@@ -58,6 +58,15 @@ class NewInterfaceTests(unittest.TestCase):
         # A tap never starts the bot: only the finished slide, or the keyboard after a question.
         self.assertIn("button === start && !slid && (event.detail > 0 || !window.confirm(", script)
 
+    def test_the_message_of_the_bot_is_shown_inside_the_bar(self):
+        script = read("assets/nou/nou.js")
+        self.assertIn('class="power-source"><span id="botNote"', self.new)
+        self.assertIn('$("botNote").textContent', script)
+        # The wording the script takes apart comes from the server.
+        note = (FRONTEND.parent / "backend/app/bot_note.py").read_text(encoding="utf-8")
+        self.assertIn("(verificate {checked} meciuri)", note)
+        self.assertIn('f"{names}: ', note)
+
 
 if __name__ == "__main__":
     unittest.main()

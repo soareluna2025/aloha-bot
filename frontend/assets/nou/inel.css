@@ -49,7 +49,7 @@
 /* Laptop: the ring in the middle of the card, the match on its left, the prices on its right, the euro in the corner */
 @media (min-width:1200px){
   [data-tab-open=acasa] .sold-ring{grid-area:2/2/3/4;position:relative;display:grid;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);grid-template-columns:minmax(0,1fr) 210px minmax(0,1fr);grid-template-rows:1fr repeat(5,auto) 1fr;column-gap:26px;align-items:center;margin-bottom:12px}
-  [data-tab-open=acasa] a.card[href="#setari"]{grid-area:2/1;align-self:end;height:calc(100% - 118px)}
+  [data-tab-open=acasa] a.card[href="#setari"]{grid-area:2/1;align-self:end;height:calc(100% - 88px)}
   [data-tab-open=acasa] .sold-ring .ring{grid-area:1/2/8/3;width:210px}
   [data-tab-open=acasa] .sold-ring>*{grid-column:3}
   [data-tab-open=acasa] .sold-ring .ring-top{grid-area:1/1/8/2;margin:0;font-size:14px;line-height:18px;min-height:0}

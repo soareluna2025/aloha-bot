@@ -11,10 +11,10 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=15">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=16">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=9" media="(min-width:1024px)">
-  <link rel="stylesheet" href="/assets/nou/inel.css?v=8">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=10" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/inel.css?v=9">
   <!-- The commands and the data come from the same script as the main page. -->
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=5" defer></script>
@@ -22,7 +22,7 @@
   <script src="/assets/js/app.js?v=inel-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=12" defer></script>
+  <script src="/assets/nou/nou.js?v=13" defer></script>
 </head>
 <body>
   <header class="top">
@@ -36,12 +36,13 @@
       <button class="alert" id="homeAlert" type="button" hidden></button>
       <div class="power-card control-card" id="powerCard" data-look="wait">
         <canvas class="power-flow" aria-hidden="true"></canvas>
-        <div class="power-main"><strong id="botTitle">Se încarcă…</strong><span class="power-hint" id="botHint"></span><span id="botControlStatus" role="status" aria-live="polite" class="sr-only">—</span></div>
+        <div class="power-main"><span class="power-state" id="botState" hidden></span><strong id="botTitle">Se încarcă…</strong><span class="power-hint" id="botHint"></span><span id="botControlStatus" role="status" aria-live="polite" class="sr-only">—</span></div>
         <button class="btn power power-start" id="startButton" type="button" aria-label="Pornește botul" disabled></button>
         <button class="btn power power-stop" id="stopButton" type="button" aria-label="Oprește botul" disabled hidden></button>
         <span class="power-knob" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 3v8M7.2 6.2a7.6 7.6 0 1 0 9.6 0"/></svg></span>
       </div>
-      <p class="power-note" id="botNote" hidden></p>
+      <!-- app.js writes the message here; nou.js shows it inside the bar. -->
+      <span class="power-source"><span id="botNote" hidden></span></span>
       <div class="sold-ring" id="soldCard">
         <p class="ring-top is-quiet" id="matchLine"></p>
         <section class="ring" aria-label="Sold total">

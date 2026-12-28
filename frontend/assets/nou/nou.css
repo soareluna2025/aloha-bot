@@ -42,7 +42,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .power-main{position:absolute;top:0;bottom:0;left:74px;right:62px;display:flex;flex-direction:column;justify-content:center;pointer-events:none;transition:opacity .2s}
 .power-main strong{font-size:18px;line-height:22px;font-weight:800}
 .power-hint{font-size:12.5px;line-height:16px;color:#d6a896}
-.power-hint:empty{display:none}
+.power-hint:empty{display:none!important}
 [data-look=drag] .power-main{opacity:0}
 [data-look=on] .power-main,[data-look=start] .power-main,[data-look=stop] .power-main{left:auto;right:0;padding:0 74px 0 60px;text-align:right;background:linear-gradient(90deg,transparent,rgba(8,6,3,.88) 34%)}
 [data-look=on] .power-hint,[data-look=start] .power-hint,[data-look=stop] .power-hint{color:#ffe2a0}
@@ -53,7 +53,16 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .power-start{left:0;top:0;bottom:0;width:84px;touch-action:pan-y;cursor:grab;-webkit-touch-callout:none}
 .power-stop{inset:0;width:100%}
 .power:focus-visible{outline-offset:-3px;border-radius:32px}
-.power-note{margin:-4px 14px 12px;font-size:13px;line-height:17px;color:var(--mu)}
+.power-source{display:none}
+/* While the bot runs, the bar says what it is doing: the state, the match and the reason. */
+.power-state{font-size:11px;line-height:13px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:#3fe07f}
+.power-main strong,.power-hint{overflow:hidden;text-wrap:balance;text-overflow:ellipsis;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1}
+.power-hint{-webkit-line-clamp:2}
+.has-note .power-main strong{font-size:16px;line-height:19px}
+@media (max-width:359px){.has-note .power-main strong{font-size:14px}}
+.has-note.is-long .power-main strong{font-size:13.5px;line-height:17px;-webkit-line-clamp:2}
+[data-look=on].has-note .power-main{padding-left:40px;background:linear-gradient(90deg,transparent,rgba(8,6,3,.95) 26%)}
+[data-look=on].has-note .power-hint{line-height:15px}
 
 .hero{margin-bottom:12px;padding:15px 18px 16px;border-radius:18px;border:1px solid rgba(var(--pk-a),.4);background:linear-gradient(135deg,rgba(var(--pk-a),.13),rgba(var(--pk-b),.05))}
 .hero-value{display:block;margin-top:3px;font-size:38px;font-weight:800;line-height:46px;letter-spacing:-1.2px;overflow-wrap:anywhere}
