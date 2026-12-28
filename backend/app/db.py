@@ -1836,8 +1836,26 @@ class Database:
                 continue
         return matches
 
-    def remove_selected_match(self, source_match_id: str, removed_at: str) -> bool:
+    @staticmethod
+    def _match_is_held(conn: Any, source_match_id: str) -> bool:
+        """The bot has shares, a waiting order or an order it is not sure about on this match."""
+        return conn.execute(
+            """SELECT 1 FROM positions WHERE source_match_id=?
+                 AND status IN ('pending_entry','open','partially_filled','closing')
+               UNION ALL
+               SELECT 1 FROM orders o LEFT JOIN live_order_metadata m ON m.order_id=o.id
+                WHERE o.match_id=? AND (m.reconcile_status IN ('pending','reconciliation_required')
+                  OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled'))
+               LIMIT 1""", (source_match_id, source_match_id)).fetchone() is not None
+
+    def remove_selected_match(self, source_match_id: str, removed_at: str, *, provisional: bool = False) -> bool | None:
+        """True = removed, False = not here. ``provisional`` (AlohaScan's own rotation) never touches a held match: None."""
         with self.connection() as conn:
+            if provisional:
+                # One transaction with the delete: a BUY prepared meanwhile is seen here or fails its own check.
+                conn.execute("BEGIN IMMEDIATE")
+                if self._match_is_held(conn, source_match_id):
+                    return None
             cursor = conn.execute("DELETE FROM selected_matches WHERE source_match_id=?", (source_match_id,))
             removed = cursor.rowcount > 0
             if removed:

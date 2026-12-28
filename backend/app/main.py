@@ -786,17 +786,21 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
 
 
 @app.delete("/api/v1/integration/aloha/matches/{source_match_id}")
-async def remove_aloha_match(source_match_id: str, authorization: str | None = Header(default=None)) -> dict:
+async def remove_aloha_match(source_match_id: str, provisional: bool = False,
+                             authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
     removed_at = iso_utc(utc_now())
-    removed = await asyncio.to_thread(DB.remove_selected_match, source_match_id, removed_at)
+    removed = await asyncio.to_thread(DB.remove_selected_match, source_match_id, removed_at, provisional=provisional)
+    if removed is None:
+        raise HTTPException(status_code=409, detail="The bot holds this match; it stays.")
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
-    await asyncio.to_thread(
-        TELEGRAM.enqueue,
-        f"aloha-match-removed:{source_match_id}:{removed_at}",
-        f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
-    )
+    if not provisional:  # AlohaScan swaps matches every minute: no message for each
+        await asyncio.to_thread(
+            TELEGRAM.enqueue,
+            f"aloha-match-removed:{source_match_id}:{removed_at}",
+            f"ALOHA-BOT — meciul {source_match_id} a fost eliminat din selecția Aloha.",
+        )
     await sockets.request_dashboard_update()
     return {"status": "removed", "source_match_id": source_match_id}
 
