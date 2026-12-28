@@ -17,7 +17,7 @@ _BLOCKERS = {
 }
 
 _REASONS = {
-    "eligible": "îndeplinește condițiile",
+    "eligible": "urmează să parieze pe el",
     "match_not_live": "așteaptă să înceapă",
     "score_not_0_0": "scorul nu mai este 0-0",
     "score_channel_down": "canalul de scor Polymarket nu răspunde",
@@ -41,6 +41,10 @@ _REASONS = {
 }
 
 
+def _names(match: dict[str, Any]) -> str:
+    return " – ".join(str((match.get(side) or {}).get("name") or "?") for side in ("home", "away"))
+
+
 def _side(order: dict[str, Any]) -> str:
     return str(order.get("side") or "").upper()
 
@@ -49,6 +53,7 @@ def bot_note(
     *, state: str, blockers: list[str], gate_blocker: str | None,
     decisions: dict[str, dict[str, Any]], matches: list[dict[str, Any]],
     orders: list[dict[str, Any]], has_position: bool, wallet_blocker: str | None = None,
+    bet: dict[str, Any] | None = None,
 ) -> str:
     if state == "starting":
         return "Se verifică contul înainte de pornire."
@@ -63,8 +68,12 @@ def bot_note(
     if any(str(item.get("status")) == "submission_unknown" for item in orders):
         return "Ordin incert: verifică în Polymarket."
     if any(_side(item) == "BUY" for item in orders):
-        return "Ordinul de cumpărare este pus și așteaptă."
+        return f"{_names(bet)}: ordin pus, așteaptă să cumpere." if bet else "Ordinul de cumpărare este pus și așteaptă."
     if has_position:
+        if bet:
+            score = bet.get("score") or {}
+            goal = any(int(score.get(side) or 0) > 0 for side in ("home", "away"))
+            return f"{_names(bet)}: " + ("s-a dat gol, așteaptă banii." if goal else "are pariu, așteaptă golul.")
         return "Are o poziție deschisă: nu cumpără alt meci până se închide."
     if gate_blocker:
         return "Polymarket nu permite tranzacționarea acum."
@@ -93,8 +102,7 @@ def bot_note(
     decision = decisions.get(str(match.get("source_match_id") or ""))
     if decision is None:
         return "Verifică meciurile."
-    names = " – ".join(str((match.get(side) or {}).get("name") or "?") for side in ("home", "away"))
     reason = str(decision.get("reason") or "")
     checked = sum(1 for item in matches if str(item.get("source_match_id") or "") in decisions)
     total = f" (verificate {checked} meciuri)" if checked > 1 else ""
-    return f"{names}: {_REASONS.get(reason, 'nu îndeplinește condițiile')}{total}."
+    return f"{_names(match)}: {_REASONS.get(reason, 'nu îndeplinește condițiile')}{total}."

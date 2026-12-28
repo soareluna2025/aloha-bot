@@ -11,18 +11,18 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=17">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=18">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=10" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=11" media="(min-width:1024px)">
   <link rel="stylesheet" href="/assets/nou/inel.css?v=9">
   <!-- The commands and the data come from the same script as the main page. -->
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=5" defer></script>
   <script src="/assets/nou/sold-inel.js?v=3" defer></script>
-  <script src="/assets/js/app.js?v=inel-v1" defer></script>
+  <script src="/assets/js/app.js?v=pariu-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=14" defer></script>
+  <script src="/assets/nou/nou.js?v=15" defer></script>
 </head>
 <body>
   <header class="top">
@@ -67,6 +67,7 @@
 
     <section class="page" data-page="meciuri" aria-label="Meciuri" hidden>
       <button id="nextMatchToggle" type="button" hidden></button><span id="selectedMatchCount" hidden></span>
+      <div class="best" id="bestHead" hidden><span>Cele mai bune trei din Alese</span><b id="bestCount"></b></div>
       <div class="days" id="matchDays" role="group" aria-label="Ziua" hidden></div>
       <div class="empty" id="nextMatchEmpty">Niciun meci acum. Aloha trimite singură cele mai bune trei din Alese, când sunt live.</div>
       <div class="matches" id="nextMatchDetails" hidden></div>

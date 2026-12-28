@@ -115,7 +115,21 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .is-live .match-lambda::before{content:"λ"}
 .is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}
 .next-match.is-live.is-choice{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
-.next-match.is-away{display:none}
+.next-match.is-away{display:none}.matches>.is-bet{display:none}
+/* The bet: bought at, price now, sells at */
+.next-match.is-live.is-bet{border-color:rgba(255,205,30,.8);background:linear-gradient(135deg,rgba(255,190,40,.13),rgba(255,190,40,.03))}
+.is-live.is-bet .match-price::before{content:"Cumpărat la";color:var(--mu)}
+.is-live.is-bet.is-order .match-price::before{content:"Ordin la"}
+.is-live.is-bet .match-average::before{content:"Preț acum"}
+.is-live.is-bet .match-lambda::before{content:"Vinde la"}
+.is-bet .match-price,.is-bet .match-price.is-hit{color:var(--tx)}
+.is-bet .match-average{color:var(--good)}
+.is-bet .match-lambda,.is-bet .match-lambda.is-low{color:#ffcd1e}
+.home-match>.k.is-bet{color:#ffcd1e}.home-match>.k.is-choice{color:var(--good)}
+.position.is-shown{display:none}
+.best{display:flex;justify-content:space-between;align-items:center;margin:0 4px 12px;font-size:14px;font-weight:600;color:var(--mu)}
+.best b{font-size:16px;font-weight:800;color:#ffcd1e}
+.best[hidden]{display:none}
 .match-meta,.match-teams{display:contents}
 .match-competition{grid-area:comp;min-width:0;font-size:0}
 .match-competition::after{content:attr(data-label);display:block;font-size:13px;font-weight:600;line-height:17px;color:var(--mu)}

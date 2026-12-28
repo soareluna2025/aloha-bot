@@ -324,7 +324,7 @@ def quote_for_dashboard(
 def attach_quotes(data: dict[str, Any], now: datetime | None = None, snapshot: dict[str, Any] | None = None) -> None:
     """Add ``market_quote`` to every queued match and a small ``market_prices`` status block."""
     source = MARKET_PRICES_SNAPSHOT if snapshot is None else snapshot
-    for match in [*(data.get("selected_matches") or []), data.get("next_match")]:
+    for match in [*(data.get("selected_matches") or []), data.get("next_match"), data.get("bet_match")]:
         if isinstance(match, dict):
             quote = quote_for_dashboard(str(match.get("source_match_id") or ""), now, source)
             if quote is not None:

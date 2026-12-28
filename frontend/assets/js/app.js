@@ -192,16 +192,19 @@
 
   function renderNextMatch(match, selectedMatches) {
     const matches = safeArray(selectedMatches);
-    const queue = matches.length ? matches : (match ? [match] : []);
-    const empty = queue.length === 0;
+    const listed = matches.length ? matches : (match ? [match] : []);
+    // The bet is drawn with the same card, but only the first screen shows it (nou.js).
+    const bet = (state.snapshot && state.snapshot.bet_match) || null;
+    const queue = bet ? [bet, ...listed] : listed;
+    const empty = listed.length === 0;
     $("nextMatchEmpty").hidden = !state.nextMatchesExpanded || !empty;
-    $("nextMatchDetails").hidden = !state.nextMatchesExpanded || empty;
+    $("nextMatchDetails").hidden = !state.nextMatchesExpanded || queue.length === 0;
     const toggle = $("nextMatchToggle");
     if (toggle) {
       toggle.setAttribute("aria-expanded", state.nextMatchesExpanded ? "true" : "false");
       toggle.classList.toggle("is-expanded", state.nextMatchesExpanded);
     }
-    text("selectedMatchCount", queue.length + (queue.length === 1 ? " SELECTAT" : " SELECTATE"));
+    text("selectedMatchCount", listed.length + (listed.length === 1 ? " SELECTAT" : " SELECTATE"));
     const root = $("nextMatchDetails");
 
     const make = (tag, className) => {
@@ -353,7 +356,8 @@
       let card = existing.get(key);
       if (!card) card = createCard();
       card.dataset.matchId = key;
-      card.classList.toggle("is-choice", Boolean(state.nextChoice) && state.nextChoice === key);
+      card.classList.toggle("is-choice", item !== bet && Boolean(state.nextChoice) && state.nextChoice === key);
+      card.classList.toggle("is-bet", item === bet);
       const els = card._matchElements;
       const homeTeam = item.home && typeof item.home === "object" ? item.home : {};
       const awayTeam = item.away && typeof item.away === "object" ? item.away : {};
@@ -395,6 +399,15 @@
       els.average.textContent = !playing ? "" : action && Number.isFinite(Number(action.average))
         ? Number(action.average).toFixed(2).replace(".", ",") : "—";
       els.average.title = action ? action.points + " puncte strânse" : "";
+      if (item === bet) {
+        // Bought at / price now / sells at take the places of price, average and lambda.
+        const cents = value => value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value).toFixed(1).replace(".", ",") + "¢" : "—";
+        const order = safeArray(state.snapshot.pending_orders).find(entry => String(entry.side).toUpperCase() === "BUY");
+        card.classList.toggle("is-order", bet.bought_cents == null);
+        els.average.textContent = els.price.textContent;
+        els.price.textContent = cents(bet.bought_cents != null ? bet.bought_cents : order && order.price != null ? Number(order.price) * 100 : null);
+        els.lambda.textContent = cents((state.snapshot.bot_settings || {}).min_sell_price_cents_exact);
+      }
       const parts = !playing ? [] : action
         ? [[action.shots_on_target, "pe poartă"], [action.other_shots, "alte șuturi"], [action.corners, "cornere"]] : [["", "fără statistici live"]];
       const partsKey = JSON.stringify(parts);

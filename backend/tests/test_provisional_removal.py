@@ -37,6 +37,16 @@ class ProvisionalRemovalTests(unittest.TestCase):
             conn.execute("""INSERT INTO orders(id,idempotency_key,match_id,market,side,status,created_at_utc,updated_at_utc)
                             VALUES ('o','k','7','Over 0.5','BUY',?,?,?)""", (status, NOW, NOW))
 
+    def test_held_matches_are_reported_until_the_money_is_out(self):
+        self.assertEqual(self.db.held_match_ids(), [])
+        self.position("open")
+        self.assertEqual(self.db.held_match_ids(), ["7"])
+        with self.db.connection() as conn:
+            conn.execute("UPDATE positions SET status='closed'")
+        self.assertEqual(self.db.held_match_ids(), [])
+        self.order("submitted")
+        self.assertEqual(self.db.held_match_ids(), ["7"])
+
     def test_free_match_is_swapped_out(self):
         self.assertIs(True, self.db.remove_selected_match("7", NOW, provisional=True))
         self.assertFalse(self.present())

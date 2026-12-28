@@ -1738,6 +1738,16 @@ class Database:
                   OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled'))
                LIMIT 1""", (source_match_id, source_match_id)).fetchone() is not None
 
+    def held_match_ids(self) -> list[str]:
+        """The listed matches with shares or an order: they stay until the money is out."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT source_match_id AS id FROM positions
+                    WHERE status IN ('pending_entry','open','partially_filled','closing')
+                   UNION SELECT match_id FROM orders ORDER BY id""").fetchall()
+            listed = {str(row[0]) for row in conn.execute("SELECT source_match_id FROM selected_matches")}
+            return [str(row["id"]) for row in rows if str(row["id"]) in listed and self._match_is_held(conn, str(row["id"]))]
+
     def remove_selected_match(self, source_match_id: str, removed_at: str, *, provisional: bool = False) -> bool | None:
         """True = removed, False = not here. ``provisional`` (AlohaScan's own rotation) never touches a held match: None."""
         with self.connection() as conn:
@@ -2168,6 +2178,7 @@ class Database:
         finished_shorts = ("FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO")
         active_source_id = str(position["source_match_id"]) if position else None
         active_position = dict(position) if position else None
+        bet_match = None  # the match with a bet or a BUY order: shown on the first screen, never among the three
         if active_position:
             active_match = next(
                 (match for match in selected
@@ -2183,6 +2194,9 @@ class Database:
                     "minute": active_match.get("minute"),
                     "status_short": active_match.get("status_short"),
                 })
+                filled = float(position["filled_shares"] or 0) > 0
+                bet_match = {**active_match, "bought_cents": round(float(position["average_entry_price"]) * 100, 2)
+                             if filled and position["average_entry_price"] is not None else None}
         visible = [
             match for match in selected
             if str(match.get("source_match_id")) != active_source_id
@@ -2191,7 +2205,12 @@ class Database:
             and str(match.get("status_short", "")).upper() not in finished_shorts
             and within_selection_window(match)
         ]
-        visible.sort(key=lambda match: (match.get("kickoff_utc") or "", match["selection_order"]))
+        def by_average(match: dict[str, Any]) -> tuple[float, str, int]:  # the order in which the bot looks at them
+            average = (match.get("action") or {}).get("average")
+            return (-float(average) if isinstance(average, (int, float)) else 1.0,
+                    match.get("kickoff_utc") or "", match["selection_order"])
+
+        visible.sort(key=by_average)
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
@@ -2199,6 +2218,7 @@ class Database:
             "capital": {"currency": capital["currency"], "available": capital["available"],
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
             "active_position": active_position,
+            "bet_match": bet_match,
             "next_match": next_match,
             "selected_matches": visible,
             "operations": [

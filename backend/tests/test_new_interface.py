@@ -65,7 +65,7 @@ class NewInterfaceTests(unittest.TestCase):
         # The wording the script takes apart comes from the server.
         note = (FRONTEND.parent / "backend/app/bot_note.py").read_text(encoding="utf-8")
         self.assertIn("(verificate {checked} meciuri)", note)
-        self.assertIn('f"{names}: ', note)
+        self.assertIn('f"{_names(match)}: ', note)
 
 
 if __name__ == "__main__":

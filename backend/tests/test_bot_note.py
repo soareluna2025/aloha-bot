@@ -26,6 +26,9 @@ class BotNoteTests(unittest.TestCase):
                          "Ordinul de cumpărare este pus și așteaptă.")
         self.assertIn("incert", note(orders=[{"side": "BUY", "status": "submission_unknown"}]))
         self.assertIn("poziție deschisă", note(has_position=True))
+        bet = {"home": {"name": "Chesham"}, "away": {"name": "Slough"}, "score": {"home": 0, "away": 0}}
+        self.assertEqual(note(has_position=True, bet=bet), "Chesham – Slough: are pariu, așteaptă golul.")
+        self.assertIn("așteaptă banii", note(has_position=True, bet={**bet, "score": {"home": 0, "away": 1}}))
 
 
 if __name__ == "__main__":

@@ -150,6 +150,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         rules = response.json()
         self.assertIsInstance(rules["exclude_minute"], int)
         self.assertEqual(rules["max_entry_cents"], rules["buy_cents"] + 1)
+        self.assertEqual(rules["held_match_ids"], [])
         with DB.connection() as conn:
             after = conn.execute(
                 "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"

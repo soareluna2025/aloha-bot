@@ -640,6 +640,7 @@ def dashboard_snapshot() -> dict:
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
         matches=data.get("selected_matches") or [], orders=orders,
         has_position=bool(DB.live_open_positions()), wallet_blocker=LIVE_ENGINE.wallet_blocker,
+        bet=data.get("bet_match"),
     )
     data["bot"] = bot_status
     data["paper"] = PAPER.status()
@@ -722,11 +723,13 @@ async def euro_rate() -> dict[str, Any]:
 
 
 def aloha_rules() -> dict:
-    """The sliders AlohaScan follows: minute, BUY and the ask up to which a BUY is tried (LIMIT_BUY_TRIGGER_OFFSET)."""
+    """What AlohaScan needs to choose the three matches: the sliders (minute, BUY, the ask up to which a BUY
+    is tried) and the match with a bet or an order, which stays apart from the three until the money is out."""
     settings = DB.get_bot_settings()
     buy = int(settings["max_buy_price_cents_x100"]) / 100
     return {"exclude_minute": int(settings["exclude_minute"]), "buy_cents": buy,
-            "max_entry_cents": buy + float(LIMIT_BUY_TRIGGER_OFFSET * 100)}
+            "max_entry_cents": buy + float(LIMIT_BUY_TRIGGER_OFFSET * 100),
+            "held_match_ids": DB.held_match_ids()}
 
 
 @app.post("/api/v1/integration/aloha/matches")

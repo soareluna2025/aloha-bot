@@ -173,7 +173,15 @@
     return Number.isNaN(date.getTime()) ? "Fără dată" : DAYS[date.getUTCDay()] + " " + date.getUTCDate();
   }
   function matches() {
-    const cards = all(".next-match", $("nextMatchDetails"));
+    const every = all(".next-match", $("nextMatchDetails")), bet = every.find(card => card.classList.contains("is-bet")) || null;
+    const cards = every.filter(card => card !== bet);
+    if (bet) bet.classList.add("is-live");
+    every.forEach(card => {
+      const competition = card.querySelector(".match-competition"), parts = competition.textContent.split(" · ");
+      const country = parts.length > 1 ? parts[0].toLowerCase().replace(/-/g, " ").replace(/(^|\s)\S/g, letter => letter.toUpperCase()) : "";
+      const label = (parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]) + (country ? " · " + country : "");
+      if (competition.dataset.label !== label) competition.dataset.label = label;
+    });
     const live = cards.filter(inProgress), next = cards.filter(card => !inProgress(card));
     const today = dayOf(Date.now()), limit = number($("maxBuyPriceInput").value), days = new Map();
     cards.forEach(card => {
@@ -188,17 +196,15 @@
       price.classList.toggle("is-hit", amountOf(price.textContent) > 0 && amountOf(price.textContent) <= limit);
       // The bot tries up to one cent above BUY; beyond that the match waits for a lower price.
       price.classList.toggle("is-over", limit > 0 && amountOf(price.textContent) > limit + 1);
-      const competition = card.querySelector(".match-competition"), parts = competition.textContent.split(" · ");
-      const country = parts.length > 1 ? parts[0].toLowerCase().replace(/-/g, " ").replace(/(^|\s)\S/g, letter => letter.toUpperCase()) : "";
-      const label = (parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]) + (country ? " · " + country : "");
-      if (competition.dataset.label !== label) competition.dataset.label = label;
     });
     const order = Array.from(days.keys()).sort((a, b) => a === "-" ? 1 : b === "-" ? -1 : a < b ? -1 : 1);
     if (!days.has(chosenDay)) chosenDay = "";
     const shown = chosenDay || order[0] || "";
     cards.forEach(card => card.classList.toggle("is-away", card.dataset.day !== shown));
     const bar = $("matchDays"), key = shown + "|" + live.length + "|" + order.map(day => dayLabel(day) + days.get(day)).join("|");
-    show(bar, order.length > 0);
+    show(bar, order.length > 1);
+    show($("bestHead"), cards.length > 0);
+    put($("bestCount"), String(cards.length));
     if (bar.dataset.key !== key) {
       bar.dataset.key = key;
       const left = bar.scrollLeft;
@@ -213,7 +219,7 @@
       }));
       bar.scrollLeft = left;
     }
-    return { cards, live, next };
+    return { cards, live, next, bet };
   }
 
   // Makes "copy" identical to "source" and touches only what differs, so logos and the pulsing dot never restart.
@@ -233,15 +239,20 @@
     to.slice(from.length).forEach(node => node.remove());
   }
 
-  // The first tab shows the very card from "Meciuri": the live match, otherwise the next one.
+  // The first tab: the bet until its money is out; without one, the match the bot takes next (the green one).
   let homeSource = null;
-  function homeMatch({ live, next }) {
+  function homeMatch({ live, next, bet }) {
     const byKickoff = next.slice().sort((a, b) =>
       Number(a.querySelector(".match-countdown").dataset.kickoff || Infinity) - Number(b.querySelector(".match-countdown").dataset.kickoff || Infinity));
-    const card = homeSource = live[0] || byKickoff[0] || null;
+    const choice = live.find(item => item.classList.contains("is-choice"));
+    const card = homeSource = bet || choice || live[0] || byKickoff[0] || null;
     const root = $("homeMatchCard"), copy = root.firstElementChild;
-    // A live card says "LIVE" by itself; only a match still to come needs the words.
-    show($("homeMatchLabel"), !live[0]);
+    const label = $("homeMatchLabel"), order = bet && bet.classList.contains("is-order");
+    put(label, bet ? order ? "Ordin de cumpărare pus" : "Pariul botului" : choice ? "Urmează să parieze" : live[0] ? "Cea mai bună medie" : "Următorul meci");
+    label.classList.toggle("is-bet", Boolean(bet));
+    label.classList.toggle("is-choice", Boolean(choice) && !bet);
+    // The bet card says everything the position card does.
+    $("positionCard").classList.toggle("is-shown", Boolean(bet));
     show($("homeMatchNone"), !card);
     if (!card) { if (copy) copy.remove(); return; }
     if (copy && copy.dataset.matchId === card.dataset.matchId) { mirror(card, copy); return; }
