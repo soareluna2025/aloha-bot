@@ -37,6 +37,11 @@ class ProvisionalRemovalTests(unittest.TestCase):
             conn.execute("""INSERT INTO orders(id,idempotency_key,match_id,market,side,status,created_at_utc,updated_at_utc)
                             VALUES ('o','k','7','Over 0.5','BUY',?,?,?)""", (status, NOW, NOW))
 
+    def test_slider_minute_is_reported_to_alohascan(self):
+        with self.db.connection() as conn:
+            conn.execute("UPDATE bot_settings SET exclude_minute=65")
+        self.assertEqual(self.db.exclude_minute(), 65)
+
     def test_free_match_is_swapped_out(self):
         self.assertIs(True, self.db.remove_selected_match("7", NOW, provisional=True))
         self.assertFalse(self.present())

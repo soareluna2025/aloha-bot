@@ -1848,6 +1848,10 @@ class Database:
                   OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled'))
                LIMIT 1""", (source_match_id, source_match_id)).fetchone() is not None
 
+    def exclude_minute(self) -> int:
+        with self.connection() as conn:
+            return int(conn.execute("SELECT exclude_minute FROM bot_settings WHERE id=1").fetchone()[0])
+
     def remove_selected_match(self, source_match_id: str, removed_at: str, *, provisional: bool = False) -> bool | None:
         """True = removed, False = not here. ``provisional`` (AlohaScan's own rotation) never touches a held match: None."""
         with self.connection() as conn:

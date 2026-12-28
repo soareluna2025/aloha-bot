@@ -779,6 +779,8 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             "received_at_utc": received_at,
             "matches_received": len(normalized),
             **counts,
+            # AlohaScan keeps matches here only up to the owner's own slider.
+            "exclude_minute": await asyncio.to_thread(DB.exclude_minute),
         }
     except Exception as exc:
         LOGGER.exception("Aloha match batch persistence failed")
