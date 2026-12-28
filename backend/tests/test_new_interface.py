@@ -50,6 +50,14 @@ class NewInterfaceTests(unittest.TestCase):
         self.assertIn('CustomEvent("aloha:dashboard"', read("assets/js/app.js"))
         self.assertIn('addEventListener("aloha:dashboard"', read("assets/nou/sold-inel.js"))
 
+    def test_the_start_bar_only_uses_the_shared_buttons(self):
+        bar, script = read("assets/nou/buton.js"), read("assets/nou/nou.js")
+        for word in ("fetch(", "/api/", "WebSocket"):
+            self.assertNotIn(word, bar)
+        self.assertLess(self.new.index("buton.js"), self.new.index("nou.js"))
+        # A tap never starts the bot: only the finished slide, or the keyboard after a question.
+        self.assertIn("button === start && !slid && (event.detail > 0 || !window.confirm(", script)
+
 
 if __name__ == "__main__":
     unittest.main()

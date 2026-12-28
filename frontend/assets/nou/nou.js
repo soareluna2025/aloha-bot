@@ -49,12 +49,14 @@
 
   // START and STOP share one place. A double tap must never stop the bot and start it again.
   const start = $("startButton"), stop = $("stopButton");
-  let swappedAt = 0;
+  let swappedAt = 0, slid = false;
+  const bar = window.AlohaButon($("powerCard"), () => { slid = true; start.click(); slid = false; }, () => header());
   document.addEventListener("click", event => {
     const button = event.target.closest && event.target.closest(".power");
     if (!button) return;
     const refused = Date.now() - swappedAt < 1500 ||
-      (button === start && !window.confirm("Pornești botul? Cumpără și vinde cu bani reali."));
+      // The slide is the confirmation. A simple tap never starts; the keyboard still asks.
+      (button === start && !slid && (event.detail > 0 || !window.confirm("Pornești botul? Cumpără și vinde cu bani reali.")));
     if (refused) { event.preventDefault(); event.stopPropagation(); }
   }, true);
 
@@ -123,12 +125,13 @@
   function header() {
     const status = $("botControlStatus").textContent;
     const offline = $("headerDot").classList.contains("offline"), online = $("headerDot").classList.contains("online");
-    const titles = { ACTIV: "Activ", INACTIV: "Oprit", "SE PORNEȘTE": "Pornește…", "SE OPREȘTE": "Se oprește…" };
-    put($("botTitle"), titles[status] || "Se încarcă…");
+    const titles = { ACTIV: "Pornit", INACTIV: "Oprit", "SE PORNEȘTE": "Pornește…", "SE OPREȘTE": "Se oprește…" };
     put($("connText"), offline ? "Fără conexiune" : online ? "Conectat" : "Se conectează…");
-    const card = $("botTitle").closest(".power-card");
-    card.classList.toggle("is-on", !offline && status === "ACTIV");
-    card.classList.toggle("is-off", status === "INACTIV");
+    const looks = { ACTIV: "on", INACTIV: "off", "SE PORNEȘTE": "start", "SE OPREȘTE": "stop" };
+    bar.set(looks[status] || "wait", offline);
+    const sent = bar.waiting() && status === "INACTIV";
+    put($("botTitle"), sent ? titles["SE PORNEȘTE"] : titles[status] || "Se încarcă…");
+    put($("botHint"), offline ? "fără conexiune" : sent ? "" : status === "INACTIV" ? (start.disabled ? "" : "glisează ca să pornești") : stop.disabled ? "" : "apasă ca să oprești");
     const stopping = !stop.disabled || (status !== "INACTIV" && Boolean(titles[status]));
     if (stop.hidden === stopping) { swappedAt = Date.now(); show(stop, stopping); show(start, !stopping); }
   }
