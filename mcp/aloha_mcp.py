@@ -246,9 +246,14 @@ def full_check() -> Any:
             if item["redeem_status"] in {"reconciliation_required", "submitting"}:
                 problems.append(f"{item['match_name']}: încasare blocată ({item['redeem_status']})")
             if item["status"] == "closed" and left > Decimal("0.01") and item["redeem_status"] == "not_started":
-                notes.append(f"{item['match_name']}: închisă cu {left} shares fără vânzare înregistrată")
+                problems.append(f"{item['match_name']}: închisă cu {left} shares fără vânzare, încasare sau pierdere înregistrată")
             if item["status"] != "closed":
                 notes.append(f"poziție deschisă: {item['match_name']}, {item['filled_shares']} shares")
+                last = conn.execute("""SELECT event_type FROM audit_log
+                    WHERE event_type IN ('live_position_check_needed','live_position_check_cleared')
+                      AND json_extract(detail,'$.position_id')=? ORDER BY id DESC LIMIT 1""", (item["id"],)).fetchone()
+                if last is not None and last[0] == "live_position_check_needed":
+                    problems.append(f"{item['match_name']}: de verificat, shares lipsesc din portofel și rezultatul nu este cunoscut")
         for item in rows(conn, """SELECT o.id,o.side,o.status,o.created_at_utc FROM orders o JOIN live_order_metadata m
                                   ON m.order_id=o.id WHERE m.reconcile_status='reconciliation_required'"""):
             problems.append(f"ordin incert {item['side']} {item['status']} din {item['created_at_utc']}")

@@ -113,6 +113,31 @@ class McpServerTests(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertIn("încasare blocată", report["problems"][0])
 
+    def test_the_check_is_not_ok_with_an_unrecorded_loss(self):
+        """Watford vs Wolves, 30 December 2026: closed with 49.57 shares and no result."""
+        with self.db.connection() as conn:
+            conn.execute("""INSERT INTO positions(id,match_name,market,status,filled_shares,created_at_utc,updated_at_utc)
+                            VALUES('p','Watford vs Wolves','m','closed','0','2026-12-29T20:21:03Z','2026-12-30T01:06:23Z')""")
+            conn.execute("""INSERT INTO live_position_metadata(position_id,source_match_id,market_id,condition_id,asset_id,
+                            updated_at_utc) VALUES('p','1','m','c','a','x')""")
+            conn.execute("""INSERT INTO orders(id,idempotency_key,position_id,market,side,status,created_at_utc,updated_at_utc)
+                            VALUES('o','k','p','m','BUY','filled','x','x')""")
+            conn.execute("""INSERT INTO order_fills(id,order_id,exchange_fill_id,side,shares,price,filled_at_utc)
+                            VALUES('f','o','t','BUY','49.57','0.85','x')""")
+        check = lambda: json.loads(self.tool("full_check")["result"]["content"][0]["text"])
+        self.assertEqual((check()["ok"], "49.57 shares" in check()["problems"][0]), (False, True))
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_position_metadata SET redeem_status='lost'")
+        self.assertTrue(check()["ok"])
+        with self.db.connection() as conn:   # shares gone, result unknown: still open and "de verificat"
+            conn.execute("UPDATE live_position_metadata SET redeem_status='not_started'")
+            conn.execute("UPDATE positions SET status='open',filled_shares='49.57'")
+        self.assertTrue(check()["ok"])
+        self.db.note_position_check("p", True, "2026-12-30T01:06:23Z")
+        self.assertIn("de verificat", check()["problems"][0])
+        self.db.note_position_check("p", False, "2026-12-30T01:10:23Z")
+        self.assertTrue(check()["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,21 @@ class SDK:
         self.trades, self.open_orders, self.positions = [], [], []
         self.post_error = None
         self.cancelled = []
+        self.redeems, self.redeemed = [], []
+        self.market = {"state": {"closed": False}}
+
+    def resolve(self, yes, status="resolved"):
+        self.market = {"state": {"closed": True}, "resolution": {"resolution_status": status},
+                       "outcomes": {"yes": {"price": yes}}}
+
+    async def get_market(self, *, id):
+        return self.market
+
+    async def list_market_redeems(self, condition_id):
+        return list(self.redeems)
+
+    async def redeem_positions(self, *, condition_id):
+        self.redeemed.append(condition_id)
 
     async def create_limit_order(self, **kwargs):
         return {"signed": True}
@@ -178,6 +193,15 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
                 "SELECT message FROM telegram_outbox WHERE event_id LIKE 'live-sell:v1:%'")]
         self.assertEqual(sum("în afara botului" in text for text in texts), 1)
 
+    async def test_direct_sale_by_hand_pays_the_market_fee(self):
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_order_metadata SET request_json=json_set(request_json,'$.fee',json(?))",
+                         (json.dumps({"supported": True, "rate": "0.05", "exponent": "1", "taker_only": True}),))
+        self.sdk.trades = [sale("manual", self.now - timedelta(seconds=30), price="0.90")]
+        await self.sync(0)
+        with self.db.connection() as conn:
+            self.assertEqual(Decimal(conn.execute("SELECT fee FROM order_fills WHERE side='SELL'").fetchone()[0]), Decimal("0.03965"))
+
     async def test_stuck_sell_after_manual_sale_clears_by_itself(self):
         self.sdk.trades = [sale("manual", self.now - timedelta(seconds=30), price="0.98")]
         await self.post_sell(TimeoutError("timeout"))
@@ -195,14 +219,81 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         await self.sync(0)
         self.assertEqual(self.db.live_open_positions(), [])
 
-    async def test_missing_shares_are_followed_only_after_five_minutes(self):
+    # ---- shares gone from the wallet: the result of the market is always written down --------
+
+    def saved(self):
+        with self.db.connection() as conn:
+            row = dict(conn.execute("""SELECT p.status,m.redeem_status FROM positions p
+                                       JOIN live_position_metadata m ON m.position_id=p.id""").fetchone())
+            row["operations"] = [tuple(item) for item in conn.execute(
+                "SELECT type,amount FROM operations WHERE type IN ('LOST','REDEEM')")]
+            row["messages"] = [item["message"] for item in conn.execute(
+                "SELECT message FROM telegram_outbox WHERE message LIKE '%POZIȚIE%'")]
+            row["settled"] = [item["amount"] for item in conn.execute(
+                "SELECT amount FROM capital_ledger WHERE event_type='settlement'")]
+        return row
+
+    async def gone(self, *seconds):
         self.sdk.positions = []
-        await self.sync(0)
-        await self.sync(20)
-        await self.sync(200)
+        for second in seconds or (0, 20, 200, 320):
+            await self.sync(second)
+
+    async def test_missing_shares_of_a_lost_market_are_a_loss(self):
+        self.sdk.resolve("0")
+        await self.gone(0, 20, 200)
         self.assertEqual(len(self.db.live_open_positions()), 1)
         await self.sync(320)
-        self.assertEqual(self.db.live_open_positions(), [])
+        saved = self.saved()
+        self.assertEqual((saved["status"], saved["redeem_status"], saved["operations"]), ("closed", "lost", [("LOST", "0")]))
+        self.assertIn("POZIȚIE PIERDUTĂ", saved["messages"][0])
+        self.assertIn("−8,11", saved["messages"][0])
+
+    async def test_win_redeemed_by_hand_is_recorded_as_a_win(self):
+        self.sdk.resolve("1")
+        self.sdk.redeems = [{"type": "REDEEM", "transaction_hash": "0xhand", "condition_id": "c", "amount": "8.81",
+                             "timestamp": iso(self.now)}]
+        await self.gone()
+        saved = self.saved()
+        self.assertEqual((saved["status"], saved["redeem_status"], saved["operations"], saved["settled"]),
+                         ("closed", "redeemed", [("REDEEM", "8.81")], ["8.81"]))
+        self.assertIn("POZIȚIE CÂȘTIGATĂ", saved["messages"][0])
+        self.assertEqual(self.sdk.redeemed, [])
+
+    async def test_unknown_result_is_to_verify_and_never_closed(self):
+        for market in (("open", None), ("1", "resolved"), ("0.5", "resolved"), ("0", "proposed")):   # won, but no redemption found
+            with self.subTest(market=market):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                if market[1]:
+                    self.sdk.resolve(*market)
+                with self.assertLogs("backend.app.live_worker", "WARNING"):
+                    await self.gone()
+                await self.sync(340)
+                saved = self.saved()
+                self.assertEqual((saved["status"], saved["redeem_status"], saved["operations"]), ("open", "not_started", []))
+                self.assertTrue(any("rezultatul nu este cunoscut" in text for _, text in self.telegram.messages))
+                with self.db.connection() as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM audit_log WHERE event_type='live_position_check_needed'"
+                                                  ).fetchone()[0], 1)
+                self.sdk.resolve("0")   # the result appears later: recorded by itself
+                await self.sync(360)
+                self.assertEqual(self.saved()["redeem_status"], "lost")
+
+    async def test_stopped_bot_records_the_result_without_orders_or_redemption(self):
+        for yes, held, expected in (("0", True, "lost"), ("0", False, "lost"), ("1", True, "not_started")):
+            with self.subTest(yes=yes, held=held):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                with self.db.connection() as conn:
+                    conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+                self.sdk.resolve(yes)
+                if not held:
+                    self.sdk.positions = []
+                await self.sync(0)
+                saved = self.saved()
+                self.assertEqual(saved["redeem_status"], expected)
+                self.assertEqual(saved["status"], "closed" if expected == "lost" else "open")
+                self.assertEqual((self.sdk.redeemed, self.sdk.cancelled), ([], []))
 
     async def test_short_data_lag_changes_nothing(self):
         held = self.sdk.positions

@@ -72,7 +72,7 @@ def is_definite_refusal(exc: BaseException) -> bool:
             and "duplicat" not in str(exc).casefold())
 
 
-def our_legs(trade: Any, wallet: str) -> list[tuple[str, str, LiveFill]]:
+def our_legs(trade: Any, wallet: str, fee_rule: Any = None) -> list[tuple[str, str, LiveFill]]:
     """``(order_id, asset_id, fill)`` for this account's side(s) of one account trade."""
     data = _plain(trade)
     status = str(data.get("status") or "").upper()
@@ -81,7 +81,7 @@ def our_legs(trade: Any, wallet: str) -> list[tuple[str, str, LiveFill]]:
     role = str(data.get("trader_side") or "").upper()
     if role == "TAKER":
         order_id = str(data.get("taker_order_id") or "")
-        return [(order_id, _asset(data), parse_account_trade(data))] if order_id else []
+        return [(order_id, _asset(data), parse_account_trade(data, fee_rule))] if order_id else []
     legs = []
     if role == "MAKER" and wallet:
         for maker in data.get("maker_orders") or ():
@@ -89,7 +89,7 @@ def our_legs(trade: Any, wallet: str) -> list[tuple[str, str, LiveFill]]:
             if str(maker.get("maker_address") or "").casefold() != wallet.casefold():
                 continue
             order_id = str(maker.get("order_id") or "")
-            fill = parse_order_fill({**data, "taker_order_id": "", "maker_orders": [maker]}, order_id)
+            fill = parse_order_fill({**data, "taker_order_id": "", "maker_orders": [maker]}, order_id, fee_rule)
             if order_id and fill is not None:
                 legs.append((order_id, _asset(maker), fill))
     return legs
@@ -191,7 +191,7 @@ async def record_outside_sales(
         when = _time(data.get("matched_at") or data.get("match_time"))
         if when is None or (when - opened).total_seconds() < -_CLOCK_SKEW_SECONDS:
             continue
-        for order_id, leg_asset, fill in our_legs(data, wallet):
+        for order_id, leg_asset, fill in our_legs(data, wallet, position.get("fee_rule")):
             if (fill.side == "SELL" and leg_asset == asset_id and order_id not in known
                     and fill.trade_id not in recorded):
                 sales.setdefault(fill.trade_id, []).append(fill)

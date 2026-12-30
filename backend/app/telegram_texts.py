@@ -267,6 +267,8 @@ _ERRORS = {  # reason: (explanation, whether server commands help)
     "relayer_key_missing_redeem_waiting": ("Poziția este câștigată, dar lipsește cheia pentru încasare.", True),
     "redeem_outcome_unknown": ("Încasarea a fost trimisă, dar răspunsul s-a pierdut. Botul verifică singur în Polymarket.", False),
     "redeem_unproven": ("Nu găsesc nici încasarea, nici shares în portofel. Botul nu cumpără. Verifică în Polymarket.", True),
+    "shares_missing_result_unknown": (
+        "Shares nu mai sunt în portofel, iar rezultatul nu este cunoscut. Poziția rămâne deschisă și botul nu cumpără.", True),
     "market_resolved_without_clear_winner": ("Piața s-a închis fără un câștigător clar. Verifică în Polymarket.", True),
 }
 _ERROR_PREFIXES = (

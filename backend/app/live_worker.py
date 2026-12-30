@@ -633,6 +633,12 @@ class LiveTradingEngine:
                 sales = await record_outside_sales(self.database, sdk, position, now_utc=now_text)
                 if sales:
                     continue  # the SELL message itself says that it was sold outside the bot
+                # While running, _manage_position does this (and also redeems); STOP only records.
+                if (not pending and self._bot_state() != "running"
+                        and Decimal(str(position.get("filled_shares") or "0")) > 0
+                        and await self._market_result(sdk, position) == "lost"):
+                    self.database.mark_live_position_lost(position_id, now_text)
+                    continue
                 await self._follow_wallet(sdk, position, pending, now, now_text)
             except Exception as exc:
                 LOGGER.exception("Could not sync LIVE position %s", position_id)
@@ -704,6 +710,7 @@ class LiveTradingEngine:
         )
         if wallet >= SHARE_DUST and held - wallet < SHARE_DUST:
             self._shortfalls.pop(position_id, None)
+            self.database.note_position_check(position_id, False, now_text)
             return
         first, reads = self._shortfalls.get(position_id, (now, 0))
         self._shortfalls[position_id] = (first, reads + 1)
@@ -717,13 +724,45 @@ class LiveTradingEngine:
                     self._note_cancel(item, "shares_missing_from_wallet")
                 await sdk.cancel_wallet_orders([str(item["exchange_order_id"]) for item in pending])
             return
+        # The shares of a finished market leave the wallet by themselves or with a redemption by hand.
+        market_result = await self._market_result(sdk, position)
+        if market_result == "lost":
+            self.database.mark_live_position_lost(position_id, now_text)
+            self._shortfalls.pop(position_id, None)
+            return
         remaining = wallet if wallet >= SHARE_DUST else Decimal("0")
+        if remaining == 0:
+            tx_hash = await find_redeem_transaction(sdk, position) if market_result == "won" else None
+            if tx_hash:
+                self.database.mark_live_redeem_reconciled(position_id, "redeemed", now_text, tx_hash, outside=True)
+                self._shortfalls.pop(position_id, None)
+                return
+            # Never closed without a result: it stays "de verificat" and is asked again at every sync.
+            if self.database.note_position_check(position_id, True, now_text):
+                LOGGER.warning("LIVE position %s has no shares in the wallet and no known result (%s)",
+                               position_id, market_result)
+            self._enqueue_error(position_id, "shares_missing_result_unknown")
+            return
         self.database.align_live_position_shares(position_id, remaining, now_text)
         self._shortfalls.pop(position_id, None)
         self.telegram.enqueue(
             f"live-sync:v1:aligned:{position_id}:{now_text[:16]}",
             telegram_texts.position_aligned(name, held, remaining, BOT_COMMANDS),
         )
+
+    async def _market_result(self, sdk: Any, position: dict[str, Any]) -> str:
+        """"won" or "lost" for a resolved market, "unclear" when it names no winner, else "open"."""
+        market = to_plain(await sdk.get_market(id=str(position["market_id"])))
+        state = market.get("state") or market
+        resolution = market.get("resolution") or market
+        if (state.get("closed") is not True
+                or str(resolution.get("resolution_status") or "").casefold() != "resolved"):
+            return "open"
+        yes = ((market.get("outcomes") or {}).get("yes") or {}).get("price")
+        price = Decimal(str(yes)) if yes is not None else None
+        if price is not None and price >= Decimal("0.999"):
+            return "won"
+        return "lost" if price is not None and price <= Decimal("0.001") else "unclear"
 
     async def close(self) -> None:
         self._stop.set()
@@ -1078,7 +1117,7 @@ class LiveTradingEngine:
                     condition_id=condition_id,
                     asset_id=asset_id,
                     match_payload=match,
-                    request={**arguments, "stake": stake_setting(settings)},
+                    request={**arguments, "stake": stake_setting(settings), "fee": market.get("fee_info")},
                     now_utc=now_text,
                 )
                 if not intent.get("created"):
@@ -1276,15 +1315,11 @@ class LiveTradingEngine:
             return
         orders = [item for item in pending if str(item.get("position_id")) == position_id]
         sells = [item for item in orders if str(item.get("side") or "").upper() == "SELL"]
-        market = to_plain(await sdk.get_market(id=str(position["market_id"])))
-        state = market.get("state") or market
-        resolution = market.get("resolution") or market
-        if state.get("closed") is True and str(resolution.get("resolution_status") or "").casefold() == "resolved":
+        market_result = await self._market_result(sdk, position)
+        if market_result != "open":
             if orders:
                 return  # wait until the exchange has closed our orders
-            yes = ((market.get("outcomes") or {}).get("yes") or {}).get("price")
-            price = Decimal(str(yes)) if yes is not None else None
-            if price is not None and price >= Decimal("0.999"):
+            if market_result == "won":
                 if getattr(sdk, "can_redeem", True) is False:
                     # Leave the position untouched so it is redeemed once the key exists.
                     self._enqueue_error(position_id, "relayer_key_missing_redeem_waiting")
@@ -1303,7 +1338,7 @@ class LiveTradingEngine:
                     self._enqueue_error(position_id, "redeem_outcome_unknown")
                     return
                 self.database.mark_live_redeem_completed(position_id, tx_hash, now_utc)
-            elif price is not None and price <= Decimal("0.001"):
+            elif market_result == "lost":
                 self.database.mark_live_position_lost(position_id, now_utc)
             else:
                 self._enqueue_error(position_id, "market_resolved_without_clear_winner")
@@ -1348,7 +1383,8 @@ class LiveTradingEngine:
         arguments = build_limit_arguments(str(position["asset_id"]), "SELL", wanted, size)
         intent = self.database.prepare_live_sell_intent(
             idempotency_key=f"live-sell:v2:{position_id}:{now_utc}",
-            position_id=position_id, request=arguments, now_utc=now_utc,
+            position_id=position_id, now_utc=now_utc,
+            request={**arguments, "fee": position["fee_rule"]} if position.get("fee_rule") else arguments,
         )
         if intent.get("created"):
             result = await submit_persisted_order(

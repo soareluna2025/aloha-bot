@@ -1048,7 +1048,10 @@ class Database:
                           p.filled_shares,p.average_entry_price,p.invested,p.created_at_utc,
                           pm.market_id,pm.condition_id,pm.asset_id,pm.match_payload_json,
                           pm.redeem_status,pm.redeem_tx_hash,
-                          pm.updated_at_utc AS redeem_updated_at_utc
+                          pm.updated_at_utc AS redeem_updated_at_utc,
+                          (SELECT json_extract(om.request_json,'$.fee') FROM orders o
+                           JOIN live_order_metadata om ON om.order_id=o.id
+                           WHERE o.position_id=p.id AND o.side='BUY' LIMIT 1) AS fee_rule
                    FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id
                    WHERE p.status IN ('pending_entry','open','partially_filled','closing')
                    ORDER BY p.created_at_utc"""
@@ -1060,6 +1063,7 @@ class Database:
                 item["match_payload"] = json.loads(item.pop("match_payload_json") or "{}")
             except (TypeError, ValueError):
                 item["match_payload"] = {}
+            item["fee_rule"] = json.loads(item["fee_rule"]) if item["fee_rule"] else None
             result.append(item)
         return result
 
@@ -1180,11 +1184,32 @@ class Database:
                  completed_at_utc, completed_at_utc),
             )
 
+    def note_position_check(self, position_id: str, needed: bool, at_utc: str) -> bool:
+        """Remember that a position is "de verificat" (shares gone, result unknown) or fine again."""
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT event_type FROM audit_log
+                   WHERE event_type IN ('live_position_check_needed','live_position_check_cleared')
+                     AND json_extract(detail,'$.position_id')=? ORDER BY id DESC LIMIT 1""", (position_id,),
+            ).fetchone()
+            if (row is not None and row["event_type"] == "live_position_check_needed") == needed:
+                return False
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_position_check_needed" if needed else "live_position_check_cleared",
+                 json.dumps({"position_id": position_id}, separators=(",", ":")), at_utc),
+            )
+        return True
+
     def mark_live_redeem_reconciled(
         self, position_id: str, outcome: str, reconciled_at_utc: str,
-        tx_hash: str | None = None,
+        tx_hash: str | None = None, *, outside: bool = False,
     ) -> None:
-        """Resolve an ambiguous relayer result only after external proof."""
+        """Resolve an ambiguous relayer result only after external proof.
+
+        ``outside``: the owner redeemed the position without the bot, so none was in progress.
+        """
         if outcome not in {"redeemed", "not_started", "lost"}:
             raise ValueError("invalid LIVE redemption reconciliation outcome")
         if not position_id or not reconciled_at_utc or (outcome == "redeemed" and not tx_hash):
@@ -1197,7 +1222,7 @@ class Database:
             ).fetchone()
             if row is None:
                 raise ValueError("LIVE redemption position does not exist")
-            if str(row["redeem_status"]) != "reconciliation_required":
+            if str(row["redeem_status"]) != ("not_started" if outside else "reconciliation_required"):
                 raise RuntimeError("LIVE redemption does not require reconciliation")
             if outcome in {"redeemed", "lost"}:
                 position = conn.execute(
@@ -1233,7 +1258,7 @@ class Database:
             conn.execute(
                 "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
                 ("live_redeem_reconciled",
-                 json.dumps({"position_id": position_id, "outcome": outcome,
+                 json.dumps({"position_id": position_id, "outcome": outcome, "outside": outside,
                              "tx_hash": tx_hash}, separators=(",", ":")), reconciled_at_utc),
             )
             if outcome == "redeemed":

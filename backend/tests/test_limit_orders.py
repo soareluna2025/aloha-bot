@@ -273,7 +273,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((order["side"], order["price"], order["post_only"]), ("BUY", "0.81", False))
         self.sdk.account_trades.append({
             "id": "t-1", "status": "CONFIRMED", "taker_order_id": "order-1", "trader_side": "TAKER",
-            "side": "BUY", "size": order["size"], "price": "0.80", "fee_rate_bps": "300",
+            "side": "BUY", "size": order["size"], "price": "0.80", "fee_rate_bps": "0",
             "matched_at": "2026-12-21T10:00:00Z", "maker_orders": []})
         self.sdk.open_orders.clear()
         for _ in range(3):
@@ -283,6 +283,9 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         invested = Decimal(self.rows("SELECT original_invested FROM live_position_metadata")[0]["original_invested"])
         self.assertLessEqual(invested, Decimal("100"))
         self.assertGreater(invested, Decimal("98"))   # one cent of margin stays in the wallet
+        fee = (Decimal(order["size"]) * Decimal("0.03") * Decimal("0.80") * Decimal("0.20")).quantize(Decimal("0.00001"))
+        self.assertEqual(invested, Decimal(order["size"]) * Decimal("0.80") + fee)   # from the rule: the trade says 0
+        self.assertEqual([row["amount"] for row in self.rows("SELECT amount FROM capital_ledger WHERE event_type='fee'")], [str(-fee)])
 
     # ---- an order under the slider: kept, moved up or cancelled -----------------------------
 

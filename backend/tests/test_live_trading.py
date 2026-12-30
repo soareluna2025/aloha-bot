@@ -224,6 +224,31 @@ class LiveTradingPlanningTests(unittest.TestCase):
         }
         self.assertEqual(parse_account_trade(trade).fee, Decimal("1.05000"))
 
+    # The five direct purchases of 29-30 December 2026: Polymarket sends fee_rate_bps 0 for them.
+    REAL = {"Norwich": ("42.94", "0.88"), "Watford": ("49.57", "0.85"), "Ironi": ("34.56", "0.86"),
+            "Palace": ("27.76", "0.93"), "St Johnstone": ("37.77", "0.712")}
+    RULE = {"supported": True, "rate": "0.05", "exponent": "1", "taker_only": True}
+
+    def real_trade(self, name, **changes):
+        shares, price = self.REAL[name]
+        return {"id": name, "side": "BUY", "size": shares, "price": price, "fee_rate_bps": "0", "status": "CONFIRMED",
+                "trader_side": "TAKER", "matched_at": "2026-12-29T20:20:31Z", "taker_order_id": "mine", "maker_orders": [], **changes}
+
+    def test_fee_of_the_real_purchases_comes_from_the_market_rule(self):
+        from backend.app.live_trading import collect_fills_for_order
+        fees = {name: collect_fills_for_order([self.real_trade(name)], "mine", "BUY", self.RULE)[0].fee for name in self.REAL}
+        self.assertEqual({name: str(fee) for name, fee in fees.items()}, {
+            "Norwich": "0.22672", "Watford": "0.31601", "Ironi": "0.20805", "Palace": "0.09036", "St Johnstone": "0.38725"})
+        self.assertEqual((fees["Norwich"] + fees["Watford"]).quantize(Decimal("0.01")), Decimal("0.54"))
+
+    def test_resting_order_pays_only_if_the_rule_says_so(self):
+        from backend.app.live_trading import collect_fills_for_order
+        shares, price = self.REAL["Norwich"]
+        trade = self.real_trade("Norwich", side="SELL", taker_order_id="other", maker_orders=[
+            {"order_id": "mine", "side": "BUY", "matched_amount": shares, "price": price}])
+        for rule, fee in ((self.RULE, "0"), (None, "0"), ({**self.RULE, "taker_only": False}, "0.22672")):
+            self.assertEqual(collect_fills_for_order([trade], "mine", "BUY", rule)[0].fee, Decimal(fee))
+
     def test_collect_fills_uses_only_exact_order_associations_and_deduplicates(self):
         from backend.app.live_trading import collect_fills_for_order
         trade = {

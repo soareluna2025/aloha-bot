@@ -334,7 +334,21 @@ def build_limit_arguments(
             "post_only": side == "BUY" if post_only is None else post_only}
 
 
-def parse_order_fill(trade: Any, order_id: str) -> LiveFill | None:
+def trade_fee(rule: Any, shares: Decimal, price: Decimal, *, maker: bool) -> Decimal | None:
+    """The fee of one fill from the market's own rule (``fee_info``); None when the rule is unknown.
+
+    A resting order pays nothing unless the rule says that makers pay as well.
+    """
+    info = rule if isinstance(rule, dict) else {}
+    rate, exponent = _decimal(info.get("rate")), _decimal(info.get("exponent"))
+    if info.get("supported") is not True or rate is None or exponent is None or rate < 0 or exponent < 0:
+        return None
+    if maker and info.get("taker_only") is not False:
+        return Decimal("0")
+    return polymarket_fee_calculator(rate, exponent)(price, shares)
+
+
+def parse_order_fill(trade: Any, order_id: str, fee_rule: Any = None) -> LiveFill | None:
     """Our part of one account trade.
 
     As TAKER the trade-level fields are ours. As MAKER (a resting order) they describe the other
@@ -344,7 +358,7 @@ def parse_order_fill(trade: Any, order_id: str) -> LiveFill | None:
     if str(data.get("status") or "").upper().endswith("FAILED"):
         return None
     if str(data.get("taker_order_id") or "") == order_id:
-        return parse_account_trade(trade)
+        return parse_account_trade(trade, fee_rule)
     for maker in data.get("maker_orders") or ():
         if not isinstance(maker, dict):
             maker = maker.model_dump(mode="json") if hasattr(maker, "model_dump") else vars(maker)
@@ -357,7 +371,8 @@ def parse_order_fill(trade: Any, order_id: str) -> LiveFill | None:
                 or price is None or not Decimal("0") < price < Decimal("1")):
             raise ValueError("maker trade record is incomplete")
         matched_at = data.get("matched_at") or data.get("match_time")
-        return LiveFill(trade_id, side, shares, price, Decimal("0"), str(matched_at or ""))
+        fee = trade_fee(fee_rule, shares, price, maker=True) or Decimal("0")
+        return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
     return None
 
 
@@ -443,7 +458,7 @@ def parse_order_response(response: Any, side: Literal["BUY", "SELL"]) -> dict[st
     }
 
 
-def parse_account_trade(trade: Any) -> LiveFill:
+def parse_account_trade(trade: Any, fee_rule: Any = None) -> LiveFill:
     data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
     trade_id = str(data.get("id") or "")
     side = str(data.get("side") or "").upper()
@@ -458,18 +473,19 @@ def parse_account_trade(trade: Any) -> LiveFill:
         raise ValueError("account trade price or fee is invalid")
     if trader_side not in {"MAKER", "TAKER"}:
         raise ValueError("account trade liquidity role is missing or invalid")
-    # Polymarket CLOB fees are share-count based: C * rate * p * (1-p).
-    # fee_rate_bps is the per-fill rate in basis points. Makers pay no fee.
-    fee = Decimal("0")
-    if trader_side == "TAKER":
-        fee = (
+    # The market's rule decides. fee_rate_bps of the trade arrives as 0 even when a fee was taken,
+    # so it only counts for an order without a saved rule: C * rate * p * (1-p), makers pay nothing.
+    maker = trader_side == "MAKER"
+    fee = trade_fee(fee_rule, shares, price, maker=maker)
+    if fee is None:
+        fee = Decimal("0") if maker else (
             shares * (fee_bps / Decimal("10000")) * price * (Decimal("1") - price)
         ).quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
     return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
 
 
 def collect_fills_for_order(
-    trades: list[Any], order_id: str, expected_side: Literal["BUY", "SELL"],
+    trades: list[Any], order_id: str, expected_side: Literal["BUY", "SELL"], fee_rule: Any = None,
 ) -> list[LiveFill]:
     """Select only authenticated account fills provably linked to one exchange order."""
     if not order_id or expected_side not in {"BUY", "SELL"}:
@@ -478,7 +494,7 @@ def collect_fills_for_order(
     for trade in trades:
         if not is_trade_for_order(trade, order_id):
             continue
-        fill = parse_order_fill(trade, order_id)
+        fill = parse_order_fill(trade, order_id, fee_rule)
         if fill is None:
             continue
         if fill.side != expected_side:
