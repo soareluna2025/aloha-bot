@@ -497,6 +497,69 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             "1001": "lower_average", "2001": "chosen", "2002": "lower_average", "2003": "no_average"})
         self.assertEqual((saved["2001"]["average"], saved["2003"]["average"]), ("0.7", None))
 
+    # ---- the best match has no fresh price -------------------------------------------------
+
+    async def two_matches(self, best):
+        """2001 has the higher average; ``best`` is its market. Returns scan(seconds after the start)."""
+        from unittest.mock import patch
+        engine = self.start()
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 0.5, "2001": 0.9})
+        self.best = {**self.markets(m2001="0.80").results["2001"], **best}
+
+        async def scan(seconds):
+            now = self.now + timedelta(seconds=seconds)
+            fresh = {"quote_confirmed_at_utc": now.isoformat().replace("+00:00", "Z")}
+            engine.market_data_factory = lambda sdk: FakeMarketData({
+                "1001": {**self.markets(m1001="0.80").results["1001"], **fresh}, "2001": {**fresh, **self.best}})
+            with self.db.connection() as conn:   # AlohaScan keeps sending both matches
+                conn.execute("UPDATE selected_matches SET payload_json=json_set(payload_json,'$.updated_at_utc',?)",
+                             (now.isoformat().replace("+00:00", "Z"),))
+            with patch("backend.app.live_worker._utc_now", return_value=now):
+                await engine.run_once(sdk=self.sdk)
+            return [call["asset_id"] for call in self.sdk.create_calls]
+        return scan
+
+    NO_PRICE = {"quote_valid": False, "quote_connection": None, "quote_reason": "ask_not_confirmed"}
+
+    async def test_best_match_gets_its_price_back_and_is_bought(self):
+        scan = await self.two_matches(self.NO_PRICE)
+        self.assertEqual([await scan(second) for second in (0, 1.5, 3)], [[], [], []])
+        self.best = self.markets(m2001="0.80").results["2001"]
+        self.best.pop("quote_confirmed_at_utc")
+        self.assertEqual(await scan(4.5), ["2001"])
+
+    async def test_after_five_seconds_the_next_one_is_bought(self):
+        scan = await self.two_matches(self.NO_PRICE)
+        self.assertEqual([await scan(second) for second in (0, 2, 4)], [[], [], []])
+        self.assertEqual(await scan(5), ["1001"])
+
+    async def test_a_market_that_could_not_be_read_is_waited_for_too(self):
+        scan = await self.two_matches({"status": "not_matched", "reason": "market_data_unavailable:TimeoutError"})
+        self.assertEqual((await scan(0), await scan(5)), ([], ["1001"]))
+
+    async def test_too_expensive_or_without_a_market_is_not_waited_for(self):
+        for best in ({"book": {"depth_valid": True, "tick_size": "0.01", "best_ask": "0.97", "min_order_size": "5",
+                               "asks": [{"price": "0.97", "size": "500"}]}},
+                     {"status": "not_matched", "reason": "event_not_found"}):
+            for quote in ({}, self.NO_PRICE):
+                with self.subTest(best=best, quote=quote):
+                    await self.asyncTearDown()
+                    await self.asyncSetUp()
+                    self.assertEqual(await (await self.two_matches({**best, **quote}))(0), ["1001"])
+
+    async def test_the_same_match_is_waited_for_once_a_minute(self):
+        engine = self.start()
+        at = lambda seconds, match="2001": engine._waits_for_price(match, None, None, self.now + timedelta(seconds=seconds))
+        self.assertEqual([at(second) for second in (0, 4, 5, 30, 59, 60, 64, 65)],
+                         [True, True, False, False, False, True, True, False])
+        self.assertTrue(at(30, "2002"))
+
+    async def test_only_one_wait_before_buying(self):
+        """Both better matches without a price: five seconds in total, not five for each."""
+        scan = await self.two_matches(self.NO_PRICE)
+        self.add_matches({"2002": 3.5}, {"2002": 0.7})
+        self.assertEqual((await scan(0), await scan(5)), ([], ["1001"]))
+
     async def test_equal_averages_are_decided_by_the_highest_lambda(self):
         engine = self.start()
         self.add_matches({"1001": 3.15, "2001": 3.85, "2002": 4.5}, {"1001": 0.55, "2001": 0.55, "2002": 0.54})

@@ -15,6 +15,7 @@ from .live_trading import (
     best_entry_price,
     build_fak_sell_arguments,
     build_limit_arguments,
+    LIMIT_BUY_TRIGGER_OFFSET,
     limit_buy_price,
     plan_limit_entry,
     stake_setting,
@@ -69,6 +70,12 @@ REDEEM_HELD_READS = 3
 REDEEM_UNPROVEN_ALERT_SECONDS = 1800
 # Waits between attempts while Polymarket keeps refusing the SELL of one position.
 SELL_REFUSAL_WAITS_SECONDS = (30, 120, 600, 3600)
+# The best match has no fresh price: wait this long for it before taking the next one, at most once
+# per PRICE_WAIT_AGAIN_SECONDS and match, so that a match without a market does not hold the bot.
+PRICE_WAIT_SECONDS = 5
+PRICE_WAIT_AGAIN_SECONDS = 60
+_PRICE_MISSING = {"market_quote_not_websocket_valid", "market_quote_stale_or_unsynchronized",
+                  "full_order_book_depth_missing", "ask_depth_missing"}
 # A rejected BUY is retried on the same match this many times in total before moving on.
 REJECTED_BUY_ATTEMPTS = 3
 
@@ -197,6 +204,8 @@ class LiveTradingEngine:
         self._refused_sells: dict[str, tuple[int, datetime, str]] = {}
         # match id -> (attempts used, time of the last one) after a rejected BUY
         self._rejected_buys: dict[str, tuple[int, datetime]] = {}
+        # match id -> since when its missing price is waited for
+        self._price_waits: dict[str, datetime] = {}
         # The match whose BUY is being moved to the new market price: it is bought first, without a pause.
         self._moving_buy: str | None = None
         # exchange order id -> last cancel reason written down (a cancel can take several tries)
@@ -980,6 +989,7 @@ class LiveTradingEngine:
         # The highest action average comes first; only at equal averages the highest lambda decides.
         matches.sort(key=lambda item: _entry_rank(
             item, markets.get(str(item.get("source_match_id") or ""))))
+        may_wait = self.execution_enabled
         for match in matches:
             if self._bot_state() != "running":
                 return
@@ -1000,6 +1010,11 @@ class LiveTradingEngine:
                     "reason": str((market or {}).get("reason") or "market_not_resolved"),
                     "at_utc": now_text,
                 }
+                # Its market is known but could not be read just now: that is a missing price too.
+                if may_wait and str((market or {}).get("reason") or "").startswith("market_data_unavailable"):
+                    if self._waits_for_price(source_id, None, None, now):
+                        return
+                    may_wait = False
                 if source_id == held:
                     self._spend_attempt(source_id, now)
                 continue
@@ -1021,6 +1036,10 @@ class LiveTradingEngine:
                 "at_utc": now_text,
             }
             if not plan.decision.eligible:
+                if may_wait and str(plan.decision.reason) in _PRICE_MISSING:
+                    if self._waits_for_price(source_id, market, plan.price, now):
+                        return
+                    may_wait = False  # one wait per purchase: the next one is judged as it is
                 if source_id == held:
                     # Conditions not met at retry time: that attempt is spent too.
                     self._spend_attempt(source_id, now)
@@ -1125,6 +1144,19 @@ class LiveTradingEngine:
 
     def _spend_attempt(self, source_id: str, now: datetime) -> None:
         self._rejected_buys[source_id] = (self._rejected_buys.get(source_id, (0, now))[0] + 1, now)
+
+    def _waits_for_price(
+        self, source_id: str, market: dict[str, Any] | None, limit: Decimal | None, now: datetime,
+    ) -> bool:
+        """True while the best match gets its few seconds to show a fresh price again."""
+        ask = _market_ask(market)  # the last price read, even when the live one is missing
+        if ask is not None and limit is not None and ask > limit + LIMIT_BUY_TRIGGER_OFFSET:
+            return False  # too expensive is not a missing price
+        since = self._price_waits.get(source_id)
+        if since is None or (now - since).total_seconds() >= PRICE_WAIT_AGAIN_SECONDS:
+            self._price_waits[source_id] = since = now
+            JOURNAL.info("LIVE BUY waits up to %s s for the price of match %s", PRICE_WAIT_SECONDS, source_id)
+        return (now - since).total_seconds() < PRICE_WAIT_SECONDS
 
     def _match_blocker(self, match: dict[str, Any], now: datetime) -> str | None:
         """The match-only entry rules; None means its market is worth reading."""
