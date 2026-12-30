@@ -1291,7 +1291,9 @@ class LiveTradingEngine:
                       or await self._buy_settings_mismatch(sdk, order, now))
             # The new order is only sent once the reconciliation has proved that this one is gone
             # with nothing filled: until then the position stays pending and nothing is bought.
-            self._moving_buy = str(order.get("match_id") or "") if reason == "price_moved_up" else None
+            # A market that comes back down meanwhile does not undo a move already asked for.
+            moving = (reason or self._cancel_reasons.get(order_id)) == "price_moved_up"
+            self._moving_buy = str(order.get("match_id") or "") if moving else None
             if reason is None or not self._may_attempt("cancel:" + order_id, now):
                 continue
             self._note_cancel(order, reason)

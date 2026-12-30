@@ -340,6 +340,18 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
             await self.scan(engine)
         self.assertEqual(len(self.sdk.post_calls), 2)
 
+    async def test_market_back_down_while_the_cancel_is_confirmed_keeps_the_same_match(self):
+        engine = await self.cheaper()
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 0.5, "2001": 0.9})
+        engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80")
+        self.sdk.asks = ["0.83"]
+        await self.scan(engine)
+        self.sdk.asks, self.ask = ["0.80"], "0.80"
+        await self.scan(engine)
+        self.cancelled()
+        await self.scan(engine)
+        self.assertEqual([(call["asset_id"], call["price"]) for call in self.sdk.post_calls], [("111", "0.81"), ("1001", "0.81")])
+
     async def test_moved_order_never_passes_the_slider(self):
         engine = await self.cheaper()
         self.sdk.asks, self.ask = ["0.86"], "0.86"   # one cent above the slider
