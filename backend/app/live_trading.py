@@ -245,6 +245,25 @@ def limit_buy_price(settings: dict[str, Any], tick_size: Decimal) -> Decimal:
     return (configured / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
 
 
+def best_entry_price(limit: Decimal, ask: Decimal, tick: Decimal) -> Decimal | None:
+    """Where a BUY goes when the best ask is ``ask``; ``limit`` is the slider on the market grid.
+
+    None while the market is more than one cent above the slider.
+    """
+    if ask > limit + LIMIT_BUY_TRIGGER_OFFSET:
+        return None
+    if ask > limit:
+        return limit
+    price = min(limit, ask + BETTER_PRICE_MARGIN)
+    return (price / tick).to_integral_value(rounding=ROUND_DOWN) * tick
+
+
+def stake_setting(settings: dict[str, Any]) -> str:
+    """The STAKE chosen by the owner, saved with each BUY so that only a real change cancels it."""
+    mode = str(settings.get("stake_mode"))
+    return f"fixed:{settings.get('stake_amount_usdc')}" if mode == "fixed" else mode
+
+
 def plan_limit_entry(
     match: dict[str, Any], market: dict[str, Any] | None, settings: dict[str, Any],
     available_balance: Decimal, now: Any = None,
@@ -283,8 +302,7 @@ def plan_limit_entry(
     if post_only:
         size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
     else:
-        price = min(price, decision.best_ask + BETTER_PRICE_MARGIN)
-        price = (price / tick).to_integral_value(rounding=ROUND_DOWN) * tick
+        price = best_entry_price(price, decision.best_ask, tick)
         cost = _cost_per_share(price, market.get("fee_info"))
         if cost is None:
             return rejected("fee_schedule_unknown")

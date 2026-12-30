@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 from backend.app.live_trading import parse_order_fill, plan_limit_entry
 from backend.app.live_worker import LiveTradingEngine, _entry_rank
@@ -21,6 +22,8 @@ class RestingSDK(FakeSDK):
         self.market = {"state": {"closed": False}}
         self.counter = 0
         self.signed = None
+        self.asks = []  # what the resting BUY is compared with
+        self.finished = {}  # order id -> what get_order says after a cancel
 
     async def create_limit_order(self, **kwargs):
         self.create_calls.append(kwargs)
@@ -47,7 +50,11 @@ class RestingSDK(FakeSDK):
             self.open_orders.remove(order)
 
     async def get_order_book(self, *, asset_id):
-        return {"tick_size": self.tick, "min_order_size": "5"}
+        return {"tick_size": self.tick, "min_order_size": "5",
+                "asks": [{"price": ask, "size": "500"} for ask in self.asks]}
+
+    async def get_order(self, order_id):
+        return self.finished.get(order_id)
 
     async def get_market(self, *, id):
         return self.market
@@ -277,12 +284,173 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(invested, Decimal("100"))
         self.assertGreater(invested, Decimal("98"))   # one cent of margin stays in the wallet
 
-    async def test_better_price_that_vanished_is_cancelled_and_planned_again(self):
+    # ---- an order under the slider: kept, moved up or cancelled -----------------------------
+
+    def cancelled(self, order_id="order-1", matched="0"):
+        """Polymarket confirms the cancel, with the quantity that was filled before it."""
+        size = self.sdk.post_calls[int(order_id.split("-")[1]) - 1]["size"]
+        self.sdk.finished[order_id] = SimpleNamespace(status="CANCELED", size_matched=matched, original_size=size)
+
+    async def cheaper(self, ask="0.80"):
+        """A BUY taken at once at ask + 1 cent, whose offer vanished: it rests under the slider."""
         engine = self.start()
-        engine.market_data_factory = lambda sdk: FakeMarketData({"1001": matched_market(self.stamp, ask="0.80")})
+        self.ask = ask
+        engine.market_data_factory = lambda sdk: FakeMarketData({"1001": matched_market(self.stamp, ask=self.ask)})
         await self.cycle(engine)
-        await self.cycle(engine)
+        return engine
+
+    async def scan(self, engine):
+        """One cycle with every pause still running, as on the server."""
+        engine._last_entry_scan_at = None
+        await engine.run_once(sdk=self.sdk)
+
+    def cancel_reasons(self):
+        import json
+        return [json.loads(row["detail"])["reason"] for row in
+                self.rows("SELECT detail FROM audit_log WHERE event_type='live_order_cancelled'")]
+
+    async def test_order_under_the_slider_is_kept(self):
+        engine = await self.cheaper()
+        for asks in ([], ["0.81"], ["0.80"], ["0.95"], ["0.87"]):   # unknown, at our price, below it, far above the slider
+            self.sdk.asks = asks
+            await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(len(self.sdk.post_calls), 1)
+
+    async def test_market_moved_up_order_follows_it_at_once(self):
+        engine = await self.cheaper()
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 0.5, "2001": 0.9})   # a better one appeared meanwhile
+        engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80")
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        with self.assertLogs("uvicorn.error", "INFO") as journal:
+            await self.scan(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+        self.assertIn("price_moved_up", journal.output[0])
+        self.assertEqual(self.cancel_reasons(), ["price_moved_up"])
+        for _ in range(3):   # Polymarket has not confirmed yet: nothing new is sent
+            await self.scan(engine)
+        self.assertEqual(len(self.sdk.post_calls), 1)
+        self.cancelled()
+        await self.scan(engine)
+        self.assertEqual([(call["asset_id"], call["price"]) for call in self.sdk.post_calls], [("111", "0.81"), ("1001", "0.84")])
+        for _ in range(3):
+            await self.scan(engine)
+        self.assertEqual(len(self.sdk.post_calls), 2)
+
+    async def test_moved_order_never_passes_the_slider(self):
+        engine = await self.cheaper()
+        self.sdk.asks, self.ask = ["0.86"], "0.86"   # one cent above the slider
+        await self.scan(engine)
+        self.cancelled()
+        await self.scan(engine)
+        self.assertEqual((self.sdk.post_calls[1]["price"], self.sdk.post_calls[1]["post_only"]), ("0.85", True))
+
+    async def test_part_filled_before_the_cancel_is_kept_and_never_bought_twice(self):
+        engine = await self.cheaper()
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        await self.scan(engine)
+        order = {**self.sdk.post_calls[0], "id": "order-1"}
+        self.sdk.open_orders.append(order)
+        self.sdk.fill("order-1", "20")   # filled while the cancel was on its way
+        self.sdk.open_orders.clear()
+        self.cancelled(matched="20")
+        for _ in range(4):
+            await self.scan(engine)
+        self.assertEqual([(call["side"], call["size"]) for call in self.sdk.post_calls][1:], [("SELL", "20.00")])
+
+    async def test_partly_filled_order_is_not_moved(self):
+        engine = await self.cheaper()
+        self.sdk.fill("order-1", "20")
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        for _ in range(3):
+            await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.assertEqual(len(self.sdk.post_calls), 1)
+
+    async def test_lost_answer_to_the_cancel(self):
+        engine = await self.cheaper()
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        really, tries = self.sdk.cancel_wallet_orders, []
+
+        async def lost(order_ids):
+            tries.append(order_ids)
+            if len(tries) > 1:   # the first request never arrived, the second did
+                await really(order_ids)
+            raise TimeoutError("no answer")
+
+        self.sdk.cancel_wallet_orders = lost
+        await self.scan(engine)
+        self.assertEqual((len(tries), len(self.sdk.post_calls)), (1, 1))
+        await self.scan(engine)
+        self.assertEqual((len(tries), len(self.sdk.post_calls)), (2, 1))
+        self.cancelled()
+        await self.scan(engine)
+        self.assertEqual([call["price"] for call in self.sdk.post_calls], ["0.81", "0.84"])
+        self.assertEqual(self.cancel_reasons(), ["price_moved_up"])
+
+    async def test_lost_answer_to_the_new_order_sends_no_third_one(self):
+        engine = await self.cheaper()
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        await self.scan(engine)
+        self.cancelled()
+        really = self.sdk.post_order
+
+        async def lost(signed):
+            await really(signed)
+            raise TimeoutError("no answer")
+
+        self.sdk.post_order = lost
+        for _ in range(4):
+            await self.scan(engine)
+        self.assertEqual([call["price"] for call in self.sdk.post_calls], ["0.81", "0.84"])
+
+    async def test_goal_during_the_move_stops_it(self):
+        engine = await self.cheaper()
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        await self.scan(engine)
+        self.cancelled()
+        self.set_match(score={"home": 1, "away": 0})
+        for _ in range(2):
+            await self.scan(engine)
+        self.assertEqual(len(self.sdk.post_calls), 1)
+
+    async def test_direct_order_is_cancelled_only_when_the_stake_really_changes(self):
+        engine = await self.cheaper()
+        self.sdk.balance = "250000000"   # money added: the stake is still the 100 chosen before
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.db.update_bot_settings(85, self.stamp, stake_amount_usdc=50)
+        await self.cycle(engine)
+        self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["stake_changed"]))
+
+    async def test_slider_lowered_under_the_order_cancels_it(self):
+        engine = await self.cheaper()
+        self.db.update_bot_settings(81, self.stamp)
+        await self.cycle(engine)
+        self.assertEqual(self.sdk.cancel_calls, [])
+        self.db.update_bot_settings(80, self.stamp)
+        await self.cycle(engine)
+        self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["price_above_slider"]))
+
+    async def test_every_cancel_is_written_down(self):
+        for change, reason in ((dict(score={"home": 0, "away": 1}), "goal"), (dict(cards={"home_red": 1, "away_red": 0}), "red_card"),
+                               (dict(minute=80), "minute_limit"), (dict(updated_at_utc="2026-01-01T00:00:00Z"), "match_data_stale")):
+            with self.subTest(reason=reason):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                engine = await self.cheaper()
+                self.set_match(**change)
+                with self.assertLogs("uvicorn.error", "INFO") as journal:
+                    await self.scan(engine)
+                    await self.scan(engine)
+                self.assertEqual(self.cancel_reasons(), [reason])
+                self.assertEqual(sum(reason in line for line in journal.output), 1)
+
+    async def test_stop_writes_its_cancel_down(self):
+        engine = await self.cheaper()
+        await engine.request_stop(self.stamp)
+        await self.cycle(engine)
+        self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["stop"]))
 
     def add_matches(self, lambdas, averages=None):
         """Set lambda (and the action average) on match 1001 and add copies of it, one per extra id."""

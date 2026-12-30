@@ -442,6 +442,13 @@ class Database:
                  for item in details],
             )
 
+    def record_order_cancel(self, detail: dict[str, Any], now_utc: str) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("live_order_cancelled", json.dumps(detail, separators=(",", ":"), ensure_ascii=False), now_utc),
+            )
+
     def eligible_selected_matches(self) -> list[dict[str, Any]]:
         """Return only fixtures with an explicit eligible record; missing state is never tradable."""
         with self.connection() as conn:

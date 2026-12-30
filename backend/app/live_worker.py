@@ -12,12 +12,12 @@ from .entry_choice import _entry_rank, _market_ask, _match_average, _match_lambd
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import SHARE_DUST, find_redeem_transaction, record_outside_sales
 from .live_trading import (
+    best_entry_price,
     build_fak_sell_arguments,
     build_limit_arguments,
     limit_buy_price,
     plan_limit_entry,
-    resolve_stake_budget,
-    SHARE_STEP,
+    stake_setting,
     resolve_sell_minimum_price,
     collateral_usdc_from_base_units,
     parse_account_trade,
@@ -33,6 +33,7 @@ from .market_stream import MarketBookState, MarketStream
 from .private_market_data import PrivateMarketData, default_market_data, parse_order_book, to_plain
 
 LOGGER = logging.getLogger(__name__)
+JOURNAL = logging.getLogger("uvicorn.error")  # the only logger whose INFO lines reach the journal
 
 PERPS_DEPOSIT_CONTRACT = "0xDCa4af75705dbB50f62437045afF9921947917d2"
 
@@ -196,6 +197,10 @@ class LiveTradingEngine:
         self._refused_sells: dict[str, tuple[int, datetime, str]] = {}
         # match id -> (attempts used, time of the last one) after a rejected BUY
         self._rejected_buys: dict[str, tuple[int, datetime]] = {}
+        # The match whose BUY is being moved to the new market price: it is bought first, without a pause.
+        self._moving_buy: str | None = None
+        # exchange order id -> last cancel reason written down (a cancel can take several tries)
+        self._cancel_reasons: dict[str, str] = {}
 
     def _bot_state(self) -> str:
         with self.database.connection() as conn:
@@ -699,6 +704,8 @@ class LiveTradingEngine:
         if pending:
             # A resting SELL without shares behind it: pull it, then align on the next pass.
             if self._bot_state() == "running":
+                for item in pending:
+                    self._note_cancel(item, "shares_missing_from_wallet")
                 await sdk.cancel_wallet_orders([str(item["exchange_order_id"]) for item in pending])
             return
         remaining = wallet if wallet >= SHARE_DUST else Decimal("0")
@@ -717,7 +724,7 @@ class LiveTradingEngine:
     async def _cancel_owned_open_orders(self, sdk: Any) -> None:
         """Cancel only tracked BUY orders; leave user orders and existing SELLs untouched."""
         tracked_buy_ids = {
-            str(item.get("exchange_order_id") or "").strip()
+            str(item.get("exchange_order_id") or "").strip(): item
             for item in self.database.live_orders_requiring_reconciliation()
             if str(item.get("side") or "").upper() == "BUY"
             and str(item.get("exchange_order_id") or "").strip()
@@ -730,6 +737,8 @@ class LiveTradingEngine:
             if _order_id(item) in tracked_buy_ids
             and str(_field(item, "side", "") or "").upper() == "BUY"
         })
+        for order_id in cancel_ids:
+            self._note_cancel(tracked_buy_ids[order_id], "stop")
         if cancel_ids:
             await sdk.cancel_wallet_orders(cancel_ids)
 
@@ -903,6 +912,12 @@ class LiveTradingEngine:
             if (now - self._rejected_buys[held][1]).total_seconds() < ORDER_RETRY_SECONDS:
                 return
             matches = [item for item in matches if str(item.get("source_match_id") or "") == held]
+        moving = self._moving_buy if held is None else None
+        moved = [item for item in matches if str(item.get("source_match_id") or "") == moving]
+        if moved:
+            matches = moved
+        else:
+            self._moving_buy = moving = None
         # Judge every match on AlohaScan data first: only those that pass cost a Polymarket read.
         candidates = []
         for match in matches:
@@ -915,6 +930,7 @@ class LiveTradingEngine:
             if source_id == held:
                 self._spend_attempt(source_id, now)
         if not candidates:
+            self._moving_buy = None
             return
         wallet_orders, wallet_positions, balance = await asyncio.gather(
             sdk.list_wallet_open_orders_all(),
@@ -1014,6 +1030,9 @@ class LiveTradingEngine:
                 self.last_entry_decisions[source_id]["reason"] = "execution_disabled_dry_run"
                 # Dry run: record a decision for every eligible match, not only the first one.
                 continue
+            if source_id == moving:
+                self._moving_buy = None
+                self._last_attempt.pop("buy:" + source_id, None)
             if not self._may_attempt("buy:" + source_id, now):
                 continue
             if not await self._refresh_execution_gate(sdk, now, force=True):
@@ -1040,7 +1059,7 @@ class LiveTradingEngine:
                     condition_id=condition_id,
                     asset_id=asset_id,
                     match_payload=match,
-                    request=arguments,
+                    request={**arguments, "stake": stake_setting(settings)},
                     now_utc=now_text,
                 )
                 if not intent.get("created"):
@@ -1055,6 +1074,7 @@ class LiveTradingEngine:
                     self._rejected_buys.pop(source_id, None)
             self._record_choice(match, matches, markets, settings, available, now, now_text)
             return
+        self._moving_buy = None  # the moved match no longer passes: the next scan looks at all of them
 
     def _record_choice(
         self, chosen: dict[str, Any], matches: list[dict[str, Any]], markets: dict[str, Any],
@@ -1147,35 +1167,49 @@ class LiveTradingEngine:
             return "match_data_invalid"
         return None
 
-    async def _buy_settings_mismatch(self, sdk: Any, order: dict[str, Any]) -> str | None:
-        """Why a resting BUY no longer matches the BUY / STAKE sliders; None keeps it."""
+    async def _buy_settings_mismatch(self, sdk: Any, order: dict[str, Any], now: datetime) -> str | None:
+        """Why a resting BUY no longer fits the sliders or the market; None keeps it.
+
+        A price below the slider is a better one and never a reason by itself. An unfilled order that
+        the market left behind is moved up ("price_moved_up"), still at or under the slider.
+        """
         settings = self.database.get_bot_settings()
         request = order.get("request_json") or {}
         price = Decimal(str(request.get("price") or "0"))
         # Never leave a bid above the slider, not even the unfilled rest of a partial fill.
         if price > Decimal(int(settings["max_buy_price_cents_x100"])) / Decimal("10000"):
-            return "buy_price_changed"
+            return "price_above_slider"
         if str(order.get("status")) == "partially_filled":
-            return None
+            return None  # there is one BUY per match: its rest stays in the market
+        stake = request.get("stake")
+        if stake is not None and stake != stake_setting(settings):
+            return "stake_changed"
         try:
-            book = parse_order_book_meta(
-                await sdk.get_order_book(asset_id=str(request.get("asset_id") or "")))
-            if book is None:
+            book = parse_order_book(await sdk.get_order_book(asset_id=str(request.get("asset_id") or "")), now)
+            if book["depth_valid"] is not True:
                 return None
-            # Compare on this market's own price grid, or a replaced order is cancelled forever.
-            if price != limit_buy_price(settings, book[0]):
-                return "buy_price_changed"
-            available = collateral_usdc_from_base_units(
-                _balance_data(await sdk.get_collateral_balance_allowance()).get("balance"))
+            tick, ask = Decimal(book["tick_size"]), Decimal(book["best_ask"])
+            wanted = best_entry_price(limit_buy_price(settings, tick), ask, tick)
         except Exception:
-            LOGGER.exception("Could not verify the resting BUY against the saved settings")
+            LOGGER.exception("Could not compare the resting BUY with the market")
             return None
+        return "price_moved_up" if wanted is not None and ask > price and wanted > price else None
+
+    def _note_cancel(self, order: dict[str, Any], reason: str) -> None:
+        """Write why an order is cancelled to the journal and the audit log, once per reason."""
+        order_id = str(order.get("exchange_order_id") or "")
+        if self._cancel_reasons.get(order_id) == reason:
+            return
+        self._cancel_reasons[order_id] = reason
+        side, name = str(order.get("side") or "").upper(), str(order.get("match_name") or "?")
+        price = (order.get("request_json") or {}).get("price")
+        JOURNAL.info("LIVE %s cancelled for %s at %s, reason: %s", side, name, price, reason)
         try:
-            budget = resolve_stake_budget(settings, available)
-        except ValueError:
-            return "stake_not_funded"
-        size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
-        return None if size == Decimal(str(request.get("size") or "0")) else "stake_changed"
+            self.database.record_order_cancel({
+                "order_id": str(order.get("id") or ""), "match": name, "side": side,
+                "price": price, "reason": reason}, _iso(_utc_now()))
+        except Exception:  # a failed note never stops the cancel
+            LOGGER.exception("Could not record why the order was cancelled")
 
     async def _watch_resting_buys(self, sdk: Any, now: datetime) -> None:
         for order in self._pending_buys():
@@ -1183,10 +1217,13 @@ class LiveTradingEngine:
             if not order_id:
                 continue
             reason = (self._buy_cancel_reason(order, now)
-                      or await self._buy_settings_mismatch(sdk, order))
+                      or await self._buy_settings_mismatch(sdk, order, now))
+            # The new order is only sent once the reconciliation has proved that this one is gone
+            # with nothing filled: until then the position stays pending and nothing is bought.
+            self._moving_buy = str(order.get("match_id") or "") if reason == "price_moved_up" else None
             if reason is None or not self._may_attempt("cancel:" + order_id, now):
                 continue
-            LOGGER.info("Cancelling resting BUY %s: %s", order.get("id"), reason)
+            self._note_cancel(order, reason)
             try:
                 await sdk.cancel_wallet_orders([order_id])
             except Exception as exc:
@@ -1257,6 +1294,7 @@ class LiveTradingEngine:
             resting = Decimal(str((sells[0].get("request_json") or {}).get("price") or "0"))
             order_id = str(sells[0].get("exchange_order_id") or "")
             if order_id and resting != wanted and self._may_attempt("cancel:" + order_id, now):
+                self._note_cancel(sells[0], "sell_price_changed")
                 await sdk.cancel_wallet_orders([order_id])
             return
         size = shares.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
