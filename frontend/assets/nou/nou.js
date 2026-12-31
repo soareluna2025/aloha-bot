@@ -73,7 +73,8 @@
   const RULES = {
     buy: { input: "maxBuyPriceInput", min: 60, max: 95, digits: 2, bad: "Între 60 și 95¢, cu cel mult două zecimale." },
     sell: { input: "minSellPriceInput", min: 80, max: 99.99, digits: 2, bad: "Între 80 și 99,99¢, cu cel mult două zecimale." },
-    minute: { input: "minuteInput", min: 1, max: 90, digits: 0, bad: "Un minut întreg, între 1 și 90." },
+    minute: { input: "minuteInput", min: 1, max: 90, digits: 0, bad: "Un minut întreg, până la 90, peste primul minut." },
+    minMinute: { input: "minMinuteInput", min: 1, max: 60, digits: 0, bad: "Un minut întreg, până la 60, sub ultimul minut." },
   };
   const number = value => Number(String(value).trim().replace(",", "."));
   const type = (node, value) => { node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };

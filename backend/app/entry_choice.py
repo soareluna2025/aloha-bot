@@ -64,7 +64,8 @@ def next_choice(
         ask = _market_ask(market)
         if quote.get("quoted") is not True or quote.get("source") == "stale" or ask is None or ask > limit:
             continue
-        decision = evaluate_entry_candidate(match, None, now, max_live_minute=int(settings["exclude_minute"]))
+        decision = evaluate_entry_candidate(match, None, now, max_live_minute=int(settings["exclude_minute"]),
+                                            min_live_minute=int(settings["min_minute"]))
         if decision.reason == "market_data_missing":  # every rule of the match itself is met
             passed.append((_entry_rank(match, market), source_id))
     return min(passed, key=lambda item: item[0])[1] if passed else None

@@ -19,10 +19,10 @@
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=5" defer></script>
   <script src="/assets/nou/sold-inel.js?v=3" defer></script>
-  <script src="/assets/js/app.js?v=pariu-v1" defer></script>
+  <script src="/assets/js/app.js?v=minute-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=15" defer></script>
+  <script src="/assets/nou/nou.js?v=16" defer></script>
 </head>
 <body>
   <header class="top">
@@ -96,6 +96,12 @@
         <p class="bad" hidden></p>
         <button class="btn btn-main save" id="saveSellPriceButton" type="button" disabled>Salvează</button>
         <div hidden><strong id="minSellPriceValue">—</strong><input id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900"></div>
+      </div>
+      <div class="rule" data-setting="minMinute">
+        <div class="line"><label for="minMinuteInput">Cumpără de la minutul<small>mai devreme nu cumpără</small></label><button class="step" type="button" data-step="-1" aria-label="Primul minut: scade">−</button><span class="box"><input id="minMinuteInput" type="number" inputmode="numeric" min="1" max="60" step="1" value="15"><i>min</i></span><button class="step" type="button" data-step="1" aria-label="Primul minut: crește">+</button></div>
+        <p class="bad" hidden></p>
+        <button class="btn btn-main save" id="saveMinMinuteButton" type="button" disabled>Salvează</button>
+        <div hidden><strong id="minMinuteCurrentValue">—</strong><input id="minMinuteSlider" type="range" min="1" max="60" step="1" value="15"></div>
       </div>
       <div class="rule" data-setting="minute">
         <div class="line"><label for="minuteInput">Până la minutul<small>din minutul acesta nu mai cumpără</small></label><button class="step" type="button" data-step="-1" aria-label="Minut limită: scade">−</button><span class="box"><input id="minuteInput" type="number" inputmode="numeric" min="1" max="90" step="1" value="70"><i>min</i></span><button class="step" type="button" data-step="1" aria-label="Minut limită: crește">+</button></div>

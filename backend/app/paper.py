@@ -93,6 +93,7 @@ def evaluate_entry_candidate(
     now: datetime | None = None,
     *,
     max_live_minute: int = MAX_LIVE_MINUTE,
+    min_live_minute: int = 0,
     max_entry_price: Decimal = MAX_ENTRY_PRICE,
     max_quote_age_seconds: int = MAX_QUOTE_AGE_SECONDS,
 ) -> EntryDecision:
@@ -146,6 +147,8 @@ def evaluate_entry_candidate(
         return EntryDecision(source_id, False, "match_minute_missing_or_invalid", kickoff.isoformat(), fixture_id)
     if max_live_minute <= 0 or effective_minute < 0 or effective_minute >= max_live_minute:
         return EntryDecision(source_id, False, "minute_limit_reached", kickoff.isoformat(), fixture_id)
+    if effective_minute < min_live_minute:
+        return EntryDecision(source_id, False, "minute_too_early", kickoff.isoformat(), fixture_id)
 
     if not isinstance(market, dict):
         return EntryDecision(source_id, False, "market_data_missing", kickoff.isoformat(), fixture_id)

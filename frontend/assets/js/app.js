@@ -52,7 +52,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, tradingSettingsExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, minuteDirty: false, minuteSavePending: false, excludeMinute: 70 };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, tradingSettingsExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, excludeMinute: 70, minMinute: 15 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -779,7 +779,7 @@
     return Math.abs(value * 100 - scaled) < 1e-7 && scaled >= minimumX100 && scaled <= maximumX100 ? scaled : null;
   }
 
-  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const stake=state.stakeDirty&&!state.stakeDraftValid?"—":state.stakeMode==="unlimited"?"N/A":Number(state.stakeAmountUsdc).toLocaleString("ro-RO")+" USDC"; const minute=state.minuteDirty?parseMinute($("minuteInput").value):state.excludeMinute; text("tradingSummaryBuy","BUY: "+(buy===null?"—":centsText(buy)+"¢")); text("tradingSummarySell","SELL: "+(sell===null?"—":centsText(sell)+"¢")); text("tradingSummaryStake","STAKE: "+stake); text("tradingSummaryMinute","MIN: "+(minute===null?"—":minute)); }
+  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const stake=state.stakeDirty&&!state.stakeDraftValid?"—":state.stakeMode==="unlimited"?"N/A":Number(state.stakeAmountUsdc).toLocaleString("ro-RO")+" USDC"; const minuteOf=field=>minuteDraft[field]?parseMinute($(MINUTES[field].input).value,field):state[MINUTES[field].saved]; const minute=minuteOf("exclude_minute"), first=minuteOf("min_minute"); text("tradingSummaryBuy","BUY: "+(buy===null?"—":centsText(buy)+"¢")); text("tradingSummarySell","SELL: "+(sell===null?"—":centsText(sell)+"¢")); text("tradingSummaryStake","STAKE: "+stake); text("tradingSummaryMinute","MIN: "+(first===null||minute===null?"—":first+"–"+minute)); }
 
   function renderBuyPriceSettings(settings) {
     if (!settings || typeof settings !== "object") return;
@@ -996,61 +996,76 @@
     }
   }
 
-  function parseMinute(rawValue) {
+  // The first and the last minute at which the bot buys: two controls with the same behaviour.
+  const MINUTES = {
+    exclude_minute: { last: 90, saved: "excludeMinute", slider: "minuteSlider", input: "minuteInput", value: "minuteCurrentValue", save: "saveMinuteButton", done: "Minutul de excludere a fost salvat." },
+    min_minute: { last: 60, saved: "minMinute", slider: "minMinuteSlider", input: "minMinuteInput", value: "minMinuteCurrentValue", save: "saveMinMinuteButton", done: "Primul minut de cumpărare a fost salvat." },
+  };
+  const minuteDraft = { exclude_minute: false, min_minute: false }, minuteSaving = { exclude_minute: false, min_minute: false };
+
+  function parseMinute(rawValue, field) {
     const minute = Number(rawValue);
-    return Number.isInteger(minute) && minute >= 1 && minute <= 90 ? minute : null;
+    if (!Number.isInteger(minute) || minute < 1 || minute > MINUTES[field].last) return null;
+    // The first minute always stays under the last one.
+    return (field === "min_minute" ? minute < state.excludeMinute : minute > state.minMinute) ? minute : null;
+  }
+
+  function minuteButton(field) {
+    const control = MINUTES[field];
+    $(control.save).disabled = !(state.connected && minuteDraft[field] && parseMinute($(control.input).value, field) !== null && !minuteSaving[field]);
   }
 
   function renderMinuteSettings(settings) {
     if (!settings || typeof settings !== "object") return;
-    const minute = parseMinute(settings.exclude_minute);
-    if (minute === null) return;
-    state.excludeMinute = minute;
-    if (!state.minuteDirty) {
-      $("minuteSlider").value = String(minute);
-      $("minuteInput").value = String(minute);
-      text("minuteCurrentValue", minute + " MIN");
-    }
-    const valid = parseMinute($("minuteInput").value) !== null;
-    $("saveMinuteButton").disabled = !(state.connected && state.minuteDirty && valid && !state.minuteSavePending);
+    Object.entries(MINUTES).forEach(([field, control]) => {
+      const minute = Number(settings[field]);
+      if (!Number.isInteger(minute) || minute < 1 || minute > control.last) return;
+      state[control.saved] = minute;
+      if (!minuteDraft[field]) {
+        $(control.slider).value = String(minute);
+        $(control.input).value = String(minute);
+        text(control.value, minute + " MIN");
+      }
+    });
+    Object.keys(MINUTES).forEach(minuteButton);
     renderTradingSettingsSummary();
   }
 
-  function updateMinuteDraft(rawValue, source) {
-    const minute = parseMinute(rawValue);
-    state.minuteDirty = true;
-    if (minute !== null && source !== "slider") $("minuteSlider").value = String(minute);
-    if (minute !== null && source !== "input") $("minuteInput").value = String(minute);
-    text("minuteCurrentValue", minute === null ? "—" : minute + " MIN");
-    $("saveMinuteButton").disabled = !(state.connected && minute !== null && !state.minuteSavePending);
+  function updateMinuteDraft(field, rawValue, source) {
+    const control = MINUTES[field], minute = parseMinute(rawValue, field);
+    minuteDraft[field] = true;
+    if (source !== "slider") { if (minute !== null) $(control.slider).value = String(minute); }
+    else $(control.input).value = rawValue;
+    text(control.value, minute === null ? "—" : minute + " MIN");
+    minuteButton(field);
     renderTradingSettingsSummary();
   }
 
-  async function saveMinuteSettings() {
-    if (!state.connected || state.minuteSavePending) return;
-    const minute = parseMinute($("minuteInput").value);
+  async function saveMinuteSettings(field) {
+    if (!state.connected || minuteSaving[field]) return;
+    const control = MINUTES[field], minute = parseMinute($(control.input).value, field);
     if (minute === null) {
-      toast("Introdu un minut întreg între 1 și 90.");
+      toast("Introdu un minut întreg între 1 și " + control.last + ", primul sub ultimul.");
       return;
     }
-    state.minuteSavePending = true;
-    $("saveMinuteButton").disabled = true;
+    minuteSaving[field] = true;
+    $(control.save).disabled = true;
     try {
       const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
         method: "PUT", headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
-        cache: "no-store", body: JSON.stringify({ exclude_minute: minute })
+        cache: "no-store", body: JSON.stringify({ [field]: minute })
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
-      state.excludeMinute = minute;
-      state.minuteDirty = false;
-      toast("Minutul de excludere a fost salvat.");
+      state[control.saved] = minute;
+      minuteDraft[field] = false;
+      toast(control.done);
       await refresh();
     } catch (error) {
       toast(error.message || "Setarea nu a putut fi salvată.");
     } finally {
-      state.minuteSavePending = false;
-      renderMinuteSettings({ exclude_minute: state.excludeMinute });
+      minuteSaving[field] = false;
+      renderMinuteSettings({ [field]: state[control.saved] });
     }
   }
 
@@ -1233,9 +1248,11 @@
   $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
   $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
   $("saveStakeButton").addEventListener("click", saveStakeSettings);
-  $("minuteSlider").addEventListener("input", event => updateMinuteDraft(event.target.value, "slider"));
-  $("minuteInput").addEventListener("input", event => updateMinuteDraft(event.target.value, "input"));
-  $("saveMinuteButton").addEventListener("click", saveMinuteSettings);
+  Object.entries(MINUTES).forEach(([field, control]) => {
+    $(control.slider).addEventListener("input", event => updateMinuteDraft(field, event.target.value, "slider"));
+    $(control.input).addEventListener("input", event => updateMinuteDraft(field, event.target.value, "input"));
+    $(control.save).addEventListener("click", () => saveMinuteSettings(field));
+  });
   $("polymarketConnectButton").addEventListener("click", connectPolymarketAccount);
   $("startButton").addEventListener("click", () => requestBotAction("start"));
   $("stopButton").addEventListener("click", () => requestBotAction("stop"));

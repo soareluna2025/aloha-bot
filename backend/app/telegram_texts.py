@@ -119,14 +119,14 @@ def with_balance(text: str, balance: Decimal | None) -> str:
     return BALANCE_TOKEN.sub(line, text)
 
 
-def start_message(*, buy_price: Decimal, sell_price: Decimal, stake: Decimal | None, minute: int,
+def start_message(*, buy_price: Decimal, sell_price: Decimal, stake: Decimal | None, first_minute: int, minute: int,
                   matches: int, position: str | None) -> str:
     amount = "tot soldul" if stake is None else number(stake).removesuffix(",00") + " $"
     listed = "1 meci" if matches == 1 else f"{matches} meciuri" if matches % 100 < 20 and matches else f"{matches} de meciuri"
     return _lines(
         START_TITLE,
         f"BUY {cents(buy_price)} · SELL {cents(sell_price)} · STAKE {amount}",
-        f"Exclude la minutul {minute} · {listed} în listă",
+        f"Cumpără între minutele {first_minute} și {minute} · {listed} în listă",
         f"Poziție deschisă: <b>{match_title(position)}</b>" if position else None,
     ) + "\n[[BALANCE:0]]"
 

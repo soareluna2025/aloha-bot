@@ -69,6 +69,33 @@ class BotPriceSettingsApiTests(unittest.TestCase):
                 self.assertEqual(raised.exception.status_code, 422)
         self.assertEqual(main.get_bot_price_settings()["max_buy_price_cents"], 85)
 
+    def test_first_minute_is_saved_sent_to_alohascan_and_always_under_the_last_one(self):
+        self.assertEqual(main.get_bot_price_settings()["min_minute"], 15)
+        self.assertEqual(main.update_bot_price_settings({"min_minute": 20})["min_minute"], 20)
+        self.assertEqual(main.aloha_rules()["min_minute"], 20)
+        main.update_bot_price_settings({"max_buy_price_cents": 84})   # another setting leaves it alone
+        self.assertEqual(self.db.get_bot_settings()["min_minute"], 20)
+        for payload in ({"min_minute": 0}, {"min_minute": 61}, {"min_minute": 12.5}, {"min_minute": True}, {"min_minute": None},
+                        {"exclude_minute": 20}, {"min_minute": 60, "exclude_minute": 60}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(HTTPException) as raised:
+                    main.update_bot_price_settings(payload)
+                self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(self.db.get_bot_settings()["min_minute"], 20)
+
+    def test_an_older_database_gets_the_first_minute_under_its_last_one(self):
+        for last, expected in ((75, 15), (10, 9), (1, 1)):
+            path = Path(self.tmp.name) / f"old-{last}.sqlite3"
+            old = Database(path)
+            old.initialize()
+            with old.connection() as conn:
+                conn.execute("ALTER TABLE bot_settings DROP COLUMN min_minute")
+                conn.execute("UPDATE bot_settings SET exclude_minute=?", (last,))
+            old.initialize()
+            self.assertEqual(old.get_bot_settings()["min_minute"], expected)
+            old.initialize()   # a second start changes nothing
+            self.assertEqual(old.get_bot_settings()["min_minute"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

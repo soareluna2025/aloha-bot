@@ -143,7 +143,7 @@ def overview() -> dict[str, Any]:
     with database() as conn:
         engine = rows(conn, "SELECT state,message,updated_at_utc FROM live_engine_control")
         settings = rows(conn, """SELECT max_buy_price_cents_x100/100.0 AS buy_cents, min_sell_price_cents_x100/100.0 AS sell_cents,
-                                        stake_mode,stake_amount_usdc,exclude_minute,updated_at_utc FROM bot_settings WHERE id=1""")
+                                        stake_mode,stake_amount_usdc,min_minute,exclude_minute,updated_at_utc FROM bot_settings WHERE id=1""")
         connections = rows(conn, "SELECT service,status,checked_at_utc FROM service_checks")
         monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
         size = os.path.getsize(DB)

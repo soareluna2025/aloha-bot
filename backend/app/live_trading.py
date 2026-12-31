@@ -283,6 +283,7 @@ def plan_limit_entry(
     price = limit_buy_price(settings, tick)
     decision = evaluate_entry_candidate(
         match, market, now, max_live_minute=int(settings["exclude_minute"]),
+        min_live_minute=int(settings["min_minute"]),
         max_entry_price=price + LIMIT_BUY_TRIGGER_OFFSET,
         max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
     )

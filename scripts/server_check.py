@@ -159,7 +159,7 @@ def database():
     show("info", "stare bot", f"{state['state']} de {age(state['updated_at_utc']) / 60:.0f} min")
     settings = conn.execute("SELECT * FROM bot_settings WHERE id=1").fetchone()
     show("info", "setări", f"BUY {settings['max_buy_price_cents_x100'] / 100:g}¢, SELL {settings['min_sell_price_cents_x100'] / 100:g}¢, "
-         f"STAKE {settings['stake_mode']} {settings['stake_amount_usdc']}, minut {settings['exclude_minute']}")
+         f"STAKE {settings['stake_mode']} {settings['stake_amount_usdc']}, minutele {settings['min_minute']}-{settings['exclude_minute']}")
     for item in rows("SELECT service,status,checked_at_utc FROM service_checks WHERE service<>'telegram_updates'"):
         judge(item["status"] == "connected", "legătura " + item["service"], f"{item['status']}, acum {age(item['checked_at_utc']) or 0:.0f} s")
     by_state = {item[0]: item[1] for item in rows("SELECT state,COUNT(*) FROM match_eligibility GROUP BY 1")}

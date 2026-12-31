@@ -48,7 +48,7 @@ def samples(option: str, at_utc: str) -> list[str]:
         return [texts.order_rejected("BUY", MATCH, "not enough balance / allowance", attempt=1)]
     if option == "live_control":
         return [texts.with_balance(item, D("7.32")) for item in (
-            texts.start_message(buy_price=D("0.84"), sell_price=D("0.99"), stake=D("5"), minute=65, matches=11, position=None),
+            texts.start_message(buy_price=D("0.84"), sell_price=D("0.99"), stake=D("5"), first_minute=15, minute=65, matches=11, position=None),
             texts.stop_message(position=None, selling=False), texts.stop_message(position=MATCH, selling=True))]
     if option == "withdrawal":
         return [texts.withdrawal_message("Wirex", D("102"), arrived=False),

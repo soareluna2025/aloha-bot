@@ -4,6 +4,7 @@ import unittest
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from backend.app.live_trading import parse_order_fill, plan_limit_entry
 from backend.app.live_worker import LiveTradingEngine, _entry_rank
@@ -188,6 +189,26 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.set_match(minute=70)
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+
+    async def test_match_under_the_first_minute_is_bought_only_from_that_minute(self):
+        engine = self.start()
+        self.set_match(minute=14)
+        await self.scan(engine)
+        self.assertEqual((self.sdk.post_calls, engine.last_entry_decisions["1001"]["reason"]), ([], "minute_too_early"))
+        self.set_match(minute=15)
+        await self.scan(engine)
+        self.assertEqual([call["side"] for call in self.sdk.post_calls], ["BUY"])
+        self.db.update_bot_settings(85, self.stamp, min_minute=16)   # moved over the match: its order goes out
+        await self.scan(engine)
+        self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["minute_too_early"]))
+
+    async def test_first_minute_is_checked_again_right_before_the_order(self):
+        engine = self.start()
+        self.set_match(minute=14)
+        engine._match_blocker = lambda match, now: None
+        with patch("backend.app.live_worker.plan_limit_entry", side_effect=lambda match, *rest: plan_limit_entry({**match, "minute": 20}, *rest)):
+            await self.scan(engine)
+        self.assertEqual(self.sdk.post_calls, [])
 
     async def test_connection_alert_only_after_a_minute_of_failures(self):
         from unittest.mock import patch
@@ -693,7 +714,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
 
 class LimitPlanningTests(unittest.TestCase):
     settings = {"max_buy_price_cents_x100": 9000, "stake_mode": "fixed",
-                "stake_amount_usdc": 10, "exclude_minute": 70}
+                "stake_amount_usdc": 10, "exclude_minute": 70, "min_minute": 15}
 
     def plan(self, ask, minute=20, stake=10, fee_info=..., score=None, cards=None, **settings):
         stamp = "2026-12-21T10:00:00Z"

@@ -1199,9 +1199,10 @@ class LiveTradingEngine:
 
     def _match_blocker(self, match: dict[str, Any], now: datetime) -> str | None:
         """The match-only entry rules; None means its market is worth reading."""
+        settings = self.database.get_bot_settings()
         decision = evaluate_entry_candidate(
-            match, None, now,
-            max_live_minute=int(self.database.get_bot_settings()["exclude_minute"]))
+            match, None, now, max_live_minute=int(settings["exclude_minute"]),
+            min_live_minute=int(settings["min_minute"]))
         return self.score_blocker(match) if decision.reason == "market_data_missing" else decision.reason
 
     def _may_attempt(self, key: str, now: datetime) -> bool:
@@ -1229,8 +1230,11 @@ class LiveTradingEngine:
                 return "goal"
             if int(cards["home_red"]) or int(cards["away_red"]):
                 return "red_card"
-            if match_minute(match) >= int(self.database.get_bot_settings()["exclude_minute"]):
+            settings = self.database.get_bot_settings()
+            if match_minute(match) >= int(settings["exclude_minute"]):
                 return "minute_limit"
+            if match_minute(match) < int(settings["min_minute"]):  # the first minute was moved up meanwhile
+                return "minute_too_early"
             updated = datetime.fromisoformat(str(match["updated_at_utc"]).replace("Z", "+00:00"))
             if (now - updated).total_seconds() > max(RESTING_BUY_MAX_DATA_AGE_SECONDS, match_max_age(match)):
                 return "match_data_stale"

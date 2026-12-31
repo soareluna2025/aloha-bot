@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS bot_settings (
         CHECK (stake_amount_usdc BETWEEN 1 AND 5000),
     exclude_minute INTEGER NOT NULL DEFAULT 70
         CHECK (exclude_minute BETWEEN 1 AND 90),
+    min_minute INTEGER NOT NULL DEFAULT 15
+        CHECK (min_minute BETWEEN 1 AND 60),
     updated_at_utc TEXT NOT NULL
 );
 INSERT OR IGNORE INTO bot_settings (id, max_buy_price_cents, updated_at_utc)
@@ -274,6 +276,10 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN stake_amount_usdc INTEGER NOT NULL DEFAULT 100 CHECK (stake_amount_usdc BETWEEN 1 AND 5000)")
             if "exclude_minute" not in settings_columns:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN exclude_minute INTEGER NOT NULL DEFAULT 70 CHECK (exclude_minute BETWEEN 1 AND 90)")
+            if "min_minute" not in settings_columns:
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN min_minute INTEGER NOT NULL DEFAULT 15 CHECK (min_minute BETWEEN 1 AND 60)")
+                # Always under the last minute, also when that one is already set very low.
+                conn.execute("UPDATE bot_settings SET min_minute=MIN(15,MAX(1,exclude_minute-1)) WHERE id=1")
             position_columns = {row["name"] for row in conn.execute("PRAGMA table_info(live_position_metadata)").fetchall()}
             if "adjusted_shares" not in position_columns:
                 # Shares that left the wallet without a trade the bot could read.
@@ -1582,15 +1588,15 @@ class Database:
                         started.astimezone(timezone.utc) - updated.astimezone(timezone.utc)
                     ).total_seconds()
                     from .paper import match_max_age, match_under_way
-                    minute_limit = int(conn.execute(
-                        "SELECT exclude_minute FROM bot_settings WHERE id=1").fetchone()[0])
+                    first_minute, minute_limit = conn.execute(
+                        "SELECT min_minute,exclude_minute FROM bot_settings WHERE id=1").fetchone()
                     valid_snapshot = (
                         source_id == str(snapshot["match_id"])
                         and bool(source_id) and fixture_id == source_id
                         and match_under_way(match)
                         and home_score == 0 and away_score == 0
                         and home_red == 0 and away_red == 0
-                        and 0 <= minute < minute_limit
+                        and first_minute <= minute < minute_limit
                         and -5 <= age_seconds <= match_max_age(match)
                     )
                 except (KeyError, TypeError, ValueError, AttributeError):
@@ -1598,7 +1604,7 @@ class Database:
                 if not valid_snapshot:
                     raise RuntimeError(
                         "LIVE BUY blocked because the latest match is no longer 0-0, "
-                        "red-card-free, before the exclusion minute, live, and fresh"
+                        "red-card-free, inside the chosen minutes, live, and fresh"
                     )
             if side == "SELL" and live_state not in {"running", "stopping"}:
                 raise RuntimeError("LIVE SELL blocked because the engine is stopped")
@@ -1982,7 +1988,7 @@ class Database:
             row = conn.execute(
                 """SELECT max_buy_price_cents,max_buy_price_cents_x100,
                           min_sell_price_cents_x100,stake_mode,stake_amount_usdc,exclude_minute,
-                          updated_at_utc
+                          min_minute,updated_at_utc
                    FROM bot_settings WHERE id=1"""
             ).fetchone()
         if row is None:
@@ -1990,7 +1996,7 @@ class Database:
                 "max_buy_price_cents": 85, "max_buy_price_cents_x100": 8500,
                 "max_buy_price_cents_exact": "85.00",
                 "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00",
-                "stake_mode": "fixed", "stake_amount_usdc": 100, "exclude_minute": 70,
+                "stake_mode": "fixed", "stake_amount_usdc": 100, "exclude_minute": 70, "min_minute": 15,
                 "updated_at_utc": None,
             }
         buy_x100 = int(row["max_buy_price_cents_x100"])
@@ -2005,6 +2011,7 @@ class Database:
             "stake_mode": str(row["stake_mode"]),
             "stake_amount_usdc": int(row["stake_amount_usdc"]),
             "exclude_minute": int(row["exclude_minute"]),
+            "min_minute": int(row["min_minute"]),
             "updated_at_utc": row["updated_at_utc"],
         }
 
@@ -2014,6 +2021,7 @@ class Database:
         max_buy_price_cents_x100: int | None = None,
         min_sell_price_cents_x100: int | None = None,
         exclude_minute: int | None = None,
+        min_minute: int | None = None,
     ) -> dict[str, Any]:
         if max_buy_price_cents_x100 is None:
             if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
@@ -2036,13 +2044,18 @@ class Database:
         minute_limit = current["exclude_minute"] if exclude_minute is None else exclude_minute
         if isinstance(minute_limit, bool) or not isinstance(minute_limit, int) or not 1 <= minute_limit <= 90:
             raise ValueError("exclude_minute must be an integer between 1 and 90.")
+        first_minute = current["min_minute"] if min_minute is None else min_minute
+        if isinstance(first_minute, bool) or not isinstance(first_minute, int) or not 1 <= first_minute <= 60:
+            raise ValueError("min_minute must be an integer between 1 and 60.")
+        if (exclude_minute is not None or min_minute is not None) and first_minute >= minute_limit:
+            raise ValueError("min_minute must be lower than exclude_minute.")
         legacy_buy = max_buy_x100 // 100
         with self.connection() as conn:
             conn.execute(
                 """UPDATE bot_settings SET max_buy_price_cents=?,max_buy_price_cents_x100=?,
                    min_sell_price_cents_x100=?,stake_mode=?,stake_amount_usdc=?,
-                   exclude_minute=?,updated_at_utc=? WHERE id=1""",
-                (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, minute_limit, updated_at_utc),
+                   exclude_minute=?,min_minute=?,updated_at_utc=? WHERE id=1""",
+                (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, minute_limit, first_minute, updated_at_utc),
             )
             if minute_limit != current["exclude_minute"]:
                 self._apply_exclude_minute(conn, minute_limit, updated_at_utc)
@@ -2055,6 +2068,7 @@ class Database:
                 "stake_mode": mode,
                 "stake_amount_usdc": amount,
                 "exclude_minute": minute_limit,
+                "min_minute": first_minute,
             }
             conn.execute(
                 "INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",

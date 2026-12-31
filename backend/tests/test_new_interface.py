@@ -58,6 +58,12 @@ class NewInterfaceTests(unittest.TestCase):
         # A tap never starts the bot: only the finished slide, or the keyboard after a question.
         self.assertIn("button === start && !slid && (event.detail > 0 || !window.confirm(", script)
 
+    def test_the_first_minute_has_its_own_control_next_to_the_last_one(self):
+        self.assertLess(self.new.index('data-setting="minMinute"'), self.new.index('data-setting="minute"'))
+        self.assertIn("Cumpără de la minutul", self.new)
+        for page in (self.old, self.new):
+            self.assertIn('id="minMinuteInput" type="number" inputmode="numeric" min="1" max="60"', page)
+
     def test_the_message_of_the_bot_is_shown_inside_the_bar(self):
         script = read("assets/nou/nou.js")
         self.assertIn('class="power-source"><span id="botNote"', self.new)

@@ -723,11 +723,11 @@ async def euro_rate() -> dict[str, Any]:
 
 
 def aloha_rules() -> dict:
-    """What AlohaScan needs to choose the three matches: the sliders (minute, BUY, the ask up to which a BUY
+    """What AlohaScan needs to choose the three matches: the sliders (first and last minute, BUY, the ask up to which a BUY
     is tried) and the match with a bet or an order, which stays apart from the three until the money is out."""
     settings = DB.get_bot_settings()
     buy = int(settings["max_buy_price_cents_x100"]) / 100
-    return {"exclude_minute": int(settings["exclude_minute"]), "buy_cents": buy,
+    return {"exclude_minute": int(settings["exclude_minute"]), "min_minute": int(settings["min_minute"]), "buy_cents": buy,
             "max_entry_cents": buy + float(LIMIT_BUY_TRIGGER_OFFSET * 100),
             "held_match_ids": DB.held_match_ids()}
 
@@ -988,16 +988,21 @@ def update_bot_price_settings(payload: dict) -> dict:
         raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
     if not amount.is_finite() or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
         raise HTTPException(status_code=422, detail="stake_amount_usdc must be an integer from 1 to 5000.")
-    raw_minute = payload.get("exclude_minute", current["exclude_minute"])
-    try:
-        minute = None if isinstance(raw_minute, bool) else Decimal(str(raw_minute))
-    except (InvalidOperation, TypeError, ValueError):
-        minute = None
-    if minute is None or not minute.is_finite() or minute != minute.to_integral_value() or not 1 <= minute <= 90:
-        raise HTTPException(status_code=422, detail="exclude_minute must be an integer from 1 to 90.")
+    minutes = {}
+    for field, last in (("exclude_minute", 90), ("min_minute", 60)):
+        raw_minute = payload.get(field, current[field])
+        try:
+            minute = None if isinstance(raw_minute, bool) else Decimal(str(raw_minute))
+        except (InvalidOperation, TypeError, ValueError):
+            minute = None
+        if minute is None or not minute.is_finite() or minute != minute.to_integral_value() or not 1 <= minute <= last:
+            raise HTTPException(status_code=422, detail=f"{field} must be an integer from 1 to {last}.")
+        minutes[field] = int(minute)
+    if minutes.keys() & payload.keys() and minutes["min_minute"] >= minutes["exclude_minute"]:
+        raise HTTPException(status_code=422, detail="„Cumpără de la minutul” trebuie să fie mai mic decât „Până la minutul”.")
     return DB.update_bot_settings(
         buy_x100 // 100, iso_utc(utc_now()), mode, int(amount),
-        exclude_minute=int(minute),
+        **{field: value for field, value in minutes.items() if field in payload},
         max_buy_price_cents_x100=buy_x100,
         min_sell_price_cents_x100=sell_x100,
     )

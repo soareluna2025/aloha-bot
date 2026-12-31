@@ -14,7 +14,7 @@
   <title>Aloha-Bot</title>
   <script src="/assets/js/alege-interfata.js?v=1"></script>
   <link rel="stylesheet" href="/assets/css/app.css?v=media-v1">
-  <script src="/assets/js/app.js?v=pariu-v1" defer></script>
+  <script src="/assets/js/app.js?v=minute-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
 </head>
 <body>
@@ -100,9 +100,17 @@
       <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
       <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div><button class="buy-price-save" id="saveStakeButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
+    <section class="card buy-price-card minute-card" aria-labelledby="minMinuteTitle">
+      <div class="section-top compact">
+        <h2 id="minMinuteTitle">DE LA MINUTUL</h2>
+        <strong class="buy-price-current" id="minMinuteCurrentValue">15 MIN</strong>
+      </div>
+      <input class="buy-price-slider" id="minMinuteSlider" type="range" min="1" max="60" step="1" value="15">
+      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minMinuteInput" type="number" inputmode="numeric" min="1" max="60" step="1" value="15"><span>min</span></div><button class="buy-price-save" id="saveMinMinuteButton" type="button" disabled>SALVEAZĂ</button></div>
+    </section>
     <section class="card buy-price-card minute-card" aria-labelledby="minuteTitle">
       <div class="section-top compact">
-        <h2 id="minuteTitle">MINUTE</h2>
+        <h2 id="minuteTitle">PÂNĂ LA MINUTUL</h2>
         <strong class="buy-price-current" id="minuteCurrentValue">70 MIN</strong>
       </div>
       <input class="buy-price-slider" id="minuteSlider" type="range" min="1" max="90" step="1" value="70">

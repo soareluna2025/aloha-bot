@@ -29,6 +29,7 @@ def started(database: Any, now: datetime) -> str:
             buy_price=Decimal(settings["max_buy_price_cents_x100"]) / 10000,
             sell_price=Decimal(settings["min_sell_price_cents_x100"]) / 10000,
             stake=Decimal(str(settings["stake_amount_usdc"])) if settings["stake_mode"] == "fixed" else None,
+            first_minute=int(settings["min_minute"]),
             minute=int(settings["exclude_minute"]),
             matches=sum(within_selection_window(item, now) for item in database.eligible_selected_matches()),
             position=str(position["match_name"]) if position else None,

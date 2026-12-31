@@ -6,7 +6,7 @@ from decimal import Decimal
 from backend.app.entry_choice import next_choice
 
 NOW = datetime(2026, 12, 27, 15, 20, tzinfo=timezone.utc)
-SETTINGS = {"max_buy_price_cents_x100": 8800, "exclude_minute": 50}
+SETTINGS = {"max_buy_price_cents_x100": 8800, "exclude_minute": 50, "min_minute": 15}
 
 
 def match(number, average=None, lam=3.0, **changes):
