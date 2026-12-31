@@ -4,6 +4,7 @@ import asyncio
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from backend.app.paper import evaluate_entry_candidate, match_max_age
 from backend.app.score_feed import ScoreFeed, total_goals
@@ -99,6 +100,11 @@ class ScoreFeedTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *_):
                 return False
 
+            async def ping(self):
+                answered = asyncio.get_running_loop().create_future()
+                answered.set_result(0.01)
+                return answered
+
             async def recv(self):
                 if self.frames:
                     return self.frames.pop(0)
@@ -118,6 +124,57 @@ class ScoreFeedTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
+
+    async def run_quiet(self, answers):
+        """A connection that says nothing by itself; the first ``answers`` questions are answered."""
+        opened, asked = [], []
+
+        class Quiet:
+            async def __aenter__(self):
+                opened.append(1)
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def ping(self):
+                asked.append(1)
+                answered = asyncio.get_running_loop().create_future()
+                if len(asked) <= answers:
+                    answered.set_result(0.01)
+                return answered
+
+            async def recv(self):
+                await asyncio.sleep(60)
+
+        feed = ScoreFeed(lambda: [playing()], connect=Quiet, read_event=self.no_event)
+        feed.refresh_slugs()
+        with patch("backend.app.score_feed.ALIVE_SECONDS", 0.12), patch("backend.app.score_feed.ASK_SECONDS", 0.05):
+            task = asyncio.create_task(feed._listen())
+            await asyncio.sleep(0.6)
+            result = len(opened), feed.alive()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return (*result, len(asked))
+
+    async def no_event(self, _slug):
+        return {}
+
+    async def test_a_quiet_connection_that_answers_stays_open(self):
+        opened, alive, asked = await self.run_quiet(1000)
+        self.assertEqual((1, True), (opened, alive))
+        self.assertGreater(asked, 5)
+
+    async def test_a_connection_that_stops_answering_counts_as_down(self):
+        opened, alive, _asked = await self.run_quiet(2)
+        self.assertEqual((1, False), (opened, alive))  # reconnects after a second
+
+    def test_a_goal_is_told_once_at_once(self):
+        told, feed = [], self.feed()
+        feed.on_goal = lambda: told.append(1)
+        for score, count in (("0-0", 0), ("1-0", 1), ("2-0", 1), ("0-0", 1), ("0-1", 2)):
+            feed.on_frame(json.dumps({"slug": SLUG, "live": True, "score": score}))
+            self.assertEqual(count, len(told), score)
 
     def test_match_that_stopped_playing_is_forgotten(self):
         matches = [playing()]

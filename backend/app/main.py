@@ -71,6 +71,7 @@ LIVE_ENGINE = LiveTradingEngine(
     DB, None, TELEGRAM, execution_enabled=_real_order_execution_configured(),
     score_blocker=SCORE_FEED.blocker,
 )
+SCORE_FEED.on_goal = LIVE_ENGINE.wake  # a goal is acted on at once, not at the end of the second
 BOTS_MONEY = bots.Account()
 HEALTH_MONITOR = HealthMonitor(
     DB, money=BOTS_MONEY, account_status=polymarket_account_status,
@@ -781,6 +782,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
 
         previous_match_ids = await asyncio.to_thread(load_ingest_context)
         counts = await asyncio.to_thread(DB.ingest_aloha_matches, normalized, received_at)
+        LIVE_ENGINE.note_scores(normalized)
 
         def record_ingest_heartbeat():
             with DB.connection() as conn:

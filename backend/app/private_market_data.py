@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import re
 import time
 import unicodedata
@@ -591,14 +592,21 @@ def best_ask_display(market: dict[str, Any] | None) -> str:
 
 # --------------------------------------------------------------------------- service
 
+LOGGER = logging.getLogger("uvicorn.error")
 EVENT_CACHE_SECONDS = 60
+# An older list still serves while the new one is read; past this age it is waited for.
+EVENT_CACHE_MAX_SECONDS = 300
+EVENT_RETRY_SECONDS = 5
 
 
 class EventCache:
     """Event discovery is many pages and takes seconds; prices are read separately and never cached."""
 
-    def __init__(self, ttl_seconds: float = EVENT_CACHE_SECONDS, *, timer: Callable[[], float] = time.monotonic):
-        self._ttl, self._timer = ttl_seconds, timer
+    def __init__(self, ttl_seconds: float = EVENT_CACHE_SECONDS, *, timer: Callable[[], float] = time.monotonic,
+                 max_seconds: float = EVENT_CACHE_MAX_SECONDS):
+        self._ttl, self._timer, self._max = ttl_seconds, timer, max_seconds
+        self._refresh: asyncio.Task | None = None
+        self._failed_at: float | None = None
         self._events: list[dict[str, Any]] | None = None
         self._loaded_at = 0.0
         self._lock: asyncio.Lock | None = None
@@ -607,12 +615,34 @@ class EventCache:
     async def get(self, load: Callable[[], Awaitable[list[dict[str, Any]]]]) -> list[dict[str, Any]]:
         loop = asyncio.get_running_loop()
         if self._loop is not loop:
-            self._loop, self._lock = loop, asyncio.Lock()
+            self._loop, self._lock, self._refresh = loop, asyncio.Lock(), None
+        if self._events is not None and self._timer() - self._loaded_at < self._max:
+            if self._timer() - self._loaded_at >= self._ttl:
+                self._refresh_soon(load)
+            return self._events
         async with self._lock:
             if self._events is None or self._timer() - self._loaded_at >= self._ttl:
                 events = await load()
                 self._events, self._loaded_at = events, self._timer()
             return self._events
+
+    def _refresh_soon(self, load: Callable[[], Awaitable[list[dict[str, Any]]]]) -> None:
+        """Read the new list next to the work, so that a purchase never waits for it."""
+        if self._refresh is not None and not self._refresh.done():
+            return
+        if self._failed_at is not None and self._timer() - self._failed_at < EVENT_RETRY_SECONDS:
+            return
+
+        async def refresh() -> None:
+            try:
+                events = await load()
+            except Exception as exc:
+                self._failed_at = self._timer()
+                LOGGER.warning("Polymarket events not refreshed: %s", type(exc).__name__)
+                return
+            self._events, self._loaded_at, self._failed_at = events, self._timer(), None
+
+        self._refresh = asyncio.create_task(refresh(), name="polymarket-events")
 
 
 _SHARED_EVENTS = EventCache()

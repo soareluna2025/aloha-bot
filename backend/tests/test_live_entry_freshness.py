@@ -61,7 +61,39 @@ class FreshnessTests(base_tests.WorkerMarketDataTests):
         self.assertEqual(1, len(calls))
         clock[0] = 61
         await cache.get(load)
+        await asyncio.sleep(0)
         self.assertEqual(2, len(calls))
+
+    async def test_a_new_event_list_is_read_without_waiting_for_it(self):
+        clock, gate, calls = [0.0], asyncio.Event(), []
+        cache = EventCache(60, timer=lambda: clock[0])
+
+        async def load():
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("down")
+            if len(calls) > 2:
+                await gate.wait()
+            return [{"id": len(calls)}]
+
+        first = await cache.get(load)
+        clock[0] = 61
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            self.assertEqual(first, await cache.get(load))   # fails in the background: the old list stays
+            await asyncio.sleep(0.01)
+        self.assertEqual(first, await cache.get(load))
+        await asyncio.sleep(0.01)
+        self.assertEqual(2, len(calls))                      # a short pause after a failure
+        clock[0] = 67
+        for _ in range(3):
+            self.assertEqual(first, await asyncio.wait_for(cache.get(load), 0.2))
+            await asyncio.sleep(0)
+        self.assertEqual(3, len(calls))                      # one reading at a time
+        gate.set()
+        await asyncio.sleep(0.01)
+        self.assertEqual([{"id": 3}], await cache.get(load))
+        clock[0] = 67 + 301
+        self.assertEqual([{"id": 4}], await cache.get(load)) # too old: waited for
 
 
 class RestMismatchTests(unittest.IsolatedAsyncioTestCase):

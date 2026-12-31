@@ -2,7 +2,8 @@
 
 Read-only, no key. The channel speaks only when something changes, so silence is not proof:
 
-* the server pings every 5 s; without any frame for ``ALIVE_SECONDS`` the channel counts as down;
+* the connection is asked every ``ASK_SECONDS`` whether it lives (a WebSocket ping); without an answer
+  or a frame for ``ALIVE_SECONDS`` the channel counts as down;
 * each match is also read once a minute from its public event, which covers what was missed.
 
 Polymarket does not keep the score of every match. ``blocker`` therefore says:
@@ -26,6 +27,8 @@ from .paper import TEMPORARY_LIVE_SOURCE, match_under_way
 SCORE_SOCKET = "wss://sports-api.polymarket.com/ws"
 EVENT_URL = "https://gamma-api.polymarket.com/events/slug/"
 ALIVE_SECONDS = 12.0
+# Quiet minutes are normal (up to 30 s seen on 31.12.2026), so the connection itself is asked whether it lives.
+ASK_SECONDS = 5.0
 EVENT_SECONDS = 60.0
 STEP_SECONDS = 1.0
 RECONNECT_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
@@ -60,7 +63,9 @@ class ScoreFeed:
         connect: Callable[[], Any] = _open_socket,
         read_event: Callable[[str], Awaitable[dict[str, Any]]] = _read_event,
         clock: Callable[[], float] = time.monotonic,
+        on_goal: Callable[[], None] | None = None,
     ) -> None:
+        self.on_goal = on_goal  # called at once when a followed match is no longer 0-0 or has ended
         self._matches, self._connect, self._read_event, self._clock = matches, connect, read_event, clock
         self._slugs: set[str] = set()
         self._state: dict[str, dict[str, Any]] = {}
@@ -86,6 +91,7 @@ class ScoreFeed:
         if slug not in self._slugs:
             return
         state = self._state.setdefault(slug, {"goals": None, "ended": False})
+        blocked = state["ended"] or (state["goals"] or 0) > 0
         goals = total_goals(data.get("score"))
         if goals is not None:
             if goals != state["goals"]:
@@ -97,6 +103,8 @@ class ScoreFeed:
             state["ended"] = False
         if live:
             self._changed[slug] = self._clock()
+        if not blocked and (state["ended"] or (state["goals"] or 0) > 0) and self.on_goal is not None:
+            self.on_goal()
 
     def on_frame(self, frame: Any) -> str | None:
         """One text frame; returns what has to be sent back."""
@@ -150,6 +158,24 @@ class ScoreFeed:
                 LOGGER.exception("Polymarket score follow-up failed")
             await asyncio.sleep(STEP_SECONDS)
 
+    async def _read(self, socket: Any) -> None:
+        while self._slugs:
+            answer = self.on_frame(await socket.recv())
+            if answer is not None:
+                await socket.send(answer)
+
+    async def _ask(self, socket: Any) -> None:
+        """Ask every few seconds whether the connection lives; TimeoutError once it stopped answering."""
+        while self._slugs:
+            answered = await socket.ping()
+            try:
+                await asyncio.wait_for(answered, timeout=ALIVE_SECONDS - ASK_SECONDS)
+                self._heard = self._clock()
+            except asyncio.TimeoutError:
+                if not self.alive():
+                    raise
+            await asyncio.sleep(ASK_SECONDS)
+
     async def _listen(self) -> None:
         failures = 0
         while True:
@@ -159,12 +185,18 @@ class ScoreFeed:
             try:
                 async with self._connect() as socket:
                     LOGGER.info("Polymarket score channel connected")
-                    while self._slugs:
-                        frame = await asyncio.wait_for(socket.recv(), timeout=ALIVE_SECONDS)
-                        failures = 0
-                        answer = self.on_frame(frame)
-                        if answer is not None:
-                            await socket.send(answer)
+                    # The first of the two to end (or to fail) ends the connection.
+                    tasks = [asyncio.create_task(self._read(socket)), asyncio.create_task(self._ask(socket))]
+                    try:
+                        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                        if self._heard is not None:
+                            failures = 0
+                        for task in done:
+                            task.result()
+                    finally:
+                        for task in tasks:
+                            task.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)
             except Exception as exc:
                 LOGGER.warning("Polymarket score channel lost: %s", type(exc).__name__)
                 await asyncio.sleep(RECONNECT_DELAYS[min(failures, len(RECONNECT_DELAYS) - 1)])

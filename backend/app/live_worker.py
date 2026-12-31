@@ -55,6 +55,9 @@ LIVE_SCAN_SECONDS = 1
 RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
 # Pause before re-sending an order for the same match or position after an attempt.
 ORDER_RETRY_SECONDS = 30
+# A resting BUY is pulled for these before anything else in the pass.
+URGENT_CANCEL_REASONS = {"goal", "goal_confirmation_pending", "goal_confirmed_after_grace_period", "red_card",
+                         "match_finished"}
 # How often open positions are compared with the wallet and the account trades.
 POSITION_SYNC_SECONDS = 10
 # Polymarket unreachable: keep trying silently this long before the Telegram alert.
@@ -208,6 +211,7 @@ class LiveTradingEngine:
         self._last_stop_cancel_at: datetime | None = None
         self._last_attempt: dict[str, datetime] = {}
         self._wake_event = asyncio.Event()
+        self._no_longer_clean: set[str] = set()  # matches with a goal or a red card, already told
         # Why the wallet blocks every entry (shown on the dashboard); None when it does not.
         self.wallet_blocker: str | None = None
         self._last_position_sync: datetime | None = None
@@ -500,9 +504,14 @@ class LiveTradingEngine:
             return self._trading_allowed
         self._last_geoblock_check = now
         try:
-            geoblock = await self.geoblock_checker()
-            closed_only = await sdk.get_closed_only_mode()
-            approvals = await sdk.get_trading_approvals_state()
+            # Three independent reads, asked together: this runs right before every BUY.
+            answers = await asyncio.gather(
+                self.geoblock_checker(), sdk.get_closed_only_mode(), sdk.get_trading_approvals_state(),
+                return_exceptions=True)
+            for answer in answers:
+                if isinstance(answer, BaseException):
+                    raise answer
+            geoblock, closed_only, approvals = answers
             fully_approved = _clob_approvals_confirmed(approvals)
             self._geoblock_allowed = (
                 isinstance(geoblock, dict)
@@ -550,6 +559,19 @@ class LiveTradingEngine:
     def wake(self) -> None:
         """Start the next pass now instead of at the end of its second."""
         self._wake_event.set()
+
+    def note_scores(self, matches: list[dict[str, Any]]) -> None:
+        """AlohaScan's news: the first goal or red card of a match starts the next pass now."""
+        for match in matches:
+            source_id = str(match.get("source_match_id") or "")
+            score, cards = match.get("score") or {}, match.get("cards") or {}
+            if any(score.get(side) for side in ("home", "away")) or any(
+                    cards.get(side) for side in ("home_red", "away_red")):
+                if source_id not in self._no_longer_clean:
+                    self._no_longer_clean.add(source_id)
+                    self.wake()
+            else:
+                self._no_longer_clean.discard(source_id)
 
     async def _wait_for_next_cycle(self) -> None:
         try:
@@ -914,6 +936,7 @@ class LiveTradingEngine:
             await self._maybe_buy(sdk, now, now_text)
             return
 
+        await self._pull_buys_after_goal(sdk, now)
         await self._refresh_execution_gate(sdk, now)
         state_after_gate = self._bot_state()
         if state_after_gate == "stopping":
@@ -1444,6 +1467,26 @@ class LiveTradingEngine:
         except Exception:  # a failed note never stops the cancel
             LOGGER.exception("Could not record why the order was cancelled")
 
+    async def _pull_buys_after_goal(self, sdk: Any, now: datetime) -> None:
+        """First thing in a pass: after a goal every second in the market counts."""
+        for order in self._pending_buys():
+            if order.get("exchange_order_id"):
+                reason = self._buy_cancel_reason(order, now)
+                if reason in URGENT_CANCEL_REASONS:
+                    await self._pull_buy(sdk, order, reason, now)
+
+    async def _pull_buy(self, sdk: Any, order: dict[str, Any], reason: str, now: datetime) -> None:
+        order_id = str(order["exchange_order_id"])
+        if not self._may_attempt("cancel:" + order_id, now):
+            return
+        self._note_cancel(order, reason)
+        try:
+            await sdk.cancel_wallet_orders([order_id])
+        except Exception as exc:
+            LOGGER.exception("Could not cancel the resting BUY")
+            self._last_attempt.pop("cancel:" + order_id, None)
+            self._enqueue_error(str(order.get("id")), "cancel_" + type(exc).__name__)
+
     async def _watch_resting_buys(self, sdk: Any, now: datetime) -> None:
         orders = self._pending_buys()
         everyone = {bot["id"]: bot for bot in bots.overview(self.database)} if orders else {}
@@ -1463,15 +1506,8 @@ class LiveTradingEngine:
                 self._moving_buys[bot_id] = str(order.get("match_id") or "")
             else:
                 self._moving_buys.pop(bot_id, None)
-            if reason is None or not self._may_attempt("cancel:" + order_id, now):
-                continue
-            self._note_cancel(order, reason)
-            try:
-                await sdk.cancel_wallet_orders([order_id])
-            except Exception as exc:
-                LOGGER.exception("Could not cancel the resting BUY")
-                self._last_attempt.pop("cancel:" + order_id, None)
-                self._enqueue_error(str(order.get("id")), "cancel_" + type(exc).__name__)
+            if reason is not None:
+                await self._pull_buy(sdk, order, reason, now)
 
     async def _manage_position(
         self, sdk: Any, position: dict[str, Any], *,

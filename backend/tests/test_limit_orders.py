@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from datetime import timedelta
 from decimal import Decimal
@@ -100,6 +101,58 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual(self.sdk.create_calls, [{
             "asset_id": "111", "side": "BUY", "price": "0.85", "size": "117.64", "post_only": True}])
+
+    async def test_a_goal_pulls_the_buy_before_anything_else_in_the_pass(self):
+        engine = self.start()
+        await self.cycle(engine)
+        seen = []
+
+        async def gate(sdk, now, **_):
+            seen.append(list(self.sdk.cancel_calls))
+            return True
+
+        engine._refresh_execution_gate = gate
+        engine.score_blocker = lambda match: "score_not_0_0"
+        await self.cycle(engine)
+        self.assertEqual(1, len(seen[0]))                       # already asked for when the rest began
+        self.assertEqual(1, len(self.sdk.cancel_calls))         # and only once
+        self.assertEqual(1, len(self.sdk.post_calls))
+
+    async def test_first_goal_or_red_card_from_alohascan_wakes_the_engine_once(self):
+        engine = self.start()
+        clean = {"source_match_id": "1", "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0}}
+        goal = {**clean, "score": {"home": 1, "away": 0}}
+        red = {**clean, "source_match_id": "2", "cards": {"home_red": 0, "away_red": 1}}
+        for matches, woken in (([clean], False), ([goal], True), ([goal], False), ([goal, red], True),
+                               ([clean], False), ([goal], True), ([{"source_match_id": "3", "score": None}], False)):
+            engine._wake_event.clear()
+            engine.note_scores(matches)
+            self.assertEqual(woken, engine._wake_event.is_set(), matches)
+
+    async def test_the_three_checks_before_a_buy_run_together_and_still_fail_closed(self):
+        engine, running, most = self.start(), [0], [0]
+
+        def slow(answer):
+            async def read(*_):
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+                await asyncio.sleep(0.01)
+                running[0] -= 1
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return read
+
+        approvals = self.sdk.get_trading_approvals_state
+        engine.geoblock_checker = slow({"blocked": False, "ip": "192.0.2.10"})
+        self.sdk.get_closed_only_mode = slow(False)
+        self.sdk.get_trading_approvals_state = slow(await approvals())
+        self.assertTrue(await engine._refresh_execution_gate(self.sdk, self.now, force=True))
+        self.assertEqual(3, most[0])
+        self.sdk.get_closed_only_mode = slow(True)
+        self.assertFalse(await engine._refresh_execution_gate(self.sdk, self.now, force=True))
+        self.sdk.get_closed_only_mode = slow(RuntimeError("down"))
+        self.assertFalse(await engine._refresh_execution_gate(self.sdk, self.now, force=True))
 
     async def test_full_buy_then_sell_rests_only_when_tick_allows_995(self):
         engine = self.start(min_sell_price_cents_x100=9950)
