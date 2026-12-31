@@ -66,6 +66,8 @@ WALLET_SHORTFALL_READS = 3
 # A signed redemption expires after 600 s (Polymarket SDK). Only later than that, with the shares
 # still in the wallet over several reads, is it certain that it can no longer go through.
 REDEEM_RETRY_AFTER_SECONDS = 900
+HALF_PAYOUT = Decimal("0.5")  # what Polymarket pays for a share of a match without a result
+HALF_CONFIRM_SECONDS = 600
 REDEEM_HELD_READS = 3
 # Without proof either way for this long, the owner is told (again every hour).
 REDEEM_UNPROVEN_ALERT_SECONDS = 1800
@@ -213,6 +215,7 @@ class LiveTradingEngine:
         self._shortfalls: dict[str, tuple[datetime, int]] = {}
         # position id -> reads in a row that still show the shares of an unanswered redemption
         self._redeem_held: dict[str, int] = {}
+        self._half_since: dict[str, datetime] = {}  # position -> since when its market pays half
         # position id -> (refusals in a row, time of the last one, its reason)
         self._refused_sells: dict[str, tuple[int, datetime, str]] = {}
         # (bot id, match id) -> (attempts used, time of the last one) after a rejected BUY
@@ -671,12 +674,18 @@ class LiveTradingEngine:
         """Settle a redemption whose answer was lost. Reads only; the normal flow redeems again."""
         position_id = str(position["id"])
         tx_hash = await find_redeem_transaction(sdk, position)
-        if tx_hash:
-            self._redeem_held.pop(position_id, None)
-            self.database.mark_live_redeem_reconciled(position_id, "redeemed", now_text, tx_hash)
-            return
         since = datetime.fromisoformat(str(position["redeem_updated_at_utc"]).replace("Z", "+00:00"))
         age = (now - since).total_seconds()
+        if tx_hash:
+            self._redeem_held.pop(position_id, None)
+            market_result = await self._market_result(sdk, position)
+            if market_result in {"won", "half"}:
+                self.database.mark_live_redeem_reconciled(
+                    position_id, "redeemed", now_text, tx_hash,
+                    per_share=HALF_PAYOUT if market_result == "half" else Decimal("1"))
+            elif age >= REDEEM_UNPROVEN_ALERT_SECONDS:  # paid, but how much is not known: never guessed
+                self._enqueue_error(position_id, "redeem_unproven")
+            return
         if age < REDEEM_RETRY_AFTER_SECONDS:
             return
         held = Decimal(str(position.get("filled_shares") or "0"))
@@ -737,9 +746,11 @@ class LiveTradingEngine:
             return
         remaining = wallet if wallet >= SHARE_DUST else Decimal("0")
         if remaining == 0:
-            tx_hash = await find_redeem_transaction(sdk, position) if market_result == "won" else None
+            tx_hash = await find_redeem_transaction(sdk, position) if market_result in {"won", "half"} else None
             if tx_hash:
-                self.database.mark_live_redeem_reconciled(position_id, "redeemed", now_text, tx_hash, outside=True)
+                self.database.mark_live_redeem_reconciled(
+                    position_id, "redeemed", now_text, tx_hash, outside=True,
+                    per_share=HALF_PAYOUT if market_result == "half" else Decimal("1"))
                 self._shortfalls.pop(position_id, None)
                 return
             # Never closed without a result: it stays "de verificat" and is asked again at every sync.
@@ -756,7 +767,10 @@ class LiveTradingEngine:
         )
 
     async def _market_result(self, sdk: Any, position: dict[str, Any]) -> str:
-        """"won" or "lost" for a resolved market, "unclear" when it names no winner, else "open"."""
+        """"won", "lost" or "half" for a resolved market, "unclear" for any other price, else "open".
+
+        "half": a match that was not played to the end is paid 50 cents a share, for either side.
+        """
         market = to_plain(await sdk.get_market(id=str(position["market_id"])))
         state = market.get("state") or market
         resolution = market.get("resolution") or market
@@ -767,7 +781,16 @@ class LiveTradingEngine:
         price = Decimal(str(yes)) if yes is not None else None
         if price is not None and price >= Decimal("0.999"):
             return "won"
+        if price is not None and abs(price - HALF_PAYOUT) <= Decimal("0.0001"):
+            return "half"
         return "lost" if price is not None and price <= Decimal("0.001") else "unclear"
+
+    def _half_confirmed(self, position_id: str, market_result: str, now: datetime) -> bool:
+        """Half a dollar must be read the same for a while: it could also be the last price of a market just closed."""
+        if market_result != "half":
+            self._half_since.pop(position_id, None)
+            return False
+        return (now - self._half_since.setdefault(position_id, now)).total_seconds() >= HALF_CONFIRM_SECONDS
 
     async def close(self) -> None:
         self._stop.set()
@@ -1460,10 +1483,13 @@ class LiveTradingEngine:
         orders = [item for item in pending if str(item.get("position_id")) == position_id]
         sells = [item for item in orders if str(item.get("side") or "").upper() == "SELL"]
         market_result = await self._market_result(sdk, position)
+        half_confirmed = self._half_confirmed(position_id, market_result, now)
         if market_result != "open":
             if orders:
                 return  # wait until the exchange has closed our orders
-            if market_result == "won":
+            if market_result == "half" and not half_confirmed:
+                return
+            if market_result in {"won", "half"}:
                 if getattr(sdk, "can_redeem", True) is False:
                     # Leave the position untouched so it is redeemed once the key exists.
                     self._enqueue_error(position_id, "relayer_key_missing_redeem_waiting")
@@ -1481,7 +1507,8 @@ class LiveTradingEngine:
                         position_id, _iso(_utc_now()), type(exc).__name__)
                     self._enqueue_error(position_id, "redeem_outcome_unknown")
                     return
-                self.database.mark_live_redeem_completed(position_id, tx_hash, now_utc)
+                self.database.mark_live_redeem_completed(
+                    position_id, tx_hash, now_utc, per_share=HALF_PAYOUT if market_result == "half" else Decimal("1"))
             elif market_result == "lost":
                 self.database.mark_live_position_lost(position_id, now_utc)
             else:

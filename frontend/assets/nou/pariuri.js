@@ -73,7 +73,7 @@ window.AlohaBets = (() => {
     duel.append(left, element("b", "bet-sum", bet.profit == null ? "deschis" : signed(bet.profit)), right);
     root.append(duel, element("small", "", (bet.at ? hour(bet.at) : "—") + (bet.closedAt ? " → " + endOf(bet) : "")));
     const more = element("span", "bet-more");
-    const end = bet.profit == null ? "Încă deschis" : bet.end === "LOST" ? "Final 0–0, pierdut tot" : bet.end === "REDEEM" ? "Încasat după final" : bet.sales > 1 ? "Vândut în " + bet.sales + " tranșe" : "Vândut";
+    const end = bet.profit == null ? "Încă deschis" : bet.end === "LOST" ? "Final 0–0, pierdut tot" : bet.end === "REDEEM" && bet.profit < 0 ? "Meci anulat, plătit cu 50¢ pe acțiune" : bet.end === "REDEEM" ? "Încasat după final" : bet.sales > 1 ? "Vândut în " + bet.sales + " tranșe" : "Vândut";
     [[bet.cost ? "Cumpărat cu " + plain(bet.cost) : "", bet.fee > 0 ? "taxe " + (bet.fee < 0.01 ? "sub 0,01 $" : plain(bet.fee)) : ""].filter(Boolean).join(" · "), end, bet.bot || "înainte de cei trei boți"]
       .forEach(text => { if (text) more.append(element("span", "", text)); });
     more.hidden = !open; root.append(more);

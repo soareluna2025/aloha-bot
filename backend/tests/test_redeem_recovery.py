@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import unittest
 from datetime import timedelta
+from decimal import Decimal
 
-from backend.app.live_worker import REDEEM_HELD_READS, REDEEM_RETRY_AFTER_SECONDS, _iso, _utc_now
+from backend.app.live_worker import HALF_CONFIRM_SECONDS, REDEEM_HELD_READS, REDEEM_RETRY_AFTER_SECONDS, _iso, _utc_now
 from backend.tests.test_limit_orders import LimitFlowTests, RestingSDK
 
 SHARES = "117.64"
@@ -96,6 +97,68 @@ class RedeemRecoveryTests(unittest.IsolatedAsyncioTestCase):
         engine._sdk, engine._last_position_sync = self.sdk, None
         await engine.sync_while_stopped()
         self.assert_settled_once("0xfirst", calls=1)
+
+    async def buy_then_cancelled_match(self, lost_answers):
+        engine = self.start(min_sell_price_cents_x100=9950)
+        self.sdk.__class__, self.sdk.lost_answers = RedeemSDK, lost_answers
+        await self.cycle(engine)
+        self.sdk.fill("order-1", SHARES)
+        self.sdk.positions = [{"asset_id": "111", "condition_id": "0xcond", "current_size": SHARES}]
+        await self.cycle(engine)
+        self.sdk.market = {"state": {"closed": True}, "resolution": {"resolution_status": "resolved"},
+                           "outcomes": {"yes": {"price": "0.5"}}}
+        for _ in range(3):
+            await self.cycle(engine)
+        # Half a dollar is believed only after it stays the same for a while; no alert and no money until then.
+        self.assertEqual((self.status(), self.sdk.redeem_calls, self.settlements()), (("open", "not_started"), [], []))
+        engine._half_since = {key: since - timedelta(seconds=HALF_CONFIRM_SECONDS) for key, since in engine._half_since.items()}
+        await self.cycle(engine)
+        return engine
+
+    def assert_half_settled_once(self):
+        half = str(Decimal(SHARES) / 2)
+        self.assertEqual(self.status(), ("closed", "redeemed"))
+        self.assertEqual([Decimal(amount) for amount in self.settlements()], [Decimal(half)])
+        self.assertEqual([Decimal(row["amount"]) for row in self.rows("SELECT amount FROM operations WHERE type='REDEEM'")], [Decimal(half)])
+        self.assertEqual([(row["bot_id"], Decimal(row["amount"])) for row in self.rows(
+            "SELECT bot_id,amount FROM bot_ledger WHERE amount LIKE '58.82%'")], [("A", Decimal(half))])  # back to its own bot
+        messages = self.rows("SELECT message FROM telegram_outbox WHERE event_id LIKE 'live-redeem:v1:%'")
+        self.assertEqual(len(messages), 1)
+        self.assertIn("MECI ANULAT", messages[0]["message"])
+        self.assertEqual(self.db.live_open_positions(), [])
+
+    async def test_a_cancelled_match_is_paid_half_and_the_bot_is_free_again(self):
+        engine = await self.buy_then_cancelled_match(0)
+        self.assert_half_settled_once()
+        await self.cycle(engine)
+        self.assertEqual(len(self.sdk.redeem_calls), 1)
+        self.assertFalse(any("market_resolved_without_clear_winner" in event for event, _ in self.telegram.messages))
+
+    async def test_a_cancelled_match_whose_answer_was_lost_is_still_booked_at_half(self):
+        engine = await self.buy_then_cancelled_match(1)
+        self.assertEqual((self.status(), self.settlements()), (("open", "reconciliation_required"), []))
+        self.sdk.redeemed, self.sdk.positions = True, []
+        self.sdk.market["outcomes"]["yes"]["price"] = None   # the result cannot be read now: no amount is guessed
+        await self.cycle(engine)
+        self.assertEqual((self.status(), self.settlements()), (("open", "reconciliation_required"), []))
+        self.sdk.market["outcomes"]["yes"]["price"] = "0.5"
+        for _ in range(3):
+            await self.cycle(engine)
+        self.assert_half_settled_once()
+        self.assertEqual(len(self.sdk.redeem_calls), 1)
+
+    async def test_any_other_price_is_never_paid_or_closed(self):
+        engine = self.start(min_sell_price_cents_x100=9950)
+        self.sdk.__class__, self.sdk.lost_answers = RedeemSDK, 0
+        await self.cycle(engine)
+        self.sdk.fill("order-1", SHARES)
+        self.sdk.positions = [{"asset_id": "111", "condition_id": "0xcond", "current_size": SHARES}]
+        await self.cycle(engine)
+        for price in ("0.45", "0.51", "0.98", None):
+            self.sdk.market = {"state": {"closed": True}, "resolution": {"resolution_status": "resolved"}, "outcomes": {"yes": {"price": price}}}
+            await self.cycle(engine)
+            self.assertEqual(engine._half_since, {})
+        self.assertEqual((self.status(), self.sdk.redeem_calls, self.settlements()), (("open", "not_started"), [], []))
 
     async def test_no_second_redemption_while_the_first_can_still_go_through(self):
         engine = await self.lose_the_answer()

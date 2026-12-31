@@ -247,6 +247,14 @@ def position_won(name: str, payout: Decimal, invested: Decimal, sold_net: Decima
         balance_line(payout, expected_balance) + f"\nOra {clock(at_utc)}")
 
 
+def position_half(name: str, payout: Decimal, invested: Decimal, sold_net: Decimal, at_utc: str,
+                  expected_balance: Decimal | None = None, bot: str | None = None) -> str:
+    return _lines(f"↩️ <b>{who(bot, 'MECI ANULAT')}</b>", _bold_match(name),
+                  f"Rezultat: <b>{_total_result(payout + sold_net - invested, invested)}</b>",
+                  f"Polymarket a plătit 50¢ pe acțiune: {money(payout)}") + (
+        balance_line(payout, expected_balance) + f"\nOra {clock(at_utc)}")
+
+
 def position_lost(name: str, invested: Decimal, sold_net: Decimal, at_utc: str, bot: str | None = None) -> str:
     return _lines(f"🔻 <b>{who(bot, 'POZIȚIE PIERDUTĂ')}</b>", _bold_match(name),
                   f"Rezultat: <b>{_total_result(sold_net - invested, invested)}</b>",

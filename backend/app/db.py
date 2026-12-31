@@ -1184,8 +1184,10 @@ class Database:
             )
 
     def mark_live_redeem_completed(
-        self, position_id: str, tx_hash: str, completed_at_utc: str,
+        self, position_id: str, tx_hash: str, completed_at_utc: str, *, per_share: Decimal = Decimal("1"),
     ) -> None:
+        if per_share not in (Decimal("1"), Decimal("0.5")):
+            raise ValueError("a share is paid either one dollar or half a dollar")
         if not position_id or not tx_hash or not completed_at_utc:
             raise ValueError("LIVE redemption transaction hash and timestamp are required")
         with self.connection() as conn:
@@ -1203,7 +1205,7 @@ class Database:
             ).fetchone()
             if position is None:
                 raise ValueError("LIVE redemption position is missing")
-            payout = Decimal(str(position["filled_shares"] or "0"))
+            payout = Decimal(str(position["filled_shares"] or "0")) * per_share
             conn.execute(
                 """UPDATE live_position_metadata SET redeem_status='redeemed',
                    redeem_tx_hash=?,updated_at_utc=? WHERE position_id=?""",
@@ -1237,7 +1239,7 @@ class Database:
                    (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
                    VALUES (?,?, 'pending',0,?,?)""",
                 (f"live-redeem:v1:{position_id}",
-                 self._position_end_message(conn, position_id, payout, completed_at_utc),
+                 self._position_end_message(conn, position_id, payout, completed_at_utc, half=per_share < 1),
                  completed_at_utc, completed_at_utc),
             )
 
@@ -1261,12 +1263,14 @@ class Database:
 
     def mark_live_redeem_reconciled(
         self, position_id: str, outcome: str, reconciled_at_utc: str,
-        tx_hash: str | None = None, *, outside: bool = False,
+        tx_hash: str | None = None, *, outside: bool = False, per_share: Decimal = Decimal("1"),
     ) -> None:
         """Resolve an ambiguous relayer result only after external proof.
 
         ``outside``: the owner redeemed the position without the bot, so none was in progress.
         """
+        if per_share not in (Decimal("1"), Decimal("0.5")):
+            raise ValueError("a share is paid either one dollar or half a dollar")
         if outcome not in {"redeemed", "not_started", "lost"}:
             raise ValueError("invalid LIVE redemption reconciliation outcome")
         if not position_id or not reconciled_at_utc or (outcome == "redeemed" and not tx_hash):
@@ -1293,7 +1297,7 @@ class Database:
                     (reconciled_at_utc, reconciled_at_utc, position_id),
                 )
                 if outcome == "redeemed":
-                    payout = Decimal(str(position["filled_shares"] or "0"))
+                    payout = Decimal(str(position["filled_shares"] or "0")) * per_share
                     conn.execute(
                         """INSERT OR IGNORE INTO capital_ledger
                            (event_type,amount,currency,external_ref,created_at_utc)
@@ -1324,7 +1328,7 @@ class Database:
                        (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc)
                        VALUES (?,?, 'pending',0,?,?)""",
                     (f"live-redeem:v1:{position_id}",
-                     self._position_end_message(conn, position_id, payout, reconciled_at_utc),
+                     self._position_end_message(conn, position_id, payout, reconciled_at_utc, half=per_share < 1),
                      reconciled_at_utc, reconciled_at_utc),
                 )
 
@@ -1707,9 +1711,9 @@ class Database:
 
     @staticmethod
     def _position_end_message(
-        conn: sqlite3.Connection, position_id: str, payout: Decimal | None, at_utc: str,
+        conn: sqlite3.Connection, position_id: str, payout: Decimal | None, at_utc: str, *, half: bool = False,
     ) -> str:
-        """Won (with the payout) or lost (None): the result of the whole position."""
+        """Won (with the payout), paid half or lost (None): the result of the whole position."""
         row = conn.execute(
             """SELECT p.match_name,m.original_invested,m.sell_proceeds,m.sell_fees FROM positions p
                JOIN live_position_metadata m ON m.position_id=p.id WHERE p.id=?""", (position_id,),
@@ -1719,7 +1723,7 @@ class Database:
         name, bot = str(row["match_name"] or "Meci"), Database._bot_name(conn, position_id)
         if payout is None:
             return telegram_texts.position_lost(name, invested, proceeds - fees, at_utc, bot)
-        return telegram_texts.position_won(
+        return (telegram_texts.position_half if half else telegram_texts.position_won)(
             name, payout, invested, proceeds - fees, at_utc, Database._expected_balance(conn), bot)
 
     def bot_name_for(self, identity: str) -> str | None:

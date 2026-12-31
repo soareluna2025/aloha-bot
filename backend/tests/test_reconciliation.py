@@ -283,7 +283,7 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
             row["operations"] = [tuple(item) for item in conn.execute(
                 "SELECT type,amount FROM operations WHERE type IN ('LOST','REDEEM')")]
             row["messages"] = [item["message"] for item in conn.execute(
-                "SELECT message FROM telegram_outbox WHERE message LIKE '%POZIȚIE%'")]
+                "SELECT message FROM telegram_outbox WHERE message LIKE '%POZIȚIE%' OR message LIKE '%MECI ANULAT%'")]
             row["settled"] = [item["amount"] for item in conn.execute(
                 "SELECT amount FROM capital_ledger WHERE event_type='settlement'")]
         return row
@@ -313,6 +313,16 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
                          ("closed", "redeemed", [("REDEEM", "8.81")], ["8.81"]))
         self.assertIn("POZIȚIE CÂȘTIGATĂ", saved["messages"][0])
         self.assertEqual(self.sdk.redeemed, [])
+
+    async def test_a_cancelled_match_redeemed_by_hand_is_booked_at_half(self):
+        self.sdk.resolve("0.5")
+        self.sdk.redeems = [{"type": "REDEEM", "transaction_hash": "0xhand", "condition_id": "c", "amount": "4.405",
+                             "timestamp": iso(self.now)}]
+        await self.gone()
+        saved = self.saved()
+        self.assertEqual((saved["status"], saved["redeem_status"], saved["operations"], saved["settled"]),
+                         ("closed", "redeemed", [("REDEEM", "4.405")], ["4.405"]))
+        self.assertIn("MECI ANULAT", saved["messages"][0])
 
     async def test_unknown_result_is_to_verify_and_never_closed(self):
         for market in (("open", None), ("1", "resolved"), ("0.5", "resolved"), ("0", "proposed")):   # won, but no redemption found
