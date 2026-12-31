@@ -41,6 +41,7 @@ class NextChoiceTests(unittest.TestCase):
         self.assertIsNone(choose([match(1, 0), match(2, None), match(3, 9, action=None), match(4, 9, action={"average": 0.9})]))
         self.assertEqual([action_blocker(match(1, points)) for points in (None, 0, 3)], ["action_collecting", "no_action_now", None])
         self.assertEqual(action_blocker(match(1, action=None)), "action_missing")
+        self.assertEqual(action_blocker(match(1, action={"average": 0.9, "points": 30})), "action_not_sent")
 
     def test_same_order_as_in_alohascan_on_the_same_data(self):
         cases = json.loads(Path(__file__).with_name("clasament_cazuri.json").read_text(encoding="utf-8"))

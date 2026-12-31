@@ -28,6 +28,7 @@ _REASONS = {
     "minute_limit_reached": "a trecut de minutul setat",
     "minute_too_early": "așteaptă minutul de la care cumpără",
     "action_missing": "nu are statistici live",
+    "action_not_sent": "AlohaScan nu trimite încă acțiunea din ultimele 10 minute",
     "action_collecting": "se adună date pentru ultimele 10 minute",
     "no_action_now": "fără acțiune acum",
     "waiting_for_second_match": "așteaptă al doilea meci",
@@ -101,7 +102,7 @@ def bot_note(
         if reason in ("match_not_live",):
             return 2
         return 1 if reason in ("score_not_0_0", "red_card_present", "minute_limit_reached", "minute_too_early",
-                               "action_missing", "action_collecting", "no_action_now") else 0
+                               "action_missing", "action_not_sent", "action_collecting", "no_action_now") else 0
 
     # Equally close: the one the bot takes first.
     match = min(matches, key=lambda item: (closeness(item), *entry_rank(item)))

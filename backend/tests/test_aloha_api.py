@@ -57,6 +57,22 @@ class AlohaIngestionApiTests(unittest.TestCase):
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
 
+    def test_old_and_new_alohascan_are_both_accepted_but_only_the_new_data_can_buy(self):
+        """An old AlohaScan sends the average only: its matches are taken, but never bought by the old rule."""
+        from backend.app.main import LIVE_ENGINE
+        headers, now = {"Authorization": "Bearer test-only-secret"}, datetime.now(timezone.utc)
+        old = {"average": 0.44, "points": 14, "shots_on_target": 3, "other_shots": 3, "corners": 2}
+        for number, (action, reason) in enumerate(((old, "action_not_sent"), ({**old, "last10": 7, "played": 32}, None), ({**old, "last10": None, "played": 32}, "action_collecting"),
+                                                   ({**old, "last10": 0, "played": 32}, "no_action_now"), (old, "action_not_sent"), (None, "action_missing"))):
+            stamp = (now + timedelta(seconds=number)).isoformat()
+            match = {**PAYLOAD["matches"][0], "kickoff_utc": now.isoformat(), "updated_at_utc": stamp, "action": action}
+            answer = self.client.post("/api/v1/integration/aloha/matches", headers=headers,
+                                      json={**PAYLOAD, "sent_at_utc": stamp, "matches": [match]})
+            self.assertEqual(answer.status_code, 200, answer.text)
+            self.assertIsInstance(answer.json()["min_minute"], int)   # how AlohaScan learns that this bot knows the new fields
+            saved = DB.eligible_selected_matches()[0]
+            self.assertEqual(LIVE_ENGINE._match_blocker(saved, now + timedelta(seconds=number)), reason)
+
     def test_requires_bearer_token(self):
         response = self.client.post("/api/v1/integration/aloha/matches", json=PAYLOAD)
         self.assertEqual(response.status_code, 401)

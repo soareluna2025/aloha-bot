@@ -32,6 +32,8 @@ def action_blocker(match: dict[str, Any]) -> str | None:
     """Why the action of a match does not allow a BUY; None means it was active in the last 10 played minutes."""
     if not isinstance(match.get("action"), dict):
         return "action_missing"
+    if "last10" not in match["action"]:  # an AlohaScan that does not know the last 10 minutes yet
+        return "action_not_sent"
     points = last_points(match)
     if points is None:
         return "action_collecting"
