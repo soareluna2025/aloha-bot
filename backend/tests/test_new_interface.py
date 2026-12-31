@@ -114,6 +114,31 @@ class NewInterfaceTests(unittest.TestCase):
         self.assertIn('@app.put("/api/v1/bots/{bot_id}"', server)
         self.assertIn('@app.post("/api/v1/bots/{bot_id}/money"', server)
 
+    def test_a_tap_on_the_ring_of_a_bot_only_opens_its_details(self):
+        script, drawing = read("assets/nou/boti.js"), read("assets/nou/fire.js")
+        ring = script[script.index("  function makeRing("):script.index("  // The sheet of one bot")]
+        self.assertIn("() => openSheet(id, root)", ring)
+        sheet = script[script.index("  // The sheet of one bot"):script.index("  // \"1.234,50\"")]
+        for text in (ring, sheet, drawing):
+            for word in ("send(", "fetch(", "/api/", "WebSocket"):
+                self.assertNotIn(word, text)
+        # The second half of a double tap never reaches the switch under the finger.
+        self.assertIn('Date.now() - openedAt < 500) { event.preventDefault(); event.stopPropagation(); }', sheet)
+
+    def test_everything_the_cards_told_is_still_told_on_a_phone(self):
+        script = read("assets/nou/boti.js")
+        self.assertIn("sheet = makeCard(id)", script)  # the same card, with its switch, its match and its prices
+        self.assertIn("drawCard(sheet, bot)", script)
+        for item in ("sheetFree", "sheetIn", "sheetStake", "botProblems", "lastBets", "homeMatchName"):
+            self.assertIn(item, ids(self.new))
+        self.assertLess(self.new.index("fire.js"), self.new.index("boti.js"))
+
+    def test_the_strands_rest_while_nothing_happens(self):
+        drawing = read("assets/nou/fire.js")
+        self.assertIn("if (plays.size && canvas.offsetParent) running = window.requestAnimationFrame(frame);", drawing)
+        self.assertEqual(drawing.count("requestAnimationFrame("), 2)
+        self.assertIn("if (!calm.matches && canvas.offsetParent)", drawing)
+
     def test_the_common_stake_is_gone_from_both_pages(self):
         for text in (self.old, self.new, read("assets/js/app.js"), read("assets/nou/nou.js")):
             self.assertNotIn("stakeSlider", text)
@@ -157,6 +182,9 @@ class NewInterfaceTests(unittest.TestCase):
         sale, purchase = bets[0]["lines"]
         self.assertEqual((sale["when"], sale["fee"]), ("31 dec., 00:20", 0.03))
         self.assertEqual((purchase["times"], purchase["amount"], purchase["fee"]), (2, 20, 0.05))
+        # "Azi" on the first tab goes by the moment the money came back or was lost.
+        self.assertEqual([bet["closedAt"] for bet in bets],
+                         ["2026-12-30T23:20:00Z", "2026-12-30T21:00:00Z", "2026-12-30T22:58:00Z"])
         # A line of another day than the bet shows its date too.
         self.assertIn('(date === bet.day ? "" : date + " ") + hour', script)
 

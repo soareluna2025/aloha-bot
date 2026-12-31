@@ -214,47 +214,23 @@
     return { cards, live, next };
   }
 
-  // Makes "copy" identical to "source" and touches only what differs, so logos and the pulsing dot never restart.
-  function mirror(source, copy) {
-    if (source.nodeType !== 1) { if (copy.nodeValue !== source.nodeValue) copy.nodeValue = source.nodeValue; return; }
-    Array.from(copy.attributes).forEach(({ name }) => { if (!source.hasAttribute(name)) copy.removeAttribute(name); });
-    Array.from(source.attributes).forEach(({ name, value }) => {
-      const wanted = name === "class" ? value.split(/\s+/).filter(item => item !== "is-away").join(" ") : value;
-      if (copy.getAttribute(name) !== wanted) copy.setAttribute(name, wanted);
-    });
-    const from = Array.from(source.childNodes), to = Array.from(copy.childNodes);
-    from.forEach((node, index) => {
-      if (!to[index]) copy.append(node.cloneNode(true));
-      else if (to[index].nodeName !== node.nodeName) to[index].replaceWith(node.cloneNode(true));
-      else mirror(node, to[index]);
-    });
-    to.slice(from.length).forEach(node => node.remove());
-  }
-
-  // The first tab, under the bots: the match that is taken next (the green one). The bets are on the cards of the bots.
-  let homeSource = null;
+  // The first tab, under the bots: the match that is taken next (the green one), in one line.
   function homeMatch({ live, next }) {
     const byKickoff = next.slice().sort((a, b) =>
       Number(a.querySelector(".match-countdown").dataset.kickoff || Infinity) - Number(b.querySelector(".match-countdown").dataset.kickoff || Infinity));
-    const choice = live.find(item => item.classList.contains("is-choice"));
-    const card = homeSource = choice || live[0] || byKickoff[0] || null;
-    const root = $("homeMatchCard"), copy = root.firstElementChild;
-    const label = $("homeMatchLabel");
-    put(label, choice ? "Urmează să parieze" : live[0] ? "Primul din clasament" : "Următorul meci");
-    label.classList.toggle("is-choice", Boolean(choice));
-    show($("homeMatchNone"), !card);
-    if (!card) { if (copy) copy.remove(); return; }
-    if (copy && copy.dataset.matchId === card.dataset.matchId) { mirror(card, copy); return; }
-    const fresh = card.cloneNode(true);
-    fresh.classList.remove("is-away");
-    root.replaceChildren(fresh);
+    const choice = live.find(item => item.classList.contains("is-choice")), card = choice || live[0] || byKickoff[0] || null;
+    const text = selector => { const node = card && card.querySelector(selector); return node ? node.textContent.trim() : ""; };
+    put($("homeMatchLabel"), choice ? "Urmează să parieze" : live[0] ? "Primul din clasament" : "Următorul meci");
+    $("homeMatchLabel").classList.toggle("is-choice", Boolean(choice));
+    put($("homeMatchName"), card ? teamName(card, "home") + " – " + teamName(card, "away") : "Niciun meci live acum");
+    const points = text(".match-average"), told = text(".min-val") || text(".match-countdown"), minute = /(\d+(?:\+\d+)?)'/.exec(told);
+    const info = !card ? "" : !live.includes(card) ? [text(".match-date-day"), text(".match-date-time")].filter(Boolean).join(", ") :
+      [minute ? "minutul " + minute[1] : told, /^\d+$/.test(points) ? points + (points === "1" ? " punct" : " puncte") + " în ultimele 10 minute" : ""].filter(Boolean).join(" · ");
+    put($("homeMatchInfo"), info); show($("homeMatchInfo"), Boolean(info));
+    const price = card && live.includes(card) ? card.querySelector(".match-price") : null;
+    put($("homeMatchPrice"), price ? price.textContent.trim() : "");
+    $("homeMatchPrice").classList.toggle("is-hit", Boolean(price) && price.classList.contains("is-hit"));
   }
-  // Logos on a hidden tab are not loaded, so a broken one is noticed here first; the original then shows the initials.
-  $("homeMatchCard").addEventListener("error", event => {
-    const side = event.target.closest(".match-side"), name = side && (side.classList.contains("home") ? "home" : "away");
-    const logo = name && homeSource && homeSource.querySelector("." + name + " .match-team-logo");
-    if (logo && !logo.hidden && logo.getAttribute("src") === event.target.getAttribute("src")) logo.dispatchEvent(new Event("error"));
-  }, true);
 
   function withdrawal() {
     const [, reserve, hours, wallet] = $("withdrawalSummary").textContent.split(" · ");
@@ -341,12 +317,28 @@
       if (!bets.has(name)) bets.set(name, { name, bot, profit: null, lines: new Map() });
       const bet = bets.get(name), bought = kind === "Cumpărare";
       if (bought || !bet.bought) Object.assign(bet, { bought, at, day: when.split(",")[0] });
-      if (gain != null) bet.profit = (bet.profit || 0) + gain;
+      if (gain != null) { bet.profit = (bet.profit || 0) + gain; bet.closedAt = bet.closedAt || at; }
       const line = bet.lines.get(kind) || { kind, when, times: 0, amount: 0, fee: 0 };
       line.times += 1; line.amount += amount; line.fee += fee;
       bet.lines.set(kind, line);
     });
     return Array.from(bets.values()).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  }
+
+  // First tab: the last bets that ended, the newest on the right, and what today brought, with the fees.
+  let endedBets = [];
+  function lastBets() {
+    const byEnd = endedBets.slice().sort((a, b) => a.closedAt < b.closedAt ? -1 : a.closedAt > b.closedAt ? 1 : 0), shown = byEnd.slice(-8);
+    const today = byEnd.filter(bet => dayOf(bet.closedAt) === dayOf(Date.now())).reduce((sum, bet) => sum + bet.profit, 0);
+    const key = shown.map(bet => bet.profit > 0 ? "w" : bet.profit < 0 ? "l" : "z").join("");
+    show($("lastBets"), shown.length > 0);
+    if ($("lastDots").dataset.key !== key) {
+      $("lastDots").dataset.key = key;
+      $("lastDots").replaceChildren(...Array.from(key, one => element("i", "is-" + one)));
+    }
+    put($("lastToday"), dollars(today)); tone($("lastToday"), today);
+    const won = key.split("w").length - 1, spoken = "Ultimele " + shown.length + " pariuri: " + won + " câștigate, " + (key.split("l").length - 1) + " pierdute. Azi " + dollars(today) + ".";
+    if ($("lastBets").getAttribute("aria-label") !== spoken) $("lastBets").setAttribute("aria-label", spoken);
   }
 
   // One card per bet instead of one row per fill. app.js lists the last 60 operations, newest first.
@@ -363,6 +355,7 @@
     // With a full list the oldest bet may have lost some of its operations: it is shown, not added up.
     if (rows.length >= 60 && list.length > 1) list[list.length - 1].partial = true;
     const closed = list.filter(bet => bet.profit != null && !bet.partial);
+    endedBets = closed;
     const total = closed.reduce((sum, bet) => sum + bet.profit, 0), won = closed.filter(bet => bet.profit > 0).length;
     show($("betsHero"), closed.length > 0);
     put($("betsTotal"), dollars(total)); tone($("betsTotal"), total);
@@ -405,6 +398,7 @@
     sold();
     settings();
     history();
+    lastBets();
   }
   let queued = false;
   // Follows what app.js writes; put() and show() skip equal values, so this settles by itself.

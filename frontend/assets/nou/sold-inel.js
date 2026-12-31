@@ -91,6 +91,9 @@ window.AlohaSold = (() => {
   // Real data. "followed" remembers the bet of each bot, to notice a goal, an attempt or the end of the bet;
   // "ended" keeps the finished ones for a minute.
   let followed = new Map(), ended = [], had = "";
+  // On the first tab every bot has its own ring (boti.js) with the minute of its match: the big one shows
+  // how the account is shared, and turns green only for a goal.
+  let shared = false;
   const size = item => Number(item.current_size != null ? item.current_size : item.size || 0);
   const worth = item => [item.current_value, item.currentValue, item.value].find(known);
   const closed = item => item.redeemable === true || item.archived === true ||
@@ -132,7 +135,7 @@ window.AlohaSold = (() => {
       if (open.some(bot => bot.id === id && bot.bet.name === one.title)) return;
       const bot = bots.find(item => item.id === id), profit = bot && known(bot.earned_usdc) ? Number(bot.earned_usdc) - one.start : null;
       followed.delete(id);
-      ended.push({ bot: one.bot, profit, minute: one.minute, goals: one.goals, at: Date.now() });
+      ended.push({ id, bot: one.bot, profit, minute: one.minute, goals: one.goals, at: Date.now() });
     });
     ended = ended.filter(one => Date.now() - one.at < 60000);
     const scored = open.filter(follow).map(bot => bot.name);
@@ -148,7 +151,7 @@ window.AlohaSold = (() => {
     if (ended.length) {
       const gained = ended.filter(one => one.profit > 0), lost = ended.filter(one => one.profit < 0 && !(one.goals > 0));
       const sum = ended.reduce((total, one) => total + (one.profit || 0), 0), key = ended.map(one => one.bot + one.at).join("|");
-      view = { ...base, held: live.length > 0, mode: lost.length && !gained.length ? live.length ? "live" : "lost" : "won", several: live.length > 1, minute: minute || ended[ended.length - 1].minute, line: "", profit: sum };
+      view = { ...base, held: shared ? waiting.length > 0 : live.length > 0, mode: lost.length && !gained.length ? live.length ? "live" : "lost" : "won", several: shared || live.length > 1, minute: minute || ended[ended.length - 1].minute, line: "", profit: sum };
       if (had !== key) {
         had = key;
         say([gained.length ? together(gained.map(one => one.bot)) + (gained.length > 1 ? " au câștigat" : " a câștigat") : "",
@@ -159,7 +162,7 @@ window.AlohaSold = (() => {
     }
     if (had) { had = ""; say(""); }
     if (live.length) {
-      view = { ...base, held: true, mode: waiting.length ? "won" : "live", minute, several: live.length > 1, line: "" };
+      view = { ...base, held: !shared || waiting.length > 0, mode: waiting.length ? "won" : "live", minute, several: shared || live.length > 1, line: "" };
       if (waiting.length) say("Gol pentru " + together(waiting) + ", aștept vânzarea", true, true);
       paint();
       return;
@@ -172,6 +175,9 @@ window.AlohaSold = (() => {
   document.addEventListener("aloha:dashboard", event => read(event.detail));
   return {
     read, say, ring,
+    share(parts) { shared = true; ring.split(parts); },
+    // The bet of a bot that ended in the last minute: { profit, goals }.
+    result(id) { return ended.filter(one => one.id === id).pop() || null; },
     show(next, slow) { view = next; paint(slow); },
     goal(next) { view = next; explode(); paint(); },
     reset() { release(); ring.stop(); say(""); followed = new Map(); ended = []; had = ""; },

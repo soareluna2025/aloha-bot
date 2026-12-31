@@ -27,7 +27,9 @@
 
   let bots = [], split = {}, orders = [];
   let nextBuy = null;  // on the clock of this device: when the next purchase is allowed
-  const cards = new Map(), blocks = new Map(), sending = new Set();
+  const cards = new Map(), blocks = new Map(), rings = new Map(), sending = new Set();
+  const fire = window.AlohaFire($("fire"), $("ring")), sold = window.AlohaSold;
+  sold.share([]);
 
   let toastTimer = 0;
   function toast(message) {
@@ -148,6 +150,115 @@
     });
   }
 
+  // The first tab of a phone: one ring per bot. A tap opens the sheet below and sends nothing.
+  function makeRing(id) {
+    const root = button("br", null, () => openSheet(id, root)), core = element("span", "br-core"), label = element("span", "br-label");
+    const name = element("small"), value = element("b"), sub = element("span"), first = element("strong"), second = element("strong"), last = element("small");
+    core.append(name, value, sub); label.append(first, second, last); root.append(core, label);
+    root.setAttribute("aria-haspopup", "dialog");
+    return { root, core, name, value, sub, first, second, last, look: "" };
+  }
+  const plain = side => side && typeof side === "object" ? side.name || "?" : String(side || "");
+  function sidesOf(bot) {
+    const match = bot.bet.match || {}, [home, away] = String(bot.bet.name || "").split(" vs ");
+    return [plain(match.home) || home || "?", plain(match.away) || away || ""];
+  }
+  // What the ring says: look, minutes lit, the two lines inside, the three lines under it.
+  function sayRing(bot) {
+    const bet = bot.bet, over = bet ? null : sold.result(bot.id), stops = bet && !bot.enabled;
+    if (bet && bot.state === "order") {
+      const order = orders.find(item => item.bot === bot.name && String(item.side).toUpperCase() === "BUY" && known(item.price));
+      return { look: "order", value: order ? cents(Number(order.price) * 100) : "…", sub: "ordin", lines: [...sidesOf(bot), stops ? "se anulează" : "așteaptă"] };
+    }
+    if (bet) {
+      const match = bet.match || {}, score = match.score && known(match.score.home) && known(match.score.away) ? match.score : null;
+      const result = score ? score.home + "–" + score.away : "", goal = Boolean(score) && Number(score.home) + Number(score.away) > 0;
+      if (goal) return { look: "goal", part: 1, value: "GOL", sub: result, lines: [...sidesOf(bot), "se vinde"] };
+      return { look: "bet", part: known(match.elapsed_minute) ? Number(match.elapsed_minute) / 90 : 0, value: minuteOf(match) || "…", sub: result || "pariu",
+        lines: [...sidesOf(bot), stops ? "ultimul pariu" : dollars(bet.cost_usdc) + " în pariu"] };
+    }
+    if (over && known(over.profit) && Math.abs(over.profit) >= 0.005) {
+      const won = over.profit > 0;
+      return { look: won ? "goal" : "lost", part: 1, value: (won ? "+" : "") + dollars(over.profit), sub: won ? "câștigat" : "pierdut", lines: [won ? "A câștigat" : over.goals > 0 ? "A pierdut" : "Final 0–0", "", "are " + dollars(bot.balance_usdc)] };
+    }
+    const money = { value: dollars(bot.free_usdc), sub: "liberi" };
+    if (bot.problem) return { look: "problem", ...money, lines: ["Nu poate cumpăra", "", ""] };
+    if (!bot.enabled) return { look: "off", ...money, lines: ["Oprit", "", "atinge"] };
+    return { look: "wait", ...money, note: noteOf(bot) };
+  }
+  function drawRing(view, bot) {
+    const told = sayRing(bot), before = view.look, lines = told.lines || ["", "", ""];
+    put(view.name, bot.name); put(view.value, told.value); put(view.sub, told.sub);
+    const long = told.value.length > 8 ? " is-longer" : told.value.length > 6 ? " is-long" : "";
+    const look = "br is-" + told.look + long + (told.note ? " is-note" : "");
+    if (view.root.className !== look) view.root.className = look;
+    put(view.first, told.note || lines[0]); put(view.second, lines[1]); put(view.last, lines[2]);
+    const spoken = [bot.name, told.value + " " + told.sub, told.note || lines.filter(Boolean).join(", "), "Deschide detaliile"].join(". ");
+    if (view.root.getAttribute("aria-label") !== spoken) view.root.setAttribute("aria-label", spoken);
+    const open = view.open;
+    view.look = told.look; view.part = told.part || 0; view.open = Boolean(bot.bet);
+    if (!before) return;  // the first reading is not an event
+    if (open && !bot.bet && told.look === "goal") fire.play(bot.id, "back");
+    else if (before === told.look) return;
+    else if (told.look === "bet" || (told.look === "wait" && before === "off")) fire.play(bot.id, "out");
+    else if (told.look === "goal") fire.play(bot.id, "shine");
+  }
+  let drawn = "";
+  function drawRings() {
+    const list = bots.map(bot => { const view = rings.get(bot.id); return { id: bot.id, node: view.core, look: view.look, part: view.part, live: Number(bot.balance_usdc) >= 0.01 }; });
+    const key = JSON.stringify(list.map(item => [item.id, item.look, Math.round(item.part * 45), item.live]));
+    if (key !== drawn) { drawn = key; fire.show(list); }
+    // The marks of the big ring: whose money it is. Nothing is lit until every number is known.
+    const amounts = bots.map(bot => Number(bot.balance_usdc)), left = known(split.unallocated_usdc) ? Math.max(0, Number(split.unallocated_usdc)) + (Number(split.outside_usdc) || 0) : NaN;
+    const all = amounts.reduce((sum, value) => sum + Math.max(0, value), left);
+    sold.share(!(all > 0) ? [] : bots.map((bot, index) => ({ share: Math.max(0, amounts[index]) / all, rgb: rings.get(bot.id).look === "goal" ? "47,224,119" : ["255,210,26", "255,166,0", "255,232,150"][index % 3], alpha: bot.enabled || bot.bet ? 1 : 0.45 })));
+  }
+  // The full text of a problem is on the screen, once, with the bots it stops.
+  function drawProblems() {
+    const told = new Map();
+    bots.filter(bot => bot.problem).forEach(bot => told.set(bot.note, (told.get(bot.note) || []).concat(bot.name)));
+    const text = split.short ? "" : Array.from(told, ([note, names]) => names.join(", ") + ": " + note).join("\n");
+    put($("botProblems"), text); show($("botProblems"), Boolean(text));
+  }
+
+  // The sheet of one bot: the same card as on a wide screen, with its switch, and its money.
+  let opened = "", openedAt = 0, opener = null, sheet = null;
+  function openSheet(id, from) {
+    opened = id; opener = from; openedAt = Date.now();
+    sheet = makeCard(id);
+    $("sheetCard").replaceChildren(sheet.card);
+    show($("botSheet"), true); drawSheet();
+    $("sheetClose").focus();
+  }
+  function closeSheet(back) {
+    if (!opened) return;
+    opened = ""; sheet = null; show($("botSheet"), false);
+    if (back && opener) opener.focus();
+  }
+  function drawSheet() {
+    if (!opened) return;
+    const bot = bots.find(item => item.id === opened);
+    if (!bot) { closeSheet(false); return; }
+    drawCard(sheet, bot);
+    put($("sheetTitle"), bot.name);
+    put($("sheetFree"), dollars(bot.free_usdc)); put($("sheetIn"), dollars(bot.in_bet_usdc));
+    put($("sheetStake"), bot.stake_mode === "fixed" ? "Fixă, " + bot.stake_amount_usdc + " $" : "Tot soldul lui");
+  }
+  $("sheetClose").addEventListener("click", () => closeSheet(true));
+  $("sheetBack").addEventListener("click", () => { if (Date.now() - openedAt > 400) closeSheet(true); });
+  $("sheetMore").addEventListener("click", () => closeSheet(false));
+  window.addEventListener("hashchange", () => closeSheet(false));
+  document.addEventListener("keydown", event => {
+    if (!opened) return;
+    if (event.key === "Escape") { closeSheet(true); return; }
+    if (event.key !== "Tab") return;
+    // The keyboard stays inside the sheet.
+    const stops = Array.from($("botSheet").querySelectorAll("button:not(:disabled),a")), end = event.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (document.activeElement === end || stops.indexOf(document.activeElement) < 0) { event.preventDefault(); (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus(); }
+  });
+  // The second half of a double tap on a ring must not reach the switch that has just appeared under the finger.
+  $("sheetCard").addEventListener("click", event => { if (Date.now() - openedAt < 500) { event.preventDefault(); event.stopPropagation(); } }, true);
+
   // "1.234,50", "1234.50" and "20,5" are the same thing to the person who types; more than cents is refused.
   function amountIn(text) {
     let value = String(text).replace(/[\s$]/g, "");
@@ -224,7 +335,7 @@
   }
 
   function draw() {
-    [[cards, $("botCards"), makeCard, drawCard, "card"], [blocks, $("botSettings"), makeBlock, drawBlock, "block"]].forEach(([views, root, make, paint, part]) => {
+    [[rings, $("botRings"), makeRing, drawRing, "root"], [cards, $("botCards"), makeCard, drawCard, "card"], [blocks, $("botSettings"), makeBlock, drawBlock, "block"]].forEach(([views, root, make, paint, part]) => {
       bots.forEach((bot, index) => {
         if (!views.has(bot.id)) views.set(bot.id, make(bot.id));
         const view = views.get(bot.id);
@@ -233,6 +344,8 @@
       });
       while (root.children.length > bots.length) root.lastElementChild.remove();
     });
+    if (bots.length) drawRings();
+    drawProblems(); drawSheet();
     drawSplit("botSplit"); drawSplit("botSettingsSplit");
     show($("botAlert"), Boolean(split.short));
     put($("botAlert"), split.short ? "Contul nu mai acoperă banii boților: lipsesc " + dollars(-Number(split.unallocated_usdc)) + ". Niciun bot nu cumpără. Ia din banii boților la Setări sau depune diferența." : "");
@@ -249,6 +362,8 @@
   });
   // Only the seconds until the next purchase change between two readings.
   window.setInterval(() => {
-    if (nextBuy) bots.forEach(bot => { if (cards.has(bot.id)) put(cards.get(bot.id).note, noteOf(bot)); });
+    if (!nextBuy) return;
+    bots.forEach(bot => { if (cards.has(bot.id)) { put(cards.get(bot.id).note, noteOf(bot)); drawRing(rings.get(bot.id), bot); } });
+    drawSheet();
   }, 1000);
 })();

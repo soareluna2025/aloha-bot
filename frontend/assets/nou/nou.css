@@ -69,16 +69,48 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .hero p{font-size:14px;color:#dbe4f5}
 .sold-split{display:flex;justify-content:space-between;gap:10px;margin:0 8px;font-size:13px;color:#8295b8}
 .sold-split b{color:var(--tx)}
-.four small{display:block;font-size:12px;font-weight:500;color:var(--mu)}
 .card{display:block;margin-bottom:12px;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
-.four{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:8px;margin-top:9px}
-.four b{display:block;margin-top:2px;font-size:16px;font-weight:800;color:var(--tx);white-space:nowrap}
-.four b.warn{font-size:13px;line-height:22px;color:var(--warn)}
 .whole-account{display:flex;align-items:center;justify-content:space-between}
 .whole-account b{font-size:17px}
-.home-match{display:block;margin:16px 0 12px}
-.home-match>.k{margin:0 4px 8px}
-#homeMatchNone{display:block;margin:0;font-weight:700}
+.home-match{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:11px 14px;border-radius:15px;background:linear-gradient(90deg,rgba(var(--pk-a),.14),rgba(var(--pk-a),.02))}
+.home-match-text{flex:1;min-width:0}
+.home-match .k{font-size:12px;line-height:16px}
+.home-match .k.is-choice{color:var(--good)}
+.home-match strong{display:block;overflow:hidden;font-size:15px;line-height:20px;text-overflow:ellipsis;white-space:nowrap}
+.home-match small{display:block;font-size:12.5px;line-height:17px;color:var(--mu)}
+.home-match-price{font-size:22px;font-weight:800;white-space:nowrap}
+.home-match-price:empty{display:none}
+.home-match-price.is-hit{color:var(--good)}
+/* The common rules in one line: from the price of the purchase to that of the sale, then the minutes */
+.rules{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px;padding:4px 14px;border:0;background:none}
+.rules b{display:block;font-size:17px;line-height:21px;font-weight:800;white-space:nowrap}
+.rules b.warn{font-size:13px;color:var(--warn)}
+.rules small{display:block;font-size:11.5px;line-height:15px;color:var(--mu);white-space:nowrap}
+.rules-minutes{display:flex;font-weight:800}
+.rules-way{flex:1;max-width:80px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--ac),var(--good))}
+.rules-cut{width:1px;height:28px;background:rgba(255,255,255,.14)}
+.last-bets{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:30px;margin:0 0 8px;padding:0 14px;font-size:13px;color:var(--mu)}
+.last-bets b{margin-left:3px;font-size:17px;font-weight:800;color:var(--tx)}
+.last-dots{display:flex;gap:6px}
+.last-dots i{width:10px;height:10px;border-radius:50%;background:var(--mu)}
+.last-dots .is-w{background:var(--good)}.last-dots .is-l{background:var(--red)}
+.bot-problems{border-color:rgba(255,107,120,.55);background:rgba(255,107,120,.1);white-space:pre-line}
+
+/* The sheet of one bot, from the bottom of the screen */
+.sheet{position:fixed;top:0;right:0;bottom:0;left:0;z-index:12}
+.sheet-back{position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.66)}
+.sheet-panel{position:absolute;right:0;bottom:0;left:0;max-width:560px;max-height:88%;margin:0 auto;padding:6px 16px calc(18px + env(safe-area-inset-bottom));overflow:hidden auto;border:1px solid rgba(var(--pk-a),.42);border-bottom:0;border-radius:24px 24px 0 0;background:linear-gradient(180deg,#1b1204,#080501 45%);box-shadow:0 -14px 50px rgba(0,0,0,.9);animation:sheet .22s ease-out}
+@keyframes sheet{from{transform:translateY(40px);opacity:0}}
+.sheet-top{display:flex;align-items:center;justify-content:space-between}
+.sheet-top h2{font-size:19px;font-weight:800;overflow-wrap:anywhere}
+.sheet-close{width:44px;height:44px;margin-right:-10px;padding:0;border:0;background:none;color:var(--mu);font-size:30px;line-height:40px;cursor:pointer}
+.sheet .bot-head>strong{font-size:0}
+.sheet .bot-head>strong::before{content:"Cumpără singur";font-size:15px}
+.sheet .bot-sum{display:none}
+.sheet-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 2px}
+.sheet-facts small{display:block;font-size:12px;color:var(--mu)}
+.sheet-facts b{font-size:16px;font-weight:800;overflow-wrap:anywhere}
+.sheet-more{display:flex;align-items:center;justify-content:center;width:100%}
 
 /* The bots: one card each on the first tab, one block each in the settings (boti.js) */
 .bot-cards{display:grid;gap:10px;margin-bottom:10px}
@@ -152,7 +184,6 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}
 .next-match.is-live.is-choice{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
 .next-match.is-away{display:none}
-.home-match>.k.is-choice{color:var(--good)}
 .best{display:flex;justify-content:space-between;align-items:center;margin:0 4px 12px;font-size:14px;font-weight:600;color:var(--mu)}
 .best b{font-size:16px;font-weight:800;color:#ffcd1e}
 .best[hidden]{display:none}
@@ -299,8 +330,8 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .login-error{min-height:22px;margin-top:14px;color:#ffb3be;font-size:14px;text-align:center}
 .toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:auto;padding:13px 15px;border:1px solid rgba(var(--pk-a),.4);border-radius:14px;background:#140d02}
 @media(max-width:374px){.bot-settings .seg button{padding:0 9px;font-size:13px}}
-@media(prefers-reduced-motion:reduce){.sw i,.sw i::after{transition:none}.min-dot,.chip-live{animation:none}.chev{transition:none}}
-@media(max-width:374px){.hero-value{font-size:32px}.four b{font-size:14px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.sw i,.sw i::after{transition:none}.min-dot,.chip-live{animation:none}.chev{transition:none}.sheet-panel{animation:none}}
+@media(max-width:374px){.hero-value{font-size:32px}.rules{gap:7px;padding:4px 8px}.rules b{font-size:15px}.rules small{font-size:11px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
 
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
 html,body{scrollbar-width:none}

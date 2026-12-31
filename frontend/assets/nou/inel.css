@@ -14,7 +14,7 @@
 .ring-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none}
 .ring-core.is-away{visibility:hidden}
 .ring-coin{width:56px;height:56px;margin-bottom:6px;border-radius:50%;box-shadow:0 0 26px rgba(39,117,202,.55)}
-.ring-euro{grid-column:2;padding:4px 14px;border:1px solid rgba(var(--pk-a),.32);border-radius:12px;background:rgba(20,13,0,.85);color:var(--pk);font-size:15px;font-weight:700}
+.ring-euro{color:var(--pk);font-size:15px;line-height:20px;font-weight:700}
 .ring-value{font-size:62px;line-height:66px;font-weight:750;letter-spacing:-2.4px;white-space:nowrap}
 .ring-value.is-long{font-size:46px;letter-spacing:-1.6px}
 .ring-value.is-longer{font-size:36px;letter-spacing:-1.2px}
@@ -40,12 +40,42 @@
 .is-try main{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 
 /* First tab: the ring takes the place of the old balance card */
-.sold-ring{margin:0 0 14px}
+.sold-ring{position:relative;margin:0 0 10px}
 .sold-ring .ring{max-width:372px}
+.fire{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
 .sold-ring .ring-top.is-quiet,.sold-ring .ring-prices.is-away,.sold-ring .ring-prices.is-away+.ring-event,.sold-ring .ring-top:empty,.sold-ring .ring-prices.is-off,.sold-ring .ring-split.is-off>span{display:none}
-.sold-ring .ring-split{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;margin-bottom:18px}
-.sold-ring .ring-split>span:last-child{grid-column:3;text-align:right}
-@media (max-width:374px){.ring-value{font-size:54px;line-height:58px}}
+.sold-ring .ring-split{margin-bottom:18px}
+/* The rings of the bots under the balance (fire.js draws the circles and the strands behind the text) */
+@media (max-width:1199px){
+  .sold-ring .ring{max-width:324px;margin:-4px auto -36px}
+  .sold-ring .ring-coin{width:46px;height:46px;margin-bottom:4px}
+  .sold-ring .ring-value{font-size:54px;line-height:56px}
+  .sold-ring .ring-value.is-long{font-size:41px}.sold-ring .ring-value.is-longer{font-size:32px}
+  .sold-ring .ring-event{position:absolute;top:-3px;right:0;left:0;height:20px;margin:0;font-size:13.5px;line-height:20px}
+  .sold-ring .ring-split{display:none}
+  .rings{position:relative;display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:18px 0;padding-top:74px}
+  .bots .bot-cards{display:none}
+  .bots .bot-split{margin:0;padding:4px 14px;border:0;background:none;font-size:13px;font-weight:600;color:var(--mu)}
+  .bots .bot-split b{font-size:15px;color:var(--tx)}
+}
+@media (min-width:1200px){.fire,.rings,.bots .last-bets{display:none}}
+.br{flex:0 0 33.33%;max-width:150px;min-width:0;padding:0 4px;border:0;background:none;text-align:center;cursor:pointer}
+.br-core{display:flex;flex-direction:column;align-items:center;justify-content:center;width:96px;height:96px;margin:0 auto 9px;border-radius:50%}
+.br:active .br-core{opacity:.7}
+.br:focus-visible{outline:none}.br:focus-visible .br-core{outline:2px solid var(--pk);outline-offset:4px}
+.br-core small{max-width:64px;overflow:hidden;font-size:9.5px;line-height:12px;font-weight:800;letter-spacing:.7px;text-overflow:ellipsis;text-transform:uppercase;white-space:nowrap;color:var(--pk)}
+.br-core b{font-size:17px;line-height:22px;font-weight:800;letter-spacing:-.4px;white-space:nowrap}
+.br-core span{font-size:10.5px;line-height:13px;color:var(--mu)}
+.is-long .br-core b{font-size:14.5px}.is-longer .br-core b{font-size:12px}
+.br-label strong,.br-label small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.br-label strong{font-size:12.5px;line-height:16px;font-weight:700}
+.br-label strong:empty,.br-label small:empty{display:none}
+.br-label small{font-size:11.5px;line-height:16px;color:var(--mu)}
+.br.is-note .br-label strong{overflow:visible;font-weight:600;color:var(--mu);white-space:normal}
+.br.is-bet .br-core b,.br.is-order .br-core b{font-size:20px}
+.br.is-goal .br-core b{color:#2fe077}.br.is-lost .br-core b,.br.is-problem .br-label strong{color:var(--red)}
+.br.is-off .br-core small{color:#a08748}.br.is-off .br-core b{color:#b7a67c}.br.is-off .br-label strong{color:var(--mu)}
+@media (max-width:374px){.ring-value,.sold-ring .ring-value{font-size:48px;line-height:52px}.br-core{width:92px;height:92px}}
 /* Laptop: the ring in the middle, the bots on its right (laptop.css), the euro in the corner */
 @media (min-width:1200px){
   [data-tab-open=acasa] .sold-ring{grid-area:2/2;position:relative;display:flex;flex-direction:column;justify-content:center;padding:0 14px 10px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);margin-bottom:12px}
@@ -54,7 +84,7 @@
   [data-tab-open=acasa] .sold-ring .ring-top{margin:0;font-size:14px}
   [data-tab-open=acasa] .sold-ring .ring-event{margin:0;font-size:14px;line-height:22px;height:22px}
   [data-tab-open=acasa] .sold-ring .ring-split{margin:0}
-  [data-tab-open=acasa] .sold-ring .ring-euro{position:absolute;top:12px;left:14px}
+  .sold-ring .ring-euro{font-size:12px;line-height:16px}
   .sold-ring .ring-coin{width:34px;height:34px;margin-bottom:3px}
   .sold-ring .ring-value{font-size:32px;line-height:34px;letter-spacing:-1px}
   .sold-ring .ring-value.is-long{font-size:27px}.sold-ring .ring-value.is-longer{font-size:22px}

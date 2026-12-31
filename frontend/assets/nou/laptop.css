@@ -50,7 +50,7 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
   #homeAlert,#polymarketConnectRow{grid-column:1/-1}
   #homeAlert{grid-row:1}
   [data-tab-open=acasa] .power-card{grid-area:2/1}
-  [data-tab-open=acasa] a.card[href="#setari"]{display:flex;flex-direction:column;justify-content:center}
+  [data-tab-open=acasa] a.card[href="#setari"]{border:1px solid var(--line);background:rgba(255,255,255,.03)}
   [data-tab-open=acasa] .home-match{display:none}
   [data-tab-open=acasa] .bots{grid-area:2/3/4/4;min-height:0;overflow-y:auto}
   [data-tab-open=acasa] .bots .bot{padding:2px 12px 8px}

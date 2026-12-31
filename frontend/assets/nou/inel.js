@@ -16,6 +16,7 @@ window.AlohaInel = function (canvas, burst) {
   const now = { held: 0, live: 0, minute: 0, won: 0, lost: 0, pulse: 0 };
   let sparks = [], goalAt = -1e9, last = 0, drawn = 0, clock = 0, size = 0, ratio = 1;
   // Level 0 is the full drawing; a phone that cannot keep up gets fewer ribbons and sparks.
+  let parts = null;  // the shares of the bots in the account; null = the marks count the minutes
   let level = 0, slow = 0, fps = 0, frames = 0, counted = 0;
 
   function resize() {
@@ -78,9 +79,19 @@ window.AlohaInel = function (canvas, burst) {
       }
     };
     const lit = Math.round(Math.min(90, now.won > 0.01 ? Math.max(now.minute, now.won * 90) : now.minute) * Math.max(now.live, now.won));
-    marks(lit, 90, rr - 12 * unit, rr - 2 * unit);
+    marks(parts ? 0 : lit, 90, rr - 12 * unit, rr - 2 * unit);
     g.lineWidth = 2.8 * unit; g.strokeStyle = held > 0.5 ? "rgba(34,110,62,.45)" : "rgba(120,92,30,.45)"; g.stroke();
-    if (lit > 0) {
+    if (parts) {
+      let from = 0;
+      parts.forEach(part => {
+        const start = Math.round(from * 90), end = Math.round((from + part.share) * 90);
+        from += part.share;
+        if (end <= start) return;
+        // One dark mark between two bots.
+        marks(start, end - start > 2 ? end - 1 : end, rr - 12 * unit, rr + 2 * unit);
+        g.lineWidth = 2.8 * unit; g.strokeStyle = "rgba(" + part.rgb + "," + part.alpha * (1 - hold * 0.5) + ")"; g.stroke();
+      });
+    } else if (lit > 0) {
       marks(0, lit, rr - 12 * unit, rr + (2 + 3 * now.pulse) * unit);
       const alpha = 1 - now.lost * 0.72;
       g.lineWidth = 7.5 * unit; g.strokeStyle = "hsla(" + hue + "," + sat + "%,48%," + 0.16 * alpha + ")"; g.stroke();
@@ -181,6 +192,8 @@ window.AlohaInel = function (canvas, burst) {
   return {
     // held: there are shares in the account right now, so the ring is green.
     set(mode, minute, held) { goalTo.mode = mode; goalTo.held = Boolean(held); if (Number.isFinite(minute)) goalTo.minute = clamp(minute / 90) * 90; },
+    // [{ share: 0..1, rgb, alpha }], from the top, clockwise; what is left stays dark.
+    split(next) { parts = next; },
     pulse(strength) { now.pulse = Math.max(now.pulse, strength); },
     // Returns after how many ms the word "GOL!" is gone and the numbers may move.
     goal() {
