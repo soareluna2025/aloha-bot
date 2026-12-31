@@ -83,7 +83,8 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
 /* Settings: the rules on the left, the rest on the right */
 @media (min-width:1100px){
   [data-tab-open=setari] main{width:min(100%,1160px)}
-  [data-page=setari]{columns:2;column-gap:36px}
-  [data-page=setari] .group:nth-of-type(3){break-before:column;margin-top:2px}
-  .rule,.bot{break-inside:avoid}
+  [data-page=setari]{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:0 40px;align-items:start}
+  .desk-money{grid-area:1/1/3/2}
+  .desk-rules{grid-area:1/2;margin-top:0}
+  .desk-other{grid-area:2/2}
 }

@@ -90,7 +90,7 @@ class NewInterfaceTests(unittest.TestCase):
         places = [home.index(item) for item in ('id="powerCard"', 'id="soldCard"', 'id="botCards"', 'id="botSplit"')]
         self.assertEqual(places, sorted(places))
         self.assertIn("<span>Neîmpărțit", home)
-        self.assertLess(settings.index("Banii și miza fiecărui bot"), settings.index('id="botSettings"'))
+        self.assertLess(settings.index("Banii boților"), settings.index('id="botSettings"'))
         self.assertLess(settings.index('id="botSettings"'), settings.index("Reguli comune pentru toți"))
         rules = settings[settings.index("Reguli comune pentru toți"):]
         self.assertEqual(re.findall(r'<label for="[A-Za-z]+Input">([^<]+)<small>', rules),
@@ -127,11 +127,31 @@ class NewInterfaceTests(unittest.TestCase):
 
     def test_everything_the_cards_told_is_still_told_on_a_phone(self):
         script = read("assets/nou/boti.js")
-        self.assertIn("sheet = makeCard(id)", script)  # the same card, with its switch, its match and its prices
-        self.assertIn("drawCard(sheet, bot)", script)
+        self.assertIn("sheet = edits ? null : makeCard(id)", script)  # the same card, with its switch, its match and its prices
+        self.assertIn("if (sheet) drawCard(sheet, bot);", script)
         for item in ("sheetFree", "sheetIn", "sheetStake", "botProblems", "lastBets", "homeMatchName"):
             self.assertIn(item, ids(self.new))
         self.assertLess(self.new.index("fire.js"), self.new.index("boti.js"))
+
+    def test_no_money_moves_before_the_confirmation(self):
+        script = read("assets/nou/boti.js")
+        self.assertEqual(script.count('"/money"'), 1)
+        confirmed = script[script.index('$("moneySave").addEventListener("click"'):script.index('$("moneyUndo").addEventListener("click"')]
+        self.assertIn('send(id, "/money", "POST"', confirmed)
+        # Taken before given; after a refusal or a lost answer nothing is sent again by itself.
+        self.assertIn(".sort((a, b) => a[2] - b[2])", confirmed)
+        self.assertIn("moves.clear(); break;", confirmed)
+
+    def test_the_drawn_rules_are_saved_by_the_shared_script(self):
+        rules, drawing = read("assets/nou/reguli.js"), read("assets/nou/pupitru.js")
+        for word in ("fetch(", "/api/", "WebSocket"):
+            self.assertNotIn(word, rules + drawing)
+        for save in ("saveBuyPriceButton", "saveSellPriceButton", "saveMinMinuteButton", "saveMinuteButton"):
+            self.assertIn(save, rules)
+            self.assertIn(save, ids(self.new))
+        self.assertIn('"aloha:forget-drafts"', read("assets/js/app.js"))
+        self.assertLess(self.new.index("pupitru.js"), self.new.index("boti.js"))
+        self.assertLess(self.new.index("reguli.js"), self.new.index("/assets/js/app.js"))
 
     def test_the_strands_rest_while_nothing_happens(self):
         drawing = read("assets/nou/fire.js")

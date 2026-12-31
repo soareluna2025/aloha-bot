@@ -223,24 +223,27 @@
 
   // The sheet of one bot: the same card as on a wide screen, with its switch, and its money.
   let opened = "", openedAt = 0, opener = null, sheet = null;
-  function openSheet(id, from) {
+  let editor = null;
+  function openSheet(id, from, edits) {
     opened = id; opener = from; openedAt = Date.now();
-    sheet = makeCard(id);
-    $("sheetCard").replaceChildren(sheet.card);
+    sheet = edits ? null : makeCard(id); editor = edits ? makeEditor(id) : null;
+    $("sheetCard").replaceChildren(...(sheet ? [sheet.card] : [])); $("sheetEdit").replaceChildren(...(editor ? [editor.root] : []));
+    show($("sheetFacts"), !edits); show($("sheetMore"), !edits);
+    show($("toast"), false);  // an older message would cover the sheet
     show($("botSheet"), true); drawSheet();
     // The panel, not the ×: iOS would draw the focus frame around a button nobody chose.
     $("sheetPanel").focus();
   }
   function closeSheet(back) {
     if (!opened) return;
-    opened = ""; sheet = null; show($("botSheet"), false);
+    opened = ""; sheet = editor = null; show($("botSheet"), false);
     if (back && opener) opener.focus();
   }
   function drawSheet() {
     if (!opened) return;
     const bot = bots.find(item => item.id === opened);
     if (!bot) { closeSheet(false); return; }
-    drawCard(sheet, bot);
+    if (sheet) drawCard(sheet, bot); else drawEditor(editor, bot);
     put($("sheetTitle"), bot.name);
     put($("sheetFree"), dollars(bot.free_usdc)); put($("sheetIn"), dollars(bot.in_bet_usdc));
     put($("sheetStake"), bot.stake_mode === "fixed" ? "Fixă, " + bot.stake_amount_usdc + " $" : "Tot soldul lui");
@@ -254,11 +257,11 @@
     if (event.key === "Escape") { closeSheet(true); return; }
     if (event.key !== "Tab") return;
     // The keyboard stays inside the sheet.
-    const stops = Array.from($("botSheet").querySelectorAll("button:not(:disabled),a")), end = event.shiftKey ? stops[0] : stops[stops.length - 1];
+    const stops = Array.from($("botSheet").querySelectorAll("button:not(:disabled),input,a")).filter(node => node.offsetParent), end = event.shiftKey ? stops[0] : stops[stops.length - 1];
     if (document.activeElement === end || stops.indexOf(document.activeElement) < 0) { event.preventDefault(); (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus(); }
   });
   // The second half of a double tap on a ring must not reach the switch that has just appeared under the finger.
-  $("sheetCard").addEventListener("click", event => { if (Date.now() - openedAt < 500) { event.preventDefault(); event.stopPropagation(); } }, true);
+  $("sheetPanel").addEventListener("click", event => { if (Date.now() - openedAt < 500) { event.preventDefault(); event.stopPropagation(); } }, true);
 
   // "1.234,50", "1234.50" and "20,5" are the same thing to the person who types; more than cents is refused.
   function amountIn(text) {
@@ -267,64 +270,138 @@
     return /^\d+(\.\d{1,2})?$/.test(value) && Number(value) > 0 ? value : null;
   }
 
-  function makeBlock(id) {
-    const block = element("div", "bot"), top = head(id), note = element("p", "bot-note");
+  // The settings: one column per bot. Its ring is moved up to give money and down to take it; nothing is sent
+  // before "Confirmă". What is moved is the free money: a bet stays where it is.
+  const pour = window.AlohaPupitru.mixer($("pour")), moves = new Map();  // bot id -> cents to give (+) or take (−)
+  let confirming = false;
+  const whole = value => known(value) ? Math.round(most(value) * 100) : 0;
+  const moved = id => moves.get(id) || 0;
+  const allMoved = except => bots.reduce((sum, bot) => sum + (bot.id === except ? 0 : moved(bot.id)), 0);
+  const ready = () => known(split.unallocated_usdc) && !split.short && !split.settling && !confirming;
+  // The least and the most that can be moved now, with what the other columns ask for.
+  const room = bot => [-whole(bot.free_usdc), Math.max(-whole(bot.free_usdc), whole(split.unallocated_usdc) - allMoved(bot.id))];
+  function move(bot, cents) {
+    const [low, high] = room(bot), next = Math.min(high, Math.max(low, Math.round(cents)));
+    if (next) moves.set(bot.id, next); else moves.delete(bot.id);
+    draw();
+  }
+  const total = () => bots.reduce((sum, bot) => sum + Math.max(0, Number(bot.balance_usdc) || 0), 0) + most(split.unallocated_usdc);
+  const shortMoney = value => (Math.abs(value % 1) < 0.005 || Math.abs(value % 1) > 0.995 ? Math.round(value).toLocaleString("ro-RO") : two(value)) + " $";
+
+  function makeColumn(id) {
+    const column = element("div", "mix-one"), track = element("div", "mix-track"), ring = element("button", "knob mix-knob"), name = element("small"), value = element("b");
+    const label = element("span", "mix-word", "miza"), stake = button("mix-stake", "", () => openSheet(id, stake, true)), note = element("p", "mix-note");
     const current = () => bots.find(item => item.id === id);
-    const view = { block, top, note, direction: "", draft: null };
-
-    const give = element("div", "bot-give"), row = element("div", "line"), label = element("label"), limit = element("small"), box = element("span", "box wide-box"), input = element("input"), bad = element("p", "bad");
-    const choose = direction => { view.direction = view.direction === direction ? "" : direction; input.value = ""; draw(); if (view.direction) input.focus(); };
-    view.add = button("btn", "Adaugă", () => choose("give")); view.take = button("btn", "Ia", () => choose("take"));
-    give.append(view.add, view.take);
-    input.type = "text"; input.inputMode = "decimal"; input.maxLength = 12; input.id = "botMoney" + id; input.placeholder = "0"; input.autocomplete = "off";
-    label.htmlFor = input.id; label.append("Suma", limit);
-    box.append(input, element("i", "", "$")); row.append(label, box);
-    view.move = button("btn btn-main save", "", async () => {
-      const amount = amountIn(input.value), bot = current(), direction = view.direction;
-      if (!amount || !bot || !direction) return;
-      const done = direction === "give" ? bot.name + " a primit " + dollars(amount) + "." : "Ai luat " + dollars(amount) + " de la " + bot.name + ".";
-      if (await send(id, "/money", "POST", { direction, amount }, done)) { view.direction = ""; input.value = ""; draw(); }
+    let from = 0, height = 1;
+    ring.type = "button"; ring.setAttribute("role", "slider"); ring.setAttribute("aria-orientation", "vertical");
+    ring.append(name, value); track.append(ring); column.append(track, label, stake, note);
+    // Whole dollars for an ordinary account, finer steps for a small one; the ends are always exact.
+    const step = () => total() >= 20 ? 100 : total() >= 5 ? 50 : 1;
+    const to = cents => {
+      const bot = current(); if (!bot || !ready()) return;
+      const [low, high] = room(bot), base = Math.round(Number(bot.balance_usdc) * 100);
+      move(bot, cents <= low ? low : cents >= high ? high : Math.round((base + cents) / step()) * step() - base);
+    };
+    window.AlohaPupitru.handle(ring, {
+      start() { from = moved(id); height = Math.max(1, track.clientHeight - ring.offsetHeight); },
+      move(x, y) { to(from - y / height * total() * 100); },
+      end() {},
+      tap() { openSheet(id, ring, true); },
+      key(by) { to(moved(id) + by * step()); },
     });
-    input.addEventListener("input", draw);
+    return { column, track, ring, name, value, stake, note };
+  }
+  function drawColumn(view, bot) {
+    const now = Math.max(0, Number(bot.balance_usdc) || 0) + moved(bot.id) / 100, all = total(), part = all > 0 ? Math.min(1, now / all) : 0;
+    const place = "calc((100% - 62px) * " + part.toFixed(4) + ")";
+    if (view.ring.style.bottom !== place) view.ring.style.bottom = place;
+    put(view.name, bot.name); put(view.value, shortMoney(now)); view.ring.classList.toggle("is-small", view.value.textContent.length > 7);
+    view.ring.classList.toggle("is-off", !bot.enabled && now < 0.005); view.ring.disabled = confirming;
+    [["aria-label", "Banii pentru " + bot.name], ["aria-valuemin", "0"], ["aria-valuemax", all.toFixed(2)], ["aria-valuenow", now.toFixed(2)], ["aria-valuetext", dollars(now)]].forEach(([key, text]) => { if (view.ring.getAttribute(key) !== text) view.ring.setAttribute(key, text); });
+    const fixed = bot.stake_mode === "fixed", free = most(bot.free_usdc) + moved(bot.id) / 100, times = Math.floor(free / Number(bot.stake_amount_usdc) + 1e-9);
+    put(view.stake, fixed ? shortMoney(Number(bot.stake_amount_usdc)) : "Tot soldul");
+    const note = !fixed ? "o pierdere ia tot" : now < 0.005 ? "nu are bani" : bot.bet && times < 1 ? "banii sunt în pariu" : times < 1 ? "nu ajunge pentru miză" : times === 1 ? "ajunge pentru un pariu" : "ajunge pentru " + times + (times >= 20 && times % 100 >= 20 ? " de" : "") + " pariuri";
+    put(view.note, note);
+    const bad = !fixed || (now >= 0.005 && !bot.bet && times < 1);
+    view.stake.classList.toggle("is-bad", !fixed); view.note.classList.toggle("is-bad", bad);
+    view.part = part; view.on = bot.enabled;
+  }
+  function drawMoney() {
+    // A bet bought meanwhile, or money moved from another device, may leave less than what was asked for.
+    if (!confirming) bots.forEach(bot => { if (moves.has(bot.id)) { const [low, high] = room(bot), next = Math.min(high, Math.max(low, moved(bot.id))); if (next) moves.set(bot.id, next); else moves.delete(bot.id); } });
+    pour(bots.map(bot => { const view = blocks.get(bot.id); return { track: view.track, knob: view.ring, part: view.part, on: view.on }; }));
+    const list = bots.filter(bot => moved(bot.id)), amount = bot => shortMoney(Math.abs(moved(bot.id)) / 100);
+    show($("moneyBar"), confirming || list.length > 0);
+    if (list.length) put($("moneyText"), list.map(bot => moved(bot.id) > 0 ? bot.name + " primește " + amount(bot) : "Iei " + amount(bot) + " de la " + bot.name).join(", "));
+    $("moneySave").disabled = confirming || !ready() || !list.length; $("moneyUndo").disabled = confirming;
+    put($("moneySave"), confirming ? "Se mută…" : "Confirmă");
+    const left = split.unallocated_usdc, outside = Number(split.outside_usdc) || 0;
+    show($("botSettingsSplit"), bots.length > 0);
+    put($("botSettingsSplitValue"), known(left) ? dollars(Number(left) + outside - allMoved() / 100) : "—");
+    $("botSettingsSplitValue").classList.toggle("negative", known(left) && Number(left) + outside <= -0.005);
+    put($("botSettingsSplitNote"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "neîmpărțiți, din care " + dollars(outside) + " în pariuri fără bot" : list.length ? "rămân neîmpărțiți" : "neîmpărțiți");
+  }
+  // What is taken goes first, so that it can be given to the others. The first refusal stops the rest.
+  $("moneySave").addEventListener("click", async () => {
+    if (confirming || !ready()) return;
+    const list = bots.map(bot => [bot.id, bot.name, moved(bot.id)]).filter(item => item[2]).sort((a, b) => a[2] - b[2]);
+    confirming = true; draw();
+    for (const [id, name, cents] of list) {
+      const amount = (Math.abs(cents) / 100).toFixed(2), give = cents > 0;
+      if (await send(id, "/money", "POST", { direction: give ? "give" : "take", amount }, give ? name + " a primit " + dollars(amount) + "." : "Ai luat " + dollars(amount) + " de la " + name + ".")) { moves.delete(id); draw(); continue; }
+      // Unknown or refused: nothing is asked again by itself.
+      moves.clear(); break;
+    }
+    confirming = false; draw();
+  });
+  $("moneyUndo").addEventListener("click", () => { moves.clear(); draw(); });
 
+  // The exact amount and the stake of one bot, in the same sheet from the bottom.
+  function makeEditor(id) {
+    const root = element("div", "edit"), current = () => bots.find(item => item.id === id), view = { root, draft: null, touched: false };
+    const row = element("div", "line"), label = element("label", "", "Bani liberi"), limit = element("small"), box = element("span", "box wide-box"), input = element("input"), bad = element("p", "bad");
+    input.type = "text"; input.inputMode = "decimal"; input.maxLength = 12; input.id = "botMoneyExact"; input.autocomplete = "off";
+    label.htmlFor = input.id; label.append(limit); box.append(input, element("i", "", "$")); row.append(label, box);
+    input.addEventListener("input", () => { view.touched = true; draw(); });
+    view.use = button("btn btn-main save", "Pune suma", () => {
+      const bot = current(), cents = centsIn(input.value);
+      if (!bot || cents === null) return;
+      move(bot, cents - whole(bot.free_usdc)); closeSheet(true);
+    });
     const stake = element("div", "line"), seg = element("span", "seg"), fixed = element("div", "line"), fixedLabel = element("label", "", "Suma fixă"), fixedBox = element("span", "box wide-box"), sum = element("input"), stakeBad = element("p", "bad", "O sumă întreagă, între 1 și 5.000 $.");
+    const warn = element("p", "bad", "Pune totul la fiecare pariu: o singură pierdere ia toți banii lui.");
     const edit = change => { const bot = current(); if (!bot) return; view.draft = { mode: bot.stake_mode, amount: String(bot.stake_amount_usdc), ...view.draft, ...change }; draw(); };
     view.all = button("", "Tot soldul lui", () => edit({ mode: "unlimited" })); view.one = button("", "Fixă", () => edit({ mode: "fixed" }));
-    seg.append(view.all, view.one); stake.append(element("label", "", "Miza"), seg);
-    sum.type = "number"; sum.inputMode = "numeric"; sum.min = "1"; sum.max = "5000"; sum.step = "1"; sum.id = "botStake" + id;
+    seg.append(view.one, view.all); stake.append(element("label", "", "Miza"), seg);
+    sum.type = "number"; sum.inputMode = "numeric"; sum.min = "1"; sum.max = "5000"; sum.step = "1"; sum.id = "botStakeExact";
     fixedLabel.htmlFor = sum.id; fixedBox.append(sum, element("i", "", "$")); fixed.append(fixedLabel, fixedBox);
     sum.addEventListener("input", () => edit({ amount: sum.value }));
     view.save = button("btn btn-main save", "Salvează miza", async () => {
       const draft = view.draft, bot = current();
       if (!draft || !bot) return;
       const body = draft.mode === "fixed" ? { stake_mode: "fixed", stake_amount_usdc: Number(draft.amount) } : { stake_mode: "unlimited", stake_amount_usdc: bot.stake_amount_usdc };
-      if (await send(id, "", "PUT", body, "Miza pentru " + bot.name + " a fost salvată.") && view.draft === draft) { view.draft = null; draw(); }
+      if (await send(id, "", "PUT", body, "Miza pentru " + bot.name + " a fost salvată.") && view.draft === draft) { view.draft = null; if (editor === view) closeSheet(true); draw(); }
     });
-    block.append(top.root, note, give, row, bad, view.move, stake, fixed, stakeBad, view.save);
-    return Object.assign(view, { row, limit, input, bad, fixed, sum, stakeBad });
+    root.append(row, bad, view.use, stake, fixed, stakeBad, warn, view.save);
+    return Object.assign(view, { limit, input, bad, fixed, sum, stakeBad, warn });
   }
-  function drawBlock(view, bot) {
-    const busy = sending.has(bot.id);
-    put(view.top.name, bot.name); put(view.top.sum, dollars(bot.balance_usdc)); drawSwitch(view.top.power, bot);
-    put(view.note, Number(bot.in_bet_usdc) >= 0.01 ? "Liberi " + dollars(most(bot.free_usdc)) + " · în pariu " + dollars(bot.in_bet_usdc) : "");
-    const giving = view.direction === "give", open = Boolean(view.direction), limit = most(giving ? split.unallocated_usdc : bot.free_usdc);
-    view.add.setAttribute("aria-pressed", String(giving)); view.take.setAttribute("aria-pressed", String(view.direction === "take"));
-    show(view.row, open); show(view.move, open);
-    put(view.limit, giving ? "neîmpărțit: " + dollars(limit) : "bani liberi: " + dollars(limit));
-    const amount = amountIn(view.input.value), typed = view.input.value.trim() !== "", over = amount && Number(amount) > limit;
-    const wrong = !open || !typed ? "" : !amount ? "O sumă cu cel mult două zecimale." : over ? giving ? "Sunt doar " + dollars(limit) + " neîmpărțiți." : "Botul are liberi doar " + dollars(limit) + "." : "";
+  // Zero is an amount here: the bot is left with nothing.
+  const centsIn = text => /^\s*0+([.,]0{1,2})?\s*\$?\s*$/.test(text) ? 0 : amountIn(text) === null ? null : Math.round(Number(amountIn(text)) * 100);
+  function drawEditor(view, bot) {
+    const [, high] = room(bot), top = whole(bot.free_usdc) + high, cents = centsIn(view.input.value);
+    put(view.limit, ready() ? "cel mult " + dollars(top / 100) : "se citește contul");
+    if (!view.touched) { const text = two((whole(bot.free_usdc) + moved(bot.id)) / 100); if (view.input.value !== text && document.activeElement !== view.input) view.input.value = text; }
+    const wrong = !view.touched ? "" : cents === null ? "O sumă cu cel mult două zecimale." : cents > top ? "Sunt cel mult " + dollars(top / 100) + "." : "";
     put(view.bad, wrong); show(view.bad, Boolean(wrong));
-    put(view.move, giving ? "Dă-i " + (amount ? dollars(amount) : "") : "Ia " + (amount ? dollars(amount) : ""));
-    view.move.disabled = busy || !amount || Boolean(over);
-
+    view.use.disabled = !ready() || !view.touched || Boolean(wrong);
     const draft = view.draft || { mode: bot.stake_mode, amount: String(bot.stake_amount_usdc) }, isFixed = draft.mode === "fixed";
     view.all.setAttribute("aria-pressed", String(!isFixed)); view.one.setAttribute("aria-pressed", String(isFixed));
-    show(view.fixed, isFixed);
+    show(view.fixed, isFixed); show(view.warn, !isFixed);
     if (view.sum.value !== draft.amount && document.activeElement !== view.sum) view.sum.value = draft.amount;
-    const whole = /^\d+$/.test(draft.amount) && Number(draft.amount) >= 1 && Number(draft.amount) <= 5000;
-    show(view.stakeBad, isFixed && !whole);
-    const changed = draft.mode !== bot.stake_mode || (isFixed && Number(draft.amount) !== Number(bot.stake_amount_usdc));
-    view.save.disabled = busy || !changed || (isFixed && !whole);
+    const right = /^\d+$/.test(draft.amount) && Number(draft.amount) >= 1 && Number(draft.amount) <= 5000;
+    show(view.stakeBad, isFixed && !right);
+    const other = draft.mode !== bot.stake_mode || (isFixed && Number(draft.amount) !== Number(bot.stake_amount_usdc));
+    view.save.disabled = sending.has(bot.id) || !other || (isFixed && !right);
   }
 
   function drawSplit(prefix) {
@@ -336,7 +413,7 @@
   }
 
   function draw() {
-    [[rings, $("botRings"), makeRing, drawRing, "root"], [cards, $("botCards"), makeCard, drawCard, "card"], [blocks, $("botSettings"), makeBlock, drawBlock, "block"]].forEach(([views, root, make, paint, part]) => {
+    [[rings, $("botRings"), makeRing, drawRing, "root"], [cards, $("botCards"), makeCard, drawCard, "card"], [blocks, $("botSettings"), makeColumn, drawColumn, "column"]].forEach(([views, root, make, paint, part]) => {
       bots.forEach((bot, index) => {
         if (!views.has(bot.id)) views.set(bot.id, make(bot.id));
         const view = views.get(bot.id);
@@ -347,7 +424,8 @@
     });
     if (bots.length) drawRings();
     drawProblems(); drawSheet();
-    drawSplit("botSplit"); drawSplit("botSettingsSplit");
+    drawSplit("botSplit");
+    if (bots.length) drawMoney();
     show($("botAlert"), Boolean(split.short));
     put($("botAlert"), split.short ? "Contul nu mai acoperă banii boților: lipsesc " + dollars(-Number(split.unallocated_usdc)) + ". Niciun bot nu cumpără. Ia din banii boților la Setări sau depune diferența." : "");
   }

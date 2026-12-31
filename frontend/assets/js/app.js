@@ -1146,6 +1146,14 @@
   $("minSellPriceSlider").addEventListener("input", event => updateSellPriceDraft(event.target.value, "slider"));
   $("minSellPriceInput").addEventListener("input", event => updateSellPriceDraft(event.target.value, "input"));
   $("saveSellPriceButton").addEventListener("click", saveSellPriceSettings);
+  // The settings of the new interface (reguli.js) give up every unsaved rule at once.
+  document.addEventListener("aloha:forget-drafts", () => {
+    if (state.buyPriceSavePending || state.sellPriceSavePending || Object.values(minuteSaving).some(Boolean)) return;
+    state.buyPriceDirty = state.sellPriceDirty = minuteDraft.exclude_minute = minuteDraft.min_minute = false;
+    const settings = state.snapshot && state.snapshot.bot_settings;
+    renderBuyPriceSettings(settings); renderSellPriceSettings(settings); renderMinuteSettings(settings);
+  });
+
   Object.entries(MINUTES).forEach(([field, control]) => {
     $(control.slider).addEventListener("input", event => updateMinuteDraft(field, event.target.value, "slider"));
     $(control.input).addEventListener("input", event => updateMinuteDraft(field, event.target.value, "input"));
