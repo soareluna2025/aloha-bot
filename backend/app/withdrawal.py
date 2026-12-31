@@ -1,4 +1,6 @@
-"""Automatic withdrawal of the surplus above the reserve: REAL transfers.
+"""Automatic withdrawal of the unallocated money above the reserve: REAL transfers.
+
+Money given to a bot is never touched: only what no bot has (bots.py) and only above the reserve.
 
 pUSD is sent from the Deposit Wallet to a Polymarket Bridge address, which delivers native USDC
 on Polygon to an address configured on the server.
@@ -21,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Any, Awaitable, Callable
 
-from . import polymarket_bridge as bridge
+from . import bots, polymarket_bridge as bridge
 from .live_trading import collateral_usdc_from_base_units
 from .private_market_data import to_plain
 from .telegram_texts import alert, safe, withdrawal_message
@@ -146,9 +148,6 @@ def save(database: Any, payload: dict[str, Any], now: datetime | None = None) ->
         raise ValueError("Alege portofelul destinație.")
     if _address(wallet) is None:
         raise ValueError(f"Adresa {wallet} nu este configurată corect pe server.")
-    stake = database.get_bot_settings()
-    if stake.get("stake_mode") == "fixed" and reserve < Decimal(str(stake.get("stake_amount_usdc"))):
-        raise ValueError(f"Soldul păstrat trebuie să fie cel puțin cât miza ({stake.get('stake_amount_usdc')} USDC).")
     current = now or _utc_now()
     _update(database, reserve_usdc=str(reserve), interval_hours=interval, wallet=wallet, enabled=1,
             armed_mode="real", last_result=None,
@@ -179,6 +178,21 @@ def _halt(database: Any, transfer_id: int, state: str, text: str, notify: Notify
     return text
 
 
+def _money_moving(database: Any, open_orders: list[Any]) -> bool:
+    """True while the wallet may hold or miss money that the books do not know about yet."""
+    ours = database.live_exchange_order_ids()
+    ids = [str(item.get("id") if isinstance(item, dict) else getattr(item, "id", "")) for item in open_orders]
+    return (any(order_id not in ours for order_id in ids)  # an order placed by hand needs its money too
+            or bool(bots.possibly_filled(database.live_orders_requiring_reconciliation(), open_orders))
+            or any(str(item.get("redeem_status")) not in ("None", "not_started") for item in database.live_open_positions()))
+
+
+def in_progress(database: Any, now: datetime) -> bool:
+    """A transfer the wallet reading may not show yet."""
+    return any(now - _parse(item["created_at_utc"]) < timedelta(minutes=10)
+               for item in transfers(database, only_open=True))
+
+
 async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
                    bridge_api: Any = bridge) -> str | None:
     """One due withdrawal; returns the text noted, or None when nothing is due."""
@@ -196,18 +210,17 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
     if transfers(database, only_open=True, limit=1):
         return note("Amânat: retragerea anterioară nu este încă încheiată.")
     try:
-        if (database.live_open_positions() or database.live_orders_requiring_reconciliation()
-                or await sdk.list_wallet_open_orders_all()):
-            return note("Amânat: există o poziție sau un ordin deschis.")
         reserve = Decimal(row["reserve_usdc"])
-        stake = database.get_bot_settings()
-        if stake.get("stake_mode") == "fixed":
-            reserve = max(reserve, Decimal(str(stake.get("stake_amount_usdc"))))
+        # The balance first: an order that still waits whole afterwards had moved nothing in it.
         balance = to_plain(await sdk.get_collateral_balance_allowance())
-        available = collateral_usdc_from_base_units(balance.get("balance"))
-        amount = min(available - reserve, MAXIMUM_AMOUNT).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        cash = collateral_usdc_from_base_units(balance.get("balance"))
+        if _money_moving(database, await sdk.list_wallet_open_orders_all()):
+            return note("Amânat: un ordin sau o încasare nu este încă în evidență.")
+        with database.connection() as conn:
+            unallocated = cash - bots.total_free(conn)
+        amount = min(unallocated - reserve, MAXIMUM_AMOUNT).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
         if amount < MINIMUM_AMOUNT:
-            return note(f"Nimic de retras: sold liber {available:.2f} USDC.")
+            return note(f"Nimic de retras: neîmpărțit {max(unallocated, Decimal('0')):.2f} USDC.")
         if not sdk.can_redeem:
             raise RuntimeError("Cheia Relayer nu este configurată.")
         recipient = _address(row["wallet"])
@@ -227,12 +240,17 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
     if not _armed(current) or current["wallet"] != row["wallet"] or current["reserve_usdc"] != row["reserve_usdc"]:
         return note("Anulat: setările s-au schimbat în timpul pregătirii.")
     with database.connection() as conn:
-        transfer_id = conn.execute(
+        # One transaction with the insert: money given to a bot meanwhile is no longer free to leave.
+        conn.execute("BEGIN IMMEDIATE")
+        given_away = cash - bots.total_free(conn) - reserve < amount
+        transfer_id = None if given_away else conn.execute(
             """INSERT INTO withdrawal_transfers
                (created_at_utc,amount_usdc,wallet,recipient,bridge_address,status)
                VALUES (?,?,?,?,?,'sending')""",
             (_iso(now), str(amount), row["wallet"], recipient, target),
         ).lastrowid
+    if transfer_id is None:
+        return note("Anulat: banii au fost dați unui bot în timpul pregătirii.")
     label = f"{amount} USDC către {row['wallet']} (#{transfer_id})"
     try:
         handle = await sdk.transfer_erc20(

@@ -11,6 +11,7 @@ from unittest import mock
 
 from backend.app import polymarket_bridge, withdrawal
 from backend.app.db import Database
+from backend.tests.boti import books, ready
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 SETTINGS = {"reserve_usdc": "1000", "interval_hours": 2, "wallet": "Exodus"}
@@ -143,6 +144,48 @@ class WithdrawalTests(unittest.TestCase):
         withdrawal.stop(self.db)
         self.assertIsNone(self.run_at(Sdk(5000), 10))
 
+    def test_the_money_of_the_bots_is_never_withdrawn(self):
+        withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="10"), NOW)
+        ready(self.db, "A", "B", "C", amount="20")
+        sdk = Sdk(75)                      # 60 $ belong to the bots, 15 $ to nobody, 10 $ is the reserve
+        self.run_at(sdk, 2)
+        self.assertEqual([item["amount"] for item in sdk.sent], [5_000_000])
+        self.assertEqual(books(self.db), {"A": "20.00", "B": "20.00", "C": "20.00"})
+        self.assertEqual(70, 60 + 10)      # the bots + unallocated = what is left in the account
+
+    def test_nothing_leaves_when_everything_is_given_to_the_bots(self):
+        withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="0"), NOW)
+        ready(self.db, "A", amount="75")
+        sdk = Sdk(75)
+        self.assertIn("neîmpărțit 0.00", self.run_at(sdk, 2))
+        self.assertEqual(sdk.sent, [])
+
+    def test_money_given_while_the_transfer_is_prepared_stays(self):
+        withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="0"), NOW)
+        sdk, address = Sdk(75), self.bridge.withdrawal_address
+
+        async def given_meanwhile(wallet, recipient):
+            ready(self.db, "A", amount="75")
+            return await address(wallet, recipient)
+        self.bridge.withdrawal_address = given_meanwhile
+        self.assertIn("dați unui bot", self.run_at(sdk, 2))
+        self.assertEqual((sdk.sent, withdrawal.transfers(self.db)), ([], []))
+
+    def test_a_waiting_order_or_a_bet_of_a_bot_does_not_hold_it_back(self):
+        withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="0"), NOW)
+        ready(self.db, "A", amount="50")
+        order = {"id": "x", "exchange_order_id": "x", "filled_shares": "2", "status": "partially_filled"}
+        for matched, sent in (("2", 1), ("3", 0)):   # 3: a fill the books do not have yet
+            sdk = Sdk(75, [{"id": "x", "size_matched": matched}])
+            with self.db.connection() as conn:
+                conn.execute("DROP TABLE IF EXISTS withdrawal_transfers")
+                conn.execute("UPDATE withdrawal_settings SET next_run_at_utc='2026-12-23T12:00:00Z'")
+            with mock.patch.object(self.db, "live_orders_requiring_reconciliation", return_value=[order]), \
+                    mock.patch.object(self.db, "live_exchange_order_ids", return_value={"x"}), \
+                    mock.patch.object(self.db, "live_open_positions", return_value=[{"redeem_status": "not_started"}]):
+                self.run_at(sdk, 2)
+            self.assertEqual(len(sdk.sent), sent, matched)
+
     def test_amount_is_capped(self):
         withdrawal.save(self.db, SETTINGS, NOW)
         sdk = Sdk(100_000)
@@ -174,7 +217,7 @@ class WithdrawalTests(unittest.TestCase):
         self.assertFalse(withdrawal.status(self.db)["enabled"])
 
     def test_bad_settings_are_rejected(self):
-        for change in ({"reserve_usdc": "1"}, {"wallet": "Wirex"}):
+        for change in ({"reserve_usdc": "-1"}, {"wallet": "Wirex"}):
             with mock.patch.dict(os.environ, {"ALOHABOT_WITHDRAW_ADDRESS_WIREX": "abc"}):
                 with self.assertRaises(ValueError):
                     withdrawal.save(self.db, dict(SETTINGS, **change), NOW)
