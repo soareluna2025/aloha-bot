@@ -216,7 +216,6 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .edit .line{min-height:56px}
 .edit .save:disabled{display:none}
 .edit .wide-box input{text-align:right}
-.bet-before{font-style:italic}
 
 /* The race between the matches (cursa.js); pupitru.js draws the rings and the threads behind the words */
 .race{position:relative;max-width:460px;margin:0 auto}
@@ -351,12 +350,36 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .raw{display:none}
 .group{margin:20px 4px 8px;font-size:16px;font-weight:800}
 .page>.group:first-child{margin-top:2px}
-.bet-group{border-radius:16px;border:1px solid rgba(var(--pk-a),.3);background:linear-gradient(135deg,rgba(var(--pk-a),.1),rgba(var(--pk-b),.03));overflow:hidden}
-.bet{padding:13px 14px}.bet+.bet{border-top:1px solid var(--line)}
-.bet-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:4px}
-.bet-head strong{min-width:0;font-size:15px;overflow-wrap:anywhere}
-.bet-head b{font-size:18px;font-weight:800;white-space:nowrap;color:var(--mu)}
-.bet p{margin-top:3px;font-size:13px;color:var(--mu)}.bet p b{color:var(--tx)}
+/* The bets: the thread of the money, then each bet with its teams face to face (pariuri.js) */
+.flow{position:relative;margin-bottom:14px}
+.flow>canvas{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+.flow>div{position:relative}
+.flow-total{position:relative;display:block;font-size:44px;line-height:54px;font-weight:800;letter-spacing:-1.4px;text-align:center;white-space:nowrap}
+.flow-line{height:176px;margin:4px 8px 0;cursor:pointer}
+.flow-line small{position:absolute;left:0;font-size:11.5px;line-height:16px;color:#6d7b98;pointer-events:none}
+.flow-line .is-right{left:auto;right:0}
+.flow-scale{height:24px;margin:16px 8px 6px}
+.flow-sides{display:flex;justify-content:space-between;margin:0 8px;font-size:14.5px;line-height:20px;font-weight:700}
+.flow-sides b{display:block;font-size:16px;font-weight:800}
+.flow-sides p:last-child{text-align:right}
+.bet-day{display:flex;justify-content:space-between;align-items:baseline;margin-left:8px;margin-right:8px}
+.bet-day b{font-size:13.5px}
+.bet-group{border-radius:16px;border:1px solid rgba(var(--pk-a),.18);background:rgba(var(--pk-a),.035);overflow:hidden}
+.bet{display:block;width:100%;padding:9px 6px 8px;border:0;background:none;color:inherit;text-align:center;cursor:pointer}
+.bet+.bet{border-top:1px solid rgba(var(--pk-a),.12)}
+.bet .duel{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0 8px;min-height:36px;padding:0}
+.bet .duel-side{gap:7px}
+.bet .duel-side strong{font-size:13.5px;line-height:16px;text-align:left}.bet .is-home strong{text-align:right}
+.bet .duel-side .is-long{font-size:11px;letter-spacing:-.3px}
+.bet .crest.is-mid{width:26px;height:26px}
+.bet-sum{min-width:86px;padding:4px 7px;border:1px solid rgba(var(--pk-a),.5);border-radius:99px;background:rgba(var(--pk-a),.09);font-size:14px;line-height:18px;font-weight:800;white-space:nowrap;color:var(--pk)}
+.is-won .bet-sum{border-color:rgba(47,224,119,.5);background:rgba(47,224,119,.09);color:#2fe077}
+.is-lost .bet-sum{border-color:rgba(255,90,104,.5);background:rgba(255,90,104,.09);color:#ff6b77}
+.bet>small{display:block;margin-top:3px;font-size:12px;line-height:16px;color:var(--mu)}
+.bet-more{display:block;padding:7px 0 3px}.bet-more[hidden]{display:none}
+.bet-more span{display:block;font-size:13px;line-height:19px;color:#c3cde0}
+.bet-more span:last-child{color:var(--mu)}
+@media(max-width:389px){.bet .duel-side strong{font-size:12.5px}.bet .duel-side .is-long{font-size:10px}.bet-sum{min-width:76px;padding:4px 6px;font-size:13px}}
 
 /* Settings */
 .rule{border-bottom:1px solid var(--line)}

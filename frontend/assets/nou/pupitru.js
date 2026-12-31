@@ -158,6 +158,43 @@ window.AlohaPupitru = (() => {
       });
       return (next, follow) => { told = next; until = Math.max(until, performance.now() + follow); draw(); };
     },
+    // The thread of the money: from one bet to the next, up in gold, down in red; under it the wins against the losses.
+    // It is drawn from left to right the first time it is seen, then stays still. Gives back where it starts (0 = top, 1 = bottom).
+    flow(canvas, line, scale) {
+      const RED = "255,90,104", calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+      let gains = [], plus = 0, minus = 0, began = 0, low = 0, high = 1;
+      const draw = sheet(canvas, (g, box) => {
+        if (!gains.length) return;
+        const now = performance.now();
+        if (!began) began = calm.matches ? now - 5000 : now;
+        const shown = Math.min(1, (now - began) / 1100), at = middle(line, box), left = at.x - at.r + 10, width = 2 * at.r - 20;
+        const X = i => left + width * i / gains.length, Y = v => at.top + 10 + (high - v) / (high - low) * (at.bottom - at.top - 20), most = Math.max(...gains.map(Math.abs), 1);
+        g.save(); g.beginPath(); g.rect(0, 0, left + (width + 14) * shown, box.height); g.clip();
+        g.setLineDash([2, 5]); g.lineWidth = 1; g.strokeStyle = "rgba(" + GOLD + ",.35)"; g.beginPath(); g.moveTo(at.x - at.r, Y(0)); g.lineTo(at.x + at.r, Y(0)); g.stroke(); g.setLineDash([]);
+        let sum = 0;
+        const points = gains.map((gain, i) => { const from = sum; sum += gain; return { gain, x0: X(i), x1: X(i + 1), y0: Y(from), y1: Y(sum) }; });
+        points.forEach(({ gain, x0, x1, y0, y1 }) => {
+          const lines = Math.round(5 + 13 * Math.abs(gain) / most), m = (x0 + x1) / 2;
+          g.lineWidth = 0.9; g.strokeStyle = "rgba(" + (gain > 0 ? GOLD : RED) + ",.6)";
+          for (let k = 0; k < lines; k++) { const d = k - (lines - 1) / 2; g.beginPath(); g.moveTo(x0, y0 + d * 0.35); g.bezierCurveTo(m + d, y0 + d * 0.5, m + d, y1 + d * 0.5, x1, y1 + d * 0.35); g.stroke(); }
+        });
+        const step = width / gains.length;
+        points.forEach(({ gain, x1, y1 }, i) => ring(g, x1, y1, gain > 0 ? Math.min(5.5, Math.max(3, step * 0.4)) : Math.min(9, Math.max(4.5, step * 0.6)), gain > 0 ? GREEN : RED, 0.85, 500 + i * 7, false, 0.9));
+        const bar = middle(scale, box), from = bar.x - bar.r, all = plus + minus, cut = all > 0 ? from + 2 * bar.r * plus / all : bar.x;
+        if (plus > 0) stream(g, from, minus > 0 ? cut - 4 : bar.x + bar.r, bar.y, 13, 1.5, 1.3, GREEN, 0.7, 700);
+        if (minus > 0) stream(g, plus > 0 ? cut + 4 : from, bar.x + bar.r, bar.y, 13, 1.5, 1.3, RED, 0.7, 730);
+        g.restore();
+        if (shown < 1) window.requestAnimationFrame(draw);
+      });
+      return (list, won, lost) => {
+        gains = list; plus = won; minus = lost; low = high = 0;
+        let sum = 0;
+        list.forEach(gain => { sum += gain; low = Math.min(low, sum); high = Math.max(high, sum); });
+        if (high - low < 0.01) high = low + 1;
+        draw();
+        return high / (high - low);
+      };
+    },
     // A finger on a ring: move(change in pixels from where it started), tap() without a move. Shared by all the rings.
     handle(node, { start, move, end, tap, key }) {
       let drag = null;

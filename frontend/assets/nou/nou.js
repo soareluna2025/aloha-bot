@@ -87,7 +87,6 @@
   // "1.234,56 $" or "−0,48 $" as app.js writes them.
   const amountOf = value => Number(String(value).replace(/[^0-9,−-]/g, "").replace("−", "-").replace(",", "."));
   const amountText = value => value.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
-  const feeText = value => value >= 0.01 ? amountText(value) : value.toLocaleString("ro-RO", { maximumSignificantDigits: 1 }) + " $";
   const dollars = value => (value > 0 ? "+" : value < 0 ? "−" : "") + amountText(Math.abs(value));
   const tone = (node, value) => { node.classList.toggle("positive", value > 0); node.classList.toggle("negative", value < 0); };
   const element = (tag, className, content) => {
@@ -309,26 +308,9 @@
     put($("homeAlert"), names.length ? "Fără conexiune: " + names.join(", ") : "");
   }
 
-  // One bet out of its operations, given newest first. It stays on the day it was bought: that of its first
-  // purchase, or of its oldest operation when the purchase is no longer in the list. The last bought is the first.
-  function betsOf(operations) {
-    const bets = new Map();
-    operations.forEach(({ name, bot, kind, when, at, gain, amount, fee }) => {
-      if (!bets.has(name)) bets.set(name, { name, bot, profit: null, lines: new Map() });
-      const bet = bets.get(name), bought = kind === "Cumpărare";
-      if (bought || !bet.bought) Object.assign(bet, { bought, at, day: when.split(",")[0] });
-      if (gain != null) { bet.profit = (bet.profit || 0) + gain; bet.closedAt = bet.closedAt || at; }
-      const line = bet.lines.get(kind) || { kind, when, times: 0, amount: 0, fee: 0 };
-      line.times += 1; line.amount += amount; line.fee += fee;
-      bet.lines.set(kind, line);
-    });
-    return Array.from(bets.values()).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
-  }
-
   // First tab: the last bets that ended, the newest on the right, and what today brought, with the fees.
-  let endedBets = [];
   function lastBets() {
-    const byEnd = endedBets.slice().sort((a, b) => a.closedAt < b.closedAt ? -1 : a.closedAt > b.closedAt ? 1 : 0), shown = byEnd.slice(-8);
+    const byEnd = window.AlohaBets.ended().slice().sort((a, b) => a.closedAt < b.closedAt ? -1 : a.closedAt > b.closedAt ? 1 : 0), shown = byEnd.slice(-8);
     const today = byEnd.filter(bet => dayOf(bet.closedAt) === dayOf(Date.now())).reduce((sum, bet) => sum + bet.profit, 0);
     const key = shown.map(bet => bet.profit > 0 ? "w" : bet.profit < 0 ? "l" : "z").join("");
     show($("lastBets"), shown.length > 0);
@@ -341,55 +323,6 @@
     if ($("lastBets").getAttribute("aria-label") !== spoken) $("lastBets").setAttribute("aria-label", spoken);
   }
 
-  // One card per bet instead of one row per fill. app.js lists the last 60 operations, newest first.
-  function history() {
-    const rows = all(".history-row", $("historyList")), root = $("bets");
-    const key = rows.map(row => row.textContent).join("|");
-    if (root.dataset.key === key) return;
-    root.dataset.key = key;
-    const list = betsOf(rows.map(row => {
-      const [, kind, when = ""] = row.querySelector(".history-main span").textContent.split(" · ");
-      const value = amountOf(row.querySelector(".history-result").textContent), { bot, at, closed, fee = 0 } = row.dataset;
-      return { name: row.querySelector("strong").textContent, bot, kind, when, at, fee: Number(fee), gain: closed ? value : null, amount: !closed && Number.isFinite(value) ? value : 0 };
-    }));
-    // With a full list the oldest bet may have lost some of its operations: it is shown, not added up.
-    if (rows.length >= 60 && list.length > 1) list[list.length - 1].partial = true;
-    const closed = list.filter(bet => bet.profit != null && !bet.partial);
-    endedBets = closed;
-    const total = closed.reduce((sum, bet) => sum + bet.profit, 0), won = closed.filter(bet => bet.profit > 0).length;
-    show($("betsHero"), closed.length > 0);
-    put($("betsTotal"), dollars(total)); tone($("betsTotal"), total);
-    put($("betsLabel"), closed.length === 1 ? "Ultimul pariu" : "Ultimele " + closed.length + " pariuri");
-    put($("betsInfo"), won + " din " + closed.length + (won === 1 ? " câștigat" : " câștigate"));
-
-    const short = time => new Date(time).toLocaleString("ro-RO", { ...zone, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).split(",")[0];
-    const today = short(Date.now()), yesterday = short(Date.now() - 864e5);
-    const verbs = { "Cumpărare": "Cumpărat", "Vânzare": "Vândut", "Încasare": "Încasat", "Pierdut": "Pierdut" };
-    root.replaceChildren();
-    let day = null, group = null;
-    list.forEach(bet => {
-      if (bet.day !== day) {
-        day = bet.day;
-        root.append(element("h2", "group", day === today ? "Azi" : day === yesterday ? "Ieri" : day.replace(/\.$/, "")));
-        group = element("div", "bet-group"); root.append(group);
-      }
-      const card = element("article", "bet"), head = element("div", "bet-head"), profit = element("b", "", bet.profit == null ? "deschis" : dollars(bet.profit));
-      tone(profit, bet.profit || 0);
-      head.append(element("strong", "", bet.name.replace(" vs ", " – ")), profit);
-      card.append(head);
-      Array.from(bet.lines.values()).reverse().forEach(line => {
-        const text = element("p", "", (bet.bot ? bet.bot + " · " : "") + (verbs[line.kind] || line.kind) + " ");
-        const [date, hour = ""] = line.when.split(", ");
-        text.append(element("b", "", (date === bet.day ? "" : date + " ") + hour));
-        const extra = [line.amount ? amountText(line.amount) : "", line.times > 1 ? "în " + line.times + " tranșe" : "", line.fee > 0 ? "taxă " + feeText(line.fee) : ""].filter(Boolean).join(" · ");
-        if (extra) text.append(" · " + extra);
-        card.append(text);
-      });
-      if (!bet.bot) card.append(element("p", "bet-before", "înainte de cei trei boți"));
-      group.append(card);
-    });
-  }
-
   function sync() {
     header();
     const list = matches();
@@ -397,7 +330,6 @@
     withdrawal();
     sold();
     settings();
-    history();
     lastBets();
   }
   let queued = false;

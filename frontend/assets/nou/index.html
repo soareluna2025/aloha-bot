@@ -11,23 +11,24 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=27">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=28">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=15" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=16" media="(min-width:1024px)">
   <link rel="stylesheet" href="/assets/nou/inel.css?v=12">
   <!-- The commands and the data come from the same script as the main page. -->
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=6" defer></script>
   <script src="/assets/nou/sold-inel.js?v=5" defer></script>
   <script src="/assets/nou/fire.js?v=1" defer></script>
-  <script src="/assets/nou/pupitru.js?v=2" defer></script>
+  <script src="/assets/nou/pupitru.js?v=3" defer></script>
   <script src="/assets/nou/boti.js?v=5" defer></script>
   <script src="/assets/nou/reguli.js?v=1" defer></script>
-  <script src="/assets/nou/cursa.js?v=3" defer></script>
+  <script src="/assets/nou/cursa.js?v=4" defer></script>
+  <script src="/assets/nou/pariuri.js?v=1" defer></script>
   <script src="/assets/js/app.js?v=pas7-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=19" defer></script>
+  <script src="/assets/nou/nou.js?v=20" defer></script>
 </head>
 <body>
   <header class="top">
@@ -109,8 +110,15 @@
 
     <section class="page" data-page="operatiuni" aria-label="Operațiuni" hidden>
       <button id="historyToggle" type="button" hidden></button><span id="historyCount" hidden></span>
-      <div class="hero" id="betsHero" hidden><span class="k" id="betsLabel">Ultimele pariuri</span><strong class="hero-value" id="betsTotal">—</strong><p id="betsInfo"></p></div>
-      <div class="card whole-account"><span class="k">Tot contul</span><b class="zero" id="polymarketTotalPnl">—</b></div>
+      <div class="flow" id="betsHero" hidden>
+        <canvas id="flowCanvas" aria-hidden="true"></canvas>
+        <div class="race-head"><h2>Pariuri</h2><span id="betsLabel"></span></div>
+        <strong class="flow-total" id="betsTotal">—</strong>
+        <div class="flow-line" id="flowLine"><small id="flowStart" aria-hidden="true">de unde a pornit</small></div>
+        <div class="flow-scale" id="flowScale"></div>
+        <div class="flow-sides"><p><span id="flowWon"></span><b class="positive" id="flowPlus"></b></p><p><span id="flowLost"></span><b class="negative" id="flowMinus"></b></p></div>
+      </div>
+      <div class="card whole-account"><span class="k">Tot contul, de la început</span><b class="zero" id="polymarketTotalPnl">—</b></div>
       <div id="bets"></div>
       <!-- app.js writes the raw operations here; nou.js groups them by bet above. -->
       <div id="historyContent" hidden><div class="empty" id="historyEmpty">Operațiunile confirmate vor apărea aici.</div><div class="raw"><div id="historyList" hidden></div></div></div>

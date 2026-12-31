@@ -186,39 +186,48 @@ class NewInterfaceTests(unittest.TestCase):
 
     def test_the_history_names_the_bot(self):
         self.assertIn('item.bot || "înainte de cei trei boți"', read("assets/js/app.js"))
-        self.assertIn("înainte de cei trei boți", read("assets/nou/nou.js"))
+        self.assertIn("înainte de cei trei boți", read("assets/nou/pariuri.js"))
         # The script adds up a bet only if none of its operations fell off the end of the list.
-        self.assertIn("rows.length >= 60", read("assets/nou/nou.js"))
+        self.assertIn("LISTED = 60", read("assets/nou/pariuri.js"))
+        self.assertIn("operations.length >= LISTED", read("assets/nou/pariuri.js"))
         self.assertIn("OPERATIONS_SHOWN = 60", (FRONTEND.parent / "backend/app/db.py").read_text(encoding="utf-8"))
 
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_a_bet_stays_on_the_day_it_was_bought(self):
-        script = read("assets/nou/nou.js")
+        script = read("assets/nou/pariuri.js")
         start = script.index("  function betsOf(")
         source = script[start:script.index("\n  }\n", start) + 4]
-        def row(name, kind, when, at, gain=None, amount=0, fee=0):
-            return {"name": name, "bot": "Bot A", "kind": kind, "when": when, "at": at, "gain": gain, "amount": amount, "fee": fee}
-        rows = [  # newest first, as app.js lists them
-            row("A vs B", "Vânzare", "31 dec., 00:20", "2026-12-30T23:20:00Z", gain=2.1, fee=0.03),
-            row("C vs D", "Pierdut", "30 dec., 23:58", "2026-12-30T22:58:00Z", gain=-15),
-            row("A vs B", "Cumpărare", "30 dec., 23:51", "2026-12-30T22:51:00Z", amount=12, fee=0.05),
-            row("A vs B", "Cumpărare", "30 dec., 23:50", "2026-12-30T22:50:00Z", amount=8),
-            row("E vs F", "Vânzare", "30 dec., 22:00", "2026-12-30T21:00:00Z", gain=1),
-            row("C vs D", "Cumpărare", "30 dec., 21:30", "2026-12-30T20:30:00Z", amount=15),
+        def row(bet, name, kind, at, gain=None, amount=None, fee=None):
+            return {"bet": bet, "match_name": name, "bot": "Bot A", "type": kind, "timestamp_utc": at, "net_profit": gain, "amount": amount, "fee": fee}
+        rows = [  # newest first, as the server lists them; the same teams may meet twice
+            row("1", "A vs B", "SELL", "2026-12-30T23:20:00Z", gain="2.10", fee="0.03"),
+            row("2", "C vs D", "LOST", "2026-12-30T22:58:00Z", gain="-15.00", amount="0"),
+            row("1", "A vs B", "BUY", "2026-12-30T22:51:00Z", amount="12", fee="0.05"),
+            row("1", "A vs B", "BUY", "2026-12-30T22:50:00Z", amount="8"),
+            row("3", "A vs B", "SELL", "2026-12-30T21:00:00Z", gain="1.00"),
+            row("2", "C vs D", "BUY", "2026-12-30T20:30:00Z", amount="15"),
         ]
-        code = source + "\nconsole.log(JSON.stringify(betsOf(" + json.dumps(rows) + ").map(b => ({...b, lines: [...b.lines.values()]}))));"
+        code = source + "\nconsole.log(JSON.stringify(betsOf(" + json.dumps(rows) + ")));"
         bets = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual([(bet["name"], bet["day"]) for bet in bets],
-                         [("A vs B", "30 dec."), ("E vs F", "30 dec."), ("C vs D", "30 dec.")])
-        sale, purchase = bets[0]["lines"]
-        self.assertEqual((sale["when"], sale["fee"]), ("31 dec., 00:20", 0.03))
-        self.assertEqual((purchase["times"], purchase["amount"], purchase["fee"]), (2, 20, 0.05))
+        self.assertEqual([(bet["key"], bet["at"], bet["profit"]) for bet in bets],
+                         [("1", "2026-12-30T22:50:00Z", 2.1), ("3", "2026-12-30T21:00:00Z", 1), ("2", "2026-12-30T20:30:00Z", -15)])
+        self.assertEqual((bets[0]["cost"], round(bets[0]["fee"], 2), bets[0]["sales"], bets[2]["end"]), (20, 0.08, 1, "LOST"))
         # "Azi" on the first tab goes by the moment the money came back or was lost.
         self.assertEqual([bet["closedAt"] for bet in bets],
                          ["2026-12-30T23:20:00Z", "2026-12-30T21:00:00Z", "2026-12-30T22:58:00Z"])
-        # A line of another day than the bet shows its date too.
-        self.assertIn('(date === bet.day ? "" : date + " ") + hour', script)
+        self.assertIn("window.AlohaBets.ended()", read("assets/nou/nou.js"))
+        # An end on another day than the bet shows its date too.
+        self.assertIn("dayOf(bet.at) !== dayOf(bet.closedAt)", script)
+
+    def test_the_bets_page_only_shows_what_was_read(self):
+        script = read("assets/nou/pariuri.js")
+        for word in ("fetch(", "/api/", "WebSocket", ".click()"):
+            self.assertNotIn(word, script)
+        for name in set(re.findall(r'\$\("([^"]+)"\)', script)):
+            self.assertIn(name, ids(self.new))
+        order = [self.new.index(name) for name in ("pupitru.js", "cursa.js", "pariuri.js", "/assets/js/app.js", "nou.js")]
+        self.assertEqual(order, sorted(order))
 
     def test_prices_and_money_are_written_in_one_way(self):
         shared, own = read("assets/js/app.js"), read("assets/nou/nou.js") + read("assets/nou/boti.js") + read("assets/nou/sold-inel.js")

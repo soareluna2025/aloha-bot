@@ -38,6 +38,8 @@
   const name = side => element("strong", nameOf(side).split(/[\s-]+/).some(word => word.length > 12) ? "is-long" : "", nameOf(side));
   const nameOf = side => String(side && typeof side === "object" ? side.name || "?" : side || "?");
 
+  window.AlohaTeam = { crest, setCrest, name };  // for pariuri.js
+
   let rules = { buy: 87, first: 15, last: 75 }, choice = "", live = [], next = null, openId = "", drawn = "";
   const lanes = new Map();
   const RUNNING = ["1H", "HT", "2H", "LIVE", "ET", "BT", "P", "INT", "SUSP"];

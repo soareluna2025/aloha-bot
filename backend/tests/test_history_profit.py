@@ -36,6 +36,23 @@ class HistoryProfitTests(unittest.TestCase):
         )
         return db.live_open_positions()[0]["id"]
 
+    def test_a_bet_keeps_its_teams_after_the_match_is_gone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(Path(folder) / "t.sqlite3")
+            db.initialize()
+            position_id = self._bought(db)
+            self.assertEqual(db.dashboard()["bet_teams"], {})  # no teams known: the page uses the name of the match
+            for payload, teams in (
+                ('{"home_team":{"name":"A","logo":"https://x.test/a.png"},"away_team":{"name":"B"}}',
+                 {position_id: {"home": {"name": "A", "logo": "https://x.test/a.png"}, "away": {"name": "B", "logo": None}}}),
+                ('{"home":"A","away":"B"}', {position_id: {"home": {"name": "A", "logo": None}, "away": {"name": "B", "logo": None}}}),
+                ("nu e json", {}), ("[]", {}),
+            ):
+                with db.connection() as conn:
+                    conn.execute("UPDATE live_position_metadata SET match_payload_json=?", (payload,))
+                    conn.execute("DELETE FROM selected_matches")
+                self.assertEqual(db.dashboard()["bet_teams"], teams)
+
     def test_lost_position_shows_the_money_lost(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Database(Path(folder) / "t.sqlite3")
@@ -63,6 +80,7 @@ class HistoryProfitTests(unittest.TestCase):
                 [{"trade_id": "s1", "side": "SELL", "shares": "10", "price": "0.9", "fee": "0.02",
                   "filled_at_utc": "2026-12-22T13:00:00Z"}], "2026-12-22T13:00:00Z")
             rows = {row["type"]: row for row in db.dashboard()["operations"]}
+        self.assertEqual({row["bet"] for row in rows.values()}, {position_id})
         self.assertIsNone(rows["BUY"]["fee"])
         self.assertEqual((rows["SELL"]["fee"], rows["SELL"]["net_profit"]), ("0.02", "0.98"))
 

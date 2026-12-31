@@ -536,14 +536,34 @@ class Database:
         return str(result.quantize(Decimal("0.01")))
 
     @staticmethod
-    def _operation_bot(conn: sqlite3.Connection, external_id: Any) -> str | None:
-        """The bot of one history line; None = before the bots existed."""
+    def _operation_position(conn: sqlite3.Connection, external_id: Any) -> str | None:
+        """The bet of one history line; None for a line without one."""
         kind, _, key = str(external_id or "").partition(":")
         if kind == "live-fill":
             row = conn.execute("""SELECT o.position_id FROM order_fills f JOIN orders o ON o.id=f.order_id
                                   WHERE f.exchange_fill_id=?""", (key,)).fetchone()
-            key = str(row["position_id"]) if row else ""
-        return Database._bot_name(conn, key)
+            key = str(row["position_id"] or "") if row else ""
+        return key if key and kind.startswith("live-") else None
+
+    @staticmethod
+    def _bet_teams(conn: sqlite3.Connection, position_id: str) -> dict[str, Any] | None:
+        """The two teams of a bet, as AlohaScan sent them when it was bought; the match itself may be long gone."""
+        row = conn.execute("SELECT match_payload_json FROM live_position_metadata WHERE position_id=?",
+                           (position_id,)).fetchone()
+        try:
+            payload = json.loads(row["match_payload_json"]) if row else None
+        except (TypeError, ValueError):
+            payload = None
+        if not isinstance(payload, dict):
+            return None
+        teams = {}
+        for side in ("home", "away"):
+            team = payload.get(side + "_team") or payload.get(side)
+            team = team if isinstance(team, dict) else {"name": team}
+            if not team.get("name"):
+                return None
+            teams[side] = {"name": str(team["name"]), "logo": team.get("logo") or team.get("logo_url")}
+        return teams
 
     @staticmethod
     def _bot_name(conn: sqlite3.Connection, position_id: str) -> str | None:
@@ -2236,7 +2256,10 @@ class Database:
                              AND f.exchange_fill_id=substr(operations.external_id,11)) AS fee
                    FROM operations ORDER BY timestamp_utc DESC LIMIT ?""", (OPERATIONS_SHOWN,)
             ).fetchall()
-            traders = {row["external_id"]: self._operation_bot(conn, row["external_id"]) for row in operations}
+            bets = {row["external_id"]: self._operation_position(conn, row["external_id"]) for row in operations}
+            known_bets = {bet for bet in bets.values() if bet}
+            bet_bots = {bet: self._bot_name(conn, bet) for bet in known_bets}  # None = before the bots existed
+            bet_teams = {bet: teams for bet in known_bets if (teams := self._bet_teams(conn, bet))}
             profits = {row["external_id"]: self._live_operation_profit(conn, row) for row in operations}
             checks = {row["service"]: row for row in conn.execute(
                 "SELECT service, status, checked_at_utc FROM service_checks"
@@ -2316,12 +2339,13 @@ class Database:
             "selected_matches": visible,
             "operations": [
                 {"match_name": row["match_name"], "description": row["description"], "type": row["type"],
-                 "bot": traders[row["external_id"]], "status": row["status"], "amount": row["amount"],
+                 "bot": bet_bots.get(bets[row["external_id"]]), "bet": bets[row["external_id"]], "status": row["status"], "amount": row["amount"],
                  "net_profit": row["net_profit"] if profits.get(row["external_id"]) is None
                  else profits[row["external_id"]],
                  "fee": row["fee"] if Decimal(row["fee"] or "0") > 0 else None,
                  "timestamp_utc": row["timestamp_utc"]} for row in operations
             ],
+            "bet_teams": bet_teams,
             "connectivity": services,
             "bot_settings": self.get_bot_settings(),
         }
