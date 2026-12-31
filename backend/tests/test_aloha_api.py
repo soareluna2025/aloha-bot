@@ -179,6 +179,11 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertIsInstance(rules["exclude_minute"], int)
         self.assertEqual(rules["max_entry_cents"], rules["buy_cents"] + 1)
         self.assertEqual(rules["held_match_ids"], [])
+        # AlohaAdmin shows whether the bot runs and which of the three may buy; no money goes out.
+        self.assertIn(rules["bot"]["engine"], ("stopped", "stopping", "running", "error"))
+        self.assertEqual([set(bot) for bot in rules["bot"]["bots"]], [{"name", "enabled", "bet"}] * 3)
+        with patch("backend.app.main.bots.overview", side_effect=RuntimeError("test")):
+            self.assertEqual(self.client.post("/api/v1/integration/aloha/matches", json=heartbeat, headers=headers).status_code, 200)
         with DB.connection() as conn:
             after = conn.execute(
                 "SELECT status,checked_at_utc FROM service_checks WHERE service='aloha_api'"

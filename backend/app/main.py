@@ -745,6 +745,16 @@ def aloha_rules() -> dict:
             "held_match_ids": DB.held_match_ids()}
 
 
+def aloha_state() -> dict:
+    """What AlohaAdmin shows about the bot. Only for showing: AlohaScan decides nothing by it."""
+    try:
+        return {"bot": {"engine": LIVE_ENGINE._bot_state(), "bots": [
+            {"name": bot["name"], "enabled": bot["enabled"], "bet": bot["bet"] is not None} for bot in bots.overview(DB)]}}
+    except Exception:  # never worth refusing the live matches for
+        LOGGER.exception("Could not read the bot state for AlohaAdmin")
+        return {}
+
+
 @app.post("/api/v1/integration/aloha/matches")
 async def receive_aloha_matches(payload: dict, authorization: str | None = Header(default=None)) -> dict:
     require_aloha_token(authorization)
@@ -809,6 +819,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             **counts,
             # AlohaScan chooses its six matches by the owner's own sliders.
             **await asyncio.to_thread(aloha_rules),
+            **await asyncio.to_thread(aloha_state),
         }
     except Exception as exc:
         LOGGER.exception("Aloha match batch persistence failed")

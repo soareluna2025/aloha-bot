@@ -178,12 +178,20 @@ class HealthMonitorTests(DatabaseCase):
         self.run_for(60)
         self.assertEqual([item[0] for item in self.sent()], ["telegram_api"])
 
-    def test_aloha_silence_counts_only_while_a_match_is_expected(self):
-        services = {"aloha_api": {"status": "disconnected"}, "telegram": {"status": "connected"}}
-        for matches, expected in (([], []), ([{"id": 1}], ["aloha_scan"])):
-            with patch.object(self.db, "dashboard", return_value={"connectivity": services, "selected_matches": matches}):
-                self.run_for(300)
-            self.assertEqual([item[0] for item in self.sent()], expected)
+    def test_aloha_silence_is_told_once_with_or_without_matches(self):
+        def during(status, seconds, matches=()):
+            services = {"aloha_api": {"status": status}, "telegram": {"status": "connected"}}
+            with patch.object(self.db, "dashboard", return_value={"connectivity": services, "selected_matches": list(matches)}):
+                self.run_for(seconds)
+            return [item[0] for item in self.sent()]
+        self.assertEqual(during("waiting", 600), [])  # AlohaScan was never connected: nothing is missing
+        self.assertEqual(during("disconnected", 60), [])  # a restart of AlohaScan is not an outage
+        self.assertEqual(during("connected", 60), [])
+        self.assertEqual(during("disconnected", 900), ["aloha_scan"])  # no match at all, told once
+        self.assertEqual(during("disconnected", 600, [{"id": 1}]), ["aloha_scan"])
+        self.assertEqual(during("connected", 60), ["aloha_scan", "aloha_scan"])
+        self.assertIn("ALOHA SCAN · CĂZUT", self.sent()[0][1])
+        self.assertIn("ALOHA SCAN · RESTABILIT", self.sent()[1][1])
 
     def read(self, total=None):
         """A new reading of the wallet at every check, as in the application."""

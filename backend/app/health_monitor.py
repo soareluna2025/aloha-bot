@@ -29,7 +29,7 @@ BOTS_MONEY_CONFIRM_SECONDS = 30  # on top of the two equal readings that bots.Ac
 
 # key: (name, explanation when down; None = the outage cannot be announced while it lasts)
 CONNECTIONS = {
-    "aloha_scan": ("ALOHA SCAN", "Nu mai trimite date"),
+    "aloha_scan": ("ALOHA SCAN", "Nu mai scrie botului. Meciurile, scorurile și cartonașele nu mai vin."),
     "polymarket_api": ("POLYMARKET", "Conexiunea nu funcționează"),
     "websocket": ("WEBSOCKET", "Prețurile live nu mai vin"),
     "telegram_api": ("TELEGRAM", None),
@@ -111,10 +111,9 @@ class HealthMonitor:
     def _readings(self) -> dict[str, bool | None]:
         dashboard = self.database.dashboard()
         services = dashboard["connectivity"]
-        # AlohaScan sends a sign of life every minute, but only while it has an unfinished match.
-        aloha: bool | None = None
-        if dashboard["selected_matches"] and services["aloha_api"]["status"] != "waiting":
-            aloha = services["aloha_api"]["status"] == "connected"
+        # AlohaScan sends a sign of life every minute, with or without matches; "waiting" = it has never written yet.
+        aloha_status = services["aloha_api"]["status"]
+        aloha = None if aloha_status == "waiting" else aloha_status == "connected"
         account = self._account_status()
         polymarket: bool | None = None
         if (account.get("connection") or {}).get("authenticated") is True:
