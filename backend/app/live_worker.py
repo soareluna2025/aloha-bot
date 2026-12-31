@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+import sqlite3
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Callable
 
-from . import control_messages, notifications, telegram_texts
+from . import bots, control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
 from .entry_choice import _market_ask, _match_lambda, _number, action_blocker, entry_rank, last_points
 from .live_engine import reconcile_persisted_order, submit_persisted_order
@@ -90,6 +91,13 @@ def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _parse(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def _field(value: Any, name: str, default: Any = None) -> Any:
     if isinstance(value, dict):
         return value.get(name, default)
@@ -147,7 +155,9 @@ class LiveTradingPreflightError(RuntimeError):
 
 
 class LiveTradingEngine:
-    """Single-position LIVE worker. All external writes pass through durable intents."""
+    """One LIVE worker for every bot: each bot holds at most one bet or BUY order, with its own money.
+
+    All external writes pass through durable intents."""
 
     def __init__(
         self,
@@ -204,12 +214,14 @@ class LiveTradingEngine:
         self._redeem_held: dict[str, int] = {}
         # position id -> (refusals in a row, time of the last one, its reason)
         self._refused_sells: dict[str, tuple[int, datetime, str]] = {}
-        # match id -> (attempts used, time of the last one) after a rejected BUY
-        self._rejected_buys: dict[str, tuple[int, datetime]] = {}
+        # (bot id, match id) -> (attempts used, time of the last one) after a rejected BUY
+        self._rejected_buys: dict[tuple[str, str], tuple[int, datetime]] = {}
         # match id -> since when its missing price is waited for
         self._price_waits: dict[str, datetime] = {}
-        # The match whose BUY is being moved to the new market price: it is bought first, without a pause.
-        self._moving_buy: str | None = None
+        # bot id -> the match whose BUY is being moved to the new market price: bought first, without a pause.
+        self._moving_buys: dict[str, str] = {}
+        # bot id -> since when its BUY waits unfilled; moving the order does not start the time again.
+        self._unfilled_since: dict[str, datetime] = {}
         # The only match that passed every rule while a second one is waited for (written down once).
         self._alone: str | None = None
         # exchange order id -> last cancel reason written down (a cancel can take several tries)
@@ -343,8 +355,17 @@ class LiveTradingEngine:
             except Exception:
                 LOGGER.exception("Could not close LIVE Deposit Wallet SDK")
 
-    def _has_untracked_wallet_positions(self, wallet_positions: list[Any]) -> bool:
+    def _has_untracked_wallet_positions(self, wallet_positions: list[Any], now: datetime | None = None) -> bool:
+        """True only for shares that no bot bought.
+
+        The wallet reading lags behind our own trades, so fewer shares than booked, shares of a bet that
+        has just ended and shares of an order still being filled are ours, not somebody else's.
+        """
+        now = now or _utc_now()
+        recent = _iso(now - timedelta(seconds=WALLET_SHORTFALL_SECONDS))
+        moving = {str(item.get("position_id")) for item in self.database.live_orders_requiring_reconciliation()}
         expected: dict[tuple[str, str], Decimal] = {}
+        settling: set[tuple[str, str]] = set(self.database.live_assets_closed_since(recent))
         for item in self.database.live_open_positions():
             try:
                 shares = Decimal(str(item.get("filled_shares") or "0"))
@@ -352,12 +373,11 @@ class LiveTradingEngine:
                 raise ValueError("Persisted LIVE position size is invalid.") from exc
             if not shares.is_finite() or shares < 0:
                 raise ValueError("Persisted LIVE position size is invalid.")
+            identity = (str(item.get("condition_id") or ""), str(item.get("asset_id") or ""))
             if shares > 0:
-                identity = (
-                    str(item.get("condition_id") or ""),
-                    str(item.get("asset_id") or ""),
-                )
                 expected[identity] = expected.get(identity, Decimal("0")) + shares
+            if str(item["id"]) in moving or str(item.get("updated_at_utc") or "") >= recent:
+                settling.add(identity)
 
         observed: dict[tuple[str, str], Decimal] = {}
         for item in wallet_positions:
@@ -373,18 +393,21 @@ class LiveTradingEngine:
                     str(_field(item, "asset_id", "") or ""),
                 )
                 # A resolved or redeemable position that the engine does not own cannot interfere
-                # with new entries, so it must not block START or the entry scan. Positions the
-                # engine owns stay in the comparison so its own redeem flow keeps working.
+                # with new entries, so it must not block START or the entry scan.
                 if identity not in expected and _is_terminal_position(item):
                     continue
-                if identity not in expected and size < SHARE_DUST:
-                    continue  # leftover too small to trade
                 observed[identity] = observed.get(identity, Decimal("0")) + size
+        return any(identity not in settling and size - expected.get(identity, Decimal("0")) >= SHARE_DUST
+                   for identity, size in observed.items())
 
-        tolerance = Decimal("0.000001")
-        if set(observed) != set(expected):
-            return True
-        return any(abs(observed[key] - expected[key]) > tolerance for key in expected)
+    def _foreign_orders(self, open_orders: list[Any]) -> list[Any]:
+        """The waiting orders that no bot placed."""
+        ours = self.database.live_exchange_order_ids()
+        # An order whose answer was lost has no ID yet: until it is found, one on its market may be it.
+        unanswered = {str(item.get("asset_id")) for item in self.database.live_orders_requiring_reconciliation()
+                      if not item.get("exchange_order_id")}
+        return [item for item in open_orders if _order_id(item) not in ours
+                and str(_field(item, "asset_id", "") or _field(item, "token_id", "") or "") not in unanswered]
 
     async def _verify_read_only_preflight(self, sdk: Any) -> dict[str, Any]:
         geoblock = await self.geoblock_checker()
@@ -420,33 +443,13 @@ class LiveTradingEngine:
             self.database.live_open_positions()
             or self.database.live_orders_requiring_reconciliation()
         )
-        settings = self.database.get_bot_settings()
         if self.execution_enabled and not live_work_pending and available <= 0:
             raise LiveTradingPreflightError(
                 "polymarket_collateral_empty",
                 "Deposit Wallet has no available USDC collateral for a new LIVE entry.",
             )
-        if (
-            self.execution_enabled
-            and not live_work_pending
-            and settings.get("stake_mode") == "fixed"
-            and available < Decimal(str(settings.get("stake_amount_usdc") or "0"))
-        ):
-            raise LiveTradingPreflightError(
-                "polymarket_fixed_stake_unfunded",
-                "Available collateral is below the saved fixed stake; the stake will not be reduced.",
-            )
         open_orders = await sdk.list_wallet_open_orders_all()
-        known = {
-            str(item.get("exchange_order_id") or "")
-            for item in self.database.live_orders_requiring_reconciliation()
-            if str(item.get("exchange_order_id") or "").strip()
-        }
-        unknown_open = [
-            item for item in open_orders
-            if not _order_id(item).strip() or _order_id(item) not in known
-        ]
-        if unknown_open:
+        if self._foreign_orders(open_orders):
             raise LiveTradingPreflightError(
                 "polymarket_untracked_open_orders",
                 "Deposit Wallet has open orders not owned by the LIVE engine; reconcile them first.",
@@ -468,13 +471,6 @@ class LiveTradingEngine:
             "country": geoblock.get("country"),
             "available_usdc": str(available),
             "live_work_pending": live_work_pending,
-            "entry_budget_ready": (
-                available > 0
-                and (
-                    settings.get("stake_mode") == "unlimited"
-                    or available >= Decimal(str(settings.get("stake_amount_usdc") or "0"))
-                )
-            ),
             "open_orders": len(open_orders),
             "approvals_confirmed": fully_approved,
             "closed_only_mode": False,
@@ -545,6 +541,10 @@ class LiveTradingEngine:
         """Wake the worker immediately after the API persists an explicit START."""
         self._rejected_buys.clear()
         self._refused_sells.clear()
+        self._wake_event.set()
+
+    def wake(self) -> None:
+        """Start the next pass now instead of at the end of its second."""
         self._wake_event.set()
 
     async def _wait_for_next_cycle(self) -> None:
@@ -691,7 +691,7 @@ class LiveTradingEngine:
                 self.database.mark_live_redeem_reconciled(position_id, "not_started", now_text)
                 self.telegram.enqueue(
                     f"live-sync:v1:redeem-retry:{position_id}:{now_text[:16]}",
-                    telegram_texts.redeem_retry(str(position.get("match_name") or "meci")),
+                    telegram_texts.redeem_retry(str(position.get("match_name") or "meci"), position.get("bot_name")),
                 )
             return
         self._redeem_held.pop(position_id, None)
@@ -751,7 +751,7 @@ class LiveTradingEngine:
         self._shortfalls.pop(position_id, None)
         self.telegram.enqueue(
             f"live-sync:v1:aligned:{position_id}:{now_text[:16]}",
-            telegram_texts.position_aligned(name, held, remaining, BOT_COMMANDS),
+            telegram_texts.position_aligned(name, held, remaining, BOT_COMMANDS, position.get("bot_name")),
         )
 
     async def _market_result(self, sdk: Any, position: dict[str, Any]) -> str:
@@ -851,7 +851,8 @@ class LiveTradingEngine:
                     self.telegram.enqueue(
                         f"live-sync:v1:resolved:{order.get('id')}",
                         telegram_texts.order_resolved(
-                            str(order.get("side") or "").upper(), order.get("match_name"), found=found),
+                            str(order.get("side") or "").upper(), order.get("match_name"), found=found,
+                            bot=order.get("bot_name")),
                     )
             except Exception as exc:
                 LOGGER.exception("LIVE order reconciliation failed for %s", order.get("id"))
@@ -863,7 +864,7 @@ class LiveTradingEngine:
             f"live-error:v1:uncertain:{order.get('id')}",
             telegram_texts.order_unresolved(
                 str(order.get("side") or "").upper(), order.get("match_name"), BOT_COMMANDS,
-                shares=request.get("size"), price=request.get("price"),
+                shares=request.get("size"), price=request.get("price"), bot=order.get("bot_name"),
             ),
         )
 
@@ -930,13 +931,60 @@ class LiveTradingEngine:
             return
         if state_after_management != "running":
             return
-        positions = self.database.live_open_positions()
-        pending = self.database.live_orders_requiring_reconciliation()
-        if positions or pending or not self._trading_allowed:
-            return
-        await self._maybe_buy(sdk, now, now_text)
+        if self._trading_allowed:
+            await self._maybe_buy(sdk, now, now_text)
+
+    def _bots_in_turn(self, now: datetime) -> list[dict[str, Any]]:
+        """The bots that may buy now, the one that bought longest ago first."""
+        pending = {str(item.get("bot_id")) for item in self.database.live_orders_requiring_reconciliation()}
+        with self.database.connection() as conn:
+            everyone = bots.listing(conn)
+            waiting = {bot["id"] for bot in everyone if bot["bet"] and not bot["bet"]["bought_at_utc"]}
+            for bot in everyone:
+                bot_id = bot["id"]
+                if not bot["enabled"] or (bot["bet"] and bot_id not in waiting):
+                    self._moving_buys.pop(bot_id, None)
+                if bot_id in waiting:
+                    self._unfilled_since.setdefault(bot_id, _parse(bot["bet"]["created_at_utc"]) or now)
+                elif bot_id not in self._moving_buys:
+                    self._unfilled_since.pop(bot_id, None)
+            gate = bots.next_buy(conn, everyone, self._unfilled_since)
+        open_now = not gate["needs_list"] and (gate["at"] is None or now >= gate["at"])
+        result = []
+        for bot in bots.in_turn(everyone):
+            if bot["id"] in pending or not self._has_money(bot, bot["free"]):
+                continue
+            # Moving an order that already waited its turn is not a new purchase.
+            if open_now or bot["id"] in self._moving_buys:
+                result.append(bot)
+        return result
+
+    def _has_money(self, bot: dict[str, Any], available: Decimal) -> bool:
+        """False when its stake does not fit in its own free money; the owner is told once."""
+        if available >= bots.needed(bot):
+            if bot["alert"] == "funds":
+                bots.note_alert(self.database, bot["id"], None)
+                bot["alert"] = None
+            return True
+        self._tell_stake_problem(bot, "funds", available)
+        return False
+
+    def _tell_stake_problem(self, bot: dict[str, Any], code: str, available: Decimal) -> None:
+        if bots.note_alert(self.database, bot["id"], code):
+            fixed = Decimal(bot["stake_amount_usdc"]) if bot["stake_mode"] == "fixed" else None
+            self.telegram.enqueue(
+                notifications.notify_id("insufficient_funds", f"{bot['id']}:{code}:{_iso(_utc_now())}"),
+                telegram_texts.bot_stake_problem(bot["name"], available, fixed, below_minimum=code == "minimum"))
+
+    def _held_match(self, bot_id: str, matches: list[dict[str, Any]], now: datetime) -> str | None:
+        """The match whose BUY of this bot was refused: tried again until its attempts are used up."""
+        return next((
+            source_id for source_id in (str(item.get("source_match_id") or "") for item in matches)
+            if 0 < self._rejected_buys.get((bot_id, source_id), (0, now))[0] < REJECTED_BUY_ATTEMPTS
+        ), None)
 
     async def _maybe_buy(self, sdk: Any, now: datetime, now_text: str) -> None:
+        """At most one BUY per pass, for the first bot in turn that has a match, a price and the money."""
         if self._bot_state() != "running":
             return
         scan_interval = LIVE_SCAN_SECONDS if self.execution_enabled else DRY_RUN_SCAN_SECONDS
@@ -946,6 +994,9 @@ class LiveTradingEngine:
         ):
             return
         self._last_entry_scan_at = now
+        turn = self._bots_in_turn(now)
+        if not turn:
+            return
         matches = [
             item for item in self.database.eligible_selected_matches()
             if within_selection_window(item, now)
@@ -954,54 +1005,59 @@ class LiveTradingEngine:
         matches.sort(key=lambda item: str(item.get("kickoff_utc") or ""))
         if not matches:
             return
-        # A rejected match keeps the bot until its attempts are used up or it stops being eligible.
-        held = next((
-            str(item.get("source_match_id") or "") for item in matches
-            if 0 < self._rejected_buys.get(str(item.get("source_match_id") or ""), (0, now))[0]
-            < REJECTED_BUY_ATTEMPTS
-        ), None)
-        if held is not None:
-            if (now - self._rejected_buys[held][1]).total_seconds() < ORDER_RETRY_SECONDS:
-                return
-            matches = [item for item in matches if str(item.get("source_match_id") or "") == held]
-        moving = self._moving_buy if held is None else None
-        moved = [item for item in matches if str(item.get("source_match_id") or "") == moving]
-        if moved:
-            matches = moved
-        else:
-            self._moving_buy = moving = None
+        # What each bot looks at: the match of its refused or moved BUY alone, otherwise every match that
+        # no other bot is coming back to.
+        returning = {bot["id"]: self._moving_buys.get(bot["id"]) or self._held_match(bot["id"], matches, now)
+                     for bot in bots.overview(self.database) if bot["enabled"] and bot["bet"] is None}
+        looks: list[tuple[dict[str, Any], str | None, str | None, set[str]]] = []
+        for bot in turn:
+            held = self._held_match(bot["id"], matches, now)
+            if held is not None and (
+                    now - self._rejected_buys[(bot["id"], held)][1]).total_seconds() < ORDER_RETRY_SECONDS:
+                continue
+            moving = self._moving_buys.get(bot["id"]) if held is None else None
+            ids = {str(item.get("source_match_id") or "") for item in matches}
+            if moving is not None and moving not in ids:
+                self._moving_buys.pop(bot["id"])
+                moving = None
+            if held or moving:
+                ids = {held or moving}
+            else:
+                ids -= {match_id for bot_id, match_id in returning.items() if bot_id != bot["id"] and match_id}
+            looks.append((bot, held, moving, ids))
         # Judge every match on AlohaScan data first: only those that pass cost a Polymarket read.
         candidates = []
         for match in matches:
             source_id = str(match.get("source_match_id") or "")
+            lookers = [(bot, held) for bot, held, _moving, ids in looks if source_id in ids]
+            if not lookers:
+                continue
             reason = self._match_blocker(match, now)
             if reason is None:
                 candidates.append(match)
                 continue
             self.last_entry_decisions[source_id] = {"eligible": False, "reason": reason, "at_utc": now_text}
-            if source_id == held:
-                self._spend_attempt(source_id, now)
+            for bot, held in lookers:
+                if source_id == held:
+                    self._spend_attempt(bot["id"], source_id, now)
         if not candidates:
-            self._moving_buy = None
+            for bot, *_rest in looks:
+                self._moving_buys.pop(bot["id"], None)
             return
-        wallet_orders, wallet_positions, balance = await asyncio.gather(
-            sdk.list_wallet_open_orders_all(),
-            sdk.list_positions_all(),
-            sdk.get_collateral_balance_allowance(),
-            return_exceptions=True,
-        )
+        # The balance is read before the orders: an order still whole afterwards had taken nothing from it.
+        balance, wallet_orders, wallet_positions = await self._read_wallet(sdk)
         if self._bot_state() != "running":
             return
         for result in (wallet_orders, wallet_positions, balance):
             if isinstance(result, BaseException):
                 LOGGER.error("LIVE entry blocked, wallet could not be verified: %s", type(result).__name__)
                 return
-        if wallet_orders:
+        if self._foreign_orders(wallet_orders):
             self.wallet_blocker = "untracked_open_orders"
             self._enqueue_error("wallet", self.wallet_blocker)
             return
         try:
-            untracked = self._has_untracked_wallet_positions(wallet_positions)
+            untracked = self._has_untracked_wallet_positions(wallet_positions, now)
         except ValueError:
             LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
             return
@@ -1009,8 +1065,13 @@ class LiveTradingEngine:
             self.wallet_blocker = "untracked_positions_or_share_mismatch"
             self._enqueue_error("wallet", self.wallet_blocker)
             return
+        cash = collateral_usdc_from_base_units(_balance_data(balance).get("balance"))
+        spare = self._cash_above_bots(cash, wallet_orders)
+        if spare < -bots.TOLERANCE:
+            # Money left the account outside the bots. health_monitor.py sends the message.
+            self.wallet_blocker = "bots_money_short"
+            return
         self.wallet_blocker = None
-        available = collateral_usdc_from_base_units(_balance_data(balance).get("balance"))
         settings = self.database.get_bot_settings()
         # One authenticated read-only client resolves every match; no public endpoint exists.
         try:
@@ -1028,20 +1089,55 @@ class LiveTradingEngine:
         matches = [current[key] for key in
                    (str(item.get("source_match_id") or "") for item in candidates) if key in current]
         now = _utc_now()
-        now_text = _iso(now)
         matches.sort(key=entry_rank)
+        for bot, held, moving, ids in looks:
+            # Rounded fees may leave the wallet a cent short of the books: the stake gives way, not the order.
+            available = min(bot["free"], bot["free"] + spare)
+            if not self._has_money(bot, available):
+                continue
+            if await self._buy_for(
+                    sdk, bot, [item for item in matches if str(item.get("source_match_id") or "") in ids], markets,
+                    bots.stake_settings(settings, bot), available, now, held=held, moving=moving):
+                return
+
+    async def _read_wallet(self, sdk: Any) -> tuple[Any, Any, Any]:
+        async def money_then_orders() -> tuple[Any, Any]:
+            return await sdk.get_collateral_balance_allowance(), await sdk.list_wallet_open_orders_all()
+
+        first, positions = await asyncio.gather(
+            money_then_orders(), sdk.list_positions_all(), return_exceptions=True)
+        return (first, first, positions) if isinstance(first, BaseException) else (*first, positions)
+
+    def _cash_above_bots(self, cash: Decimal, wallet_orders: list[Any]) -> Decimal:
+        """Wallet cash minus the money of all bots; negative = the account no longer covers them.
+
+        Money that an unfinished BUY may have taken already, before we booked it, is not missing.
+        """
+        pending = bots.possibly_filled(
+            [item for item in self._pending_buys() if item.get("bot_id")], wallet_orders)
+        with self.database.connection() as conn:
+            on_the_way = sum(bots.reserved(conn, (str(item["id"]) for item in pending)).values(), Decimal("0"))
+            return cash + on_the_way - bots.total_free(conn)
+
+    async def _buy_for(
+        self, sdk: Any, bot: dict[str, Any], matches: list[dict[str, Any]], markets: dict[str, Any],
+        settings: dict[str, Any], available: Decimal, now: datetime, *, held: str | None, moving: str | None,
+    ) -> bool:
+        """Choose and buy for one bot. True ends this pass; False lets the next bot try."""
+        bot_id, now_text = bot["id"], _iso(now)
         may_wait = self.execution_enabled
+        too_small = 0  # matches refused only because the stake of this bot is under the market's minimum
         passed: list[tuple[dict[str, Any], dict[str, Any], Any, int]] = []  # best first
         for match in matches:
             source_id = str(match.get("source_match_id") or "")
-            used = self._rejected_buys.get(source_id, (0, now))[0]
+            used = self._rejected_buys.get((bot_id, source_id), (0, now))[0]
             if used >= REJECTED_BUY_ATTEMPTS:
                 continue
             scored = self.score_blocker(match)
             if scored is not None:  # a goal that came while the prices were read
                 self.last_entry_decisions[source_id] = {"eligible": False, "reason": scored, "at_utc": now_text}
                 if source_id == held:
-                    self._spend_attempt(source_id, now)
+                    self._spend_attempt(bot_id, source_id, now)
                 continue
             market = markets.get(source_id)
             if not market or market.get("status") != "matched":
@@ -1053,10 +1149,10 @@ class LiveTradingEngine:
                 # Its market is known but could not be read just now: that is a missing price too.
                 if may_wait and not passed and str((market or {}).get("reason") or "").startswith("market_data_unavailable"):
                     if self._waits_for_price(source_id, None, None, now):
-                        return
+                        return True
                     may_wait = False
                 if source_id == held:
-                    self._spend_attempt(source_id, now)
+                    self._spend_attempt(bot_id, source_id, now)
                 continue
             try:
                 plan = plan_limit_entry(match, market, settings, available, now)
@@ -1076,13 +1172,14 @@ class LiveTradingEngine:
                 "at_utc": now_text,
             }
             if not plan.decision.eligible:
+                too_small += str(plan.decision.reason) == "stake_below_polymarket_minimum"
                 if may_wait and not passed and str(plan.decision.reason) in _PRICE_MISSING:
                     if self._waits_for_price(source_id, market, plan.price, now):
-                        return
+                        return True
                     may_wait = False  # one wait per purchase: the next one is judged as it is
                 if source_id == held:
                     # Conditions not met at retry time: that attempt is spent too.
-                    self._spend_attempt(source_id, now)
+                    self._spend_attempt(bot_id, source_id, now)
                 continue
             if not self.execution_enabled:
                 LOGGER.info("LIVE entry would be placed for %s (execution disabled)", source_id)
@@ -1090,6 +1187,8 @@ class LiveTradingEngine:
                 # Dry run: record a decision for every eligible match, not only the first one.
                 continue
             passed.append((match, market, plan, used))
+        if too_small and len(passed) < COMPARE_AT_LEAST <= len(passed) + too_small:
+            self._tell_stake_problem(bot, "minimum", available)
         # Moving an order and trying a refused one again are not a new choice: they need no second match.
         if passed and held is None and moving is None and len(passed) < COMPARE_AT_LEAST:
             alone = str(passed[0][0].get("source_match_id") or "")
@@ -1097,22 +1196,22 @@ class LiveTradingEngine:
             if alone != self._alone:
                 self._alone = alone
                 JOURNAL.info("LIVE BUY: asteapta al doilea meci, doar %s trece toate regulile", alone)
-            return
+            return False
         if passed:
             self._alone = None
         for match, market, plan, used in passed:
             if self._bot_state() != "running":
-                return
+                return True
             source_id = str(match.get("source_match_id") or "")
             if source_id == moving:
-                self._moving_buy = None
+                self._moving_buys.pop(bot_id, None)
                 self._last_attempt.pop("buy:" + source_id, None)
             if not self._may_attempt("buy:" + source_id, now):
                 continue
             if not await self._refresh_execution_gate(sdk, now, force=True):
-                return
+                return True
             if self._bot_state() != "running":
-                return
+                return True
             arguments = build_limit_arguments(
                 plan.asset_id, "BUY", plan.price, plan.size, post_only=plan.post_only)
             market_id = str(market.get("market_id") or "")
@@ -1123,19 +1222,25 @@ class LiveTradingEngine:
             # STOP and the final BUY sign+POST sequence are mutually exclusive.
             async with self._entry_lock:
                 if self._bot_state() != "running" or self.score_blocker(match) is not None:
-                    return
-                intent = self.database.prepare_live_buy_intent(
-                    idempotency_key=f"live-buy:v2:{source_id}:{market_id}:{now_text}",
-                    source_match_id=source_id,
-                    match_name=_match_name(match),
-                    market="Over 0.5 Goals YES",
-                    market_id=market_id,
-                    condition_id=condition_id,
-                    asset_id=asset_id,
-                    match_payload=match,
-                    request={**arguments, "stake": stake_setting(settings), "fee": market.get("fee_info")},
-                    now_utc=now_text,
-                )
+                    return True
+                try:
+                    intent = self.database.prepare_live_buy_intent(
+                        idempotency_key=f"live-buy:v2:{source_id}:{market_id}:{now_text}",
+                        source_match_id=source_id,
+                        match_name=_match_name(match),
+                        market="Over 0.5 Goals YES",
+                        market_id=market_id,
+                        condition_id=condition_id,
+                        asset_id=asset_id,
+                        match_payload=match,
+                        request={**arguments, "stake": stake_setting(settings), "budget": str(plan.cost),
+                                 "fee": market.get("fee_info")},
+                        now_utc=now_text, bot_id=bot_id,
+                    )
+                except (RuntimeError, sqlite3.IntegrityError) as exc:
+                    # Switched off, its money taken back or the match lost while the prices were read.
+                    JOURNAL.info("LIVE BUY of %s not sent for %s: %s", bot["name"], source_id, exc)
+                    return True
                 if not intent.get("created"):
                     continue
                 result = await submit_persisted_order(
@@ -1143,16 +1248,19 @@ class LiveTradingEngine:
                     order_arguments=arguments, side="BUY", now_utc=now_text,
                 )
                 if result.get("status") == "rejected":
-                    self._rejected_buys[source_id] = (used + 1, now)
+                    self._rejected_buys[(bot_id, source_id)] = (used + 1, now)
                 else:
-                    self._rejected_buys.pop(source_id, None)
-            self._record_choice(match, matches, markets, settings, available, now, now_text)
-            return
-        self._moving_buy = None  # the moved match no longer passes: the next scan looks at all of them
+                    self._rejected_buys.pop((bot_id, source_id), None)
+                    if bot["alert"]:
+                        bots.note_alert(self.database, bot_id, None)
+            self._record_choice(match, matches, markets, settings, available, now, now_text, bot["name"])
+            return True
+        self._moving_buys.pop(bot_id, None)  # the moved match no longer passes: the next scan looks at all of them
+        return False
 
     def _record_choice(
         self, chosen: dict[str, Any], matches: list[dict[str, Any]], markets: dict[str, Any],
-        settings: dict[str, Any], available: Decimal, now: datetime, now_text: str,
+        settings: dict[str, Any], available: Decimal, now: datetime, now_text: str, bot_name: str,
     ) -> None:
         """Write to the audit log why this match was bought and why each other live one was not.
 
@@ -1168,7 +1276,8 @@ class LiveTradingEngine:
                 rank = entry_rank(match)
                 if source_id == chosen_id:
                     reason = "chosen"
-                elif self._rejected_buys.get(source_id, (0, now))[0] >= REJECTED_BUY_ATTEMPTS:
+                elif any(key[1] == source_id and value[0] >= REJECTED_BUY_ATTEMPTS
+                         for key, value in self._rejected_buys.items()):
                     reason = "buy_attempts_used_up"
                 elif not market or market.get("status") != "matched":
                     reason = str((market or {}).get("reason") or "market_not_resolved")
@@ -1183,7 +1292,7 @@ class LiveTradingEngine:
                                   else "same_points_lower_lambda" if rank[2] != best[2]
                                   else "same_points_and_lambda_not_first")
                 details.append({
-                    "match": _match_name(match), "source_match_id": source_id, "reason": reason,
+                    "bot": bot_name, "match": _match_name(match), "source_match_id": source_id, "reason": reason,
                     "last10": last_points(match), "played": _number(match, "played"),
                     "lambda": str(value) if value is not None else None,
                     "ask": str(ask) if ask is not None else None, "minute": match.get("minute"),
@@ -1195,8 +1304,9 @@ class LiveTradingEngine:
         except Exception:
             LOGGER.exception("Could not record why the match was chosen")
 
-    def _spend_attempt(self, source_id: str, now: datetime) -> None:
-        self._rejected_buys[source_id] = (self._rejected_buys.get(source_id, (0, now))[0] + 1, now)
+    def _spend_attempt(self, bot_id: str, source_id: str, now: datetime) -> None:
+        key = (bot_id, source_id)
+        self._rejected_buys[key] = (self._rejected_buys.get(key, (0, now))[0] + 1, now)
 
     def _waits_for_price(
         self, source_id: str, market: dict[str, Any] | None, limit: Decimal | None, now: datetime,
@@ -1258,13 +1368,17 @@ class LiveTradingEngine:
             return "match_data_invalid"
         return None
 
-    async def _buy_settings_mismatch(self, sdk: Any, order: dict[str, Any], now: datetime) -> str | None:
+    async def _buy_settings_mismatch(
+        self, sdk: Any, order: dict[str, Any], now: datetime, bot: dict[str, Any] | None,
+    ) -> str | None:
         """Why a resting BUY no longer fits the sliders or the market; None keeps it.
 
         A price below the slider is a better one and never a reason by itself. An unfilled order that
         the market left behind is moved up ("price_moved_up"), still at or under the slider.
         """
         settings = self.database.get_bot_settings()
+        if bot is not None:
+            settings = bots.stake_settings(settings, bot)
         request = order.get("request_json") or {}
         price = Decimal(str(request.get("price") or "0"))
         # Never leave a bid above the slider, not even the unfilled rest of a partial fill.
@@ -1303,17 +1417,24 @@ class LiveTradingEngine:
             LOGGER.exception("Could not record why the order was cancelled")
 
     async def _watch_resting_buys(self, sdk: Any, now: datetime) -> None:
-        for order in self._pending_buys():
+        orders = self._pending_buys()
+        everyone = {bot["id"]: bot for bot in bots.overview(self.database)} if orders else {}
+        for order in orders:
             order_id = str(order.get("exchange_order_id") or "")
             if not order_id:
                 continue
-            reason = (self._buy_cancel_reason(order, now)
-                      or await self._buy_settings_mismatch(sdk, order, now))
+            bot_id, bot = str(order.get("bot_id") or ""), everyone.get(str(order.get("bot_id") or ""))
+            reason = ("bot_off" if bot is not None and not bot["enabled"]
+                      else self._buy_cancel_reason(order, now)
+                      or await self._buy_settings_mismatch(sdk, order, now, bot))
             # The new order is only sent once the reconciliation has proved that this one is gone
             # with nothing filled: until then the position stays pending and nothing is bought.
             # A market that comes back down meanwhile does not undo a move already asked for.
             moving = (reason or self._cancel_reasons.get(order_id)) == "price_moved_up"
-            self._moving_buy = str(order.get("match_id") or "") if moving else None
+            if moving:
+                self._moving_buys[bot_id] = str(order.get("match_id") or "")
+            else:
+                self._moving_buys.pop(bot_id, None)
             if reason is None or not self._may_attempt("cancel:" + order_id, now):
                 continue
             self._note_cancel(order, reason)
@@ -1436,9 +1557,9 @@ class LiveTradingEngine:
         # One alert per hour and cause: a fault that returns tomorrow is reported again.
         event_id = f"live-error:v1:{identity}:{reason}:{stamp[:13]}"
         try:
-            name = self.database.match_name_for(identity)
+            name, bot = self.database.match_name_for(identity), self.database.bot_name_for(identity)
         except Exception:
             LOGGER.exception("Could not read the match name for an alert")
-            name = None
+            name = bot = None
         self.telegram.enqueue(event_id, telegram_texts.engine_error(
-            notifications.option_for(event_id), reason, name, BOT_COMMANDS))
+            notifications.option_for(event_id), reason, name, BOT_COMMANDS, bot))

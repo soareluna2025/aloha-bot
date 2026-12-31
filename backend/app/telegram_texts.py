@@ -69,10 +69,15 @@ def _lines(*items: str | None) -> str:
     return "\n".join(item for item in items if item)
 
 
+def who(bot: str | None, title: str) -> str:
+    """"Bot A · CUMPĂRARE"; a bet from before the bots keeps the plain title."""
+    return f"{html.escape(bot)} · {title}" if bot else title
+
+
 def buy_message(*, name: str, invested: Decimal, price: Decimal, shares: Decimal, at_utc: str,
-                match: dict[str, Any] | None = None, follow_up: bool = False) -> str:
+                match: dict[str, Any] | None = None, follow_up: bool = False, bot: str | None = None) -> str:
     return _lines(
-        "🟢 <b>CUMPĂRARE · BUY</b>",
+        f"🟢 <b>{who(bot, 'CUMPĂRARE' if bot else 'CUMPĂRARE · BUY')}</b>",
         f"<b>{match_title(name)}</b>",
         "Completare · totalul poziției:" if follow_up else None,
         f"Investit: <b>{money(invested)}</b>",
@@ -84,7 +89,8 @@ def buy_message(*, name: str, invested: Decimal, price: Decimal, shares: Decimal
 
 def sell_message(*, name: str, received: Decimal, price: Decimal, shares: Decimal, at_utc: str,
                  cost: Decimal | None, entry_price: Decimal | None, remaining: Decimal,
-                 outside: bool = False, follow_up: bool = False, expected_balance: Decimal | None = None) -> str:
+                 outside: bool = False, follow_up: bool = False, expected_balance: Decimal | None = None,
+                 bot: str | None = None) -> str:
     profit = None
     if cost is not None and cost > 0:
         result = received - cost
@@ -92,7 +98,7 @@ def sell_message(*, name: str, received: Decimal, price: Decimal, shares: Decima
         percent = ("−" if share < 0 else "+") + number(abs(share), 1).removesuffix(",0")
         profit = f"Profit: <b>{money(result, sign=True)} ({percent}%)</b>"
     return _lines(
-        "🔴 <b>VÂNZARE · SELL</b>",
+        f"🔴 <b>{who(bot, 'VÂNZARE' if bot else 'VÂNZARE · SELL')}</b>",
         f"<b>{match_title(name)}</b>",
         "Vândut în afara botului" if outside else None,
         "Completare · totalul vânzării:" if follow_up else None,
@@ -119,26 +125,27 @@ def with_balance(text: str, balance: Decimal | None) -> str:
     return BALANCE_TOKEN.sub(line, text)
 
 
-def start_message(*, buy_price: Decimal, sell_price: Decimal, stake: Decimal | None, first_minute: int, minute: int,
-                  matches: int, position: str | None) -> str:
-    amount = "tot soldul" if stake is None else number(stake).removesuffix(",00") + " $"
+def start_message(*, buy_price: Decimal, sell_price: Decimal, first_minute: int, minute: int,
+                  matches: int, bots: list[tuple[str, Decimal, Decimal | None]], bets: list[tuple[str | None, str]]) -> str:
+    """``bots``: the ones switched on (name, free money, fixed stake); ``bets``: (bot, match)."""
     listed = "1 meci" if matches == 1 else f"{matches} meciuri" if matches % 100 < 20 and matches else f"{matches} de meciuri"
     return _lines(
         START_TITLE,
-        f"BUY {cents(buy_price)} · SELL {cents(sell_price)} · STAKE {amount}",
+        f"BUY {cents(buy_price)} · SELL {cents(sell_price)}",
+        *(f"{html.escape(name)}: {money(free)} liberi · miza "
+          + ("tot soldul lui" if stake is None else number(stake).removesuffix(",00") + " $") for name, free, stake in bots),
+        None if bots else "Niciun bot nu este pornit: nu cumpără nimic",
         f"Cumpără între minutele {first_minute} și {minute} · {listed} în listă",
-        f"Poziție deschisă: <b>{match_title(position)}</b>" if position else None,
+        *(f"{who(bot, 'pariu deschis')}: <b>{match_title(name)}</b>" for bot, name in bets),
     ) + "\n[[BALANCE:0]]"
 
 
-def stop_message(*, position: str | None, selling: bool) -> str:
-    if position is None:
-        details = "Nicio poziție deschisă"
-    else:
-        details = f"Poziție deschisă: <b>{match_title(position)}</b>\n" + (
-            "Ordinul de vânzare rămâne în Polymarket" if selling
-            else "⚠️ Nu există ordin de vânzare în Polymarket")
-    return _lines(STOP_TITLE, details) + "\n[[BALANCE:0]]"
+def stop_message(*, bets: list[tuple[str | None, str, bool]]) -> str:
+    """``bets``: (bot, match, whether its SELL waits in Polymarket)."""
+    details = [f"{who(bot, 'pariu deschis')}: <b>{match_title(name)}</b>\n" + (
+        "Ordinul de vânzare rămâne în Polymarket" if selling
+        else "⚠️ Nu există ordin de vânzare în Polymarket") for bot, name, selling in bets]
+    return _lines(STOP_TITLE, *(details or ["Nicio poziție deschisă"])) + "\n[[BALANCE:0]]"
 
 
 def withdrawal_message(wallet: str, amount: Decimal, *, arrived: bool) -> str:
@@ -188,14 +195,15 @@ def _reason(text: str) -> str:
     return safe(text)
 
 
-def order_rejected(side: str, name: str | None, reason: str, *, attempt: int = 1, attempts: int = 3) -> str:
+def order_rejected(side: str, name: str | None, reason: str, *, attempt: int = 1, attempts: int = 3,
+                   bot: str | None = None) -> str:
     if side != "BUY":
         following = "Botul încearcă din nou singur"
     elif attempt < attempts:
         following = f"Încercarea {attempt} din {attempts}, botul mai încearcă"
     else:
         following = f"Au fost {attempts} încercări, botul trece la alt meci"
-    return alert("❌", f"ORDIN RESPINS · {side}", _bold_match(name), f"Motiv: {_reason(reason)}", following)
+    return alert("❌", who(bot, f"ORDIN RESPINS · {side}"), _bold_match(name), f"Motiv: {_reason(reason)}", following)
 
 
 def _order_size(shares: Any, price: Any) -> str | None:
@@ -205,19 +213,21 @@ def _order_size(shares: Any, price: Any) -> str | None:
         return None
 
 
-def order_uncertain(side: str, name: str | None, reason: str, *, shares: Any = None, price: Any = None) -> str:
-    return alert("⚠️", f"ORDIN INCERT · {side}", _bold_match(name), _order_size(shares, price),
+def order_uncertain(side: str, name: str | None, reason: str, *, shares: Any = None, price: Any = None,
+                    bot: str | None = None) -> str:
+    return alert("⚠️", who(bot, f"ORDIN INCERT · {side}"), _bold_match(name), _order_size(shares, price),
                  f"Motiv: {_reason(reason)}", "Botul verifică singur în aproximativ 2 minute")
 
 
-def order_unresolved(side: str, name: str | None, commands: tuple[str, ...], *, shares: Any = None, price: Any = None) -> str:
-    return alert("🚨", f"ORDIN NECLARIFICAT · {side}", _bold_match(name), _order_size(shares, price),
+def order_unresolved(side: str, name: str | None, commands: tuple[str, ...], *, shares: Any = None, price: Any = None,
+                     bot: str | None = None) -> str:
+    return alert("🚨", who(bot, f"ORDIN NECLARIFICAT · {side}"), _bold_match(name), _order_size(shares, price),
                  "Botul nu a putut afla ce s-a întâmplat cu ordinul și nu cumpără alt meci până atunci.",
                  "Verifică ordinul în Polymarket.", commands=commands)
 
 
-def order_resolved(side: str, name: str | None, *, found: bool) -> str:
-    return alert("✅", f"ORDIN CLARIFICAT · {side}", _bold_match(name),
+def order_resolved(side: str, name: str | None, *, found: bool, bot: str | None = None) -> str:
+    return alert("✅", who(bot, f"ORDIN CLARIFICAT · {side}"), _bold_match(name),
                  "Există în Polymarket, botul îl urmărește" if found else "Nu a ajuns în Polymarket, botul continuă")
 
 
@@ -230,27 +240,28 @@ def _total_result(result: Decimal, invested: Decimal) -> str:
 
 
 def position_won(name: str, payout: Decimal, invested: Decimal, sold_net: Decimal, at_utc: str,
-                 expected_balance: Decimal | None = None) -> str:
-    return _lines("🏆 <b>POZIȚIE CÂȘTIGATĂ</b>", _bold_match(name),
+                 expected_balance: Decimal | None = None, bot: str | None = None) -> str:
+    return _lines(f"🏆 <b>{who(bot, 'POZIȚIE CÂȘTIGATĂ')}</b>", _bold_match(name),
                   f"Profit: <b>{_total_result(payout + sold_net - invested, invested)}</b>",
                   f"Încasat: {money(payout)}") + (
         balance_line(payout, expected_balance) + f"\nOra {clock(at_utc)}")
 
 
-def position_lost(name: str, invested: Decimal, sold_net: Decimal, at_utc: str) -> str:
-    return _lines("🔻 <b>POZIȚIE PIERDUTĂ</b>", _bold_match(name),
+def position_lost(name: str, invested: Decimal, sold_net: Decimal, at_utc: str, bot: str | None = None) -> str:
+    return _lines(f"🔻 <b>{who(bot, 'POZIȚIE PIERDUTĂ')}</b>", _bold_match(name),
                   f"Rezultat: <b>{_total_result(sold_net - invested, invested)}</b>",
                   "Meciul s-a terminat fără gol") + f"\n[[BALANCE:0]]\nOra {clock(at_utc)}"
 
 
-def position_aligned(name: str, before: Decimal, after: Decimal, commands: tuple[str, ...]) -> str:
-    return alert("🔒", "POZIȚIE CORECTATĂ", _bold_match(name),
+def position_aligned(name: str, before: Decimal, after: Decimal, commands: tuple[str, ...],
+                     bot: str | None = None) -> str:
+    return alert("🔒", who(bot, "POZIȚIE CORECTATĂ"), _bold_match(name),
                  f"Din {number(before)} în {number(after)} shares, cât este în portofel",
                  "Nu am găsit vânzarea, deci profitul nu este calculat.", commands=commands)
 
 
-def redeem_retry(name: str) -> str:
-    return alert("🔁", "ÎNCASARE RELUATĂ", _bold_match(name),
+def redeem_retry(name: str, bot: str | None = None) -> str:
+    return alert("🔁", who(bot, "ÎNCASARE RELUATĂ"), _bold_match(name),
                  "Prima încercare nu a trecut, iar shares sunt încă în portofel.",
                  "Botul încasează din nou. Dacă este oprit, încasează după START.")
 
@@ -261,14 +272,14 @@ _ERRORS = {  # reason: (explanation, whether server commands help)
     "server_ip_geoblock": ("Polymarket nu permite tranzacții de pe server.", True),
     "closed_only_mode": ("Contul Polymarket poate doar să vândă, nu să cumpere.", True),
     "trading_approvals_missing": ("Lipsesc aprobările de tranzacționare ale contului.", True),
-    "untracked_open_orders": ("Ai în Polymarket ordine puse de mână. Botul nu cumpără cât timp există.", False),
+    "untracked_open_orders": ("Ai în Polymarket ordine puse de mână. Niciun bot nu cumpără cât timp există.", False),
     "untracked_positions_or_share_mismatch": (
-        "Ai în Polymarket o poziție pe care botul nu o are în evidență. Botul nu cumpără cât timp există.", False),
+        "Ai în Polymarket o poziție pe care nu a deschis-o niciun bot. Niciun bot nu cumpără cât timp există.", False),
     "relayer_key_missing_redeem_waiting": ("Poziția este câștigată, dar lipsește cheia pentru încasare.", True),
     "redeem_outcome_unknown": ("Încasarea a fost trimisă, dar răspunsul s-a pierdut. Botul verifică singur în Polymarket.", False),
-    "redeem_unproven": ("Nu găsesc nici încasarea, nici shares în portofel. Botul nu cumpără. Verifică în Polymarket.", True),
+    "redeem_unproven": ("Nu găsesc nici încasarea, nici shares în portofel. Acest bot nu cumpără. Verifică în Polymarket.", True),
     "shares_missing_result_unknown": (
-        "Shares nu mai sunt în portofel, iar rezultatul nu este cunoscut. Poziția rămâne deschisă și botul nu cumpără.", True),
+        "Shares nu mai sunt în portofel, iar rezultatul nu este cunoscut. Poziția rămâne deschisă și acest bot nu cumpără.", True),
     "market_resolved_without_clear_winner": ("Piața s-a închis fără un câștigător clar. Verifică în Polymarket.", True),
 }
 _ERROR_PREFIXES = (
@@ -281,8 +292,10 @@ _ERROR_TITLES = {"safety_block": ("⛔", "AUTOMATIZARE BLOCATĂ"), "position_blo
                  "order_failed": ("❌", "ORDIN NEANULAT")}
 
 
-def engine_error(option: str | None, reason: str, name: str | None, commands: tuple[str, ...]) -> str:
+def engine_error(option: str | None, reason: str, name: str | None, commands: tuple[str, ...],
+                 bot: str | None = None) -> str:
     icon, title = _ERROR_TITLES.get(str(option), ("⚠️", "EROARE BOT"))
+    title = who(bot, title)
     if reason in _ERRORS:
         explanation, useful = _ERRORS[reason]
         return alert(icon, title, _bold_match(name), explanation, commands=commands if useful else ())
@@ -302,9 +315,22 @@ def connection_up(name: str, lasted: str) -> str:
     return alert("🟢", f"{name} · RESTABILIT", f"Întrerupere: {lasted}")
 
 
-def funds_low(balance: Decimal, needed: Decimal) -> str:
-    return alert("💰", "FONDURI INSUFICIENTE", f"Sold cont: <b>{money(balance)}</b>", f"Necesar: {money(needed)}",
-                 "Botul nu poate cumpăra.")
+def bot_stake_problem(bot: str, free: Decimal, stake: Decimal | None, *, below_minimum: bool = False) -> str:
+    """Told once; the bot starts again by itself when it has the money."""
+    chosen = "tot soldul lui" if stake is None else money(stake)
+    return alert("💰", who(bot, "NU POATE CUMPĂRA"), f"Bani liberi: <b>{money(free)}</b> · miza: {chosen}",
+                 "Miza este sub minimul Polymarket." if below_minimum else "Banii lui nu ajung pentru miză.",
+                 "Dă-i bani sau schimbă miza în Setări. Ceilalți boți continuă.")
+
+
+def bots_money_short(missing: Decimal) -> str:
+    return alert("⛔", "NICIUN BOT NU CUMPĂRĂ", f"În cont sunt cu <b>{money(missing)}</b> mai puțin decât ai dat boților.",
+                 "Poate fi o retragere sau un pariu pus de tine.",
+                 "Ia din banii unui bot în Setări, ca suma boților să încapă în cont. Pariurile deschise continuă.")
+
+
+def bots_money_restored() -> str:
+    return alert("✅", "BANII BOȚILOR SUNT DIN NOU ACOPERIȚI", "Boții pot cumpăra.")
 
 
 def balance_changed(gap: Decimal, balance: Decimal) -> str:

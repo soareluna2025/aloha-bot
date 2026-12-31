@@ -234,6 +234,7 @@ class LimitEntryPlan:
     size: Decimal
     asset_id: str
     post_only: bool = True
+    cost: Decimal = Decimal("0")  # the most this order can take, fee included
 
 
 def limit_buy_price(settings: dict[str, Any], tick_size: Decimal) -> Decimal:
@@ -301,6 +302,7 @@ def plan_limit_entry(
     budget = resolve_stake_budget(settings, available_balance)
     post_only = decision.best_ask > price
     if post_only:
+        cost = price
         size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
     else:
         price = best_entry_price(price, decision.best_ask, tick)
@@ -313,7 +315,7 @@ def plan_limit_entry(
         return rejected("minimum_order_size_unknown")
     if size < minimum:
         return rejected("stake_below_polymarket_minimum")
-    return LimitEntryPlan(decision, price, size, asset_id, post_only)
+    return LimitEntryPlan(decision, price, size, asset_id, post_only, cost * size)
 
 
 def _cost_per_share(price: Decimal, fee_info: Any) -> Decimal | None:

@@ -3,12 +3,14 @@ import unittest
 from pathlib import Path
 
 from backend.app.db import Database
+from backend.tests.boti import ready
 
 STAMP = "2026-12-22T12:00:00Z"
 
 
 class HistoryProfitTests(unittest.TestCase):
     def _bought(self, db):
+        ready(db)
         with db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             conn.execute(
@@ -19,7 +21,7 @@ class HistoryProfitTests(unittest.TestCase):
                 "INSERT INTO match_eligibility (source_match_id,state,updated_at_utc) VALUES ('1','eligible',?)",
                 (STAMP,))
         intent = db.prepare_live_buy_intent(
-            idempotency_key="live-buy:history", source_match_id="1", match_name="A vs B",
+            bot_id="A", idempotency_key="live-buy:history", source_match_id="1", match_name="A vs B",
             market="Over 0.5 Goals YES", market_id="m", condition_id="c", asset_id="a",
             match_payload={"source_match_id": "1"}, request={"side": "BUY"}, now_utc=STAMP,
         )

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from backend.app.db import Database
 from backend.app.live_engine import reconcile_persisted_order, submit_persisted_order
+from backend.tests.boti import ready
 
 
 STAMP = "2026-12-17T10:00:00Z"
@@ -37,8 +38,9 @@ def create_buy_intent(db: Database, source_id: str = "7001") -> dict:
                VALUES (?,'eligible',NULL,NULL,?)""",
             (source_id, STAMP),
         )
+    ready(db)
     return db.prepare_live_buy_intent(
-        idempotency_key=f"live-buy:{source_id}:test",
+        bot_id="A", idempotency_key=f"live-buy:{source_id}:test",
         source_match_id=source_id,
         match_name="Home vs Away",
         market="Over 0.5 Goals YES",

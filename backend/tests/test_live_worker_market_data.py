@@ -11,6 +11,7 @@ from unittest.mock import patch
 from backend.app.db import Database
 from backend.app.live_worker import LiveTradingEngine
 from backend.tests.test_live_worker import FakeSDK, FakeTelegram
+from backend.tests.boti import ready
 
 
 def matched_market(now_text: str, *, ask: str = "0.86", reason: str = "matched") -> dict:
@@ -61,6 +62,7 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "w.sqlite3")
         self.db.initialize()
+        ready(self.db, amount="100", mode="fixed", stake=100)
         self.now = datetime.now(timezone.utc)
         self.stamp = self.now.isoformat().replace("+00:00", "Z")
         match = {

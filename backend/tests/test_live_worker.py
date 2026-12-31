@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from backend.app.db import Database
 from backend.app.live_worker import LiveTradingEngine, LiveTradingPreflightError
+from backend.tests.boti import ready
 
 
 class FakeSDK:
@@ -97,6 +98,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "live-worker.sqlite3")
         self.db.initialize()
+        ready(self.db, amount="100", mode="fixed", stake=100)
         self.now = datetime.now(timezone.utc)
         self.stamp = self.now.isoformat().replace("+00:00", "Z")
         with self.db.connection() as conn:
@@ -161,9 +163,14 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.post_calls, [])
         self.assertTrue(self.sdk.closed)
 
-    async def test_preflight_blocks_wallet_share_amount_mismatch(self):
+    async def test_preflight_blocks_shares_above_what_the_bots_bought(self):
         await self._create_open_position()
-        self.sdk.positions[0]["current_size"] = "4"
+        self.sdk.positions[0]["current_size"] = "4"   # fewer: the reading lags or a sale is being booked
+        await self.engine.preflight()
+        self.sdk.positions[0]["current_size"] = "7"
+        await self.engine.preflight()                 # bought a moment ago: the reading may be ahead of the books
+        with self.db.connection() as conn:
+            conn.execute("UPDATE positions SET updated_at_utc='2026-01-01T00:00:00Z'")
         with self.assertRaisesRegex(LiveTradingPreflightError, "positions not owned"):
             await self.engine.preflight()
         self.assertEqual(self.sdk.create_calls, [])
@@ -188,18 +195,10 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.sdk.balance = "0"
         result = await self.engine.preflight()
         self.assertTrue(result["live_work_pending"])
-        self.assertFalse(result["entry_budget_ready"])
 
-    async def test_preflight_rejects_unfunded_fixed_stake_before_new_entries(self):
-        self.db.update_bot_settings(
-            max_buy_price_cents=85, updated_at_utc=self.stamp,
-            stake_mode="fixed", stake_amount_usdc=10,
-        )
-        self.sdk.balance = "5000000"
-        with self.assertRaisesRegex(LiveTradingPreflightError, "below the saved fixed stake"):
-            await self.engine.preflight()
-        self.assertEqual(self.sdk.create_calls, [])
-        self.assertEqual(self.sdk.post_calls, [])
+    async def test_a_bot_without_money_for_its_stake_does_not_stop_the_start(self):
+        self.sdk.balance = "5000000"   # the bot has a stake of 100 $: only it waits, the others may work
+        self.assertFalse((await self.engine.preflight())["live_work_pending"])
 
     async def test_preflight_blocks_untracked_wallet_positions(self):
         self.sdk.positions = [{
@@ -213,7 +212,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def _create_open_position(self, source_id="1001"):
         intent = self.db.prepare_live_buy_intent(
-            idempotency_key=f"live-buy:position:{source_id}",
+            bot_id="A", idempotency_key=f"live-buy:position:{source_id}",
             source_match_id=source_id, match_name="Home FC vs Away FC",
             market="Over 0.5 Goals YES", market_id="market-1001",
             condition_id="condition-1001", asset_id="asset-1001",

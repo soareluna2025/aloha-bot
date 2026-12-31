@@ -8,9 +8,10 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.app import incidents, notifications, watchdog
+from backend.app import bots, incidents, notifications, watchdog
 from backend.app.db import Database
 from backend.app.health_monitor import HealthMonitor, watchdog_status
+from backend.tests.boti import books, ready
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = "2026-12-24T20:00:00Z"
@@ -184,16 +185,35 @@ class HealthMonitorTests(DatabaseCase):
                 self.run_for(300)
             self.assertEqual([item[0] for item in self.sent()], expected)
 
-    def test_insufficient_funds_only_while_running(self):
-        self.db.update_bot_settings(85, NOW, "fixed", 5)
-        self.account["account_data"]["balance"]["total"] = 3.2
-        self.run_for(300)
+    def read(self, total=None):
+        """A new reading of the wallet at every check, as in the application."""
+        if total is not None:
+            self.account["account_data"]["balance"]["total"] = total
+        for _ in range(30):
+            self.now += 10
+            self.account["connection"]["checked_at_utc"] = datetime.fromtimestamp(self.now, timezone.utc).isoformat()
+            self.monitor.check()
+
+    def test_an_account_that_no_longer_covers_the_bots_is_told_once(self):
+        ready(self.db, "A", "B", amount="30")
+        self.read()
         self.assertEqual([item for item in self.sent() if item[0] == "insufficient_funds"], [])
-        self.engine = "running"
-        self.run_for(300)
-        funds = [item[1] for item in self.sent() if item[0] == "insufficient_funds"]
-        self.assertEqual(len(funds), 1)
-        self.assertIn("3,20 $", funds[0])
+        self.read(54.5)                    # 45,50 $ left the account: the bots have 60 $
+        self.read()
+        short = [item[1] for item in self.sent() if item[0] == "insufficient_funds"]
+        self.assertEqual(len(short), 1)
+        self.assertIn("5,50 $", short[0])
+        self.assertEqual(books(self.db), {"A": "30.00", "B": "30.00", "C": "0.00"})  # nothing is taken by itself
+        bots.move_money(self.db, "B", Decimal("-10"), None, NOW)
+        self.read()
+        self.assertEqual(len([item for item in self.sent() if item[0] == "insufficient_funds"]), 2)
+
+    def test_a_waiting_order_does_not_stop_the_comparison(self):
+        waiting = [{"exchange_order_id": "x", "status": "submitted"}]
+        with patch.object(self.db, "live_orders_requiring_reconciliation", return_value=waiting):
+            self.assertFalse(self.monitor._money_in_motion())
+            waiting[0]["status"] = "submission_unknown"
+            self.assertTrue(self.monitor._money_in_motion())
 
     def book(self, amount):
         with self.db.connection() as conn:

@@ -13,6 +13,7 @@ from backend.app.db import Database
 from backend.app.live_engine import reconcile_persisted_order, submit_persisted_order
 from backend.app.live_worker import LiveTradingEngine
 from backend.app.reconciliation import describe_error, is_definite_refusal
+from backend.tests.boti import ready
 
 WALLET = "0xWallet"
 
@@ -95,6 +96,7 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "r.sqlite3")
         self.db.initialize()
+        ready(self.db, amount="100", mode="fixed", stake=100)
         self.opened = datetime.now(timezone.utc) - timedelta(minutes=20)
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
@@ -106,7 +108,7 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
                 """INSERT INTO match_eligibility (source_match_id,state,updated_at_utc)
                    VALUES ('1','eligible',?)""", (iso(self.opened),))
         buy = self.db.prepare_live_buy_intent(
-            idempotency_key="buy-1", source_match_id="1", match_name="A vs B",
+            bot_id="A", idempotency_key="buy-1", source_match_id="1", match_name="A vs B",
             market="Over 0.5 Goals YES", market_id="m", condition_id="c", asset_id="asset-1",
             match_payload={}, request={"side": "BUY", "size": "8.81"}, now_utc=iso(self.opened))
         self.db.mark_live_order_submission(

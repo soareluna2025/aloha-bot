@@ -10,29 +10,30 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from . import telegram_texts
+from . import bots, telegram_texts
 from .match_eligibility import within_selection_window
 
 LOGGER = logging.getLogger(__name__)
 
 
-def _open_position(database: Any) -> dict[str, Any] | None:
-    return next((item for item in database.live_open_positions()
-                 if Decimal(str(item.get("filled_shares") or "0")) > 0), None)
+def _open_bets(database: Any) -> list[dict[str, Any]]:
+    return [item for item in database.live_open_positions()
+            if Decimal(str(item.get("filled_shares") or "0")) > 0]
 
 
 def started(database: Any, now: datetime) -> str:
     try:
         settings = database.get_bot_settings()
-        position = _open_position(database)
         return telegram_texts.start_message(
             buy_price=Decimal(settings["max_buy_price_cents_x100"]) / 10000,
             sell_price=Decimal(settings["min_sell_price_cents_x100"]) / 10000,
-            stake=Decimal(str(settings["stake_amount_usdc"])) if settings["stake_mode"] == "fixed" else None,
             first_minute=int(settings["min_minute"]),
             minute=int(settings["exclude_minute"]),
             matches=sum(within_selection_window(item, now) for item in database.eligible_selected_matches()),
-            position=str(position["match_name"]) if position else None,
+            bots=[(bot["name"], bot["free"],
+                   Decimal(bot["stake_amount_usdc"]) if bot["stake_mode"] == "fixed" else None)
+                  for bot in bots.overview(database) if bot["enabled"]],
+            bets=[(item["bot_name"], str(item["match_name"])) for item in _open_bets(database)],
         )
     except Exception:
         LOGGER.exception("START message details are unavailable")
@@ -41,14 +42,11 @@ def started(database: Any, now: datetime) -> str:
 
 def stopped(database: Any) -> str:
     try:
-        position = _open_position(database)
-        selling = position is not None and any(
-            str(item.get("side") or "").upper() == "SELL" and item.get("exchange_order_id")
-            and str(item.get("position_id")) == str(position["id"])
-            for item in database.live_orders_requiring_reconciliation()
-        )
+        selling = {str(item.get("position_id")) for item in database.live_orders_requiring_reconciliation()
+                   if str(item.get("side") or "").upper() == "SELL" and item.get("exchange_order_id")}
         return telegram_texts.stop_message(
-            position=str(position["match_name"]) if position else None, selling=selling)
+            bets=[(item["bot_name"], str(item["match_name"]), str(item["id"]) in selling)
+                  for item in _open_bets(database)])
     except Exception:
         LOGGER.exception("STOP message details are unavailable")
         return telegram_texts.STOP_TITLE

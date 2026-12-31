@@ -12,6 +12,7 @@ from backend.app import alerts, control_messages, notifications, telegram_texts
 from backend.app.db import Database
 from backend.app.telegram import TelegramRequestError, TelegramService
 from backend.app.telegram_samples import samples
+from backend.tests.boti import ready
 
 T0 = datetime(2026, 12, 24, 8, 42, tzinfo=timezone.utc)
 
@@ -23,12 +24,12 @@ def at(seconds):
 class TextTests(unittest.TestCase):
     def test_the_agreed_buy_text(self):
         self.assertEqual(samples("buy_filled", at(0))[0], "\n".join((
-            "🟢 <b>CUMPĂRARE · BUY</b>", "<b>Echipa A – Echipa B</b>", "Investit: <b>6,80 $</b>",
+            "🟢 <b>Bot A · CUMPĂRARE</b>", "<b>Echipa A – Echipa B</b>", "Investit: <b>6,80 $</b>",
             "Preț: 92¢ · 7,39 shares", "Minut 23' · scor 0–0", "Ora 09:42")))
 
     def test_the_agreed_sell_text(self):
         self.assertEqual(samples("sell_filled", at(0))[0], "\n".join((
-            "🔴 <b>VÂNZARE · SELL</b>", "<b>Echipa A – Echipa B</b>", "Profit: <b>+0,52 $ (+7,6%)</b>",
+            "🔴 <b>Bot A · VÂNZARE</b>", "<b>Echipa A – Echipa B</b>", "Profit: <b>+0,52 $ (+7,6%)</b>",
             "Cumpărat 92¢ → vândut 99¢", "Încasat: 7,32 $", "Sold cont: <b>7,32 $</b>", "Ora 09:42")))
 
     def test_loss_escaping_half_time_and_unknown_match(self):
@@ -57,15 +58,16 @@ class TextTests(unittest.TestCase):
 
     def test_the_start_and_stop_texts(self):
         start, stop, stop_open = samples("live_control", at(0))
-        self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 84¢ · SELL 99¢ · STAKE 5 $",
+        self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 84¢ · SELL 99¢",
+                                           "Bot A: 20,00 $ liberi · miza tot soldul lui", "Bot B: 20,00 $ liberi · miza 5 $",
                                            "Cumpără între minutele 15 și 65 · 11 meciuri în listă", "Sold cont: <b>7,32 $</b>")))
         self.assertEqual(stop, "🛑 <b>BOT OPRIT</b>\nNicio poziție deschisă\nSold cont: <b>7,32 $</b>")
         self.assertIn("Ordinul de vânzare rămâne în Polymarket", stop_open)
-        text = telegram_texts.start_message(buy_price=Decimal("0.8512"), sell_price=Decimal("0.995"), stake=None,
-                                            first_minute=15, minute=70, matches=25, position="A vs B")
-        self.assertIn("BUY 85,12¢ · SELL 99,5¢ · STAKE tot soldul", text)
+        text = telegram_texts.start_message(buy_price=Decimal("0.8512"), sell_price=Decimal("0.995"), first_minute=15, minute=70,
+                                            matches=25, bots=[], bets=[("Bot B", "A vs B"), (None, "C vs D")])
+        self.assertIn("BUY 85,12¢ · SELL 99,5¢\nNiciun bot nu este pornit", text)
         self.assertIn("25 de meciuri", text)
-        self.assertIn("Poziție deschisă: <b>A – B</b>", text)
+        self.assertIn("Bot B · pariu deschis: <b>A – B</b>\npariu deschis: <b>C – D</b>", text)
 
     def test_samples_are_what_the_test_button_sends(self):
         for option in notifications.KEYS:
@@ -117,6 +119,7 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.tmp.cleanup)
         self.db = Database(Path(self.tmp.name) / "a.sqlite3")
         self.db.initialize()
+        ready(self.db, amount="100", mode="fixed", stake=100)
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             conn.execute("INSERT INTO selected_matches(source_match_id,selection_order,payload_json,source_updated_at_utc,"
@@ -124,7 +127,7 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
                              {"status": "live", "minute": 23, "score": {"home": 0, "away": 0}}), at(0), at(0)))
             conn.execute("INSERT INTO match_eligibility(source_match_id,state,updated_at_utc) VALUES('1','eligible',?)", (at(0),))
         self.buy = self.db.prepare_live_buy_intent(
-            idempotency_key="b", source_match_id="1", match_name="Al Ittihad vs Masr", market="Over 0.5 Goals YES",
+            bot_id="A", idempotency_key="b", source_match_id="1", match_name="Al Ittihad vs Masr", market="Over 0.5 Goals YES",
             market_id="m", condition_id="c", asset_id="a", match_payload={"source_match_id": "1"},
             request={"side": "BUY"}, now_utc=at(0))
         self.db.mark_live_order_submission(self.buy["order_id"], status="submitted", exchange_order_id="x",
@@ -147,7 +150,7 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_start_and_stop_describe_the_real_state(self):
         self.db.update_bot_settings(84, at(0), "fixed", 5, exclude_minute=65)
-        self.assertIn("BUY 84¢ · SELL 99¢ · STAKE 5 $\nCumpără între minutele 15 și 65", control_messages.started(self.db, T0))
+        self.assertIn("BUY 84¢ · SELL 99¢\nBot A: 100,00 $ liberi · miza 100 $\nCumpără între minutele 15 și 65", control_messages.started(self.db, T0))
         self.assertIn("Nicio poziție deschisă", control_messages.stopped(self.db))  # the BUY is not filled yet
         self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")
         self.assertIn("Nu există ordin de vânzare", control_messages.stopped(self.db))
@@ -164,7 +167,7 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
         self.db.mark_live_position_lost(self.buy["position_id"], at(3600))
         with self.db.connection() as conn:
             row = conn.execute("SELECT * FROM telegram_outbox WHERE event_id LIKE 'notify:v1:sell_filled:lost:%'").fetchone()
-        self.assertIn("🔻 <b>POZIȚIE PIERDUTĂ</b>\n<b>Al Ittihad – Masr</b>\nRezultat: <b>−4,50 $ (−100%)</b>", row["message"])
+        self.assertIn("🔻 <b>Bot A · POZIȚIE PIERDUTĂ</b>\n<b>Al Ittihad – Masr</b>\nRezultat: <b>−4,50 $ (−100%)</b>", row["message"])
 
     def test_a_won_position_is_announced_with_its_result(self):
         self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")

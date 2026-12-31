@@ -247,6 +247,8 @@ CREATE INDEX IF NOT EXISTS idx_paper_decisions_time
 FILL_MESSAGE_FINISHED_SECONDS = 2
 FILL_MESSAGE_WAIT_SECONDS = 15
 FILL_MESSAGE_LIMIT_SECONDS = 60
+# History lines on the dashboard; several bots fill it faster than one did.
+OPERATIONS_SHOWN = 60
 
 
 class Database:
@@ -533,6 +535,22 @@ class Database:
             result = payout - (cost - sold * average)
         return str(result.quantize(Decimal("0.01")))
 
+    @staticmethod
+    def _operation_bot(conn: sqlite3.Connection, external_id: Any) -> str | None:
+        """The bot of one history line; None = before the bots existed."""
+        kind, _, key = str(external_id or "").partition(":")
+        if kind == "live-fill":
+            row = conn.execute("""SELECT o.position_id FROM order_fills f JOIN orders o ON o.id=f.order_id
+                                  WHERE f.exchange_fill_id=?""", (key,)).fetchone()
+            key = str(row["position_id"]) if row else ""
+        return Database._bot_name(conn, key)
+
+    @staticmethod
+    def _bot_name(conn: sqlite3.Connection, position_id: str) -> str | None:
+        row = conn.execute("SELECT b.name FROM positions p JOIN bots b ON b.id=p.bot_id WHERE p.id=?",
+                           (position_id,)).fetchone()
+        return str(row["name"]) if row else None
+
     def _queue_fill_message(
         self, conn: sqlite3.Connection, position_id: str, side: str, *, name: str, at_utc: str,
         bought: Decimal, buy_gross: Decimal, invested: Decimal, sold: Decimal, received: Decimal,
@@ -541,6 +559,7 @@ class Database:
         """One message per position and side, with totals. Fills that arrive close together only
         update the message that is still waiting; it leaves soon after the last one."""
         prefix = f"live-{side.lower()}:v1:{position_id}:"
+        bot = self._bot_name(conn, position_id)
         rows = conn.execute(
             "SELECT id,status,created_at_utc FROM telegram_outbox WHERE event_id LIKE ? ORDER BY id",
             (prefix + "%",),
@@ -553,7 +572,7 @@ class Database:
                    JOIN positions p ON p.source_match_id=s.source_match_id WHERE p.id=?""", (position_id,),
             ).fetchone()
             message = telegram_texts.buy_message(
-                name=name, invested=invested, price=buy_gross / bought, shares=bought, at_utc=at_utc,
+                name=name, invested=invested, price=buy_gross / bought, shares=bought, at_utc=at_utc, bot=bot,
                 match=json.loads(match["payload_json"]) if match else None, follow_up=follow_up,
             )
         else:
@@ -562,7 +581,7 @@ class Database:
                    AND idempotency_key LIKE 'live-external-sell:%' LIMIT 1""", (position_id,),
             ).fetchone() is not None
             message = telegram_texts.sell_message(
-                name=name, received=received, price=sell_gross / sold, shares=sold, at_utc=at_utc,
+                name=name, received=received, price=sell_gross / sold, shares=sold, at_utc=at_utc, bot=bot,
                 cost=invested * sold / bought if bought else None,
                 entry_price=buy_gross / bought if bought else None,
                 remaining=remaining, outside=outside, follow_up=follow_up,
@@ -721,10 +740,11 @@ class Database:
             )
             conn.execute(
                 """UPDATE positions SET status=?,average_entry_price=?,filled_shares=?,
-                   invested=?,updated_at_utc=?,closed_at_utc=CASE WHEN ?='closed' THEN ? ELSE closed_at_utc END
+                   invested=?,updated_at_utc=?,closed_at_utc=CASE WHEN ?='closed' THEN ? ELSE closed_at_utc END,
+                   bought_at_utc=CASE WHEN ? THEN COALESCE(bought_at_utc,?) END
                    WHERE id=?""",
                 (pos_status, str(avg_entry), str(remaining), str(invested),
-                 recorded_at_utc, pos_status, recorded_at_utc, position_id),
+                 recorded_at_utc, pos_status, recorded_at_utc, bought > 0, recorded_at_utc, position_id),
             )
             conn.execute(
                 """UPDATE live_position_metadata SET original_invested=?,sold_shares=?,
@@ -834,6 +854,13 @@ class Database:
             ).fetchall()
         return {str(row["exchange_order_id"]) for row in rows}
 
+    def live_assets_closed_since(self, since_utc: str) -> set[tuple[str, str]]:
+        """(condition, asset) of the bets that ended a moment ago: the wallet may still show them."""
+        with self.connection() as conn:
+            return {(str(row[0]), str(row[1])) for row in conn.execute(
+                """SELECT m.condition_id,m.asset_id FROM positions p JOIN live_position_metadata m ON m.position_id=p.id
+                   WHERE p.status='closed' AND p.closed_at_utc>=?""", (since_utc,)).fetchall()}
+
     def recorded_fill_ids(self) -> set[str]:
         with self.connection() as conn:
             rows = conn.execute("SELECT exchange_fill_id FROM order_fills").fetchall()
@@ -921,10 +948,11 @@ class Database:
         with self.connection() as conn:
             rows = conn.execute(
                 """SELECT o.id,o.idempotency_key,o.position_id,o.match_id,o.market,o.side,
-                          o.status,o.exchange_order_id,o.created_at_utc,
+                          o.status,o.exchange_order_id,o.filled_shares,o.created_at_utc,
                           m.request_json,m.response_json,m.trade_ids_json,
                           m.reconcile_status,m.last_error,m.submitted_at_utc,
-                          p.status AS position_status,p.match_name,pm.market_id,pm.condition_id,pm.asset_id
+                          p.status AS position_status,p.match_name,pm.market_id,pm.condition_id,pm.asset_id,
+                          p.bot_id,(SELECT b.name FROM bots b WHERE b.id=p.bot_id) AS bot_name
                    FROM orders o
                    JOIN live_order_metadata m ON m.order_id=o.id
                    LEFT JOIN positions p ON p.id=o.position_id
@@ -1053,7 +1081,8 @@ class Database:
         with self.connection() as conn:
             rows = conn.execute(
                 """SELECT p.id,p.source_match_id,p.match_name,p.market,p.status,
-                          p.filled_shares,p.average_entry_price,p.invested,p.created_at_utc,
+                          p.filled_shares,p.average_entry_price,p.invested,p.created_at_utc,p.updated_at_utc,
+                          p.bot_id,(SELECT b.name FROM bots b WHERE b.id=p.bot_id) AS bot_name,
                           pm.market_id,pm.condition_id,pm.asset_id,pm.match_payload_json,
                           pm.redeem_status,pm.redeem_tx_hash,
                           pm.updated_at_utc AS redeem_updated_at_utc,
@@ -1370,11 +1399,14 @@ class Database:
     def prepare_live_buy_intent(
         self, *, idempotency_key: str, source_match_id: str, match_name: str,
         market: str, market_id: str, condition_id: str, asset_id: str,
-        match_payload: dict[str, Any], request: dict[str, Any], now_utc: str,
+        match_payload: dict[str, Any], request: dict[str, Any], now_utc: str, bot_id: str,
     ) -> dict[str, Any]:
-        """Atomically persist one LIVE BUY intent before any network submission."""
+        """Atomically persist one LIVE BUY intent of one bot before any network submission.
+
+        Checked again here, inside the transaction: the bot is on, has no other bet, has the money, and
+        nobody holds this match (live_position_metadata.source_match_id is UNIQUE)."""
         required = (idempotency_key, source_match_id, match_name, market,
-                    market_id, condition_id, asset_id, now_utc)
+                    market_id, condition_id, asset_id, now_utc, bot_id)
         if any(not isinstance(value, str) or not value.strip() for value in required):
             raise ValueError("LIVE buy intent is missing a required identifier")
         if not isinstance(match_payload, dict) or not isinstance(request, dict):
@@ -1401,13 +1433,18 @@ class Database:
             bot = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
             if not bot or str(bot["state"]) != "running":
                 raise RuntimeError("LIVE engine is not explicitly armed")
+            owner = conn.execute("SELECT enabled FROM bots WHERE id=?", (bot_id,)).fetchone()
+            if owner is None or not owner["enabled"]:
+                raise RuntimeError("this bot is switched off")
             active = conn.execute(
-                """SELECT id FROM positions
-                   WHERE status IN ('pending_entry','open','partially_filled','closing')
-                   LIMIT 1"""
+                """SELECT id FROM positions WHERE bot_id=?
+                   AND status IN ('pending_entry','open','partially_filled','closing')
+                   LIMIT 1""", (bot_id,)
             ).fetchone()
             if active:
-                raise RuntimeError("another LIVE position is already active")
+                raise RuntimeError("this bot already has a bet or an order")
+            if bots.order_cost(request) > bots.money(conn)[bot_id]["free"]:
+                raise RuntimeError("this bot does not have the money")
             eligibility = conn.execute(
                 "SELECT state FROM match_eligibility WHERE source_match_id=?",
                 (source_match_id,),
@@ -1416,9 +1453,9 @@ class Database:
                 raise RuntimeError("match is not eligible for a new LIVE entry")
             conn.execute(
                 """INSERT INTO positions
-                   (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
-                   VALUES (?,?,?,?, 'pending_entry',?,?)""",
-                (position_id, source_match_id, match_name, market, now_utc, now_utc),
+                   (id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc,bot_id)
+                   VALUES (?,?,?,?, 'pending_entry',?,?,?)""",
+                (position_id, source_match_id, match_name, market, now_utc, now_utc, bot_id),
             )
             conn.execute(
                 """INSERT INTO live_position_metadata
@@ -1444,7 +1481,7 @@ class Database:
             conn.execute(
                 "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
                 ("live_buy_intent_created", json.dumps(
-                    {"order_id": order_id, "position_id": position_id,
+                    {"order_id": order_id, "position_id": position_id, "bot": bot_id,
                      "source_match_id": source_match_id, "idempotency_key": idempotency_key},
                     separators=(",", ":")), now_utc),
             )
@@ -1628,22 +1665,25 @@ class Database:
     @staticmethod
     def _order_problem_message(conn: sqlite3.Connection, order_id: str, status: str, reason: str) -> str:
         row = conn.execute(
-            """SELECT o.side,o.match_id,p.match_name,m.request_json FROM orders o
+            """SELECT o.side,o.match_id,o.position_id,p.match_name,m.request_json FROM orders o
                JOIN live_order_metadata m ON m.order_id=o.id
                LEFT JOIN positions p ON p.id=o.position_id WHERE o.id=?""", (order_id,),
         ).fetchone()
         side, name = str(row["side"]).upper(), row["match_name"]
+        bot = Database._bot_name(conn, str(row["position_id"]))
         if status == "submission_unknown":
             request = json.loads(row["request_json"] or "{}")
             return telegram_texts.order_uncertain(
-                side, name, reason, shares=request.get("size"), price=request.get("price"))
+                side, name, reason, shares=request.get("size"), price=request.get("price"), bot=bot)
         # The attempts are counted from the last START, like the engine does.
         attempt = conn.execute(
-            """SELECT COUNT(*) FROM orders WHERE match_id=? AND side='BUY' AND status='rejected'
-               AND created_at_utc>=COALESCE((SELECT MAX(created_at_utc) FROM audit_log
-                                             WHERE event_type='live_bot_started'),'')""", (row["match_id"],),
+            """SELECT COUNT(*) FROM orders o JOIN positions p ON p.id=o.position_id
+               WHERE o.match_id=? AND o.side='BUY' AND o.status='rejected'
+               AND p.bot_id IS (SELECT bot_id FROM positions WHERE id=?) AND o.created_at_utc>=COALESCE((SELECT MAX(created_at_utc) FROM audit_log
+                                             WHERE event_type='live_bot_started'),'')""",
+            (row["match_id"], row["position_id"]),
         ).fetchone()[0]
-        return telegram_texts.order_rejected(side, name, reason, attempt=max(1, int(attempt)))
+        return telegram_texts.order_rejected(side, name, reason, attempt=max(1, int(attempt)), bot=bot)
 
     @staticmethod
     def _position_end_message(
@@ -1656,11 +1696,17 @@ class Database:
         ).fetchone()
         invested, proceeds, fees = (Decimal(str(row[key] or "0"))
                                     for key in ("original_invested", "sell_proceeds", "sell_fees"))
-        name = str(row["match_name"] or "Meci")
+        name, bot = str(row["match_name"] or "Meci"), Database._bot_name(conn, position_id)
         if payout is None:
-            return telegram_texts.position_lost(name, invested, proceeds - fees, at_utc)
+            return telegram_texts.position_lost(name, invested, proceeds - fees, at_utc, bot)
         return telegram_texts.position_won(
-            name, payout, invested, proceeds - fees, at_utc, Database._expected_balance(conn))
+            name, payout, invested, proceeds - fees, at_utc, Database._expected_balance(conn), bot)
+
+    def bot_name_for(self, identity: str) -> str | None:
+        """The bot behind a position or an order; None for anything else."""
+        with self.connection() as conn:
+            row = conn.execute("SELECT position_id FROM orders WHERE id=?", (identity,)).fetchone()
+            return self._bot_name(conn, str(row["position_id"]) if row else identity)
 
     def match_name_for(self, identity: str) -> str | None:
         """The match behind a position, order or AlohaScan match ID; None for any other identity."""
@@ -2176,17 +2222,19 @@ class Database:
             capital = conn.execute(
                 "SELECT currency, available, locked, net_profit FROM capital_state WHERE id=1"
             ).fetchone()
-            position = conn.execute(
-                """SELECT source_match_id, status, match_name, market, average_entry_price, filled_shares,
-                          invested, entry_minute
-                   FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing')
-                   ORDER BY updated_at_utc DESC LIMIT 1"""
-            ).fetchone()
+            open_bets = conn.execute(
+                """SELECT p.id, p.source_match_id, p.status, p.match_name, p.market, p.average_entry_price,
+                          p.filled_shares, p.invested, p.entry_minute, p.bot_id, b.name AS bot
+                   FROM positions p LEFT JOIN bots b ON b.id=p.bot_id
+                   WHERE p.status IN ('pending_entry','open','partially_filled','closing')
+                   ORDER BY b.place, p.updated_at_utc DESC"""
+            ).fetchall()
             operations = conn.execute(
                 """SELECT match_name, description, type, status, amount, net_profit, timestamp_utc,
                           external_id
-                   FROM operations ORDER BY timestamp_utc DESC LIMIT 20"""
+                   FROM operations ORDER BY timestamp_utc DESC LIMIT ?""", (OPERATIONS_SHOWN,)
             ).fetchall()
+            traders = {row["external_id"]: self._operation_bot(conn, row["external_id"]) for row in operations}
             profits = {row["external_id"]: self._live_operation_profit(conn, row) for row in operations}
             checks = {row["service"]: row for row in conn.execute(
                 "SELECT service, status, checked_at_utc FROM service_checks"
@@ -2224,30 +2272,26 @@ class Database:
         ]
         finished_statuses = ("ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned")
         finished_shorts = ("FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO")
-        active_source_id = str(position["source_match_id"]) if position else None
-        active_position = dict(position) if position else None
-        bet_match = None  # the match with a bet or a BUY order: shown on the first screen, never among the three
+        bet_ids = {str(row["source_match_id"]) for row in open_bets}
+        bet_matches = []  # the matches with a bet or a BUY order, one per bot: never among those to choose from
+        for row in open_bets:
+            match = next((item for item in selected if str(item.get("source_match_id")) == str(row["source_match_id"])), None)
+            filled = float(row["filled_shares"] or 0) > 0 and row["average_entry_price"] is not None
+            bet_matches.append({
+                # A match taken off the list by hand keeps at least its name on the screen.
+                **(match or {"source_match_id": row["source_match_id"], "home": {"name": str(row["match_name"]).split(" vs ")[0]},
+                             "away": {"name": str(row["match_name"]).split(" vs ")[-1]}, "status": "unknown"}),
+                "listed": match is not None, "position_id": row["id"], "bot_id": row["bot_id"], "bot": row["bot"],
+                "bought_cents": round(float(row["average_entry_price"]) * 100, 2) if filled else None})
+        active_position = {key: open_bets[0][key] for key in open_bets[0].keys()} if open_bets else None  # the old page
         if active_position:
-            active_match = next(
-                (match for match in selected
-                 if str(match.get("source_match_id")) == active_source_id),
-                None,
-            )
-            if active_match:
-                active_position.update({
-                    "home_team": active_match.get("home"),
-                    "away_team": active_match.get("away"),
-                    "red_cards": active_match.get("red_cards"),
-                    "score": active_match.get("score"),
-                    "minute": active_match.get("minute"),
-                    "status_short": active_match.get("status_short"),
-                })
-                filled = float(position["filled_shares"] or 0) > 0
-                bet_match = {**active_match, "bought_cents": round(float(position["average_entry_price"]) * 100, 2)
-                             if filled and position["average_entry_price"] is not None else None}
+            first = bet_matches[0]
+            active_position.update({
+                "home_team": first.get("home"), "away_team": first.get("away"), "red_cards": first.get("red_cards"),
+                "score": first.get("score"), "minute": first.get("minute"), "status_short": first.get("status_short")})
         visible = [
             match for match in selected
-            if str(match.get("source_match_id")) != active_source_id
+            if str(match.get("source_match_id")) not in bet_ids
             and match.get("eligibility_state") != "disqualified"
             and str(match.get("status", "")).lower().replace("-", "_") not in finished_statuses
             and str(match.get("status_short", "")).upper() not in finished_shorts
@@ -2265,12 +2309,12 @@ class Database:
             "capital": {"currency": capital["currency"], "available": capital["available"],
                         "locked": capital["locked"], "net_profit": capital["net_profit"]},
             "active_position": active_position,
-            "bet_match": bet_match,
+            "bet_matches": bet_matches,
             "next_match": next_match,
             "selected_matches": visible,
             "operations": [
                 {"match_name": row["match_name"], "description": row["description"], "type": row["type"],
-                 "status": row["status"], "amount": row["amount"],
+                 "bot": traders[row["external_id"]], "status": row["status"], "amount": row["amount"],
                  "net_profit": row["net_profit"] if profits.get(row["external_id"]) is None
                  else profits[row["external_id"]],
                  "timestamp_utc": row["timestamp_utc"]} for row in operations

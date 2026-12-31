@@ -12,6 +12,7 @@ from backend.app import account_positions
 from backend.app.db import Database
 from backend.app.live_worker import LiveTradingEngine
 from backend.app.polymarket_account import account_status
+from backend.tests.boti import ready
 from backend.tests.test_live_worker import FakeSDK, FakeTelegram
 from backend.tests.test_live_worker_market_data import FakeMarketData, matched_market
 
@@ -21,6 +22,7 @@ class DryRunEngineTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "dry.sqlite3")
         self.db.initialize()
+        ready(self.db, amount="100", mode="fixed", stake=100)
         self.now = datetime.now(timezone.utc)
         self.stamp = self.now.isoformat().replace("+00:00", "Z")
         with self.db.connection() as conn:
@@ -109,13 +111,8 @@ class DryRunEngineTests(unittest.IsolatedAsyncioTestCase):
     async def test_preflight_with_execution_off_reports_but_does_not_require_funding_or_approvals(self):
         self.sdk.approved = False
         self.sdk.balance = "20000"  # 0.02 USDC
-        self.db.update_bot_settings(
-            max_buy_price_cents=85, updated_at_utc=self.stamp,
-            stake_mode="fixed", stake_amount_usdc=1,
-        )
         result = await self.engine().preflight()
         self.assertFalse(result["approvals_confirmed"])
-        self.assertFalse(result["entry_budget_ready"])
         self.assertFalse(result["execution_enabled"])
         self.assert_nothing_sent()
 
@@ -141,7 +138,7 @@ class DryRunEngineTests(unittest.IsolatedAsyncioTestCase):
         wallet = [{"condition_id": "c", "asset_id": "a", "current_size": "5", "redeemable": True}]
         engine = self.engine()
         with patch.object(self.db, "live_open_positions",
-                          return_value=[{"condition_id": "c", "asset_id": "a", "filled_shares": "2"}]):
+                          return_value=[{"id": "p", "condition_id": "c", "asset_id": "a", "filled_shares": "2"}]):
             self.assertTrue(engine._has_untracked_wallet_positions(wallet))
 
     async def test_preflight_with_execution_off_still_requires_closed_only_false(self):

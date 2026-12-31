@@ -1,0 +1,545 @@
+"""Three bots in one account: every story ends with "sum of the bots + unallocated = the account"."""
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+from backend.app import bots, bots_screen, withdrawal
+from backend.app.db import Database
+from backend.app.live_worker import LiveTradingEngine
+from backend.tests.boti import books, ready
+from backend.tests.test_limit_orders import RestingSDK
+from backend.tests.test_live_worker import FakeTelegram
+from backend.tests.test_live_worker_market_data import FakeMarketData, matched_market
+from backend.tests.test_withdrawal import RECIPIENT, SETTINGS, WALLET, Bridge, Handle
+
+MATCHES = ("2001", "2002", "2003", "2004", "2005", "2006")   # in the order AlohaScan ranks them
+
+
+class Exchange(RestingSDK):
+    """Keeps real money and shares, so the books can be compared with the wallet at any moment."""
+
+    wallet_address = WALLET
+    can_redeem = True
+
+    def __init__(self, cash):
+        super().__init__()
+        self.cash, self.held, self.results, self.lose_answer, self.sent = Decimal(cash), {}, {}, False, []
+
+    @property
+    def balance(self):
+        return str(int(self.cash * 1_000_000))
+
+    @balance.setter
+    def balance(self, _value):
+        pass
+
+    @property
+    def positions(self):
+        return [{"asset_id": asset, "condition_id": "c" + asset, "current_size": str(shares),
+                 "current_value": str(shares * Decimal("0.80"))} for asset, shares in self.held.items() if shares > 0]
+
+    @positions.setter
+    def positions(self, _value):
+        pass
+
+    async def list_wallet_open_orders_all(self):
+        return [{key: value for key, value in item.items() if key != "left"} for item in self.open_orders]
+
+    async def post_order(self, signed):
+        answer = await super().post_order(signed)
+        self.open_orders[-1].update(left=Decimal(signed["size"]), size_matched="0", original_size=signed["size"],
+                                    created_at=self.clock())
+        if self.lose_answer:
+            self.lose_answer = False
+            raise TimeoutError("no answer")
+        return answer
+
+    def fill(self, order_id, shares=None, fee_rate=None):
+        order = next(item for item in self.open_orders if item["id"] == order_id)
+        shares, price = Decimal(shares or order["left"]), Decimal(order["price"])
+        trade = {"id": f"trade-{len(self.account_trades) + 1}", "status": "CONFIRMED", "matched_at": "2026-12-21T10:00:00Z"}
+        fee = Decimal("0")
+        if fee_rate:   # taken at once from the other side of the book: this one pays the fee
+            fee = Decimal(fee_rate)
+            trade.update(taker_order_id=order_id, side=order["side"], size=str(shares), price=str(price), fee=str(fee))
+        else:
+            trade.update(taker_order_id="someone-else", side="SELL", size="999", price="0.5", maker_orders=[{
+                "order_id": order_id, "side": order["side"], "matched_amount": str(shares), "price": str(price)}])
+        self.account_trades.append(trade)
+        sign = 1 if order["side"] == "BUY" else -1
+        self.cash -= sign * shares * price + fee
+        asset = order["asset_id"]
+        self.held[asset] = self.held.get(asset, Decimal("0")) + sign * shares
+        order["left"] -= shares
+        order["size_matched"] = str(Decimal(order["size"]) - order["left"])
+        if order["left"] <= 0:
+            self.open_orders.remove(order)
+
+    async def get_market(self, *, id):
+        won = self.results.get(id)
+        if won is None:
+            return {"state": {"closed": False}}
+        return {"state": {"closed": True}, "resolution": {"resolution_status": "resolved"}, "outcomes": {"yes": {"price": "1" if won else "0"},
+                                                        "no": {"price": "0" if won else "1"}}}
+
+    async def redeem_positions(self, *, condition_id):
+        self.redeem_calls.append(condition_id)
+        self.cash += self.held.pop(condition_id[1:])
+        return {"transaction_hash": "0x" + condition_id}
+
+    async def transfer_erc20(self, **kwargs):
+        self.sent.append(kwargs)
+        self.cash -= Decimal(kwargs["amount"]) / 1_000_000
+        return Handle(None)
+
+
+class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import tempfile
+        from datetime import datetime, timezone
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "bots.sqlite3"
+        self.db = Database(self.path)
+        self.db.initialize()
+        self.db.update_bot_settings(85, "2026-01-01T00:00:00Z")
+        self.now = datetime.now(timezone.utc)
+        self.telegram, self.engines = FakeTelegram(), []
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+        self.asks = {}
+        self.send_list()
+
+    async def asyncTearDown(self):
+        for engine in self.engines:
+            await engine._stop_market_stream()
+
+    # ---- the world around the bots ------------------------------------------------------------
+
+    def send_list(self, **changes):
+        """AlohaScan sends its list (all matches live, 0-0, best action first)."""
+        stamp = self.stamp()
+        with self.db.connection() as conn:
+            for order, source_id in enumerate(MATCHES, 1):
+                match = {"source_match_id": source_id, "source": {"fixture_id": int(source_id)},
+                         "home": {"name": f"Home {source_id}"}, "away": {"name": f"Away {source_id}"},
+                         "kickoff_utc": stamp, "updated_at_utc": stamp, "status": "live", "status_short": "1H",
+                         "minute": 20, "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
+                         "lambda_total": 3, "action": {"last10": 20 - order, "played": 20}, **changes.get("m" + source_id, {})}
+                conn.execute("""INSERT INTO selected_matches(source_match_id,selection_order,payload_json,
+                                source_updated_at_utc,received_at_utc) VALUES (?,?,?,?,?)
+                                ON CONFLICT(source_match_id) DO UPDATE SET payload_json=excluded.payload_json""",
+                             (source_id, order, json.dumps(match), stamp, stamp))
+                conn.execute("""INSERT OR IGNORE INTO match_eligibility(source_match_id,state,updated_at_utc)
+                                VALUES (?,'eligible',?)""", (source_id, stamp))
+            conn.execute("""INSERT INTO service_checks(service,status,checked_at_utc) VALUES('aloha_api','connected',?)
+                            ON CONFLICT(service) DO UPDATE SET checked_at_utc=excluded.checked_at_utc""", (stamp,))
+
+    def stamp(self):
+        return self.now.isoformat().replace("+00:00", "Z")
+
+    def engine(self, db=None):
+        async def geo():
+            return {"blocked": False, "ip": "192.0.2.10"}
+
+        def markets(sdk):
+            return FakeMarketData({item: {
+                **matched_market(self.stamp(), ask=self.asks.get(item, "0.86")), "market_id": item, "yes_asset_id": item,
+                "condition_id": "c" + item} for item in MATCHES})
+        engine = LiveTradingEngine(db or self.db, None, self.telegram, geoblock_checker=geo, execution_enabled=True,
+                                   market_data_factory=markets)
+        self.engines.append(engine)
+        return engine
+
+    def account(self, cash, *names, **options):
+        self.sdk = Exchange(cash)
+        self.sdk.clock = self.stamp
+        self.start_cash = Decimal(cash)
+        if names:
+            ready(self.db, *names, **options)
+        return self.engine()
+
+    async def step(self, engine, seconds=1, fresh=True, passes=1):
+        """Time goes on; ``fresh``: AlohaScan sent its list meanwhile."""
+        for _ in range(passes):
+            self.now += timedelta(seconds=seconds)
+            if fresh:
+                self.send_list()
+            engine._last_attempt.clear()
+            engine._last_stop_cancel_at = None
+            with patch("backend.app.live_worker._utc_now", return_value=self.now):
+                await engine.run_once(sdk=self.sdk)
+        self.assert_sum()
+
+    def assert_sum(self):
+        """Sum of the bots + unallocated = the account; the shares of a bet belong to its bot."""
+        with self.db.connection() as conn:
+            amounts = bots.money(conn)
+            given = sum((item["given"] for item in amounts.values()), Decimal("0"))
+            unallocated = self.start_cash - self.withdrawn() - given
+            self.assertEqual(sum((item["free"] for item in amounts.values()), Decimal("0")) + unallocated, self.sdk.cash)
+            register = {row[0]: Decimal(str(row[1])) for row in conn.execute(
+                "SELECT bot_id,SUM(CAST(amount AS REAL)) FROM bot_ledger GROUP BY bot_id")}
+        for bot_id, item in amounts.items():
+            self.assertAlmostEqual(register.get(bot_id, Decimal("0")), item["free"], 6)
+
+    def withdrawn(self):
+        return sum((Decimal(item["amount"]) / 1_000_000 for item in self.sdk.sent), Decimal("0"))
+
+    def bets(self):
+        with self.db.connection() as conn:
+            return {row["bot_id"]: row["source_match_id"] for row in conn.execute(
+                f"SELECT bot_id,source_match_id FROM positions WHERE status IN {bots.ACTIVE} ORDER BY created_at_utc")}
+
+    def buys(self):
+        return [item["asset_id"] for item in self.sdk.post_calls if item["side"] == "BUY"]
+
+    def order_of(self, match_id, side="BUY"):
+        return next(item["id"] for item in self.sdk.open_orders if item["asset_id"] == match_id and item["side"] == side)
+
+    async def buy_and_fill(self, engine):
+        """One bot buys; its order is executed and booked."""
+        before = len(self.buys())
+        await self.step(engine)
+        self.assertEqual(len(self.buys()), before + 1)
+        self.sdk.fill(self.order_of(self.buys()[-1]))
+        await self.step(engine)
+
+    async def three_bets(self, engine):
+        for number in range(3):
+            await self.buy_and_fill(engine)
+            if number < 2:
+                await self.step(engine, 59)
+
+    def screen(self, engine):
+        account = {"connection": {"checked_at_utc": self.stamp()},
+                   "account_data": {"balance": {"total": self.sdk.cash}, "positions": {"items": self.sdk.positions}}}
+        money = bots.Account()
+        for _ in range(2):
+            self.now += timedelta(seconds=30)
+            account["connection"]["checked_at_utc"] = self.stamp()
+            data = bots_screen.screen(self.db, account, money, self.now, running=True, blocker=engine.wallet_blocker,
+                                      unfilled_since=engine._unfilled_since, bet_matches=self.db.dashboard()["bet_matches"],
+                                      sell_cents=99, lone=False)
+        everything = self.sdk.cash + sum((Decimal(item["current_value"]) for item in self.sdk.positions), Decimal("0"))
+        shown = sum(item["balance_usdc"] for item in data["bots"]) + data["split"]["unallocated_usdc"] + data["split"]["outside_usdc"]
+        self.assertAlmostEqual(shown, float(everything), 4)
+        return data
+
+    # ---- the stories the owner asked for ------------------------------------------------------
+
+    async def test_60_dollars_in_three_give_three_matches_a_minute_apart(self):
+        engine = self.account(60, "A", "B", "C", amount="20")
+        times = []
+        for _ in range(200):
+            count = len(self.buys())
+            await self.step(engine)
+            if len(self.buys()) > count:
+                self.sdk.fill(self.order_of(self.buys()[-1]))
+                times.append(self.now)
+        self.assertEqual(self.bets(), {"A": "2001", "B": "2002", "C": "2003"})
+        self.assertEqual(len(times), 3)
+        self.assertTrue(all((later - before).total_seconds() >= 60 for before, later in zip(times, times[1:])))
+        costs = [Decimal(item["price"]) * Decimal(item["size"]) for item in self.sdk.post_calls if item["side"] == "BUY"]
+        self.assertTrue(all(Decimal("19.9") < cost <= 20 for cost in costs), costs)
+        data = self.screen(engine)
+        self.assertEqual([item["state"] for item in data["bots"]], ["bet"] * 3)
+        self.assertEqual([item["bet"]["match"]["source_match_id"] for item in data["bots"]], ["2001", "2002", "2003"])
+
+    async def test_after_a_buy_the_next_one_also_needs_a_new_list(self):
+        engine = self.account(60, "A", "B", amount="20")
+        await self.step(engine)
+        self.sdk.fill("order-1")
+        await self.step(engine, fresh=False)
+        await self.step(engine, 80, fresh=False)      # a minute passed, but AlohaScan sent nothing since
+        self.assertEqual(self.buys(), ["2001"])
+        await self.step(engine)
+        self.assertEqual(self.buys(), ["2001", "2002"])
+
+    async def test_a_wins_and_b_loses_and_c_keeps_its_money(self):
+        engine = self.account(60, "A", "B", "C", amount="20")
+        await self.three_bets(engine)
+        paid = {bot_id: Decimal("20") - Decimal(value) for bot_id, value in books(self.db).items()}
+        shares = {asset: held for asset, held in self.sdk.held.items()}
+        bots.set_enabled(self.db, "A", False, self.stamp())   # no new bet: only the results are followed here
+        bots.set_enabled(self.db, "B", False, self.stamp())
+        self.sdk.open_orders = [item for item in self.sdk.open_orders if item["asset_id"] == "2003"]
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_order_metadata SET submitted_at_utc=?", ((self.now - timedelta(hours=1)).isoformat(),))
+        self.sdk.results, before = {"2001": True, "2002": False}, books(self.db)["C"]
+        self.sdk.held.pop("2002")
+        await self.step(engine, 60, passes=4)
+        self.assertEqual(self.bets(), {"C": "2003"})
+        after = books(self.db)
+        self.assertAlmostEqual(Decimal(after["A"]), 20 - paid["A"] + shares["2001"], 1)
+        self.assertGreater(Decimal(after["A"]), 23)
+        self.assertEqual(Decimal(after["B"]), 20 - paid["B"])
+        self.assertEqual(after["C"], before)
+        self.assertEqual(self.sdk.redeem_calls, ["c2001"])
+
+    async def test_the_sell_order_of_a_does_not_stop_b(self):
+        engine = self.account(40, "A", "B", amount="20")
+        await self.buy_and_fill(engine)
+        await self.step(engine)
+        self.assertEqual([item["side"] for item in self.sdk.open_orders], ["SELL"])
+        await self.step(engine, 60)
+        self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
+        self.assertIsNone(engine.wallet_blocker)
+        self.assertFalse([text for _, text in self.telegram.messages if "BLOCAT" in text])
+
+    async def test_a_part_sold_goes_back_to_its_own_bot(self):
+        engine = self.account(40, "A", "B", amount="20")
+        await self.buy_and_fill(engine)
+        await self.step(engine)
+        free = Decimal(books(self.db)["A"])
+        self.sdk.fill(self.order_of("2001", "SELL"), "10")
+        await self.step(engine)
+        self.assertEqual(Decimal(books(self.db)["A"]), free + Decimal("9.90"))
+        self.assertEqual(books(self.db)["B"], "20.00")
+        await self.step(engine, 60)
+        self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
+
+    async def test_a_bot_switched_off_finishes_its_bet_and_buys_no_more(self):
+        engine = self.account(40, "A", amount="20")
+        await self.buy_and_fill(engine)
+        bots.set_enabled(self.db, "A", False, self.stamp())
+        await self.step(engine)
+        self.sdk.fill(self.order_of("2001", "SELL"))
+        await self.step(engine, 60, passes=4)
+        self.assertEqual((self.bets(), self.buys()), ({}, ["2001"]))
+        self.assertGreater(Decimal(books(self.db)["A"]), 23)
+        bots.set_enabled(self.db, "A", True, self.stamp())
+        await self.step(engine)
+        self.assertEqual(self.buys(), ["2001", "2002"])
+
+    async def test_switching_off_pulls_the_waiting_buy(self):
+        engine = self.account(40, "A", "B", amount="20")
+        await self.step(engine)
+        bots.set_enabled(self.db, "A", False, self.stamp())
+        await self.step(engine)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_order_metadata SET submitted_at_utc=?", ((self.now - timedelta(hours=1)).isoformat(),))
+        await self.step(engine, 60, passes=2)
+        self.assertEqual(self.bets(), {"B": "2001"})
+        self.assertEqual(books(self.db), {"A": "20.00", "B": "20.00", "C": "0.00"})
+
+    async def test_a_waiting_order_holds_the_others_a_minute_at_most(self):
+        engine = self.account(40, "A", "B", amount="20")
+        await self.step(engine)
+        await self.step(engine, 30)
+        self.assertEqual(self.bets(), {"A": "2001"})
+        await self.step(engine, 31)
+        self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
+        self.assertEqual(self.sdk.cancel_calls, [])
+
+    async def test_c_without_enough_money_stops_alone_and_is_told_once(self):
+        engine = self.account(45, "A", "B", amount="20")
+        ready(self.db, "C", amount="5", mode="fixed", stake=10)
+        await self.step(engine, 61, passes=2)
+        for _ in range(4):
+            if self.sdk.open_orders and self.sdk.open_orders[-1]["side"] == "BUY":
+                self.sdk.fill(self.sdk.open_orders[-1]["id"])
+            await self.step(engine, 61)
+        self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
+        told = [text for _, text in self.telegram.messages if "Bot C" in text]
+        self.assertEqual(len(told), 1)
+        self.assertIn("5,00 $", told[0])
+        data = self.screen(engine)
+        self.assertEqual((data["bots"][2]["state"], data["bots"][2]["note"], data["bots"][2]["problem"]),
+                         ("waiting", "Banii lui nu ajung pentru miză.", True))
+        self.assertEqual(books(self.db)["C"], "5.00")
+
+    async def test_two_bots_never_get_the_same_match(self):
+        self.account(40, "A", "B", amount="20")
+        gate, results = threading.Barrier(2), {}
+
+        def buy(bot_id):
+            gate.wait()
+            try:
+                results[bot_id] = self.db.prepare_live_buy_intent(
+                    idempotency_key="k" + bot_id, source_match_id="2001", match_name="H vs A", market="Over 0.5 Goals YES",
+                    market_id="2001", condition_id="c2001", asset_id="2001", match_payload={}, bot_id=bot_id,
+                    request={"side": "BUY", "price": "0.85", "size": "10"}, now_utc=self.stamp())["created"]
+            except Exception as exc:
+                results[bot_id] = type(exc).__name__
+        threads = [threading.Thread(target=buy, args=(bot_id,)) for bot_id in "AB"]
+        [thread.start() for thread in threads]
+        [thread.join() for thread in threads]
+        self.assertEqual(sorted(results.values(), key=str), [False, True])
+        self.assertEqual(len(self.bets()), 1)
+        self.assert_sum()
+        # The database itself refuses, whatever the code does: a second bet of one bot, a second bet on one match.
+        import sqlite3
+        holder = next(iter(self.bets()))
+        with self.assertRaises(sqlite3.IntegrityError), self.db.connection() as conn:
+            conn.execute("""INSERT INTO positions(id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc,bot_id)
+                            VALUES ('x','2002','m','m','open','t','t',?)""", (holder,))
+        with self.assertRaises(sqlite3.IntegrityError), self.db.connection() as conn:
+            conn.execute("""INSERT INTO live_position_metadata(position_id,source_match_id,market_id,condition_id,asset_id,
+                            match_payload_json,updated_at_utc) VALUES ('x','2001','m','c','a','{}','t')""")
+
+    async def test_a_restart_with_three_bets_gives_each_back_to_its_bot(self):
+        engine = self.account(60, "A", "B", "C", amount="20")
+        await self.three_bets(engine)
+        await self.step(engine)
+        held, posted = self.bets(), len(self.sdk.post_calls)
+        self.assertEqual(posted, 6)                            # three BUY and three SELL
+        self.db = Database(self.path)                          # a new process
+        self.db.initialize()
+        with self.db.connection() as conn:                     # the owner presses START again
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+        engine = self.engine()
+        await self.step(engine, 61, passes=3)
+        self.assertEqual((self.bets(), len(self.sdk.post_calls)), (held, posted))
+        self.assertTrue(all(item["enabled"] for item in bots.overview(self.db)))
+        self.sdk.fill(self.order_of("2002", "SELL"))
+        await self.step(engine)
+        self.assertNotIn("B", {key for key, value in self.bets().items() if value == "2002"})
+        self.assertGreater(Decimal(books(self.db)["B"]), 23)
+        self.assertLess(Decimal(books(self.db)["A"]), 1)
+
+    async def test_the_automatic_withdrawal_takes_only_unallocated_money(self):
+        engine = self.account(75, "A", "B", "C", amount="20")
+        await self.buy_and_fill(engine)
+        await self.step(engine)
+        self.assertEqual([item["side"] for item in self.sdk.open_orders], ["SELL"])
+        before = books(self.db)
+        with patch.dict("os.environ", {"ALOHABOT_WITHDRAW_ADDRESS_EXODUS": RECIPIENT}):
+            withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="4", interval_hours=1), self.now)
+            await withdrawal.run_once(self.db, self.sdk, self.now + timedelta(hours=1), lambda *_: None, bridge_api=Bridge())
+        self.assertEqual([item["amount"] for item in self.sdk.sent], [11_000_000])
+        self.assertEqual(books(self.db), before)
+        self.assert_sum()
+
+    # ---- when something goes wrong --------------------------------------------------------------
+
+    async def test_money_that_left_the_account_stops_every_bot(self):
+        engine = self.account(40, "A", "B", amount="20")
+        self.sdk.cash = Decimal("35")
+        await_sum, self.assert_sum = self.assert_sum, lambda: None
+        await self.step(engine, 61, passes=2)
+        self.assertEqual((self.buys(), engine.wallet_blocker), ([], "bots_money_short"))
+        self.assertEqual(books(self.db)["A"], "20.00")
+        bots.move_money(self.db, "B", Decimal("-5"), None, self.stamp())     # the owner puts it right
+        await self.step(engine, 61)
+        self.assertEqual(self.buys(), ["2001"])
+        self.assertIsNone(engine.wallet_blocker)
+        self.start_cash, self.assert_sum = Decimal("35"), await_sum
+        self.assert_sum()
+
+    async def test_only_an_order_placed_by_hand_blocks(self):
+        engine = self.account(60, "A", "B", amount="20")
+        await self.buy_and_fill(engine)
+        await self.step(engine)
+        self.sdk.open_orders.append({"id": "by-hand", "asset_id": "other", "side": "BUY", "price": "0.5", "size": "10"})
+        await self.step(engine, 61)
+        self.assertEqual((self.buys(), engine.wallet_blocker), (["2001"], "untracked_open_orders"))
+        self.sdk.open_orders.pop()
+        await self.step(engine, 2)
+        self.assertEqual(self.buys(), ["2001", "2002"])
+
+    async def test_a_lost_answer_of_a_neither_stops_b_nor_buys_twice(self):
+        engine = self.account(40, "A", "B", amount="20")
+        self.sdk.lose_answer = True
+        await self.step(engine)
+        await self.step(engine, 61, passes=2)
+        self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
+        self.assertEqual(self.buys(), ["2001", "2002"])
+        self.sdk.fill(self.order_of("2001"))
+        await self.step(engine, 15, passes=2)
+        self.assertLess(Decimal(books(self.db)["A"]), 1)
+        self.assertEqual(books(self.db)["B"], "20.00")
+
+    async def test_a_goal_pulls_only_the_buy_on_that_match(self):
+        engine = self.account(40, "A", "B", amount="20")
+        await self.step(engine)
+        await self.step(engine, 61)
+        self.assertEqual(len(self.sdk.open_orders), 2)
+        self.send_list(m2001={"score": {"home": 1, "away": 0}})
+        await self.step(engine, 1, fresh=False)
+        self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
+        self.assertEqual([item["asset_id"] for item in self.sdk.open_orders], ["2002"])
+
+    async def test_stop_pulls_every_buy_and_leaves_every_sell(self):
+        engine = self.account(60, "A", "B", "C", amount="20")
+        await self.buy_and_fill(engine)
+        await self.step(engine)
+        await self.step(engine, 61)
+        await self.step(engine, 61)
+        self.assertEqual(sorted(item["side"] for item in self.sdk.open_orders), ["BUY", "BUY", "SELL"])
+        with patch("backend.app.live_worker._utc_now", return_value=self.now):
+            await engine.request_stop(self.stamp())
+            await engine.run_once(sdk=self.sdk)
+        self.assertEqual([item["side"] for item in self.sdk.open_orders], ["SELL"])
+        self.assert_sum()
+
+    async def test_the_answer_to_alohascan_names_every_match_with_a_bet_or_an_order(self):
+        engine = self.account(40, "A", "B", amount="20")
+        await self.buy_and_fill(engine)
+        await self.step(engine, 61)
+        self.assertEqual(set(self.db.held_match_ids()), {"2001", "2002"})
+        self.assertEqual({item["bot"]: item["source_match_id"] for item in self.db.dashboard()["bet_matches"]},
+                         {"Bot A": "2001", "Bot B": "2002"})
+
+    async def test_the_bot_that_bought_longest_ago_goes_first(self):
+        engine = self.account(60, "A", "B", "C", amount="20")
+        await self.three_bets(engine)
+        await self.step(engine)
+        for match_id in ("2003", "2001"):                     # C ends first, then A; A bought longest ago
+            self.sdk.fill(self.order_of(match_id, "SELL"))
+        await self.step(engine, 61)
+        self.assertEqual(self.bets()["A"], "2004")
+        self.assertNotIn("C", self.bets())
+
+    async def test_each_buy_compares_at_least_two_free_matches(self):
+        engine = self.account(60, "A", "B", "C", amount="20")
+        self.asks = {item: "0.99" for item in MATCHES[2:]}    # only two matches have a good price
+        await self.buy_and_fill(engine)
+        await self.step(engine, 61, passes=3)
+        self.assertEqual(self.buys(), ["2001"])
+        self.asks = {item: "0.99" for item in MATCHES[3:]}
+        await self.step(engine, 61)
+        self.assertEqual(self.buys(), ["2001", "2002"])
+
+    async def test_the_fee_stays_inside_the_stake_of_the_bot(self):
+        engine = self.account(60, "A", amount="20")
+        self.asks = {item: "0.80" for item in MATCHES}        # under the limit: bought at once, with a fee
+        await self.step(engine)
+        with self.db.connection() as conn:
+            request = json.loads(conn.execute("SELECT request_json FROM live_order_metadata").fetchone()[0])
+        order = self.sdk.post_calls[0]
+        self.assertGreater(Decimal(request["budget"]), Decimal(order["price"]) * Decimal(order["size"]))
+        self.assertLessEqual(Decimal(request["budget"]), 20)
+
+    async def test_money_promised_to_an_order_cannot_be_taken(self):
+        engine = self.account(60, "A", amount="20")
+        await self.step(engine)                                # its BUY waits, nothing is spent yet
+        self.assertEqual(books(self.db)["A"], "20.00")
+        with self.assertRaisesRegex(bots.BotError, "0,0"):
+            bots.move_money(self.db, "A", Decimal("-1"), None, self.stamp())
+
+    async def test_a_bet_from_before_the_bots_ends_in_the_unallocated_money(self):
+        engine = self.account(60, "A", amount="20")
+        await self.buy_and_fill(engine)
+        with self.db.connection() as conn:                     # as if the old version had bought it
+            conn.execute("UPDATE positions SET bot_id=NULL")
+        self.assertEqual(books(self.db)["A"], "20.00")
+        self.start_cash = self.sdk.cash
+        await self.step(engine)
+        cash = self.sdk.cash
+        self.sdk.fill(self.order_of("2001", "SELL"))
+        self.start_cash += self.sdk.cash - cash
+        await self.step(engine)
+        self.assertEqual(books(self.db)["A"], "20.00")
+        self.assertIsNone(self.db.dashboard()["operations"][0]["bot"])
+
+
+if __name__ == "__main__":
+    unittest.main()

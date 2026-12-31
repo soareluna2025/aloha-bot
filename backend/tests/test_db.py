@@ -5,9 +5,11 @@ import unittest
 from pathlib import Path
 
 from backend.app.db import Database
+from backend.tests.boti import ready
 
 
 def mark_live_eligible(db: Database, source_match_id: str, stamp: str) -> None:
+    ready(db)
     with db.connection() as conn:
         match = {
             "source_match_id": source_match_id,
@@ -202,8 +204,8 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "request": {"side": "BUY", "amount": "10", "order_type": "FAK"},
                 "now_utc": stamp,
             }
-            first = db.prepare_live_buy_intent(**args)
-            second = db.prepare_live_buy_intent(**args)
+            first = db.prepare_live_buy_intent(bot_id="A", **args)
+            second = db.prepare_live_buy_intent(bot_id="A", **args)
             self.assertTrue(first["created"])
             self.assertFalse(second["created"])
             self.assertEqual(first["order_id"], second["order_id"])
@@ -232,13 +234,14 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "request": {"side": "BUY"}, "now_utc": stamp,
             }
             with self.assertRaisesRegex(RuntimeError, "not explicitly armed"):
-                db.prepare_live_buy_intent(**args)
+                db.prepare_live_buy_intent(bot_id="A", **args)
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
-            db.prepare_live_buy_intent(**args)
+            db.prepare_live_buy_intent(bot_id="A", **args)
             second = dict(args, idempotency_key="live-buy:1002:entry-1", source_match_id="1002")
-            with self.assertRaisesRegex(RuntimeError, "another LIVE position"):
-                db.prepare_live_buy_intent(**second)
+            mark_live_eligible(db, "1002", stamp)
+            with self.assertRaisesRegex(RuntimeError, "already has a bet"):
+                db.prepare_live_buy_intent(bot_id="A", **second)
 
     def test_live_redemption_is_one_shot_until_ambiguous_result_is_reconciled(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,7 +252,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             mark_live_eligible(db, "9101", stamp)
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:redemption-test",
+                bot_id="A", idempotency_key="live-buy:redemption-test",
                 source_match_id="9101", match_name="Home vs Away",
                 market="Over 0.5 Goals YES", market_id="market-redeem",
                 condition_id="condition-redeem", asset_id="asset-redeem",
@@ -309,7 +312,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 conn.execute("UPDATE bot_state SET state='running' WHERE id=1")
             with self.assertRaisesRegex(RuntimeError, "not explicitly armed"):
                 db.prepare_live_buy_intent(
-                    idempotency_key="live-buy:legacy-state",
+                    bot_id="A", idempotency_key="live-buy:legacy-state",
                     source_match_id="5099", match_name="Home vs Away",
                     market="Over 0.5 Goals YES", market_id="market-legacy",
                     condition_id="condition-legacy", asset_id="asset-legacy",
@@ -321,6 +324,7 @@ class DatabaseFoundationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "live-eligibility.sqlite3")
             db.initialize()
+            ready(db)
             stamp = "2026-12-17T10:00:00Z"
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
@@ -333,7 +337,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "request": {"side": "BUY"}, "now_utc": stamp,
             }
             with self.assertRaisesRegex(RuntimeError, "not eligible"):
-                db.prepare_live_buy_intent(**args)
+                db.prepare_live_buy_intent(bot_id="A", **args)
             with db.connection() as conn:
                 conn.execute(
                     """INSERT INTO match_eligibility
@@ -342,12 +346,12 @@ class DatabaseFoundationTests(unittest.TestCase):
                     ("5001", stamp),
                 )
             with self.assertRaisesRegex(RuntimeError, "not eligible"):
-                db.prepare_live_buy_intent(**args)
+                db.prepare_live_buy_intent(bot_id="A", **args)
             mark_live_eligible(db, "5002", stamp)
             eligible_args = dict(args, idempotency_key="live-buy:eligible",
                                  source_match_id="5002",
                                  match_payload={"source_match_id": "5002"})
-            self.assertTrue(db.prepare_live_buy_intent(**eligible_args)["created"])
+            self.assertTrue(db.prepare_live_buy_intent(bot_id="A", **eligible_args)["created"])
 
     def test_definite_rejected_live_buy_closes_empty_pending_position(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,7 +362,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             mark_live_eligible(db, "5003", stamp)
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:rejected", source_match_id="5003",
+                bot_id="A", idempotency_key="live-buy:rejected", source_match_id="5003",
                 match_name="Home vs Away", market="Over 0.5 Goals YES",
                 market_id="market-5", condition_id="condition-5", asset_id="asset-5",
                 match_payload={"source_match_id": "5003"}, request={"side": "BUY"},
@@ -391,6 +395,7 @@ class DatabaseFoundationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "stop-before-post.sqlite3")
             db.initialize()
+            ready(db)
             stamp = "2026-12-17T10:00:00Z"
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
@@ -401,7 +406,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                     (stamp,),
                 )
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:stop-before-post",
+                bot_id="A", idempotency_key="live-buy:stop-before-post",
                 source_match_id="5100", match_name="Home vs Away",
                 market="Over 0.5 Goals YES", market_id="market-5100",
                 condition_id="condition-5100", asset_id="asset-5100",
@@ -427,7 +432,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             mark_live_eligible(db, "5101", stamp)
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:eligibility-changed",
+                bot_id="A", idempotency_key="live-buy:eligibility-changed",
                 source_match_id="5101", match_name="Home vs Away",
                 market="Over 0.5 Goals YES", market_id="market-5101",
                 condition_id="condition-5101", asset_id="asset-5101",
@@ -459,7 +464,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                     conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
                 mark_live_eligible(db, "5102", stamp)
                 intent = db.prepare_live_buy_intent(
-                    idempotency_key=f"live-buy:changed-{changed_field}",
+                    bot_id="A", idempotency_key=f"live-buy:changed-{changed_field}",
                     source_match_id="5102", match_name="Home vs Away",
                     market="Over 0.5 Goals YES", market_id="market-5102",
                     condition_id="condition-5102", asset_id="asset-5102",
@@ -494,7 +499,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                     conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
                 mark_live_eligible(db, "5102", stamp)
                 intent = db.prepare_live_buy_intent(
-                    idempotency_key="live-buy:pause", source_match_id="5102", match_name="Home vs Away",
+                    bot_id="A", idempotency_key="live-buy:pause", source_match_id="5102", match_name="Home vs Away",
                     market="Over 0.5 Goals YES", market_id="market-5102", condition_id="condition-5102",
                     asset_id="asset-5102", match_payload={"source_match_id": "5102"},
                     request={"side": "BUY"}, now_utc=stamp,
@@ -519,7 +524,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             mark_live_eligible(db, "5004", stamp)
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:submission-boundary", source_match_id="5004",
+                bot_id="A", idempotency_key="live-buy:submission-boundary", source_match_id="5004",
                 match_name="Home vs Away", market="Over 0.5 Goals YES",
                 market_id="market-5", condition_id="condition-5", asset_id="asset-5",
                 match_payload={"source_match_id": "5004"}, request={"side": "BUY"},
@@ -547,7 +552,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:1001:entry-1", source_match_id="1001",
+                bot_id="A", idempotency_key="live-buy:1001:entry-1", source_match_id="1001",
                 match_name="Home vs Away", market="Over 0.5 Goals YES",
                 market_id="market-1", condition_id="condition-1", asset_id="asset-1",
                 match_payload={"source_match_id": "1001"}, request={"side": "BUY"},
@@ -577,7 +582,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:fill-test", source_match_id="2001",
+                bot_id="A", idempotency_key="live-buy:fill-test", source_match_id="2001",
                 match_name="Home vs Away", market="Over 0.5 YES",
                 market_id="market-1", condition_id="condition-1", asset_id="asset-1",
                 match_payload={"source_match_id": "2001"}, request={"side": "BUY"},
@@ -616,7 +621,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             buy = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:sell-test", source_match_id="4001",
+                bot_id="A", idempotency_key="live-buy:sell-test", source_match_id="4001",
                 match_name="Home vs Away", market="Over 0.5 YES",
                 market_id="market-4", condition_id="condition-4", asset_id="asset-4",
                 match_payload={"source_match_id": "4001"}, request={"side": "BUY"},
@@ -671,7 +676,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:side-test", source_match_id="2002",
+                bot_id="A", idempotency_key="live-buy:side-test", source_match_id="2002",
                 match_name="Home vs Away", market="Over 0.5 YES",
                 market_id="market-1", condition_id="condition-1", asset_id="asset-1",
                 match_payload={"source_match_id": "2002"}, request={"side": "BUY"},
@@ -692,7 +697,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             with db.connection() as conn:
                 conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
             intent = db.prepare_live_buy_intent(
-                idempotency_key="live-buy:reconcile", source_match_id="3001",
+                bot_id="A", idempotency_key="live-buy:reconcile", source_match_id="3001",
                 match_name="Home vs Away", market="Over 0.5 YES",
                 market_id="market-3", condition_id="condition-3", asset_id="asset-3",
                 match_payload={"source_match_id": "3001"},

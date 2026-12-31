@@ -6,6 +6,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from backend.app import bots
 from backend.app.live_trading import parse_order_fill, plan_limit_entry
 from backend.app.live_worker import LiveTradingEngine
 from backend.tests.test_live_worker import FakeSDK, FakeTelegram
@@ -250,7 +251,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_stake_change_cancels_unfilled_buy(self):
         engine = self.start()
         await self.cycle(engine)
-        self.db.update_bot_settings(85, self.stamp, stake_amount_usdc=50)
+        bots.set_stake(self.db, "A", "fixed", 50, self.stamp)
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [["order-1"]])
 
@@ -455,7 +456,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.sdk.balance = "250000000"   # money added: the stake is still the 100 chosen before
         await self.cycle(engine)
         self.assertEqual(self.sdk.cancel_calls, [])
-        self.db.update_bot_settings(85, self.stamp, stake_amount_usdc=50)
+        bots.set_stake(self.db, "A", "fixed", 50, self.stamp)
         await self.cycle(engine)
         self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["stake_changed"]))
 
@@ -788,7 +789,7 @@ class CompareTests(LimitFlowTests):
         await self.scan(engine)
         self.sdk.post_order = really
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97")
-        engine._rejected_buys["1001"] = (1, self.now - timedelta(seconds=31))
+        engine._rejected_buys[("A", "1001")] = (1, self.now - timedelta(seconds=31))
         await self.again(engine)
         self.assertEqual([c["asset_id"] for c in self.sdk.post_calls], ["1001"])
 

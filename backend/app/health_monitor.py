@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
-from . import incidents, telegram_texts, withdrawal
+from . import bots, incidents, telegram_texts, withdrawal
 from .alerts import BOT_COMMANDS, WATCHDOG_COMMANDS
 from .notifications import notify_id
 
@@ -25,6 +25,7 @@ STATE_KEY = "health_monitor"
 WATCHDOG_STALE_SECONDS = 300
 BALANCE_TOLERANCE = Decimal("0.05")
 BALANCE_CONFIRM_SECONDS = 180
+BOTS_MONEY_CONFIRM_SECONDS = 30  # on top of the two equal readings that bots.Account asks for
 
 # key: (name, explanation when down; None = the outage cannot be announced while it lasts)
 CONNECTIONS = {
@@ -64,6 +65,7 @@ class HealthMonitor:
         stream_connected: Callable[[], bool | None],
         engine_state: Callable[[], str],
         clock: Callable[[], float] = time.time,
+        money: bots.Account | None = None,
     ) -> None:
         self.database = database
         self._account_status = account_status
@@ -72,6 +74,7 @@ class HealthMonitor:
         self._stream_connected = stream_connected
         self._engine_state = engine_state
         self._clock = clock
+        self.money = money or bots.Account()
         self.watchdog_path = Path(database.path).parent / "watchdog.json"
 
     def _send(self, option: str, detail: str, text: str, now: float) -> None:
@@ -83,7 +86,7 @@ class HealthMonitor:
         now = self._clock()
         state = self.database.get_monitor_state(STATE_KEY)
         before = json.dumps(state, sort_keys=True)
-        for part in (self._check_connections, self._check_watchdog, self._check_funds, self._check_balance):
+        for part in (self._check_connections, self._check_watchdog, self._check_bots_money, self._check_balance):
             try:
                 part(state, now)
             except Exception:
@@ -148,24 +151,29 @@ class HealthMonitor:
         return _decimal(((account.get("account_data") or {}).get("balance") or {}).get("total"))
 
     def _money_in_motion(self) -> bool:
-        return bool(self.database.live_orders_requiring_reconciliation()) or any(
+        # An order that Polymarket has and that only waits moves nothing: with several bots there is
+        # almost always one, and it must not stop the comparison.
+        return any(
+            not item.get("exchange_order_id") or item["status"] not in ("submitted", "partially_filled")
+            for item in self.database.live_orders_requiring_reconciliation()
+        ) or any(
             str(item.get("redeem_status") or "not_started") != "not_started"
             for item in self.database.live_open_positions()
         ) or any(item["status"] == "sending" for item in withdrawal.transfers(self.database, only_open=True))
 
-    def _check_funds(self, state: dict[str, Any], now: float) -> None:
-        balance = self._total_balance()
-        healthy: bool | None = None
-        settings = self.database.get_bot_settings()
-        # Unlimited stake uses whatever is there; 1 USDC is the smallest configurable stake.
-        needed = Decimal(str(settings["stake_amount_usdc"])) if settings["stake_mode"] == "fixed" else Decimal("1")
-        if (balance is not None and self._engine_state() == "running"
-                and not self.database.live_open_positions() and not self._money_in_motion()):
-            healthy = balance >= needed
-        event = incidents.observe(state.setdefault("incidents", {}), "funds", healthy, now)
+    def _check_bots_money(self, state: dict[str, Any], now: float) -> None:
+        """The account must cover what the bots have. Checked with the bot stopped too."""
+        with self.database.connection() as conn:
+            self.money.observe(conn, self._total_balance(),
+                               (self._account_status().get("connection") or {}).get("checked_at_utc"))
+            left = self.money.unallocated(conn)
+        healthy = None if left is None or self.money.settling else left >= -bots.TOLERANCE
+        event = incidents.observe(state.setdefault("incidents", {}), "bots_money", healthy, now,
+                                  down_after=BOTS_MONEY_CONFIRM_SECONDS, up_after=0)
         if event is not None and event[0] == "down":
-            self._send("insufficient_funds", "low",
-                       telegram_texts.funds_low(balance, needed), now)
+            self._send("insufficient_funds", "bots-short", telegram_texts.bots_money_short(-left), now)
+        elif event is not None:
+            self._send("insufficient_funds", "bots-restored", telegram_texts.bots_money_restored(), now)
 
     def _check_balance(self, state: dict[str, Any], now: float) -> None:
         """Compare the wallet with what the bot's own fills, redemptions and withdrawals explain."""
