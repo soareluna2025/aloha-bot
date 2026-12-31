@@ -159,6 +159,59 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["status"], 400)
         self.assertIn("not enough balance", saved["message"])
 
+    async def sell_attempts(self, answers):
+        """The engine follows the bought position; ``answers``: what Polymarket says to each SELL, in turn."""
+        sent = []
+
+        async def create(**kwargs):
+            return kwargs
+
+        async def post(signed):
+            sent.append(signed)
+            raise answers[len(sent) - 1]
+
+        async def book(*, asset_id):
+            return {"tick_size": "0.01", "min_order_size": "5"}
+
+        self.sdk.create_limit_order, self.sdk.post_order, self.sdk.get_order_book = create, post, book
+        self.engine._trading_allowed = True
+
+        async def at(second):
+            now = self.now + timedelta(seconds=second)
+            for position in self.db.live_open_positions():
+                await self.engine._manage_position(
+                    self.sdk, position, pending=self.db.live_orders_requiring_reconciliation(), now=now, now_utc=iso(now))
+            return len(sent)
+        return sent, at
+
+    async def test_the_first_refused_sell_is_tried_again_after_a_few_seconds(self):
+        sent, at = await self.sell_attempts([rejection("not enough balance / allowance", 400)] * 5)
+        self.sdk.positions[0]["current_size"] = "5.5"  # part of the shares is still on its way to the wallet
+        self.assertEqual([await at(second) for second in (0, 1, 2)], [1, 1, 1])
+        self.assertEqual(await at(4), 2)
+        self.assertEqual(str(sent[1]["size"]), "8.81")  # the quick retry never leaves shares behind
+        # After the second refusal the pauses are the ones from before, and only what the wallet holds is offered.
+        self.assertEqual([await at(second) for second in (8, 20, 33)], [2, 2, 2])
+        self.assertEqual(await at(35), 3)
+        self.assertEqual(Decimal(str(sent[2]["size"])), Decimal("5.5"))
+        self.assertEqual([await at(second) for second in (66, 150, 156)], [3, 3, 4])
+
+    async def test_an_unknown_answer_never_leads_to_a_second_sell(self):
+        for error in (TimeoutError("timeout"), rejection("boom", 500), rejection("order is duplicated", 400)):
+            with self.subTest(error=str(error)):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                sent, at = await self.sell_attempts([error] * 3)
+                self.assertEqual([await at(second) for second in (0, 4, 31, 600)], [1, 1, 1, 1])
+                self.assertEqual((await self.reconcile(130))["status"], "no_fill")  # cleared up: it never got there
+                self.assertEqual(await at(631), 2)
+
+    async def test_a_refusal_after_an_unknown_answer_was_cleared_up_starts_from_the_short_pause(self):
+        sent, at = await self.sell_attempts([TimeoutError("timeout"), rejection("not enough balance", 400), rejection("x", 400)])
+        self.assertEqual(await at(0), 1)
+        await self.reconcile(130)
+        self.assertEqual([await at(second) for second in (131, 132, 135)], [2, 2, 3])
+
     async def test_server_error_and_duplicate_are_not_definite(self):
         self.assertFalse(is_definite_refusal(rejection("boom", 500)))
         self.assertFalse(is_definite_refusal(rejection("order is duplicated", 400)))

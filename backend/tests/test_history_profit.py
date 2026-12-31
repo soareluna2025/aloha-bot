@@ -47,5 +47,25 @@ class HistoryProfitTests(unittest.TestCase):
         self.assertIsNone(results["BUY"])
 
 
+    def test_the_fee_of_an_operation_is_given_only_when_there_is_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(Path(folder) / "t.sqlite3")
+            db.initialize()
+            position_id = self._bought(db)
+            sell = db.prepare_live_sell_intent(
+                idempotency_key="live-sell:history", position_id=position_id, now_utc=STAMP,
+                request={"side": "SELL", "asset_id": "a", "size": "10"})
+            db.mark_live_order_submission(
+                sell["order_id"], status="submitted", exchange_order_id="y",
+                response={"accepted": True}, submitted_at_utc=STAMP)
+            db.record_live_order_fills(
+                sell["order_id"],
+                [{"trade_id": "s1", "side": "SELL", "shares": "10", "price": "0.9", "fee": "0.02",
+                  "filled_at_utc": "2026-12-22T13:00:00Z"}], "2026-12-22T13:00:00Z")
+            rows = {row["type"]: row for row in db.dashboard()["operations"]}
+        self.assertIsNone(rows["BUY"]["fee"])
+        self.assertEqual((rows["SELL"]["fee"], rows["SELL"]["net_profit"]), ("0.02", "0.98"))
+
+
 if __name__ == "__main__":
     unittest.main()

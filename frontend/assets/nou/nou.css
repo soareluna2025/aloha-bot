@@ -82,7 +82,8 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 
 /* The bots: one card each on the first tab, one block each in the settings (boti.js) */
 .bot-cards{display:grid;gap:10px;margin-bottom:10px}
-.bot{padding:8px 14px 12px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.bot,.frame{padding:8px 14px 12px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.frame{padding:0 14px}.frame>:last-child{border-bottom:0}.frame .line{padding:7px 0}
 .bot.is-bet,.bot.is-order{border-color:rgba(255,205,30,.8);background:linear-gradient(135deg,rgba(255,190,40,.13),rgba(255,190,40,.03))}
 .bot.is-goal{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
 .bot.is-off .bot-head>strong,.bot.is-off .bot-sum,.bot.is-off .bot-note{opacity:.45}
@@ -231,7 +232,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .chev{width:9px;height:9px;margin:0 4px;border:solid #7d8db3;border-width:2.4px 2.4px 0 0;transform:rotate(45deg);transition:transform .2s}
 .setting-toggle .chev{transform:rotate(135deg) translate(-2px,2px)}
 .setting-toggle[aria-expanded=true] .chev{transform:rotate(-45deg) translate(-2px,2px)}
-.setting-body{padding:10px 14px 16px;border-radius:0 0 16px 16px;background:rgba(255,255,255,.035)}
+.setting-body{padding:10px 0 16px}
 .label{display:block;margin:18px 0 8px;color:var(--mu);font-size:13px;font-weight:600}
 .field{display:flex;align-items:center;gap:8px;min-height:46px;padding:0 14px;border:1px solid rgba(255,255,255,.16);border-radius:12px}
 .field:focus-within{border-color:var(--blue)}

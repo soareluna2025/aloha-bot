@@ -55,10 +55,12 @@
   const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, tradingSettingsExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, excludeMinute: 70, minMinute: 15 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
-  const money = (value, currency = "USDC") => {
+  const money = value => {
     if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
-    return Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + currency;
+    return Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
   };
+  // Prices as in AlohaScan and Telegram: 87¢, and with a comma only when there are decimals, 87,5¢.
+  const centsShown = (cents, digits = 1) => Number(cents).toLocaleString("ro-RO", { maximumFractionDigits: digits }) + "¢";
   const safeArray = (value) => Array.isArray(value) ? value : [];
 
   function toast(message) {
@@ -111,7 +113,7 @@
     $("connectivityToggle").classList.toggle("is-expanded", state.connectivityExpanded);
   }
 
-  function renderPosition(position, currency) {
+  function renderPosition(position) {
     const empty = !position;
     $("positionEmpty").hidden = !empty;
     $("positionDetails").hidden = empty;
@@ -121,9 +123,9 @@
     const bets = safeArray(state.snapshot && state.snapshot.bet_matches);
     text("positionMatch", bets.map(bet => [bet.bot, [bet.home, bet.away].map(team => (team && team.name) || "?").join(" – ")].filter(Boolean).join(": ")).join(" · ") || position.match_name);
     text("positionMarket", position.market || "OVER 0.5 YES");
-    text("positionPrice", position.average_entry_price == null ? "—" : Number(position.average_entry_price).toFixed(3));
+    text("positionPrice", position.average_entry_price == null ? "—" : centsShown(Number(position.average_entry_price) * 100));
     text("positionShares", position.filled_shares == null ? "—" : Number(position.filled_shares).toLocaleString("ro-RO"));
-    text("positionInvested", money(position.invested, currency));
+    text("positionInvested", money(position.invested));
     text("positionMinute", position.entry_minute == null ? "—" : position.entry_minute + "'");
   }
 
@@ -367,7 +369,7 @@
       const quote = item.market_quote && typeof item.market_quote === "object" ? item.market_quote : null;
       const askCents = quote && quote.quoted && quote.best_ask != null ? Number(quote.best_ask) * 100 : NaN;
       if (Number.isFinite(askCents)) {
-        els.price.textContent = askCents.toFixed(1).replace(".", ",") + "¢";
+        els.price.textContent = centsShown(askCents);
         els.price.title = "Best ask OVER 0.5 YES pe Polymarket (citire privată read-only).";
         els.priceUpdated.dataset.quoteTimestamp = quote.quote_at_utc || "";
         els.priceUpdated.dataset.quoteSource = quote.source || "";
@@ -453,6 +455,9 @@
     }
   }
 
+  // Under one cent the fee keeps its decimals, so that it is never "0,00 $".
+  const feeText = fee => Number(fee) >= 0.01 ? money(fee) : Number(fee).toLocaleString("ro-RO", { maximumSignificantDigits: 1 }) + " $";
+
   function renderHistory(operations) {
     const list = safeArray(operations);
     $("historyContent").hidden = !state.historyExpanded;
@@ -464,7 +469,7 @@
     const root = $("historyList");
     root.replaceChildren();
     for (const item of list) {
-      const row = document.createElement("div"); row.className = "history-row"; row.dataset.bot = item.bot || "";
+      const row = document.createElement("div"); row.className = "history-row"; row.dataset.bot = item.bot || ""; row.dataset.at = item.timestamp_utc || "";
       const main = document.createElement("div"); main.className = "history-main";
       const title = document.createElement("strong"); title.textContent = item.match_name || item.description || "Operațiune";
       const kinds = { BUY: "Cumpărare", SELL: "Vânzare", REDEEM: "Încasare", LOST: "Pierdut" };
@@ -472,15 +477,22 @@
       const at = new Date(item.timestamp_utc || "");
       const when = Number.isNaN(at.getTime()) ? item.timestamp_utc : at.toLocaleString("ro-RO", { timeZone: "Europe/Stockholm", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
       const meta = document.createElement("span"); meta.textContent = [item.bot || "înainte de cei trei boți", kinds[item.type] || item.type, when].filter(Boolean).join(" · ");
+      // The amount is without the fee, the result is after it: the fee is written apart, only when there is one.
+      if (Number(item.fee) > 0) {
+        row.dataset.fee = item.fee;
+        const fee = document.createElement("span"); fee.textContent = "taxă " + feeText(item.fee);
+        main.append(fee);
+      }
       const result = document.createElement("div"); result.className = "history-result";
       const profit = item.net_profit == null ? NaN : Number(item.net_profit);
       if (Number.isFinite(profit)) {
         result.textContent = (profit > 0 ? "+" : profit < 0 ? "−" : "") + Math.abs(profit).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+        row.dataset.closed = "1";
         if (profit < 0) result.classList.add("is-loss");
       } else {
         result.textContent = item.amount == null ? "—" : money(item.amount);
       }
-      main.append(title, meta); row.append(main, result); root.append(row);
+      main.prepend(title, meta); row.append(main, result); root.append(row);
     }
   }
 
@@ -569,9 +581,8 @@
       connectButton.textContent = state.authInProgress ? "SE AUTENTIFICĂ…" : "Conectează cu MetaMask";
     }
 
-    const asset = balance.asset || "USDC";
-    text("polymarketBalanceTotal", balance.status === "synced" ? money(balance.total, asset) : "—");
-    text("polymarketBalanceAvailable", balance.status === "synced" ? money(balance.available, asset) : "—");
+    text("polymarketBalanceTotal", balance.status === "synced" ? money(balance.total) : "—");
+    text("polymarketBalanceAvailable", balance.status === "synced" ? money(balance.available) : "—");
 
     const positionRoot = $("polymarketOpenPosition");
     const positionStatus = $("polymarketPositionStatus");
@@ -643,12 +654,12 @@
           cell.append(name, amount);
           metrics.append(cell);
         };
-        addMetric("SUMĂ INVESTITĂ", Number.isFinite(invested) ? money(invested, "USDC") : "—");
-        addMetric("VALOARE ACTUALĂ", Number.isFinite(current) ? money(current, "USDC") : "—");
+        addMetric("SUMĂ INVESTITĂ", Number.isFinite(invested) ? money(invested) : "—");
+        addMetric("VALOARE ACTUALĂ", Number.isFinite(current) ? money(current) : "—");
         addMetric("ACȚIUNI", Number.isFinite(shares) ? shares.toLocaleString("ro-RO", { maximumFractionDigits: 4 }) : "—");
         // Price per share behind VALOARE ACTUALĂ, from the same positions snapshot.
         const priceCents = shares > 0 && Number.isFinite(current) ? current / shares * 100 : NaN;
-        addMetric("PREȚ PIAȚĂ", Number.isFinite(priceCents) ? priceCents.toLocaleString("ro-RO", { maximumFractionDigits: 1 }) + "¢" : "—");
+        addMetric("PREȚ PIAȚĂ", Number.isFinite(priceCents) ? centsShown(priceCents) : "—");
         metrics.lastElementChild.classList.add("account-position-price");
         positionRoot.append(metrics);
         const deltaNode = document.createElement("div");
@@ -656,7 +667,7 @@
         if (Number.isFinite(delta)) {
           const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
           deltaNode.classList.add(delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
-          deltaNode.textContent = sign + money(Math.abs(delta), "USDC") + " PnL total";
+          deltaNode.textContent = sign + money(Math.abs(delta)) + " PnL total";
         } else {
           deltaNode.textContent = "PnL-ul poziției nu este disponibil.";
           deltaNode.classList.add("neutral");
@@ -714,7 +725,7 @@
       const pnl = point.economic_pnl ?? point.realized_pnl ?? point.trade_pnl;
       const label = point.economic_pnl != null ? "PNL economic" : "PNL realizat";
       const number = Number(pnl);
-      return { title: date, meta: label, value: pnl == null ? "—" : money(pnl, "USD"), kind: number > 0 ? "positive" : number < 0 ? "negative" : "neutral" };
+      return { title: date, meta: label, value: pnl == null ? "—" : money(pnl), kind: number > 0 ? "positive" : number < 0 ? "negative" : "neutral" };
     }, pnlHistory.status === "synced" ? "Nu există puncte PNL." : "Istoricul PNL nu este sincronizat.");
 
     renderRows("polymarketRecentTrades", trades.items, trade => {
@@ -727,8 +738,7 @@
       const price = Number(trade.price);
       const metaParts = [side, outcome, date, Number.isFinite(shares) ? shares.toLocaleString("ro-RO") + " shares" : ""].filter(Boolean);
       const amount = Number.isFinite(shares) && Number.isFinite(price) ? shares * price : Number(trade.usdcSize ?? trade.amount ?? NaN);
-      const currency = trade.asset ? "USDC" : "USDC";
-      return { title, meta: metaParts.join(" · "), value: Number.isFinite(amount) ? money(amount, currency) : (Number.isFinite(price) ? (price * 100).toFixed(1) + "¢" : "—") };
+      return { title, meta: metaParts.join(" · "), value: Number.isFinite(amount) ? money(amount) : (Number.isFinite(price) ? centsShown(price * 100) : "—") };
     }, trades.status === "synced" ? "Nu există tranzacții în istoricul returnat." : "Istoricul tranzacțiilor nu este sincronizat.");
   }
 
@@ -746,16 +756,20 @@
       meta.className = "account-position-meta";
       meta.textContent = [
         kind + (order.status === "submission_unknown" ? " incert" : " în așteptare"),
-        Number.isFinite(price) && price > 0 ? (price * 100).toLocaleString("ro-RO", { maximumFractionDigits: 2 }) + "¢" : "",
+        Number.isFinite(price) && price > 0 ? centsShown(price * 100, 2) : "",
         Number.isFinite(shares) && shares > 0 ? shares.toLocaleString("ro-RO", { maximumFractionDigits: 2 }) + " acțiuni" : ""
       ].filter(Boolean).join(" · ");
       root.append(title, meta);
     }
   }
 
+  // For the server; what is shown and typed is settingCents() and priceDraft().
   function centsText(valueX100) {
     return Math.floor(valueX100 / 100) + "." + String(valueX100 % 100).padStart(2, "0");
   }
+
+  const settingCents = valueX100 => centsShown(valueX100 / 100, 2);
+  const priceDraft = valueX100 => settingCents(valueX100).slice(0, -1);
 
   function parseCentsInput(rawValue, minimumX100, maximumX100) {
     const raw = String(rawValue ?? "").trim().replace(",", ".");
@@ -766,7 +780,7 @@
     return Math.abs(value * 100 - scaled) < 1e-7 && scaled >= minimumX100 && scaled <= maximumX100 ? scaled : null;
   }
 
-  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const minuteOf=field=>minuteDraft[field]?parseMinute($(MINUTES[field].input).value,field):state[MINUTES[field].saved]; const minute=minuteOf("exclude_minute"), first=minuteOf("min_minute"); text("tradingSummaryBuy","BUY: "+(buy===null?"—":centsText(buy)+"¢")); text("tradingSummarySell","SELL: "+(sell===null?"—":centsText(sell)+"¢")); text("tradingSummaryMinute","MIN: "+(first===null||minute===null?"—":first+"–"+minute)); }
+  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const minuteOf=field=>minuteDraft[field]?parseMinute($(MINUTES[field].input).value,field):state[MINUTES[field].saved]; const minute=minuteOf("exclude_minute"), first=minuteOf("min_minute"); text("tradingSummaryBuy","BUY: "+(buy===null?"—":settingCents(buy))); text("tradingSummarySell","SELL: "+(sell===null?"—":settingCents(sell))); text("tradingSummaryMinute","MIN: "+(first===null||minute===null?"—":first+"–"+minute)); }
 
   function renderBuyPriceSettings(settings) {
     if (!settings || typeof settings !== "object") return;
@@ -775,9 +789,9 @@
     state.maxBuyPriceCents = centsX100 / 100;
     if (!state.buyPriceDirty) {
       $("maxBuyPriceSlider").value = String(centsX100);
-      $("maxBuyPriceInput").value = centsText(centsX100);
-      text("maxBuyPriceValue", centsText(centsX100) + "¢");
-      text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+      $("maxBuyPriceInput").value = priceDraft(centsX100);
+      text("maxBuyPriceValue", settingCents(centsX100));
+      text("buyPriceStatus", "Setare salvată: " + settingCents(centsX100));
     }
     const buyDraftValid = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500) !== null;
     $("saveBuyPriceButton").disabled = !(state.connected && state.buyPriceDirty && buyDraftValid && !state.buyPriceSavePending);
@@ -789,9 +803,9 @@
     const valid = Number.isInteger(centsX100) && centsX100 >= 6000 && centsX100 <= 9500;
     state.buyPriceDirty = true;
     if (valid && source !== "slider") $("maxBuyPriceSlider").value = String(centsX100);
-    if (valid && source !== "input") $("maxBuyPriceInput").value = centsText(centsX100);
-    text("maxBuyPriceValue", valid ? centsText(centsX100) + "¢" : "—");
-    text("buyPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 60,00 și 95,00, cu maximum două zecimale.");
+    if (valid && source !== "input") $("maxBuyPriceInput").value = priceDraft(centsX100);
+    text("maxBuyPriceValue", valid ? settingCents(centsX100) : "—");
+    text("buyPriceStatus", valid ? "Modificare nesalvată: " + settingCents(centsX100) : "Introdu un preț între 60 și 95, cu maximum două zecimale.");
     $("saveBuyPriceButton").disabled = !(state.connected && valid && !state.buyPriceSavePending);
     renderTradingSettingsSummary();
   }
@@ -801,7 +815,7 @@
     const centsX100 = parseCentsInput($("maxBuyPriceInput").value, 6000, 9500);
     if (centsX100 === null) {
       updateBuyPriceDraft($("maxBuyPriceInput").value, "input");
-      toast("Introdu un preț între 60,00¢ și 95,00¢.");
+      toast("Introdu un preț între 60¢ și 95¢.");
       return;
     }
     state.buyPriceSavePending = true;
@@ -815,7 +829,7 @@
       if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
       state.maxBuyPriceCents = centsX100 / 100;
       state.buyPriceDirty = false;
-      text("buyPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+      text("buyPriceStatus", "Setare salvată: " + settingCents(centsX100));
       toast("Prețul maxim BUY a fost salvat.");
       await refresh();
     } catch (error) {
@@ -833,9 +847,9 @@
     state.minSellPriceCentsX100 = centsX100;
     if (!state.sellPriceDirty) {
       $("minSellPriceSlider").value = String(centsX100);
-      $("minSellPriceInput").value = centsText(centsX100);
-      text("minSellPriceValue", centsText(centsX100) + "¢");
-      text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+      $("minSellPriceInput").value = priceDraft(centsX100);
+      text("minSellPriceValue", settingCents(centsX100));
+      text("sellPriceStatus", "Setare salvată: " + settingCents(centsX100));
     }
     const sellDraftValid = parseCentsInput($("minSellPriceInput").value, 8000, 9999) !== null;
     $("saveSellPriceButton").disabled = !(state.connected && state.sellPriceDirty && sellDraftValid && !state.sellPriceSavePending);
@@ -847,9 +861,9 @@
     const valid = Number.isInteger(centsX100) && centsX100 >= 8000 && centsX100 <= 9999;
     state.sellPriceDirty = true;
     if (valid && source !== "slider") $("minSellPriceSlider").value = String(centsX100);
-    if (valid && source !== "input") $("minSellPriceInput").value = centsText(centsX100);
-    text("minSellPriceValue", valid ? centsText(centsX100) + "¢" : "—");
-    text("sellPriceStatus", valid ? "Modificare nesalvată: " + centsText(centsX100) + "¢" : "Introdu un preț între 80,00 și 99,99, cu maximum două zecimale.");
+    if (valid && source !== "input") $("minSellPriceInput").value = priceDraft(centsX100);
+    text("minSellPriceValue", valid ? settingCents(centsX100) : "—");
+    text("sellPriceStatus", valid ? "Modificare nesalvată: " + settingCents(centsX100) : "Introdu un preț între 80 și 99,99, cu maximum două zecimale.");
     $("saveSellPriceButton").disabled = !(state.connected && valid && !state.sellPriceSavePending);
     renderTradingSettingsSummary();
   }
@@ -859,7 +873,7 @@
     const centsX100 = parseCentsInput($("minSellPriceInput").value, 8000, 9999);
     if (centsX100 === null) {
       updateSellPriceDraft($("minSellPriceInput").value, "input");
-      toast("Introdu un preț între 80,00¢ și 99,99¢.");
+      toast("Introdu un preț între 80¢ și 99,99¢.");
       return;
     }
     state.sellPriceSavePending = true;
@@ -873,7 +887,7 @@
       if (!response.ok) throw new Error(payload.detail || "Setarea nu a putut fi salvată.");
       state.minSellPriceCentsX100 = centsX100;
       state.sellPriceDirty = false;
-      text("sellPriceStatus", "Setare salvată: " + centsText(centsX100) + "¢");
+      text("sellPriceStatus", "Setare salvată: " + settingCents(centsX100));
       toast("Prețul minim SELL a fost salvat.");
       await refresh();
     } catch (error) {
@@ -1027,9 +1041,8 @@
     if (!snapshot || typeof snapshot !== "object") return;
     state.snapshot = snapshot;
     const bot = snapshot.bot || {};
-    const currency = (snapshot.active_position && snapshot.active_position.currency) || "USDC";
     renderBot(bot);
-    renderPosition(snapshot.active_position || null, currency);
+    renderPosition(snapshot.active_position || null);
     state.nextChoice = snapshot.next_choice || null;
     renderNextMatch(snapshot.next_match || null, snapshot.selected_matches);
     renderHistory(snapshot.operations);
@@ -1167,8 +1180,8 @@
   const withdrawalNotice = $("withdrawalNotice");
   const formatWithdrawalAmount = value => {
     const amount = Number(value);
-    if (!Number.isFinite(amount) || amount < 0) return "— USDC";
-    return new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 2 }).format(amount) + " USDC";
+    if (!Number.isFinite(amount) || amount < 0) return "— $";
+    return new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 2 }).format(amount) + " $";
   };
   const withdrawalIntervals = [1, 2, 3, 4, 5, 6, 12, 24];
   const updateWithdrawalSummary = () => {
@@ -1270,10 +1283,10 @@
       ? formatWithdrawalAmount(data.reserve_usdc) + " · " + data.interval_hours + "h · " + data.wallet
       : "OPRITĂ"));
     text("withdrawalNetwork", data.network + " · " + data.token);
-    withdrawalNotice.textContent = "Transfer REAL, de minimum 2 USDC. " + (data.pending_amount_usdc
-      ? "În curs: " + data.pending_amount_usdc + " USDC. "
+    withdrawalNotice.textContent = "Transfer REAL, de minimum 2 $. " + (data.pending_amount_usdc
+      ? "În curs: " + data.pending_amount_usdc + " $. "
       : "") + (data.last_result
-      ? "Ultima verificare: " + data.last_result
+      ? "Ultima verificare: " + data.last_result.replace(/ USDC/g, " $")
       : (data.enabled ? "Prima verificare după intervalul ales." : ""));
     updateWithdrawalControls();
   }

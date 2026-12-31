@@ -69,8 +69,9 @@ REDEEM_RETRY_AFTER_SECONDS = 900
 REDEEM_HELD_READS = 3
 # Without proof either way for this long, the owner is told (again every hour).
 REDEEM_UNPROVEN_ALERT_SECONDS = 1800
-# Waits between attempts while Polymarket keeps refusing the SELL of one position.
-SELL_REFUSAL_WAITS_SECONDS = (30, 120, 600, 3600)
+# Waits between attempts while Polymarket keeps refusing the SELL of one position. The first one is short:
+# right after a BUY the shares may take a few seconds to reach the wallet.
+SELL_REFUSAL_WAITS_SECONDS = (3, 30, 120, 600, 3600)
 # The best match has no fresh price: wait this long for it before taking the next one, at most once
 # per PRICE_WAIT_AGAIN_SECONDS and match, so that a match without a market does not hold the bot.
 PRICE_WAIT_SECONDS = 5
@@ -1513,8 +1514,8 @@ class LiveTradingEngine:
             waits = SELL_REFUSAL_WAITS_SECONDS
             if (now - refused[1]).total_seconds() < waits[min(refused[0], len(waits)) - 1]:
                 return
-            if "balance" in refused[2].casefold():
-                # Offer only what the wallet really holds.
+            if refused[0] > 1 and "balance" in refused[2].casefold():
+                # Offer only what the wallet really holds; not on the quick retry, while shares are still arriving.
                 held = self._wallet_position_shares(
                     await sdk.list_positions_all(), asset_id=str(position["asset_id"]),
                     condition_id=str(position["condition_id"]),
@@ -1537,6 +1538,8 @@ class LiveTradingEngine:
             if result.get("status") == "rejected":
                 count = refused[0] + 1 if refused else 1
                 self._refused_sells[position_id] = (count, now, str(result.get("reason") or ""))
+                # Surely not in the market: from here on the waits above decide, not the pause after an attempt.
+                self._last_attempt.pop("sell:" + position_id, None)
             else:
                 self._refused_sells.pop(position_id, None)
 

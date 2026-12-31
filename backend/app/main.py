@@ -731,8 +731,8 @@ async def euro_rate() -> dict[str, Any]:
 
 
 def aloha_rules() -> dict:
-    """What AlohaScan needs to choose the three matches: the sliders (first and last minute, BUY, the ask up to which a BUY
-    is tried) and the match with a bet or an order, which stays apart from the three until the money is out."""
+    """What AlohaScan needs to choose the six matches: the sliders (first and last minute, BUY, the ask up to which a BUY
+    is tried) and the match with a bet or an order, which stays apart from the six until the money is out."""
     settings = DB.get_bot_settings()
     buy = int(settings["max_buy_price_cents_x100"]) / 100
     return {"exclude_minute": int(settings["exclude_minute"]), "min_minute": int(settings["min_minute"]), "buy_cents": buy,
@@ -798,7 +798,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             "received_at_utc": received_at,
             "matches_received": len(normalized),
             **counts,
-            # AlohaScan chooses its three matches by the owner's own sliders.
+            # AlohaScan chooses its six matches by the owner's own sliders.
             **await asyncio.to_thread(aloha_rules),
         }
     except Exception as exc:

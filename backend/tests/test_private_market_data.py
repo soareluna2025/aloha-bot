@@ -327,6 +327,26 @@ class ScaleAndSafetyTests(unittest.TestCase):
         self.assertTrue(all(r["status"] == "matched" for r in results.values()))
         self.assertEqual(client.calls.count("list_events"), 1)
 
+    def test_the_prices_of_six_matches_and_three_bets_are_read_together(self):
+        """AlohaScan keeps six matches at the bot, next to those with a bet: reading one after another would be too slow."""
+        teams = [(str(3000 + i), f"Home{i}", f"Away{i}") for i in range(9)]
+        evs = [event(f"e{i}", f"{home} vs. {away}", home=home, away=away, markets=[
+            total_market(f"m{i}", f"{home} vs. {away}: O/U 0.5", tokens=(f"o{i}", f"u{i}"))])
+            for i, (_, home, away) in enumerate(teams)]
+        running, most = 0, 0
+
+        class Slow(FakeClient):
+            async def get_order_book(self, *, asset_id=None, token_id=None):
+                nonlocal running, most
+                running += 1
+                most = max(most, running)
+                await asyncio.sleep(0.05)
+                running -= 1
+                return order_book(asset=asset_id)
+        results = run(service(Slow(events=evs)).resolve_markets([match(*item) for item in teams]))
+        self.assertEqual([item["quote_valid"] for item in results.values()], [True] * 9)
+        self.assertGreaterEqual(most, 8)  # so nine prices take two rounds at most, once a second, and stay fresh for 15 s
+
     def test_discovery_failure_marks_every_match_unmatched(self):
         class NoDiscovery(FakeClient):
             async def list_events(self, **filters):

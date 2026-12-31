@@ -1,5 +1,8 @@
 """The new interface shares app.js with the main page, so it must keep every field that script uses."""
+import json
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -130,6 +133,39 @@ class NewInterfaceTests(unittest.TestCase):
         # The script adds up a bet only if none of its operations fell off the end of the list.
         self.assertIn("rows.length >= 60", read("assets/nou/nou.js"))
         self.assertIn("OPERATIONS_SHOWN = 60", (FRONTEND.parent / "backend/app/db.py").read_text(encoding="utf-8"))
+
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_a_bet_stays_on_the_day_it_was_bought(self):
+        script = read("assets/nou/nou.js")
+        start = script.index("  function betsOf(")
+        source = script[start:script.index("\n  }\n", start) + 4]
+        def row(name, kind, when, at, gain=None, amount=0, fee=0):
+            return {"name": name, "bot": "Bot A", "kind": kind, "when": when, "at": at, "gain": gain, "amount": amount, "fee": fee}
+        rows = [  # newest first, as app.js lists them
+            row("A vs B", "Vânzare", "31 dec., 00:20", "2026-12-30T23:20:00Z", gain=2.1, fee=0.03),
+            row("C vs D", "Pierdut", "30 dec., 23:58", "2026-12-30T22:58:00Z", gain=-15),
+            row("A vs B", "Cumpărare", "30 dec., 23:51", "2026-12-30T22:51:00Z", amount=12, fee=0.05),
+            row("A vs B", "Cumpărare", "30 dec., 23:50", "2026-12-30T22:50:00Z", amount=8),
+            row("E vs F", "Vânzare", "30 dec., 22:00", "2026-12-30T21:00:00Z", gain=1),
+            row("C vs D", "Cumpărare", "30 dec., 21:30", "2026-12-30T20:30:00Z", amount=15),
+        ]
+        code = source + "\nconsole.log(JSON.stringify(betsOf(" + json.dumps(rows) + ").map(b => ({...b, lines: [...b.lines.values()]}))));"
+        bets = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([(bet["name"], bet["day"]) for bet in bets],
+                         [("A vs B", "30 dec."), ("E vs F", "30 dec."), ("C vs D", "30 dec.")])
+        sale, purchase = bets[0]["lines"]
+        self.assertEqual((sale["when"], sale["fee"]), ("31 dec., 00:20", 0.03))
+        self.assertEqual((purchase["times"], purchase["amount"], purchase["fee"]), (2, 20, 0.05))
+        # A line of another day than the bet shows its date too.
+        self.assertIn('(date === bet.day ? "" : date + " ") + hour', script)
+
+    def test_prices_and_money_are_written_in_one_way(self):
+        shared, own = read("assets/js/app.js"), read("assets/nou/nou.js") + read("assets/nou/boti.js") + read("assets/nou/sold-inel.js")
+        self.assertNotIn('" USDC"', shared + own)
+        self.assertNotRegex(shared, r'toFixed\(\d\)[^\n]*¢')
+        self.assertNotRegex(shared + self.new + self.old, r"\d[.,]00¢")
+        self.assertIn('.replace(",", ".")', shared[shared.index("function parseCentsInput"):][:300])
 
 
 if __name__ == "__main__":

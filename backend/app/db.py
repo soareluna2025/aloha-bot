@@ -2231,7 +2231,9 @@ class Database:
             ).fetchall()
             operations = conn.execute(
                 """SELECT match_name, description, type, status, amount, net_profit, timestamp_utc,
-                          external_id
+                          external_id,
+                          (SELECT f.fee FROM order_fills f WHERE operations.external_id LIKE 'live-fill:%'
+                             AND f.exchange_fill_id=substr(operations.external_id,11)) AS fee
                    FROM operations ORDER BY timestamp_utc DESC LIMIT ?""", (OPERATIONS_SHOWN,)
             ).fetchall()
             traders = {row["external_id"]: self._operation_bot(conn, row["external_id"]) for row in operations}
@@ -2317,6 +2319,7 @@ class Database:
                  "bot": traders[row["external_id"]], "status": row["status"], "amount": row["amount"],
                  "net_profit": row["net_profit"] if profits.get(row["external_id"]) is None
                  else profits[row["external_id"]],
+                 "fee": row["fee"] if Decimal(row["fee"] or "0") > 0 else None,
                  "timestamp_utc": row["timestamp_utc"]} for row in operations
             ],
             "connectivity": services,

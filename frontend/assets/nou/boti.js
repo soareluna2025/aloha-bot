@@ -165,7 +165,7 @@
     view.add = button("btn", "Adaugă", () => choose("give")); view.take = button("btn", "Ia", () => choose("take"));
     give.append(view.add, view.take);
     input.type = "text"; input.inputMode = "decimal"; input.maxLength = 12; input.id = "botMoney" + id; input.placeholder = "0"; input.autocomplete = "off";
-    label.htmlFor = input.id; view.label = document.createTextNode(""); label.append(view.label, limit);
+    label.htmlFor = input.id; label.append("Suma", limit);
     box.append(input, element("i", "", "$")); row.append(label, box);
     view.move = button("btn btn-main save", "", async () => {
       const amount = amountIn(input.value), bot = current(), direction = view.direction;
@@ -198,7 +198,6 @@
     const giving = view.direction === "give", open = Boolean(view.direction), limit = most(giving ? split.unallocated_usdc : bot.free_usdc);
     view.add.setAttribute("aria-pressed", String(giving)); view.take.setAttribute("aria-pressed", String(view.direction === "take"));
     show(view.row, open); show(view.move, open);
-    if (view.label.nodeValue !== (giving ? "Adaugă" : "Ia")) view.label.nodeValue = giving ? "Adaugă" : "Ia";
     put(view.limit, giving ? "neîmpărțit: " + dollars(limit) : "bani liberi: " + dollars(limit));
     const amount = amountIn(view.input.value), typed = view.input.value.trim() !== "", over = amount && Number(amount) > limit;
     const wrong = !open || !typed ? "" : !amount ? "O sumă cu cel mult două zecimale." : over ? giving ? "Sunt doar " + dollars(limit) + " neîmpărțiți." : "Botul are liberi doar " + dollars(limit) + "." : "";

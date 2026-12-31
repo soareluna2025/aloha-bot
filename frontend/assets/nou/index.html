@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=20">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=21">
   <!-- Wide screens only; a phone never applies it. -->
   <link rel="stylesheet" href="/assets/nou/laptop.css?v=12" media="(min-width:1024px)">
   <link rel="stylesheet" href="/assets/nou/inel.css?v=10">
@@ -19,11 +19,11 @@
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=5" defer></script>
   <script src="/assets/nou/sold-inel.js?v=4" defer></script>
-  <script src="/assets/nou/boti.js?v=1" defer></script>
-  <script src="/assets/js/app.js?v=boti-v1" defer></script>
+  <script src="/assets/nou/boti.js?v=2" defer></script>
+  <script src="/assets/js/app.js?v=pas4-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=17" defer></script>
+  <script src="/assets/nou/nou.js?v=18" defer></script>
 </head>
 <body>
   <header class="top">
@@ -68,14 +68,14 @@
         <div id="polymarketOpenPosition"><span class="account-empty">Se așteaptă datele.</span></div>
       </div>
       <a class="home-match" href="#meciuri"><span class="k" id="homeMatchLabel">Următorul meci</span><div id="homeMatchCard"></div><span class="card" id="homeMatchNone">Niciun meci live acum</span></a>
-      <a class="card" href="#setari"><span class="k">Reguli comune pentru toți</span><span class="four"><span><small>Cumpără la</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>De la</small><b data-from="minMinuteCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
+      <a class="card" href="#setari"><span class="k">Reguli comune pentru toți</span><span class="four"><span><small>Cumpără la cel mult</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>De la</small><b data-from="minMinuteCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
     </section>
 
     <section class="page" data-page="meciuri" aria-label="Meciuri" hidden>
       <button id="nextMatchToggle" type="button" hidden></button><span id="selectedMatchCount" hidden></span>
-      <div class="best" id="bestHead" hidden><span>Cele mai bune trei din Alese</span><b id="bestCount"></b></div>
+      <div class="best" id="bestHead" hidden><span>Cele mai bune șase din Alese</span><b id="bestCount"></b></div>
       <div class="days" id="matchDays" role="group" aria-label="Ziua" hidden></div>
-      <div class="empty" id="nextMatchEmpty">Niciun meci acum. Aloha trimite singură cele mai bune trei din Alese, când sunt live.</div>
+      <div class="empty" id="nextMatchEmpty">Niciun meci acum. Aloha trimite singură cele mai bune șase din Alese, când sunt live.</div>
       <div class="matches" id="nextMatchDetails" hidden></div>
     </section>
 
@@ -94,14 +94,15 @@
       <div class="card bot-split" id="botSettingsSplit" hidden><span>Neîmpărțit<small id="botSettingsSplitNote"></small></span><b id="botSettingsSplitValue">—</b></div>
       <h2 class="group">Reguli comune pentru toți</h2>
       <button id="tradingSettingsToggle" type="button" hidden></button><div id="tradingSettingsContent" hidden></div>
+      <div class="frame">
       <div class="rule" data-setting="buy">
-        <div class="line"><label for="maxBuyPriceInput">Cumpără la cel mult<small>sau mai ieftin</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de cumpărare: scade">−</button><span class="box"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de cumpărare: crește">+</button></div>
+        <div class="line"><label for="maxBuyPriceInput">Cumpără la cel mult<small>sau mai ieftin</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de cumpărare: scade">−</button><span class="box"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de cumpărare: crește">+</button></div>
         <p class="bad" hidden></p>
         <button class="btn btn-main save" id="saveBuyPriceButton" type="button" disabled>Salvează</button>
         <div hidden><strong id="maxBuyPriceValue">—</strong><input id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500"></div>
       </div>
       <div class="rule" data-setting="sell">
-        <div class="line"><label for="minSellPriceInput">Vinde la<small>sau mai scump</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de vânzare: scade">−</button><span class="box"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de vânzare: crește">+</button></div>
+        <div class="line"><label for="minSellPriceInput">Vinde la<small>sau mai scump</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de vânzare: scade">−</button><span class="box"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de vânzare: crește">+</button></div>
         <p class="bad" hidden></p>
         <button class="btn btn-main save" id="saveSellPriceButton" type="button" disabled>Salvează</button>
         <div hidden><strong id="minSellPriceValue">—</strong><input id="minSellPriceSlider" type="range" min="8000" max="9999" step="1" value="9900"></div>
@@ -118,8 +119,10 @@
         <button class="btn btn-main save" id="saveMinuteButton" type="button" disabled>Salvează</button>
         <div hidden><strong id="minuteCurrentValue">—</strong><input id="minuteSlider" type="range" min="1" max="90" step="1" value="70"></div>
       </div>
+      </div>
       <p class="odds" id="minuteOdds" hidden></p>
       <h2 class="group">Altele</h2>
+      <div class="frame">
       <div class="setting" data-setting="withdrawal">
         <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="withdrawalBody"><span class="row-title"><span id="withdrawalTitle">Retragere automată</span></span><span class="row-value" id="withdrawalRowValue">—</span><span class="chev" aria-hidden="true"></span></button>
         <button id="withdrawalToggle" type="button" aria-expanded="false" hidden></button><span id="withdrawalSummary" hidden></span><span class="withdrawal-countdown" id="withdrawalCountdown" hidden><small></small><strong></strong></span>
@@ -127,7 +130,7 @@
           <p class="hint" id="withdrawalInfo">—</p>
         <div id="withdrawalContent" hidden>
           <label class="label" for="withdrawalReserve">Sold de păstrat în Polymarket</label>
-          <div class="field"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>USDC</span></div>
+          <div class="field"><input id="withdrawalReserve" type="number" min="0" step="0.01" value="1000" inputmode="decimal"><span>$</span></div>
           <label class="label" for="withdrawalFrequency">Cât de des</label>
           <output id="withdrawalFrequencyValue" for="withdrawalFrequency">La fiecare 2 ore</output>
           <input class="slider" id="withdrawalFrequency" type="range" min="0" max="7" step="1" value="1" aria-valuetext="2 ore">
@@ -236,6 +239,7 @@
       </div>
       <a class="row" href="/?veche"><span class="row-title">Interfața veche</span><span class="chev" aria-hidden="true"></span></a>
       <button class="row" id="logoutButton" type="button"><span class="row-title">Deconectare</span></button>
+      </div>
     </section>
     <!-- Kept because the shared script fills these fields. -->
     <div hidden><span id="positionMeta"></span><div id="positionEmpty"></div><div id="positionDetails"><span id="positionMatch"></span><span id="positionMarket"></span><span id="positionPrice"></span><span id="positionShares"></span><span id="positionInvested"></span><span id="positionMinute"></span></div></div>

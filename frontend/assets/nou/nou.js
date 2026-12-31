@@ -82,11 +82,13 @@
     const rule = RULES[button.closest("[data-setting]").dataset.setting], input = $(rule.input);
     const now = number(input.value), step = Number(button.dataset.step);
     const next = Math.min(rule.max, Math.max(rule.min, (Number.isFinite(now) ? now : rule.min) + step));
-    type(input, next.toFixed(rule.digits));
+    type(input, String(Number(next.toFixed(rule.digits))).replace(".", input.type === "number" ? "." : ","));
   }));
-  // "1.234,56 USDC" or "−0,48 $" as app.js writes them.
+  // "1.234,56 $" or "−0,48 $" as app.js writes them.
   const amountOf = value => Number(String(value).replace(/[^0-9,−-]/g, "").replace("−", "-").replace(",", "."));
-  const dollars = value => (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+  const amountText = value => value.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+  const feeText = value => value >= 0.01 ? amountText(value) : value.toLocaleString("ro-RO", { maximumSignificantDigits: 1 }) + " $";
+  const dollars = value => (value > 0 ? "+" : value < 0 ? "−" : "") + amountText(Math.abs(value));
   const tone = (node, value) => { node.classList.toggle("positive", value > 0); node.classList.toggle("negative", value < 0); };
   const element = (tag, className, content) => {
     const node = document.createElement(tag);
@@ -108,7 +110,6 @@
   }
 
   const plain = value => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-  const shortPrice = value => value.replace(/[.,]00(?=¢)/, "");
   const inProgress = card => {
     const data = card.querySelector(".match-countdown").dataset;
     return data.live === "true" || data.paused === "true";
@@ -292,7 +293,7 @@
     all("[data-from]").forEach(node => {
       const rule = $(node.dataset.from).closest("[data-setting]"), value = $(node.dataset.from).textContent;
       const unsaved = !rule.querySelector(".save").disabled;
-      put(node, unsaved ? "nesalvat" : shortPrice(value).replace(" MIN", "'"));
+      put(node, unsaved ? "nesalvat" : value.replace(" MIN", "'"));
       node.classList.toggle("warn", unsaved);
     });
     Object.entries(RULES).forEach(([name, rule]) => {
@@ -332,25 +333,33 @@
     put($("homeAlert"), names.length ? "Fără conexiune: " + names.join(", ") : "");
   }
 
+  // One bet out of its operations, given newest first. It stays on the day it was bought: that of its first
+  // purchase, or of its oldest operation when the purchase is no longer in the list. The last bought is the first.
+  function betsOf(operations) {
+    const bets = new Map();
+    operations.forEach(({ name, bot, kind, when, at, gain, amount, fee }) => {
+      if (!bets.has(name)) bets.set(name, { name, bot, profit: null, lines: new Map() });
+      const bet = bets.get(name), bought = kind === "Cumpărare";
+      if (bought || !bet.bought) Object.assign(bet, { bought, at, day: when.split(",")[0] });
+      if (gain != null) bet.profit = (bet.profit || 0) + gain;
+      const line = bet.lines.get(kind) || { kind, when, times: 0, amount: 0, fee: 0 };
+      line.times += 1; line.amount += amount; line.fee += fee;
+      bet.lines.set(kind, line);
+    });
+    return Array.from(bets.values()).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  }
+
   // One card per bet instead of one row per fill. app.js lists the last 60 operations, newest first.
   function history() {
     const rows = all(".history-row", $("historyList")), root = $("bets");
     const key = rows.map(row => row.textContent).join("|");
     if (root.dataset.key === key) return;
     root.dataset.key = key;
-    const bets = new Map();
-    rows.forEach(row => {
-      const name = row.querySelector("strong").textContent, [, kind, when = ""] = row.querySelector(".history-main span").textContent.split(" · ");
-      const result = row.querySelector(".history-result").textContent;
-      if (!bets.has(name)) bets.set(name, { name, bot: row.dataset.bot, day: when.split(",")[0], profit: null, lines: new Map() });
-      const bet = bets.get(name), gain = result.endsWith("$") ? amountOf(result) : null;
-      if (gain != null) bet.profit = (bet.profit || 0) + gain;
-      const line = bet.lines.get(kind) || { kind, when, times: 0, amount: 0 };
-      line.times += 1;
-      if (gain == null && Number.isFinite(amountOf(result))) line.amount += amountOf(result);
-      bet.lines.set(kind, line);
-    });
-    const list = Array.from(bets.values());
+    const list = betsOf(rows.map(row => {
+      const [, kind, when = ""] = row.querySelector(".history-main span").textContent.split(" · ");
+      const value = amountOf(row.querySelector(".history-result").textContent), { bot, at, closed, fee = 0 } = row.dataset;
+      return { name: row.querySelector("strong").textContent, bot, kind, when, at, fee: Number(fee), gain: closed ? value : null, amount: !closed && Number.isFinite(value) ? value : 0 };
+    }));
     // With a full list the oldest bet may have lost some of its operations: it is shown, not added up.
     if (rows.length >= 60 && list.length > 1) list[list.length - 1].partial = true;
     const closed = list.filter(bet => bet.profit != null && !bet.partial);
@@ -379,7 +388,7 @@
         const text = element("p", "", (bet.bot ? bet.bot + " · " : "") + (verbs[line.kind] || line.kind) + " ");
         const [date, hour = ""] = line.when.split(", ");
         text.append(element("b", "", (date === bet.day ? "" : date + " ") + hour));
-        const extra = [line.amount ? line.amount.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDC" : "", line.times > 1 ? "în " + line.times + " tranșe" : ""].filter(Boolean).join(" · ");
+        const extra = [line.amount ? amountText(line.amount) : "", line.times > 1 ? "în " + line.times + " tranșe" : "", line.fee > 0 ? "taxă " + feeText(line.fee) : ""].filter(Boolean).join(" · ");
         if (extra) text.append(" · " + extra);
         card.append(text);
       });
