@@ -9,7 +9,6 @@ window.AlohaSold = (() => {
   const known = value => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
   const two = value => Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const cents = value => known(value) ? Number(value).toLocaleString("ro-RO", { maximumFractionDigits: 1 }) + "¢" : "—";
-  const plain = value => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 
   // The number on the screen runs to the new balance instead of jumping.
   let shown = null, running = 0;
@@ -65,6 +64,8 @@ window.AlohaSold = (() => {
     if (view.home) { const score = line.querySelector("b"); if (score.textContent !== (view.score || "–")) score.textContent = view.score || "–"; }
     line.className = "ring-top" + (view.home ? " is-match" : "") + (view.mode === "won" ? " is-goal" : view.mode === "idle" ? " is-quiet" : "");
     $("prices").classList.toggle("is-away", view.mode === "idle");
+    // On the first tab the match and the prices of each bet are on the card of its bot (boti.js).
+    $("prices").classList.toggle("is-off", view.mode !== "idle" && !view.home);
     $("prices").classList.toggle("is-won", view.mode === "won");
     put("price", cents(view.price)); put("bought", cents(view.bought)); put("sellAt", cents(view.sellAt));
     if ($("soldSplit")) $("soldSplit").classList.toggle("is-off", !(view.inPlay >= 0.01));
@@ -72,7 +73,7 @@ window.AlohaSold = (() => {
     // While "GOL!" is on the screen the balance stays still behind it.
     if (holding) return;
     const won = known(view.profit) && view.profit > 0;
-    put("under", won ? "+" + two(view.profit) + " $" : view.mode === "lost" ? "Final 0–0" : view.mode === "live" && known(view.minute) ? view.minute + "'" : "");
+    put("under", won ? "+" + two(view.profit) + " $" : view.mode === "lost" ? "Final 0–0" : view.mode === "live" && view.minute > 0 && !view.several ? view.minute + "'" : "");
     $("under").className = "ring-under" + (won ? " is-won" : view.mode === "lost" ? " is-lost" : "");
     ring.set(view.mode, view.minute, view.held);
     total(view.total, slow);
@@ -87,64 +88,82 @@ window.AlohaSold = (() => {
     holdTimer = window.setTimeout(() => { release(); paint(true); }, wait);
   }
 
-  // Real data. "real" remembers the open bet, to notice a goal, an attempt or the end of the bet.
-  let real = null;
+  // Real data. "followed" remembers the bet of each bot, to notice a goal, an attempt or the end of the bet;
+  // "ended" keeps the finished ones for a minute.
+  let followed = new Map(), ended = [], had = "";
   const size = item => Number(item.current_size != null ? item.current_size : item.size || 0);
   const worth = item => [item.current_value, item.currentValue, item.value].find(known);
   const closed = item => item.redeemable === true || item.archived === true ||
     ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(String(item.status || "").trim().toUpperCase());
   const goals = match => match && match.score && known(match.score.home) && known(match.score.away) ? Number(match.score.home) + Number(match.score.away) : null;
-  const crest = team => team && typeof team === "object" ? String(team.logo || team.logo_url || "") : "";
-  const name = team => team && typeof team === "object" ? team.name || "" : String(team || "");
+  const together = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " și " + names[names.length - 1];
+
+  // One bet, as it is now. Returns true when its goal has just come.
+  function follow(bot) {
+    const bet = bot.bet, match = bet.match || null, now = goals(match), action = match && match.action || {};
+    let one = followed.get(bot.id);
+    if (!one || one.title !== bet.name) {
+      // What the bot had gained before this bet: the shares are counted at what they cost.
+      one = { title: bet.name, goals: now, shots: action.shots_on_target, corners: action.corners, start: Number(bot.earned_usdc) - Number(bet.value_usdc) + Number(bet.cost_usdc) };
+      followed.set(bot.id, one);
+    }
+    one.bot = bot.name;
+    const goal = one.goals === 0 && now > 0;
+    if (known(action.shots_on_target) && known(one.shots) && action.shots_on_target > one.shots && !now) { ring.pulse(1); say(bot.name + " · Șut pe poartă"); }
+    else if (known(action.corners) && known(one.corners) && action.corners > one.corners && !now) { ring.pulse(0.6); say(bot.name + " · Corner"); }
+    if (now != null) one.goals = now;
+    one.shots = action.shots_on_target; one.corners = action.corners;
+    if (match && known(match.elapsed_minute)) one.minute = Number(match.elapsed_minute);
+    return goal;
+  }
 
   function read(data) {
     const account = (data.polymarket_account || {}).account_data || {}, balance = account.balance || {}, positions = account.positions || {};
-    const settings = data.bot_settings || {}, matches = Array.isArray(data.selected_matches) ? data.selected_matches : [];
-    const items = (Array.isArray(positions.items) ? positions.items : []).filter(item => size(item) > 0);
-    const open = items.find(item => !closed(item)), waiting = items.find(item => item.redeemable === true && Number(worth(item) || 0) > 0);
-    const counted = items.filter(item => !closed(item) || item === waiting);
-    const inPlay = counted.reduce((sum, item) => sum + Number(known(worth(item)) ? worth(item) : NaN), 0);
+    const items = (Array.isArray(positions.items) ? positions.items : [])
+      .filter(item => size(item) > 0 && (!closed(item) || (item.redeemable === true && Number(worth(item) || 0) > 0)));
+    const inPlay = items.reduce((sum, item) => sum + Number(known(worth(item)) ? worth(item) : NaN), 0);
     const cash = balance.status === "synced" && known(balance.total) ? Number(balance.total) : null;
     const all = cash != null && positions.status === "synced" && Number.isFinite(inPlay) ? cash + inPlay : null;
     const base = { free: known(balance.available) ? balance.available : cash, inPlay: Number.isFinite(inPlay) ? inPlay : null, total: all };
-    const sellAt = known(settings.min_sell_price_cents_x100) ? settings.min_sell_price_cents_x100 / 100 : null;
 
-    if (open) {
-      const title = String(open.eventTitle || open.event_title || open.title || open.market_title || "Pariu deschis"), wanted = plain(title);
-      const match = matches.find(item => [item.home, item.away].every(team => name(team) && wanted.includes(plain(name(team)))));
-      const now = goals(match), action = match && match.action || {};
-      const invested = [open.total_cost_usdc, open.initialValue, open.initial_value, open.entry_cost_usdc, open.cost].find(known);
-      if (!real || real.title !== title) real = { title, goals: now, shots: action.shots_on_target, corners: action.corners };
-      if (cash != null && known(invested)) real.start = cash + Number(invested);
-      const goal = real.goals === 0 && now > 0;
-      if (known(action.shots_on_target) && known(real.shots) && action.shots_on_target > real.shots && !now) { ring.pulse(1); say("Șut pe poartă"); }
-      else if (known(action.corners) && known(real.corners) && action.corners > real.corners && !now) { ring.pulse(0.6); say("Corner"); }
-      if (now != null) real.goals = now;
-      real.shots = action.shots_on_target; real.corners = action.corners;
-      const shares = size(open), value = worth(open);
-      if (match && known(match.elapsed_minute)) real.minute = Number(match.elapsed_minute);
-      real.view = {
-        ...base, held: true, mode: real.goals > 0 ? "won" : "live", minute: real.minute, sellAt,
-        home: match ? name(match.home) : "", away: match ? name(match.away) : "", line: title,
-        homeLogo: match ? crest(match.home) : "", awayLogo: match ? crest(match.away) : "",
-        score: now != null ? match.score.home + " – " + match.score.away : "",
-        price: shares > 0 && known(value) ? value / shares * 100 : null, bought: shares > 0 && known(invested) ? invested / shares * 100 : null,
-      };
-      view = real.view;
-      if (goal) { say("Aștept vânzarea", true, true); explode(); }
+    const bots = Array.isArray(data.bots) ? data.bots : [], open = bots.filter(bot => bot.bet && Number(bot.bet.shares) > 0);
+    // A bet that is gone: only now, with the money back at its bot, is the gain shown.
+    Array.from(followed).forEach(([id, one]) => {
+      if (open.some(bot => bot.id === id && bot.bet.name === one.title)) return;
+      const bot = bots.find(item => item.id === id), profit = bot && known(bot.earned_usdc) ? Number(bot.earned_usdc) - one.start : null;
+      followed.delete(id);
+      ended.push({ bot: one.bot, profit, minute: one.minute, goals: one.goals, at: Date.now() });
+    });
+    ended = ended.filter(one => Date.now() - one.at < 60000);
+    const scored = open.filter(follow).map(bot => bot.name);
+    const live = Array.from(followed.values()), waiting = live.filter(one => one.goals > 0).map(one => one.bot);
+    const minute = Math.max(0, ...live.map(one => one.minute || 0));
+
+    if (scored.length) {
+      view = { ...base, held: true, mode: "won", minute, line: "" };
+      say("Gol pentru " + together(scored) + ", aștept vânzarea", true, true);
+      explode(); paint();
+      return;
+    }
+    if (ended.length) {
+      const gained = ended.filter(one => one.profit > 0), lost = ended.filter(one => one.profit < 0 && !(one.goals > 0));
+      const sum = ended.reduce((total, one) => total + (one.profit || 0), 0), key = ended.map(one => one.bot + one.at).join("|");
+      view = { ...base, held: live.length > 0, mode: lost.length && !gained.length ? live.length ? "live" : "lost" : "won", several: live.length > 1, minute: minute || ended[ended.length - 1].minute, line: "", profit: sum };
+      if (had !== key) {
+        had = key;
+        say([gained.length ? together(gained.map(one => one.bot)) + (gained.length > 1 ? " au câștigat" : " a câștigat") : "",
+          lost.length ? together(lost.map(one => one.bot)) + (lost.length > 1 ? " au pierdut" : " a pierdut") : ""].filter(Boolean).join(", ") || "Pariu încheiat", gained.length > 0, true);
+      }
+      paint(true);
+      return;
+    }
+    if (had) { had = ""; say(""); }
+    if (live.length) {
+      view = { ...base, held: true, mode: waiting.length ? "won" : "live", minute, several: live.length > 1, line: "" };
+      if (waiting.length) say("Gol pentru " + together(waiting) + ", aștept vânzarea", true, true);
       paint();
       return;
     }
-    // The bet is gone from the account: only now, with the money back, is the gain shown.
-    if (real && real.view && all != null) {
-      const profit = known(real.start) ? all - real.start : null, lost = profit != null && profit < 0 && !(real.goals > 0);
-      if (!real.closedAt) { real.closedAt = Date.now(); say(lost ? "" : "Pariu încheiat", true); }
-      if (Date.now() - real.closedAt < 60000) {
-        view = { ...real.view, ...base, held: false, mode: lost ? "lost" : "won", profit }; paint(true);
-        return;
-      }
-      real = null;
-    } else if (real && all == null) return;
     const state = String((data.bot || {}).state || "");
     view = { ...base, mode: "idle", minute: 0, line: ["running", "active", "started"].includes(state) ? "Caut meciul potrivit" : state === "stopped" ? "Botul este oprit" : "Fără pariu deschis" };
     paint();
@@ -155,6 +174,6 @@ window.AlohaSold = (() => {
     read, say, ring,
     show(next, slow) { view = next; paint(slow); },
     goal(next) { view = next; explode(); paint(); },
-    reset() { release(); ring.stop(); say(""); real = null; },
+    reset() { release(); ring.stop(); say(""); followed = new Map(); ended = []; had = ""; },
   };
 })();

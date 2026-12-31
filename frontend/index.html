@@ -13,8 +13,8 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
   <script src="/assets/js/alege-interfata.js?v=1"></script>
-  <link rel="stylesheet" href="/assets/css/app.css?v=actiune-v1">
-  <script src="/assets/js/app.js?v=minute-v1" defer></script>
+  <link rel="stylesheet" href="/assets/css/app.css?v=boti-v1">
+  <script src="/assets/js/app.js?v=boti-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
 </head>
 <body>
@@ -72,7 +72,7 @@
         <span class="next-match-heading"><span class="next-match-title">TRADING SETTINGS</span></span>
         <span class="next-match-chevron" aria-hidden="true">▾</span>
       </button>
-      <div class="trading-settings-summary" id="tradingSettingsSummary" aria-live="polite"><span id="tradingSummaryBuy">BUY: —</span><span>·</span><span id="tradingSummarySell">SELL: —</span><span>·</span><span id="tradingSummaryStake">STAKE: —</span><span>·</span><span id="tradingSummaryMinute">MIN: —</span></div>
+      <div class="trading-settings-summary" id="tradingSettingsSummary" aria-live="polite"><span id="tradingSummaryBuy">BUY: —</span><span>·</span><span id="tradingSummarySell">SELL: —</span><span>·</span><span id="tradingSummaryMinute">MIN: —</span></div>
       <div class="next-match-content" id="tradingSettingsContent" hidden>
     <section class="card buy-price-card" aria-labelledby="buyPriceTitle">
       <div class="section-top compact">
@@ -92,14 +92,7 @@
       <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="minSellPriceInput" type="text" inputmode="decimal" maxlength="5" value="99.00" aria-describedby="sellPriceHelp"><span>¢</span></div><button class="buy-price-save" id="saveSellPriceButton" type="button" disabled>SALVEAZĂ</button></div>
     </section>
 
-    <section class="card buy-price-card" aria-labelledby="stakeTitle">
-      <div class="section-top compact">
-        <h2 id="stakeTitle">STAKE</h2>
-        <strong class="buy-price-current" id="stakeCurrentValue">100 USDC</strong>
-      </div>
-      <input class="buy-price-slider" id="stakeSlider" type="range" min="1" max="5001" step="1" value="100" aria-describedby="stakeHelp">
-      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="stakeInput" type="number" inputmode="numeric" min="1" max="5000" step="1" value="100" aria-describedby="stakeHelp"><span id="stakeUnit">USDC</span></div><button class="buy-price-save" id="saveStakeButton" type="button" disabled>SALVEAZĂ</button></div>
-    </section>
+    <p class="account-empty">Banii, miza și butonul fiecărui bot sunt în pagina nouă, la Setări.</p>
     <section class="card buy-price-card minute-card" aria-labelledby="minMinuteTitle">
       <div class="section-top compact">
         <h2 id="minMinuteTitle">DE LA MINUTUL</h2>

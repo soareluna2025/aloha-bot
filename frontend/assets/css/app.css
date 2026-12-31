@@ -529,4 +529,3 @@ html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
 .withdrawal-card #withdrawalActivate[aria-pressed="true"]{background:var(--ac);color:#00231b}
 .withdrawal-card #withdrawalStop{border-color:var(--red);background:rgba(255,102,114,.08);color:var(--red)}
 .withdrawal-card #withdrawalStop[aria-pressed="true"]{border-color:var(--mu2);background:rgba(138,155,184,.22);color:var(--tx)}
-.next-match.is-bet{display:none}

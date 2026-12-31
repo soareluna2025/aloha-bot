@@ -42,24 +42,19 @@
 /* First tab: the ring takes the place of the old balance card */
 .sold-ring{margin:0 0 14px}
 .sold-ring .ring{max-width:372px}
-.sold-ring .ring-top.is-quiet,.sold-ring .ring-prices.is-away,.sold-ring .ring-prices.is-away+.ring-event,.sold-ring .ring-split.is-off>span{display:none}
+.sold-ring .ring-top.is-quiet,.sold-ring .ring-prices.is-away,.sold-ring .ring-prices.is-away+.ring-event,.sold-ring .ring-top:empty,.sold-ring .ring-prices.is-off,.sold-ring .ring-split.is-off>span{display:none}
 .sold-ring .ring-split{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;margin-bottom:18px}
 .sold-ring .ring-split>span:last-child{grid-column:3;text-align:right}
 @media (max-width:374px){.ring-value{font-size:54px;line-height:58px}}
-/* Laptop: the ring in the middle of the card, the match on its left, the prices on its right, the euro in the corner */
+/* Laptop: the ring in the middle, the bots on its right (laptop.css), the euro in the corner */
 @media (min-width:1200px){
-  [data-tab-open=acasa] .sold-ring{grid-area:2/2/3/4;position:relative;display:grid;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);grid-template-columns:minmax(0,1fr) 210px minmax(0,1fr);grid-template-rows:1fr repeat(5,auto) 1fr;column-gap:26px;align-items:center;margin-bottom:12px}
+  [data-tab-open=acasa] .sold-ring{grid-area:2/2;position:relative;display:flex;flex-direction:column;justify-content:center;padding:0 14px 10px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);margin-bottom:12px}
   [data-tab-open=acasa] a.card[href="#setari"]{grid-area:2/1;align-self:end;height:calc(100% - 88px)}
-  [data-tab-open=acasa] .sold-ring .ring{grid-area:1/2/8/3;width:210px}
-  [data-tab-open=acasa] .sold-ring>*{grid-column:3}
-  [data-tab-open=acasa] .sold-ring .ring-top{grid-area:1/1/8/2;margin:0;font-size:14px;line-height:18px;min-height:0}
-  [data-tab-open=acasa] .sold-ring .ring-top b{font-size:28px;line-height:32px}
-  [data-tab-open=acasa] .sold-ring .ring-top img,[data-tab-open=acasa] .sold-ring .ring-top i{width:40px;height:40px}
-  [data-tab-open=acasa] .sold-ring .ring-prices{grid-row:3;margin:4px 0}
-  [data-tab-open=acasa] .sold-ring .ring-prices strong{font-size:26px;line-height:30px}
-  [data-tab-open=acasa] .sold-ring .ring-event{grid-row:4;margin:0;font-size:14px;height:22px}
-  [data-tab-open=acasa] .sold-ring .ring-split{grid-row:5;margin:0}
-  [data-tab-open=acasa] .sold-ring .ring-euro{position:absolute;top:12px;left:14px;grid-area:auto}
+  [data-tab-open=acasa] .sold-ring .ring{width:230px;margin:0 auto}
+  [data-tab-open=acasa] .sold-ring .ring-top{margin:0;font-size:14px}
+  [data-tab-open=acasa] .sold-ring .ring-event{margin:0;font-size:14px;line-height:22px;height:22px}
+  [data-tab-open=acasa] .sold-ring .ring-split{margin:0}
+  [data-tab-open=acasa] .sold-ring .ring-euro{position:absolute;top:12px;left:14px}
   .sold-ring .ring-coin{width:34px;height:34px;margin-bottom:3px}
   .sold-ring .ring-value{font-size:32px;line-height:34px;letter-spacing:-1px}
   .sold-ring .ring-value.is-long{font-size:27px}.sold-ring .ring-value.is-longer{font-size:22px}

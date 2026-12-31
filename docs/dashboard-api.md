@@ -35,6 +35,8 @@ This document describes the current backend routes and their actual behavior. A 
 | POST | /api/v1/paper/reset-loss | Implemented, protected | Manually resets the persistent PAPER loss latch with a required reason; does not start the monitor. |
 | POST | \`/api/v1/bot/start\` | Suspended | Returns HTTP 503 until private market data is integrated. |
 | POST | \`/api/v1/bot/stop\` | Implemented | Stops a persisted LIVE state; no LIVE worker is started in this interim branch. |
+| PUT | `/api/v1/bots/{id}` | Implemented, authenticated | One bot: `{"enabled": bool}` or `{"stake_mode", "stake_amount_usdc"}`. Returns `bots` and `split`. |
+| POST | `/api/v1/bots/{id}/money` | Implemented, authenticated | `{"direction": "give" or "take", "amount": "20.50"}`. Bookkeeping only: nothing moves on Polymarket. Refusals are HTTP 422 with the reason in Romanian. |
 | WS | \`/ws/dashboard\` | Implemented | Sends an initial snapshot, coalesced updates (maximum one per second), and 25-second heartbeat messages. |
 
 ## AlohaScan ingestion
@@ -155,6 +157,14 @@ The dashboard contains a dedicated PAPER panel. The operator must explicitly ent
 - No private API keys, wallet signing secrets, or authenticated Polymarket account credentials are sent to the browser.
 
 
+## The bots
+
+One account and one engine; the list of bots is in the database (`bots`). The snapshot carries `bots` (balance, free
+money, money in the bet, state, reason and the bet of each) and `split` (unallocated money, bets no bot placed,
+`short` when the account no longer covers the money of the bots, `next_buy_at_utc`). The balances of the bots plus
+the unallocated money and the bets no bot placed are the whole account. `bet_matches` lists the match of every bet
+or BUY order, with its bot. The stake is a setting of each bot; the one in `bot_settings` is no longer used.
+
 ## LIVE trading price settings
 
 The authenticated `GET /api/v1/bot/settings` route returns the persisted settings.
@@ -185,7 +195,7 @@ market tick size: BUY ceilings are rounded down (never above the saved ceiling),
 while SELL floors are rounded up (never below the saved floor). If no valid
 market price can satisfy the saved SELL floor, the worker waits instead of
 submitting an invalid or lower-priced order. A partial SELL leaves the position
-open; the worker reconciles fills and retries only the remaining shares. The
-next BUY is blocked while any position or order remains open or requires
-reconciliation. The STOP exit path remains separate and retains its dedicated
+open; the worker reconciles fills and retries only the remaining shares. A
+bot holds at most one bet or BUY order; the others go on buying, one at a time, at least
+60 seconds and one new AlohaScan list after an executed purchase. The STOP exit path remains separate and retains its dedicated
 99-cent minimum SELL rule.

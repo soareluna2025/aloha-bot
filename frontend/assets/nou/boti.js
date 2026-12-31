@@ -1,0 +1,255 @@
+// The bots of the new interface: their cards on the first tab, their money, stake and switch in the settings.
+// Fed by app.js through "aloha:dashboard"; the only commands sent from here are about one bot:
+// its switch, its stake and the money given to it or taken from it.
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const put = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  const show = (node, visible) => { if (node.hidden === visible) node.hidden = !visible; };
+  const known = value => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
+  const two = value => Number(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const dollars = value => !known(value) ? "—" : (Number(value) <= -0.005 ? "−" : "") + two(Math.abs(Number(value))) + " $";
+  const cents = value => known(value) ? Number(value).toLocaleString("ro-RO", { maximumFractionDigits: 1 }) + "¢" : "—";
+  // What can be given or taken is never shown rounded up.
+  const most = value => known(value) ? Math.max(0, Math.floor(Number(value) * 100 + 1e-6) / 100) : 0;
+  const element = (tag, className, content) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content != null) node.textContent = content;
+    return node;
+  };
+  const button = (className, content, press) => {
+    const node = element("button", className, content);
+    node.type = "button";
+    node.addEventListener("click", press);
+    return node;
+  };
+
+  let bots = [], split = {}, orders = [];
+  let nextBuy = null;  // on the clock of this device: when the next purchase is allowed
+  const cards = new Map(), blocks = new Map(), sending = new Set();
+
+  let toastTimer = 0;
+  function toast(message) {
+    put($("toast"), message);
+    $("toast").hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { $("toast").hidden = true; }, 4200);
+  }
+
+  async function send(id, path, method, body, done) {
+    if (sending.has(id)) return false;
+    sending.add(id); draw();
+    const control = new AbortController(), timer = window.setTimeout(() => control.abort(), 15000);
+    try {
+      const response = await fetch("/api/v1/bots/" + encodeURIComponent(id) + path, {
+        method, credentials: "same-origin", cache: "no-store", signal: control.signal,
+        headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
+      });
+      const answer = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof answer.detail === "string" ? answer.detail : "Nu s-a putut salva.");
+      if (Array.isArray(answer.bots)) bots = answer.bots;
+      if (answer.split) split = answer.split;
+      toast(done);
+      return true;
+    } catch (error) {
+      toast(error && error.name === "AbortError" ? "Serverul nu a răspuns. Verifică suma înainte să încerci din nou." : error && error.name !== "TypeError" && error.message || "Fără conexiune.");
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+      sending.delete(id); draw();
+    }
+  }
+
+  function makeSwitch(id) {
+    const node = button("sw", null, () => {
+      const bot = bots.find(item => item.id === id);
+      if (bot) send(id, "", "PUT", { enabled: !bot.enabled }, bot.name + (bot.enabled ? " este oprit." : " este pornit."));
+    });
+    node.setAttribute("role", "switch");
+    node.append(element("i"));
+    return node;
+  }
+  function drawSwitch(node, bot) {
+    node.setAttribute("aria-checked", String(Boolean(bot.enabled)));
+    node.setAttribute("aria-label", bot.name);
+    node.disabled = sending.has(bot.id);
+  }
+  function head(id) {
+    const root = element("div", "bot-head"), name = element("strong"), sum = element("span", "bot-sum"), power = makeSwitch(id);
+    root.append(name, sum, power);
+    return { root, name, sum, power };
+  }
+
+  // A team: its crest, or its first letters when there is none, as on the match cards.
+  function team(side) {
+    const label = side && typeof side === "object" ? side.name || "?" : String(side || "?");
+    const box = element("div", "bot-team"), letters = element("i", "", label.trim().slice(0, 3).toUpperCase());
+    box.append(letters, element("span", "", label));
+    const logo = side && typeof side === "object" ? side.logo || side.logo_url : "";
+    if (logo) {
+      const crest = element("img");
+      crest.alt = ""; crest.referrerPolicy = "no-referrer";
+      crest.addEventListener("load", () => letters.replaceWith(crest), { once: true });
+      crest.src = logo;
+    }
+    return box;
+  }
+  function minuteOf(match) {
+    const short = String(match.status_short || "").toUpperCase();
+    if (short === "HT" || short === "BT") return "Pauză";
+    if (!known(match.elapsed_minute)) return "";
+    return match.elapsed_minute + (Number(match.added_time) > 0 ? "+" + match.added_time : "") + "'";
+  }
+
+  function noteOf(bot) {
+    if (bot.state !== "waiting" || !nextBuy || bot.problem || bot.note.indexOf("Compară") !== 0) return bot.note;
+    const left = Math.ceil((nextBuy - Date.now()) / 1000);
+    return left > 0 ? bot.note + " · mai așteaptă " + left + " s" : bot.note;
+  }
+
+  function makeCard(id) {
+    const card = element("article", "bot"), top = head(id), match = element("div", "bot-match"), prices = element("div", "bot-prices"), note = element("p", "bot-note");
+    const price = [0, 1, 2].map(() => {
+      const cell = element("span"), label = element("small"), value = element("b");
+      cell.append(label, value); prices.append(cell);
+      return { label, value };
+    });
+    card.append(top.root, match, prices, note);
+    card.dataset.bot = id;
+    return { card, top, match, prices, price, note };
+  }
+  function drawCard(view, bot) {
+    const bet = bot.bet, match = bet && bet.match || {}, ordered = bot.state === "order";
+    put(view.top.name, bot.name); put(view.top.sum, dollars(bot.balance_usdc)); drawSwitch(view.top.power, bot);
+    const score = match.score && known(match.score.home) && known(match.score.away) ? match.score : null;
+    const goal = Boolean(score) && Number(score.home) + Number(score.away) > 0;
+    const look = "bot" + (bet ? ordered ? " is-order" : goal ? " is-bet is-goal" : " is-bet" : "") + (!bet && !bot.enabled ? " is-off" : "");
+    if (view.card.className !== look) view.card.className = look;
+    show(view.match, Boolean(bet)); show(view.prices, Boolean(bet));
+    put(view.note, noteOf(bot));
+    view.note.classList.toggle("is-problem", Boolean(bot.problem));
+    if (!bet) return;
+    const home = match.home || String(bet.name || "").split(" vs ")[0], away = match.away || String(bet.name || "").split(" vs ")[1];
+    const key = JSON.stringify([bet.name, home, away].map(side => side && typeof side === "object" ? [side.name, side.logo || side.logo_url] : side));
+    if (view.match.dataset.key !== key) {
+      view.match.dataset.key = key;
+      const center = element("div", "bot-score");
+      center.append(element("b"), element("small"));
+      view.match.replaceChildren(team(home), center, team(away));
+    }
+    put(view.match.querySelector("b"), score ? score.home + " – " + score.away : "–");
+    put(view.match.querySelector("small"), minuteOf(match));
+    const order = orders.find(item => item.bot === bot.name && String(item.side).toUpperCase() === "BUY" && known(item.price));
+    const ask = match.market_quote && match.market_quote.quoted && known(match.market_quote.best_ask) ? Number(match.market_quote.best_ask) * 100 : null;
+    [[ordered ? "Ordin la" : "Cumpărat la", ordered ? order ? Number(order.price) * 100 : null : bet.bought_cents],
+      ["Preț acum", known(bet.now_cents) && !ordered ? bet.now_cents : ask], ["Vinde la", bet.sell_cents]].forEach(([label, value], index) => {
+      put(view.price[index].label, label); put(view.price[index].value, cents(value));
+    });
+  }
+
+  // "1.234,50", "1234.50" and "20,5" are the same thing to the person who types; more than cents is refused.
+  function amountIn(text) {
+    let value = String(text).replace(/[\s$]/g, "");
+    if (value.indexOf(",") >= 0) value = value.replace(/\./g, "").replace(",", ".");
+    return /^\d+(\.\d{1,2})?$/.test(value) && Number(value) > 0 ? value : null;
+  }
+
+  function makeBlock(id) {
+    const block = element("div", "bot"), top = head(id), note = element("p", "bot-note");
+    const current = () => bots.find(item => item.id === id);
+    const view = { block, top, note, direction: "", draft: null };
+
+    const give = element("div", "bot-give"), row = element("div", "line"), label = element("label"), limit = element("small"), box = element("span", "box wide-box"), input = element("input"), bad = element("p", "bad");
+    const choose = direction => { view.direction = view.direction === direction ? "" : direction; input.value = ""; draw(); if (view.direction) input.focus(); };
+    view.add = button("btn", "Adaugă", () => choose("give")); view.take = button("btn", "Ia", () => choose("take"));
+    give.append(view.add, view.take);
+    input.type = "text"; input.inputMode = "decimal"; input.maxLength = 12; input.id = "botMoney" + id; input.placeholder = "0"; input.autocomplete = "off";
+    label.htmlFor = input.id; view.label = document.createTextNode(""); label.append(view.label, limit);
+    box.append(input, element("i", "", "$")); row.append(label, box);
+    view.move = button("btn btn-main save", "", async () => {
+      const amount = amountIn(input.value), bot = current(), direction = view.direction;
+      if (!amount || !bot || !direction) return;
+      const done = direction === "give" ? bot.name + " a primit " + dollars(amount) + "." : "Ai luat " + dollars(amount) + " de la " + bot.name + ".";
+      if (await send(id, "/money", "POST", { direction, amount }, done)) { view.direction = ""; input.value = ""; draw(); }
+    });
+    input.addEventListener("input", draw);
+
+    const stake = element("div", "line"), seg = element("span", "seg"), fixed = element("div", "line"), fixedLabel = element("label", "", "Suma fixă"), fixedBox = element("span", "box wide-box"), sum = element("input"), stakeBad = element("p", "bad", "O sumă întreagă, între 1 și 5.000 $.");
+    const edit = change => { const bot = current(); if (!bot) return; view.draft = { mode: bot.stake_mode, amount: String(bot.stake_amount_usdc), ...view.draft, ...change }; draw(); };
+    view.all = button("", "Tot soldul lui", () => edit({ mode: "unlimited" })); view.one = button("", "Fixă", () => edit({ mode: "fixed" }));
+    seg.append(view.all, view.one); stake.append(element("label", "", "Miza"), seg);
+    sum.type = "number"; sum.inputMode = "numeric"; sum.min = "1"; sum.max = "5000"; sum.step = "1"; sum.id = "botStake" + id;
+    fixedLabel.htmlFor = sum.id; fixedBox.append(sum, element("i", "", "$")); fixed.append(fixedLabel, fixedBox);
+    sum.addEventListener("input", () => edit({ amount: sum.value }));
+    view.save = button("btn btn-main save", "Salvează miza", async () => {
+      const draft = view.draft, bot = current();
+      if (!draft || !bot) return;
+      const body = draft.mode === "fixed" ? { stake_mode: "fixed", stake_amount_usdc: Number(draft.amount) } : { stake_mode: "unlimited", stake_amount_usdc: bot.stake_amount_usdc };
+      if (await send(id, "", "PUT", body, "Miza pentru " + bot.name + " a fost salvată.") && view.draft === draft) { view.draft = null; draw(); }
+    });
+    block.append(top.root, note, give, row, bad, view.move, stake, fixed, stakeBad, view.save);
+    return Object.assign(view, { row, limit, input, bad, fixed, sum, stakeBad });
+  }
+  function drawBlock(view, bot) {
+    const busy = sending.has(bot.id);
+    put(view.top.name, bot.name); put(view.top.sum, dollars(bot.balance_usdc)); drawSwitch(view.top.power, bot);
+    put(view.note, Number(bot.in_bet_usdc) >= 0.01 ? "Liberi " + dollars(most(bot.free_usdc)) + " · în pariu " + dollars(bot.in_bet_usdc) : "");
+    const giving = view.direction === "give", open = Boolean(view.direction), limit = most(giving ? split.unallocated_usdc : bot.free_usdc);
+    view.add.setAttribute("aria-pressed", String(giving)); view.take.setAttribute("aria-pressed", String(view.direction === "take"));
+    show(view.row, open); show(view.move, open);
+    if (view.label.nodeValue !== (giving ? "Adaugă" : "Ia")) view.label.nodeValue = giving ? "Adaugă" : "Ia";
+    put(view.limit, giving ? "neîmpărțit: " + dollars(limit) : "bani liberi: " + dollars(limit));
+    const amount = amountIn(view.input.value), typed = view.input.value.trim() !== "", over = amount && Number(amount) > limit;
+    const wrong = !open || !typed ? "" : !amount ? "O sumă cu cel mult două zecimale." : over ? giving ? "Sunt doar " + dollars(limit) + " neîmpărțiți." : "Botul are liberi doar " + dollars(limit) + "." : "";
+    put(view.bad, wrong); show(view.bad, Boolean(wrong));
+    put(view.move, giving ? "Dă-i " + (amount ? dollars(amount) : "") : "Ia " + (amount ? dollars(amount) : ""));
+    view.move.disabled = busy || !amount || Boolean(over);
+
+    const draft = view.draft || { mode: bot.stake_mode, amount: String(bot.stake_amount_usdc) }, isFixed = draft.mode === "fixed";
+    view.all.setAttribute("aria-pressed", String(!isFixed)); view.one.setAttribute("aria-pressed", String(isFixed));
+    show(view.fixed, isFixed);
+    if (view.sum.value !== draft.amount && document.activeElement !== view.sum) view.sum.value = draft.amount;
+    const whole = /^\d+$/.test(draft.amount) && Number(draft.amount) >= 1 && Number(draft.amount) <= 5000;
+    show(view.stakeBad, isFixed && !whole);
+    const changed = draft.mode !== bot.stake_mode || (isFixed && Number(draft.amount) !== Number(bot.stake_amount_usdc));
+    view.save.disabled = busy || !changed || (isFixed && !whole);
+  }
+
+  function drawSplit(prefix) {
+    const left = split.unallocated_usdc, outside = Number(split.outside_usdc) || 0;
+    show($(prefix), bots.length > 0);
+    put($(prefix + "Value"), known(left) ? dollars(Number(left) + outside) : "—");
+    $(prefix + "Value").classList.toggle("negative", known(left) && Number(left) + outside <= -0.005);
+    put($(prefix + "Note"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "din care " + dollars(outside) + " în pariuri fără bot" : "");
+  }
+
+  function draw() {
+    [[cards, $("botCards"), makeCard, drawCard, "card"], [blocks, $("botSettings"), makeBlock, drawBlock, "block"]].forEach(([views, root, make, paint, part]) => {
+      bots.forEach((bot, index) => {
+        if (!views.has(bot.id)) views.set(bot.id, make(bot.id));
+        const view = views.get(bot.id);
+        if (root.children[index] !== view[part]) root.insertBefore(view[part], root.children[index] || null);
+        paint(view, bot);
+      });
+      while (root.children.length > bots.length) root.lastElementChild.remove();
+    });
+    drawSplit("botSplit"); drawSplit("botSettingsSplit");
+    show($("botAlert"), Boolean(split.short));
+    put($("botAlert"), split.short ? "Contul nu mai acoperă banii boților: lipsesc " + dollars(-Number(split.unallocated_usdc)) + ". Niciun bot nu cumpără. Ia din banii boților la Setări sau depune diferența." : "");
+  }
+
+  document.addEventListener("aloha:dashboard", event => {
+    const data = event.detail || {};
+    if (!Array.isArray(data.bots)) return;
+    bots = data.bots; split = data.split || {}; orders = Array.isArray(data.pending_orders) ? data.pending_orders : [];
+    // The time left is measured on the clock of the server, so a phone with a wrong clock shows it right.
+    const left = split.next_buy_at_utc ? Date.parse(split.next_buy_at_utc) - Date.parse(data.updated_at_utc || "") : NaN;
+    nextBuy = Number.isFinite(left) && left > 0 ? Date.now() + Math.min(left, 60000) : null;
+    draw();
+  });
+  // Only the seconds until the next purchase change between two readings.
+  window.setInterval(() => {
+    if (nextBuy) bots.forEach(bot => { if (cards.has(bot.id)) put(cards.get(bot.id).note, noteOf(bot)); });
+  }, 1000);
+})();

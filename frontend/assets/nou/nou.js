@@ -1,5 +1,5 @@
 // New interface: tabs and the summary on the first tab. Every command, saved setting and piece of
-// data comes from app.js, shared with the main page; this file only rearranges what app.js shows.
+// data comes from app.js, shared with the main page (the bots: boti.js); this file only rearranges what app.js shows.
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
@@ -84,14 +84,6 @@
     const next = Math.min(rule.max, Math.max(rule.min, (Number.isFinite(now) ? now : rule.min) + step));
     type(input, next.toFixed(rule.digits));
   }));
-  $("stakeAll").addEventListener("click", () => type($("stakeSlider"), "5001"));
-  $("stakeFixed").addEventListener("click", () => {
-    if ($("stakeSlider").value !== "5001") return;
-    // Starts from the whole-dollar balance, so the draft can only be lowered to something the bot can pay.
-    const balance = Math.floor(amountOf($("polymarketBalanceAvailable").textContent));
-    type($("stakeSlider"), String(Math.min(5000, Math.max(1, balance || 1))));
-  });
-
   // "1.234,56 USDC" or "−0,48 $" as app.js writes them.
   const amountOf = value => Number(String(value).replace(/[^0-9,−-]/g, "").replace("−", "-").replace(",", "."));
   const dollars = value => (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
@@ -174,10 +166,8 @@
     return Number.isNaN(date.getTime()) ? "Fără dată" : DAYS[date.getUTCDay()] + " " + date.getUTCDate();
   }
   function matches() {
-    const every = all(".next-match", $("nextMatchDetails")), bet = every.find(card => card.classList.contains("is-bet")) || null;
-    const cards = every.filter(card => card !== bet);
-    if (bet) bet.classList.add("is-live");
-    every.forEach(card => {
+    const cards = all(".next-match", $("nextMatchDetails"));
+    cards.forEach(card => {
       const competition = card.querySelector(".match-competition"), parts = competition.textContent.split(" · ");
       const country = parts.length > 1 ? parts[0].toLowerCase().replace(/-/g, " ").replace(/(^|\s)\S/g, letter => letter.toUpperCase()) : "";
       const label = (parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]) + (country ? " · " + country : "");
@@ -220,7 +210,7 @@
       }));
       bar.scrollLeft = left;
     }
-    return { cards, live, next, bet };
+    return { cards, live, next };
   }
 
   // Makes "copy" identical to "source" and touches only what differs, so logos and the pulsing dot never restart.
@@ -240,20 +230,17 @@
     to.slice(from.length).forEach(node => node.remove());
   }
 
-  // The first tab: the bet until its money is out; without one, the match the bot takes next (the green one).
+  // The first tab, under the bots: the match that is taken next (the green one). The bets are on the cards of the bots.
   let homeSource = null;
-  function homeMatch({ live, next, bet }) {
+  function homeMatch({ live, next }) {
     const byKickoff = next.slice().sort((a, b) =>
       Number(a.querySelector(".match-countdown").dataset.kickoff || Infinity) - Number(b.querySelector(".match-countdown").dataset.kickoff || Infinity));
     const choice = live.find(item => item.classList.contains("is-choice"));
-    const card = homeSource = bet || choice || live[0] || byKickoff[0] || null;
+    const card = homeSource = choice || live[0] || byKickoff[0] || null;
     const root = $("homeMatchCard"), copy = root.firstElementChild;
-    const label = $("homeMatchLabel"), order = bet && bet.classList.contains("is-order");
-    put(label, bet ? order ? "Ordin de cumpărare pus" : "Pariul botului" : choice ? "Urmează să parieze" : live[0] ? "Primul din clasament" : "Următorul meci");
-    label.classList.toggle("is-bet", Boolean(bet));
-    label.classList.toggle("is-choice", Boolean(choice) && !bet);
-    // The bet card says everything the position card does.
-    $("positionCard").classList.toggle("is-shown", Boolean(bet));
+    const label = $("homeMatchLabel");
+    put(label, choice ? "Urmează să parieze" : live[0] ? "Primul din clasament" : "Următorul meci");
+    label.classList.toggle("is-choice", Boolean(choice));
     show($("homeMatchNone"), !card);
     if (!card) { if (copy) copy.remove(); return; }
     if (copy && copy.dataset.matchId === card.dataset.matchId) { mirror(card, copy); return; }
@@ -267,18 +254,6 @@
     const logo = name && homeSource && homeSource.querySelector("." + name + " .match-team-logo");
     if (logo && !logo.hidden && logo.getAttribute("src") === event.target.getAttribute("src")) logo.dispatchEvent(new Event("error"));
   }, true);
-
-  function position({ live }) {
-    const root = $("polymarketOpenPosition");
-    const title = root.querySelector(".account-position-title");
-    $("positionCard").classList.toggle("is-open", Boolean(title));
-    // Without a bet the ring says it all; the details come back with the next one.
-    show($("positionCard"), root.childElementCount > 0);
-    const wanted = title ? plain(title.textContent) : "";
-    const card = wanted && live.find(item => ["home", "away"].every(side => wanted.includes(plain(teamName(item, side)))));
-    const minute = card && card.querySelector(".min-val");
-    put($("positionLive"), card ? [minute ? minute.textContent : "", card.querySelector(".match-score").textContent].filter(Boolean).join("  ") : "");
-  }
 
   function withdrawal() {
     const [, reserve, hours, wallet] = $("withdrawalSummary").textContent.split(" · ");
@@ -317,7 +292,7 @@
     all("[data-from]").forEach(node => {
       const rule = $(node.dataset.from).closest("[data-setting]"), value = $(node.dataset.from).textContent;
       const unsaved = !rule.querySelector(".save").disabled;
-      put(node, unsaved ? "nesalvat" : value === "Nelimitat" ? "tot soldul" : shortPrice(value).replace(" MIN", "'"));
+      put(node, unsaved ? "nesalvat" : shortPrice(value).replace(" MIN", "'"));
       node.classList.toggle("warn", unsaved);
     });
     Object.entries(RULES).forEach(([name, rule]) => {
@@ -328,13 +303,6 @@
       show(note, refused);
     });
     if ($("maxBuyPriceValue").textContent !== "—" && !$("maxBuyPriceValue").dataset.seen) $("maxBuyPriceValue").dataset.seen = "1";
-    const everything = $("stakeSlider").value === "5001";
-    $("stakeAll").setAttribute("aria-pressed", String(everything));
-    $("stakeFixed").setAttribute("aria-pressed", String(!everything));
-    show($("stakeRow"), !everything);
-    const stakeNote = document.querySelector('[data-setting="stake"] .bad'), stakeBad = !everything && $("stakeCurrentValue").textContent === "—" && $("maxBuyPriceValue").dataset.seen === "1";
-    put(stakeNote, stakeBad ? "O sumă întreagă, între 1 și 5.000 USDC." : "");
-    show(stakeNote, stakeBad);
 
     const minute = number($("minuteInput").value), buy = number($("maxBuyPriceInput").value), sell = number($("minSellPriceInput").value);
     const chance = chanceAt(minute), need = 100 * buy / sell, odds = $("minuteOdds");
@@ -364,7 +332,7 @@
     put($("homeAlert"), names.length ? "Fără conexiune: " + names.join(", ") : "");
   }
 
-  // One card per bet instead of one row per fill. app.js lists the last 20 operations, newest first.
+  // One card per bet instead of one row per fill. app.js lists the last 60 operations, newest first.
   function history() {
     const rows = all(".history-row", $("historyList")), root = $("bets");
     const key = rows.map(row => row.textContent).join("|");
@@ -372,9 +340,9 @@
     root.dataset.key = key;
     const bets = new Map();
     rows.forEach(row => {
-      const name = row.querySelector("strong").textContent, [kind, when = ""] = row.querySelector(".history-main span").textContent.split(" · ");
+      const name = row.querySelector("strong").textContent, [, kind, when = ""] = row.querySelector(".history-main span").textContent.split(" · ");
       const result = row.querySelector(".history-result").textContent;
-      if (!bets.has(name)) bets.set(name, { name, day: when.split(",")[0], profit: null, lines: new Map() });
+      if (!bets.has(name)) bets.set(name, { name, bot: row.dataset.bot, day: when.split(",")[0], profit: null, lines: new Map() });
       const bet = bets.get(name), gain = result.endsWith("$") ? amountOf(result) : null;
       if (gain != null) bet.profit = (bet.profit || 0) + gain;
       const line = bet.lines.get(kind) || { kind, when, times: 0, amount: 0 };
@@ -384,7 +352,7 @@
     });
     const list = Array.from(bets.values());
     // With a full list the oldest bet may have lost some of its operations: it is shown, not added up.
-    if (rows.length >= 20 && list.length > 1) list[list.length - 1].partial = true;
+    if (rows.length >= 60 && list.length > 1) list[list.length - 1].partial = true;
     const closed = list.filter(bet => bet.profit != null && !bet.partial);
     const total = closed.reduce((sum, bet) => sum + bet.profit, 0), won = closed.filter(bet => bet.profit > 0).length;
     show($("betsHero"), closed.length > 0);
@@ -408,13 +376,14 @@
       head.append(element("strong", "", bet.name.replace(" vs ", " – ")), profit);
       card.append(head);
       Array.from(bet.lines.values()).reverse().forEach(line => {
-        const text = element("p", "", (verbs[line.kind] || line.kind) + " ");
+        const text = element("p", "", (bet.bot ? bet.bot + " · " : "") + (verbs[line.kind] || line.kind) + " ");
         const [date, hour = ""] = line.when.split(", ");
         text.append(element("b", "", (date === bet.day ? "" : date + " ") + hour));
         const extra = [line.amount ? line.amount.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDC" : "", line.times > 1 ? "în " + line.times + " tranșe" : ""].filter(Boolean).join(" · ");
         if (extra) text.append(" · " + extra);
         card.append(text);
       });
+      if (!bet.bot) card.append(element("p", "bet-before", "înainte de cei trei boți"));
       group.append(card);
     });
   }
@@ -423,7 +392,6 @@
     header();
     const list = matches();
     homeMatch(list);
-    position(list);
     withdrawal();
     sold();
     settings();

@@ -24,7 +24,7 @@ class NewInterfaceTests(unittest.TestCase):
     def test_every_field_the_shared_script_needs_is_present(self):
         used = set(re.findall(r'"([A-Za-z][A-Za-z0-9]+)"', read("assets/js/app.js")))
         self.assertEqual((used & set(ids(self.old))) - set(ids(self.new)) - {
-            "tradingSummaryBuy", "tradingSummarySell", "tradingSummaryStake", "tradingSummaryMinute"}, set())
+            "tradingSummaryBuy", "tradingSummarySell", "tradingSummaryMinute"}, set())
 
     def test_the_same_notifications_and_wallets_are_offered(self):
         for attribute in ("data-notify", "data-notify-test", "data-wallet"):
@@ -80,6 +80,56 @@ class NewInterfaceTests(unittest.TestCase):
         note = (FRONTEND.parent / "backend/app/bot_note.py").read_text(encoding="utf-8")
         self.assertIn("(verificate {checked} meciuri)", note)
         self.assertIn('f"{_names(match)}: ', note)
+
+    def test_every_bot_has_a_card_on_the_first_tab_and_a_block_in_the_settings(self):
+        home, settings = self.new.split('data-page="setari"')[0], self.new.split('data-page="setari"')[1]
+        # From the top: the bar, the ring, the bots, the money nobody has.
+        places = [home.index(item) for item in ('id="powerCard"', 'id="soldCard"', 'id="botCards"', 'id="botSplit"')]
+        self.assertEqual(places, sorted(places))
+        self.assertIn("<span>Neîmpărțit", home)
+        self.assertLess(settings.index("Banii și miza fiecărui bot"), settings.index('id="botSettings"'))
+        self.assertLess(settings.index('id="botSettings"'), settings.index("Reguli comune pentru toți"))
+        rules = settings[settings.index("Reguli comune pentru toți"):]
+        self.assertEqual(re.findall(r'<label for="[A-Za-z]+Input">([^<]+)<small>', rules),
+                         ["Cumpără la cel mult", "Vinde la", "Cumpără de la minutul", "Până la minutul"])
+
+    def test_the_bots_come_from_the_server_and_are_not_written_in_the_page(self):
+        script = read("assets/nou/boti.js")
+        for text in (script, self.new, read("assets/js/app.js"), read("assets/nou/sold-inel.js")):
+            self.assertNotRegex(text, r"Bot [A-Z]\b")
+        self.assertLess(self.new.index("boti.js"), self.new.index("/assets/js/app.js"))
+        used = set(re.findall(r'\$\("([A-Za-z]+)"', script)) | {
+            prefix + end for prefix in re.findall(r'drawSplit\("([A-Za-z]+)"', script) for end in ("", "Value", "Note")}
+        self.assertEqual(used - set(ids(self.new)), set())
+        self.assertIn("botSplitValue", used)
+
+    def test_the_page_of_the_bots_commands_only_the_bots(self):
+        script = read("assets/nou/boti.js")
+        self.assertEqual(re.findall(r'"(/api/[^"]*)"', script), ["/api/v1/bots/"])
+        self.assertEqual(script.count("fetch("), 1)
+        server = (FRONTEND.parent / "backend/app/main.py").read_text(encoding="utf-8")
+        self.assertIn('@app.put("/api/v1/bots/{bot_id}"', server)
+        self.assertIn('@app.post("/api/v1/bots/{bot_id}/money"', server)
+
+    def test_the_common_stake_is_gone_from_both_pages(self):
+        for text in (self.old, self.new, read("assets/js/app.js"), read("assets/nou/nou.js")):
+            self.assertNotIn("stakeSlider", text)
+            self.assertNotIn("saveStakeButton", text)
+        self.assertNotIn("stake", read("assets/js/app.js").lower())
+
+    def test_no_page_expects_a_single_bet(self):
+        shared, ring = read("assets/js/app.js"), read("assets/nou/sold-inel.js")
+        self.assertNotRegex(shared, r"\bbet_match\b")
+        self.assertIn("for (const displayed of shownPositions)", shared)
+        self.assertIn("a câștigat", ring)
+        self.assertIn("followed.get(bot.id)", ring)
+
+    def test_the_history_names_the_bot(self):
+        self.assertIn('item.bot || "înainte de cei trei boți"', read("assets/js/app.js"))
+        self.assertIn("înainte de cei trei boți", read("assets/nou/nou.js"))
+        # The script adds up a bet only if none of its operations fell off the end of the list.
+        self.assertIn("rows.length >= 60", read("assets/nou/nou.js"))
+        self.assertIn("OPERATIONS_SHOWN = 60", (FRONTEND.parent / "backend/app/db.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

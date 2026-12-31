@@ -11,18 +11,19 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=19">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=20">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=11" media="(min-width:1024px)">
-  <link rel="stylesheet" href="/assets/nou/inel.css?v=9">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=12" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/inel.css?v=10">
   <!-- The commands and the data come from the same script as the main page. -->
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=5" defer></script>
-  <script src="/assets/nou/sold-inel.js?v=3" defer></script>
-  <script src="/assets/js/app.js?v=minute-v1" defer></script>
+  <script src="/assets/nou/sold-inel.js?v=4" defer></script>
+  <script src="/assets/nou/boti.js?v=1" defer></script>
+  <script src="/assets/js/app.js?v=boti-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
-  <script src="/assets/nou/nou.js?v=16" defer></script>
+  <script src="/assets/nou/nou.js?v=17" defer></script>
 </head>
 <body>
   <header class="top">
@@ -56,13 +57,18 @@
         <span hidden><span id="polymarketBalanceTotal">—</span><span id="polymarketBalanceAvailable">—</span><span id="polymarketAccountState"></span></span>
       </div>
       <div id="polymarketConnectRow" hidden><button class="btn btn-main wide" id="polymarketConnectButton" type="button">Conectează cu MetaMask</button></div>
-      <div class="card position" id="positionCard">
-        <div class="position-head"><span class="k">Poziție deschisă</span><span id="positionLive"></span></div>
+      <section class="bots" aria-label="Boții">
+        <div class="alert" id="botAlert" role="status" hidden></div>
+        <div class="bot-cards" id="botCards"></div>
+        <div class="card bot-split" id="botSplit" hidden><span>Neîmpărțit<small id="botSplitNote"></small></span><b id="botSplitValue">—</b></div>
+      </section>
+      <!-- app.js writes the position of the account here; the cards above say it per bot (boti.js). -->
+      <div hidden>
         <span id="polymarketPositionStatus" hidden></span>
         <div id="polymarketOpenPosition"><span class="account-empty">Se așteaptă datele.</span></div>
       </div>
       <a class="home-match" href="#meciuri"><span class="k" id="homeMatchLabel">Următorul meci</span><div id="homeMatchCard"></div><span class="card" id="homeMatchNone">Niciun meci live acum</span></a>
-      <a class="card" href="#setari"><span class="k">Regulile botului</span><span class="four"><span><small>Cumpără la</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>Miză</small><b data-from="stakeCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
+      <a class="card" href="#setari"><span class="k">Reguli comune pentru toți</span><span class="four"><span><small>Cumpără la</small><b data-from="maxBuyPriceValue">—</b></span><span><small>Vinde la</small><b data-from="minSellPriceValue">—</b></span><span><small>De la</small><b data-from="minMinuteCurrentValue">—</b></span><span><small>Până la</small><b data-from="minuteCurrentValue">—</b></span></span></a>
     </section>
 
     <section class="page" data-page="meciuri" aria-label="Meciuri" hidden>
@@ -83,10 +89,13 @@
     </section>
 
     <section class="page" data-page="setari" aria-label="Setări" hidden>
-      <h2 class="group">Regulile botului</h2>
+      <h2 class="group">Banii și miza fiecărui bot</h2>
+      <div class="bot-settings" id="botSettings"></div>
+      <div class="card bot-split" id="botSettingsSplit" hidden><span>Neîmpărțit<small id="botSettingsSplitNote"></small></span><b id="botSettingsSplitValue">—</b></div>
+      <h2 class="group">Reguli comune pentru toți</h2>
       <button id="tradingSettingsToggle" type="button" hidden></button><div id="tradingSettingsContent" hidden></div>
       <div class="rule" data-setting="buy">
-        <div class="line"><label for="maxBuyPriceInput">Cumpără la<small>sau mai ieftin</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de cumpărare: scade">−</button><span class="box"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de cumpărare: crește">+</button></div>
+        <div class="line"><label for="maxBuyPriceInput">Cumpără la cel mult<small>sau mai ieftin</small></label><button class="step" type="button" data-step="-1" aria-label="Preț de cumpărare: scade">−</button><span class="box"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85.00"><i>¢</i></span><button class="step" type="button" data-step="1" aria-label="Preț de cumpărare: crește">+</button></div>
         <p class="bad" hidden></p>
         <button class="btn btn-main save" id="saveBuyPriceButton" type="button" disabled>Salvează</button>
         <div hidden><strong id="maxBuyPriceValue">—</strong><input id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500"></div>
@@ -110,13 +119,6 @@
         <div hidden><strong id="minuteCurrentValue">—</strong><input id="minuteSlider" type="range" min="1" max="90" step="1" value="70"></div>
       </div>
       <p class="odds" id="minuteOdds" hidden></p>
-      <div class="rule" data-setting="stake">
-        <div class="line"><label>Miză pe pariu</label><span class="seg"><button type="button" id="stakeAll" aria-pressed="false">Tot soldul</button><button type="button" id="stakeFixed" aria-pressed="false">Fixă</button></span></div>
-        <div class="line" id="stakeRow" hidden><label for="stakeInput">Suma</label><span class="box wide-box"><input id="stakeInput" type="number" inputmode="numeric" value="100" min="1" max="5000" step="1"><i id="stakeUnit">USDC</i></span></div>
-        <p class="bad" hidden></p>
-        <button class="btn btn-main save" id="saveStakeButton" type="button" disabled>Salvează</button>
-        <div hidden><strong id="stakeCurrentValue">—</strong><input id="stakeSlider" type="range" min="1" max="5001" step="1" value="100"></div>
-      </div>
       <h2 class="group">Altele</h2>
       <div class="setting" data-setting="withdrawal">
         <button class="row setting-toggle" type="button" aria-expanded="false" aria-controls="withdrawalBody"><span class="row-title"><span id="withdrawalTitle">Retragere automată</span></span><span class="row-value" id="withdrawalRowValue">—</span><span class="chev" aria-hidden="true"></span></button>

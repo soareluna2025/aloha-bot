@@ -74,21 +74,56 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .four{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:8px;margin-top:9px}
 .four b{display:block;margin-top:2px;font-size:16px;font-weight:800;color:var(--tx);white-space:nowrap}
 .four b.warn{font-size:13px;line-height:22px;color:var(--warn)}
-.position.is-open{border-color:rgba(var(--pk-a),.55);background:linear-gradient(135deg,rgba(var(--pk-a),.13),rgba(var(--pk-b),.05))}
 .whole-account{display:flex;align-items:center;justify-content:space-between}
 .whole-account b{font-size:17px}
-.position-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
-#positionLive{font-size:14px;font-weight:800;color:var(--red);white-space:pre}
-.account-empty{display:block;margin-top:6px;color:var(--mu);font-size:14px}
-.account-position-title{display:block;margin-top:8px;font-size:17px;font-weight:800}
-.account-position-meta{display:block;margin-top:2px;color:var(--mu);font-size:13px}
-.account-position-metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0 12px}
-.account-position-metrics span{display:block;margin-bottom:2px;color:var(--mu);font-size:12px;text-transform:lowercase}
-.account-position-metrics span::first-letter{text-transform:uppercase}
-.account-position-delta{font-size:19px;font-weight:800}
 .home-match{display:block;margin:16px 0 12px}
 .home-match>.k{margin:0 4px 8px}
 #homeMatchNone{display:block;margin:0;font-weight:700}
+
+/* The bots: one card each on the first tab, one block each in the settings (boti.js) */
+.bot-cards{display:grid;gap:10px;margin-bottom:10px}
+.bot{padding:8px 14px 12px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.bot.is-bet,.bot.is-order{border-color:rgba(255,205,30,.8);background:linear-gradient(135deg,rgba(255,190,40,.13),rgba(255,190,40,.03))}
+.bot.is-goal{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
+.bot.is-off .bot-head>strong,.bot.is-off .bot-sum,.bot.is-off .bot-note{opacity:.45}
+.bot-head{display:flex;align-items:center;min-height:44px}
+.bot-head>strong{flex:1;min-width:0;font-size:16px;font-weight:800;overflow-wrap:anywhere}
+.bot-sum{margin:0 10px;font-size:18px;font-weight:800;white-space:nowrap}
+.bot-note{font-size:13px;line-height:18px;color:var(--mu)}
+.bot-note:empty{display:none}
+.bot-note.is-problem{color:#ffbe28}
+.bot-match{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;margin:4px 0 10px}
+.bot-team{align-self:start;display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center;font-size:14px;line-height:18px;font-weight:700}
+.bot-team>span{max-width:100%;overflow-wrap:break-word}
+.bot-team img,.bot-team i{width:36px;height:36px;margin-bottom:5px;object-fit:contain}
+.bot-team i{display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;color:var(--mu);font-size:11px;font-style:normal}
+.bot-score{margin:0 10px;text-align:center}
+.bot-score b{display:block;font-size:24px;line-height:28px;font-weight:800;white-space:nowrap}
+.bot-score small{display:block;min-height:16px;font-size:12px;line-height:16px;font-weight:800;color:var(--red)}
+.is-goal .bot-score b{color:var(--good)}
+.bot-prices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-top:9px;border-top:1px solid rgba(255,255,255,.1)}
+.bot-prices span{text-align:center}.bot-prices span:first-child{text-align:left}.bot-prices span:last-child{text-align:right}
+.bot-prices small{display:block;font-size:12px;color:var(--mu)}
+.bot-prices b{font-size:17px;font-weight:800}
+.bot-prices span:nth-child(2) b{color:var(--good)}.bot-prices span:last-child b{color:#ffcd1e}
+.is-bet .bot-note,.is-order .bot-note{margin-top:8px}
+.bot-split{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:700}
+.bot-split small{display:block;margin-top:2px;font-size:12px;font-weight:500;color:var(--mu)}
+.bot-split small:empty{display:none}
+.bot-split b{margin-left:12px;font-size:18px;font-weight:800;white-space:nowrap}
+/* The switches of the Admin page of AlohaScan, with the gold of the bot */
+.sw{flex:0 0 60px;width:60px;height:44px;margin-right:-4px;padding:6px 4px;border:0;border-radius:22px;background:none;cursor:pointer}
+.sw i{display:block;position:relative;width:52px;height:32px;border-radius:32px;background:rgba(255,255,255,.16);transition:background .2s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:26px;background:#fff;transition:transform .2s}
+.sw[aria-checked=true] i{background:var(--ac)}.sw[aria-checked=true] i::after{transform:translateX(20px)}
+.sw:disabled{opacity:.6}
+.bot-settings .bot{margin-bottom:10px}
+.bot-settings .line{min-height:52px}
+.bot-give{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 4px}
+.bot-give [aria-pressed=true]{border-color:rgba(var(--pk-a),.6);background:rgba(var(--pk-a),.13);color:var(--pk)}
+.bot-settings .save{margin:2px 0 6px}
+.bot-settings .wide-box input{text-align:right}
+.bet-before{font-style:italic}
 
 /* Matches: one card per match, days in the row above */
 .days{display:flex;gap:8px;margin:0 -12px 14px;padding:0 12px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
@@ -115,18 +150,8 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .is-live .match-lambda::before{content:"λ"}
 .is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}
 .next-match.is-live.is-choice{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
-.next-match.is-away{display:none}.matches>.is-bet{display:none}
-/* The bet: bought at, price now, sells at */
-.next-match.is-live.is-bet{border-color:rgba(255,205,30,.8);background:linear-gradient(135deg,rgba(255,190,40,.13),rgba(255,190,40,.03))}
-.is-live.is-bet .match-price::before{content:"Cumpărat la";color:var(--mu)}
-.is-live.is-bet.is-order .match-price::before{content:"Ordin la"}
-.is-live.is-bet .match-average::before{content:"Preț acum"}
-.is-live.is-bet .match-lambda::before{content:"Vinde la"}
-.is-bet .match-price,.is-bet .match-price.is-hit{color:var(--tx)}
-.is-bet .match-average{color:var(--good)}
-.is-bet .match-lambda,.is-bet .match-lambda.is-low{color:#ffcd1e}
-.home-match>.k.is-bet{color:#ffcd1e}.home-match>.k.is-choice{color:var(--good)}
-.position.is-shown{display:none}
+.next-match.is-away{display:none}
+.home-match>.k.is-choice{color:var(--good)}
 .best{display:flex;justify-content:space-between;align-items:center;margin:0 4px 12px;font-size:14px;font-weight:600;color:var(--mu)}
 .best b{font-size:16px;font-weight:800;color:#ffcd1e}
 .best[hidden]{display:none}
@@ -272,7 +297,8 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .login-card .btn{margin:0;border:1.5px solid rgba(var(--pk-a),.65);background:linear-gradient(135deg,rgba(var(--pk-a),.34),rgba(var(--pk-b),.16));color:#fff}
 .login-error{min-height:22px;margin-top:14px;color:#ffb3be;font-size:14px;text-align:center}
 .toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:auto;padding:13px 15px;border:1px solid rgba(var(--pk-a),.4);border-radius:14px;background:#140d02}
-@media(prefers-reduced-motion:reduce){.min-dot,.chip-live{animation:none}.chev{transition:none}}
+@media(max-width:374px){.bot-settings .seg button{padding:0 9px;font-size:13px}}
+@media(prefers-reduced-motion:reduce){.sw i,.sw i::after{transition:none}.min-dot,.chip-live{animation:none}.chev{transition:none}}
 @media(max-width:374px){.hero-value{font-size:32px}.four b{font-size:14px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
 
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */

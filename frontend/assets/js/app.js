@@ -52,7 +52,7 @@
       showLogin("Sesiunea a fost închisă.");
     }
   }
-  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, tradingSettingsExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, stakeDirty: false, stakeDraftValid: false, stakeSavePending: false, stakeMode: "fixed", stakeAmountUsdc: 100, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, excludeMinute: 70, minMinute: 15 };
+  const state = { authenticated: false, connected: false, snapshot: null, socket: null, toastTimer: null, nextMatchesExpanded: false, tradingSettingsExpanded: false, historyExpanded: false, connectivityExpanded: false, controlPending: false, startPending: false, stopPending: false, buyPriceDirty: false, buyPriceSavePending: false, sellPriceDirty: false, sellPriceSavePending: false, minSellPriceCentsX100: 9900, authInProgress: false, refreshPromise: null, maxBuyPriceCents: 85, excludeMinute: 70, minMinute: 15 };
 
   const text = (id, value) => { const node = $(id); if (node) node.textContent = value == null || value === "" ? "—" : String(value); };
   const money = (value, currency = "USDC") => {
@@ -117,7 +117,9 @@
     $("positionDetails").hidden = empty;
     if (empty) { text("positionMeta", "FĂRĂ POZIȚIE"); return; }
     text("positionMeta", position.status || "ACTIVĂ");
-    text("positionMatch", position.match_name || [position.home, position.away].filter(Boolean).join(" vs "));
+    // Several bots can have a bet at the same time; the details below are those of the first one.
+    const bets = safeArray(state.snapshot && state.snapshot.bet_matches);
+    text("positionMatch", bets.map(bet => [bet.bot, [bet.home, bet.away].map(team => (team && team.name) || "?").join(" – ")].filter(Boolean).join(": ")).join(" · ") || position.match_name);
     text("positionMarket", position.market || "OVER 0.5 YES");
     text("positionPrice", position.average_entry_price == null ? "—" : Number(position.average_entry_price).toFixed(3));
     text("positionShares", position.filled_shares == null ? "—" : Number(position.filled_shares).toLocaleString("ro-RO"));
@@ -193,9 +195,7 @@
   function renderNextMatch(match, selectedMatches) {
     const matches = safeArray(selectedMatches);
     const listed = matches.length ? matches : (match ? [match] : []);
-    // The bet is drawn with the same card, but only the first screen shows it (nou.js).
-    const bet = (state.snapshot && state.snapshot.bet_match) || null;
-    const queue = bet ? [bet, ...listed] : listed;
+    const queue = listed;
     const empty = listed.length === 0;
     $("nextMatchEmpty").hidden = !state.nextMatchesExpanded || !empty;
     $("nextMatchDetails").hidden = !state.nextMatchesExpanded || queue.length === 0;
@@ -356,8 +356,7 @@
       let card = existing.get(key);
       if (!card) card = createCard();
       card.dataset.matchId = key;
-      card.classList.toggle("is-choice", item !== bet && Boolean(state.nextChoice) && state.nextChoice === key);
-      card.classList.toggle("is-bet", item === bet);
+      card.classList.toggle("is-choice", Boolean(state.nextChoice) && state.nextChoice === key);
       const els = card._matchElements;
       const homeTeam = item.home && typeof item.home === "object" ? item.home : {};
       const awayTeam = item.away && typeof item.away === "object" ? item.away : {};
@@ -398,15 +397,6 @@
       const playing = liveCodes.has(String(item.status_short || "").toUpperCase()) || pausedCodes.has(String(item.status_short || "").toUpperCase());
       els.average.textContent = !playing ? "" : action && Number.isInteger(action.last10) ? String(action.last10) : "—";
       els.average.title = action ? action.points + " puncte strânse în tot meciul" : "";
-      if (item === bet) {
-        // Bought at / price now / sells at take the places of price, average and lambda.
-        const cents = value => value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value).toFixed(1).replace(".", ",") + "¢" : "—";
-        const order = safeArray(state.snapshot.pending_orders).find(entry => String(entry.side).toUpperCase() === "BUY");
-        card.classList.toggle("is-order", bet.bought_cents == null);
-        els.average.textContent = els.price.textContent;
-        els.price.textContent = cents(bet.bought_cents != null ? bet.bought_cents : order && order.price != null ? Number(order.price) * 100 : null);
-        els.lambda.textContent = cents((state.snapshot.bot_settings || {}).min_sell_price_cents_exact);
-      }
       const parts = !playing ? [] : action
         ? [[action.shots_on_target, "pe poartă"], [action.other_shots, "alte șuturi"], [action.corners, "cornere"]] : [["", "fără statistici live"]];
       const partsKey = JSON.stringify(parts);
@@ -473,15 +463,15 @@
     text("historyCount", list.length + (list.length === 1 ? " OPERAȚIUNE" : " OPERAȚIUNI"));
     const root = $("historyList");
     root.replaceChildren();
-    for (const item of list.slice(0, 20)) {
-      const row = document.createElement("div"); row.className = "history-row";
+    for (const item of list) {
+      const row = document.createElement("div"); row.className = "history-row"; row.dataset.bot = item.bot || "";
       const main = document.createElement("div"); main.className = "history-main";
       const title = document.createElement("strong"); title.textContent = item.match_name || item.description || "Operațiune";
       const kinds = { BUY: "Cumpărare", SELL: "Vânzare", REDEEM: "Încasare", LOST: "Pierdut" };
       // The time is shown in the timezone of the device that opens the dashboard.
       const at = new Date(item.timestamp_utc || "");
       const when = Number.isNaN(at.getTime()) ? item.timestamp_utc : at.toLocaleString("ro-RO", { timeZone: "Europe/Stockholm", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-      const meta = document.createElement("span"); meta.textContent = [kinds[item.type] || item.type, when].filter(Boolean).join(" · ");
+      const meta = document.createElement("span"); meta.textContent = [item.bot || "înainte de cei trei boți", kinds[item.type] || item.type, when].filter(Boolean).join(" · ");
       const result = document.createElement("div"); result.className = "history-result";
       const profit = item.net_profit == null ? NaN : Number(item.net_profit);
       if (Number.isFinite(profit)) {
@@ -595,16 +585,13 @@
         return item && (item.redeemable === true || item.archived === true ||
           ["REDEEMABLE", "RESOLVED", "SETTLED", "CLOSED", "REDEEMED", "CANCELLED"].includes(status));
       };
-      const active = items.find(item => positionSize(item) > 0 && !isTerminalPosition(item)) || null;
-      // A won position still waiting for redemption stays visible; old lost ones do not.
-      const awaitingRedeem = items.find(item => positionSize(item) > 0 && item.redeemable === true &&
-        Number(item.current_value ?? item.currentValue ?? 0) > 0) || null;
-      const displayed = active || awaitingRedeem;
+      // A won position still waiting for redemption stays visible; old lost ones do not. One for each bot that has a bet.
+      const shownPositions = items.filter(item => positionSize(item) > 0 && (!isTerminalPosition(item) ||
+        (item.redeemable === true && Number(item.current_value ?? item.currentValue ?? 0) > 0)));
       // Money in open bets, next to the wallet balance; empty while it is not known.
-      const inPlay = items.filter(item => positionSize(item) > 0 && (!isTerminalPosition(item) || item === awaitingRedeem))
-        .reduce((sum, item) => sum + Number(item.current_value ?? item.currentValue ?? item.value ?? NaN), 0);
+      const inPlay = shownPositions.reduce((sum, item) => sum + Number(item.current_value ?? item.currentValue ?? item.value ?? NaN), 0);
       $("polymarketBalanceTotal").dataset.inPlay = positions.status === "synced" && Number.isFinite(inPlay) ? inPlay.toFixed(2) : "";
-      if (!displayed) {
+      if (!shownPositions.length) {
         if (positionStatus) {
           positionStatus.textContent = positions.status === "synced" ? "" : "NESINCRONIZAT";
           positionStatus.className = "account-position-status";
@@ -615,14 +602,15 @@
           empty.textContent = "Pozițiile nu sunt sincronizate.";
           positionRoot.append(empty);
         }
-      } else {
+      }
+      for (const displayed of shownPositions) {
         const rawStatus = positionState(displayed);
-        const redeemable = isTerminalPosition(displayed);
+        const active = !isTerminalPosition(displayed);
         const statusLabel = active ? "OPEN" :
           (displayed.redeemable === true || rawStatus === "REDEEMABLE" ? "RĂSCUMPĂRABILĂ" :
           (["RESOLVED", "SETTLED", "CLOSED", "REDEEMED"].includes(rawStatus) ? "REZOLVATĂ" :
           (displayed.archived === true ? "ARHIVATĂ" : (rawStatus || "INACTIVĂ").replaceAll("_", " ").toUpperCase())));
-        if (positionStatus) {
+        if (positionStatus && displayed === shownPositions[0]) {
           positionStatus.textContent = statusLabel;
           positionStatus.className = "account-position-status" + (active ? " online" : "");
         }
@@ -778,7 +766,7 @@
     return Math.abs(value * 100 - scaled) < 1e-7 && scaled >= minimumX100 && scaled <= maximumX100 ? scaled : null;
   }
 
-  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const stake=state.stakeDirty&&!state.stakeDraftValid?"—":state.stakeMode==="unlimited"?"N/A":Number(state.stakeAmountUsdc).toLocaleString("ro-RO")+" USDC"; const minuteOf=field=>minuteDraft[field]?parseMinute($(MINUTES[field].input).value,field):state[MINUTES[field].saved]; const minute=minuteOf("exclude_minute"), first=minuteOf("min_minute"); text("tradingSummaryBuy","BUY: "+(buy===null?"—":centsText(buy)+"¢")); text("tradingSummarySell","SELL: "+(sell===null?"—":centsText(sell)+"¢")); text("tradingSummaryStake","STAKE: "+stake); text("tradingSummaryMinute","MIN: "+(first===null||minute===null?"—":first+"–"+minute)); }
+  function renderTradingSettingsSummary() { const buy=state.buyPriceDirty?parseCentsInput($("maxBuyPriceInput").value,6000,9500):Math.round(state.maxBuyPriceCents*100); const sell=state.sellPriceDirty?parseCentsInput($("minSellPriceInput").value,8000,9999):state.minSellPriceCentsX100; const minuteOf=field=>minuteDraft[field]?parseMinute($(MINUTES[field].input).value,field):state[MINUTES[field].saved]; const minute=minuteOf("exclude_minute"), first=minuteOf("min_minute"); text("tradingSummaryBuy","BUY: "+(buy===null?"—":centsText(buy)+"¢")); text("tradingSummarySell","SELL: "+(sell===null?"—":centsText(sell)+"¢")); text("tradingSummaryMinute","MIN: "+(first===null||minute===null?"—":first+"–"+minute)); }
 
   function renderBuyPriceSettings(settings) {
     if (!settings || typeof settings !== "object") return;
@@ -896,104 +884,6 @@
     }
   }
 
-
-  function renderStakeSettings(settings) {
-    if (!settings || typeof settings !== "object") return;
-    const mode = settings.stake_mode === "unlimited" ? "unlimited" : "fixed";
-    const amount = Number(settings.stake_amount_usdc);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 5000) return;
-    if (state.stakeDirty) {
-      $("saveStakeButton").disabled = !(state.connected && state.stakeDraftValid && !state.stakeSavePending);
-      return;
-    }
-    state.stakeMode = mode;
-    state.stakeAmountUsdc = amount;
-    $("stakeSlider").value = mode === "unlimited" ? "5001" : String(amount);
-    $("stakeInput").value = mode === "unlimited" ? "" : String(amount);
-    $("stakeInput").disabled = mode === "unlimited";
-    $("stakeUnit").textContent = mode === "unlimited" ? "Nelimitat" : "USDC";
-    $("stakeUnit").classList.toggle("is-unlimited", mode === "unlimited");
-    text("stakeCurrentValue", mode === "unlimited" ? "Nelimitat" : amount.toLocaleString("ro-RO") + " USDC");
-    text("stakeStatus", "Setare salvată: " + (mode === "unlimited" ? "Nelimitat" : amount + " USDC"));
-    $("saveStakeButton").disabled = true;
-    renderTradingSettingsSummary();
-  }
-
-  function updateStakeDraft(rawValue, source) {
-    const unlimited = source === "slider" && Number(rawValue) === 5001;
-    const amount = Number(rawValue);
-    const valid = unlimited || (Number.isInteger(amount) && amount >= 1 && amount <= 5000);
-    state.stakeDirty = true;
-    state.stakeDraftValid = valid;
-    if (unlimited) {
-      state.stakeMode = "unlimited";
-      $("stakeSlider").value = "5001";
-      $("stakeInput").value = "";
-      $("stakeInput").disabled = true;
-      $("stakeUnit").textContent = "Nelimitat";
-      $("stakeUnit").classList.add("is-unlimited");
-      text("stakeCurrentValue", "Nelimitat");
-      text("stakeStatus", "Modificare nesalvată: Nelimitat");
-    } else if (valid) {
-      state.stakeMode = "fixed";
-      state.stakeAmountUsdc = amount;
-      if (source !== "slider") $("stakeSlider").value = String(amount);
-      if (source !== "input") $("stakeInput").value = String(amount);
-      $("stakeInput").disabled = false;
-      $("stakeUnit").textContent = "USDC";
-      $("stakeUnit").classList.remove("is-unlimited");
-      text("stakeCurrentValue", amount.toLocaleString("ro-RO") + " USDC");
-      text("stakeStatus", "Modificare nesalvată: " + amount + " USDC per eveniment");
-    } else {
-      text("stakeCurrentValue", "—");
-      text("stakeStatus", "Introdu un număr întreg între 1 și 5.000 USDC.");
-    }
-    $("saveStakeButton").disabled = !(state.connected && valid && !state.stakeSavePending);
-    renderTradingSettingsSummary();
-  }
-
-  async function saveStakeSettings() {
-    if (!state.connected || state.stakeSavePending) return;
-    if (state.stakeMode === "fixed") {
-      const amount = Number($("stakeInput").value);
-      if (!Number.isInteger(amount) || amount < 1 || amount > 5000) {
-        updateStakeDraft($("stakeInput").value, "input");
-        toast("Introdu o sumă între 1 și 5.000 USDC.");
-        return;
-      }
-      state.stakeAmountUsdc = amount;
-    }
-    state.stakeSavePending = true;
-    $("saveStakeButton").disabled = true;
-    try {
-      const response = await fetchWithTimeout(API_BASE + "/api/v1/bot/settings", {
-        method: "PUT",
-        headers: apiHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
-        cache: "no-store",
-        body: JSON.stringify({
-          stake_mode: state.stakeMode,
-          stake_amount_usdc: state.stakeAmountUsdc
-        })
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.detail || "Setarea sumei nu a putut fi salvată.");
-      state.stakeMode = payload.stake_mode;
-      state.stakeAmountUsdc = Number(payload.stake_amount_usdc);
-      state.stakeDirty = false;
-      state.stakeDraftValid = false;
-      renderStakeSettings(payload);
-      toast("Setarea sumei per cumpărare a fost salvată.");
-      await refresh();
-    } catch (error) {
-      toast(error.message || "Setarea sumei nu a putut fi salvată.");
-    } finally {
-      state.stakeSavePending = false;
-      renderStakeSettings({
-        stake_mode: state.stakeMode,
-        stake_amount_usdc: state.stakeAmountUsdc
-      });
-    }
-  }
 
   // The first and the last minute at which the bot buys: two controls with the same behaviour.
   const MINUTES = {
@@ -1150,7 +1040,6 @@
     renderPendingOrders(snapshot.pending_orders);
     renderBuyPriceSettings(snapshot.bot_settings);
     renderSellPriceSettings(snapshot.bot_settings);
-    renderStakeSettings(snapshot.bot_settings);
     renderMinuteSettings(snapshot.bot_settings);
     text("updatedAt", "Ultima actualizare: " + (snapshot.updated_at_local || snapshot.updated_at_utc || "—"));
     // The balance ring of the new interface (sold-inel.js) listens to this; nothing else does.
@@ -1244,9 +1133,6 @@
   $("minSellPriceSlider").addEventListener("input", event => updateSellPriceDraft(event.target.value, "slider"));
   $("minSellPriceInput").addEventListener("input", event => updateSellPriceDraft(event.target.value, "input"));
   $("saveSellPriceButton").addEventListener("click", saveSellPriceSettings);
-  $("stakeSlider").addEventListener("input", event => updateStakeDraft(event.target.value, "slider"));
-  $("stakeInput").addEventListener("input", event => updateStakeDraft(event.target.value, "input"));
-  $("saveStakeButton").addEventListener("click", saveStakeSettings);
   Object.entries(MINUTES).forEach(([field, control]) => {
     $(control.slider).addEventListener("input", event => updateMinuteDraft(field, event.target.value, "slider"));
     $(control.input).addEventListener("input", event => updateMinuteDraft(field, event.target.value, "input"));
