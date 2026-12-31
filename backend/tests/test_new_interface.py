@@ -64,6 +64,14 @@ class NewInterfaceTests(unittest.TestCase):
         for page in (self.old, self.new):
             self.assertIn('id="minMinuteInput" type="number" inputmode="numeric" min="1" max="60"', page)
 
+    def test_the_points_of_the_last_ten_minutes_took_the_place_of_the_average(self):
+        shared = read("assets/js/app.js")
+        self.assertIn("Number.isInteger(action.last10) ? String(action.last10)", shared)
+        self.assertNotIn("action.average", shared)
+        self.assertIn('.match-average::before{content:"Ultimele 10 min"', read("assets/nou/nou.css"))
+        self.assertIn('content:"ultimele 10 min "', read("assets/css/app.css"))
+        self.assertNotRegex(read("assets/nou/nou.js"), r"(?i)\bmedi[ae]\b")
+
     def test_the_message_of_the_bot_is_shown_inside_the_bar(self):
         script = read("assets/nou/nou.js")
         self.assertIn('class="power-source"><span id="botNote"', self.new)

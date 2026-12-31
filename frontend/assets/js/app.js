@@ -396,9 +396,8 @@
       }
       const action = item.action && typeof item.action === "object" ? item.action : null;
       const playing = liveCodes.has(String(item.status_short || "").toUpperCase()) || pausedCodes.has(String(item.status_short || "").toUpperCase());
-      els.average.textContent = !playing ? "" : action && Number.isFinite(Number(action.average))
-        ? Number(action.average).toFixed(2).replace(".", ",") : "—";
-      els.average.title = action ? action.points + " puncte strânse" : "";
+      els.average.textContent = !playing ? "" : action && Number.isInteger(action.last10) ? String(action.last10) : "—";
+      els.average.title = action ? action.points + " puncte strânse în tot meciul" : "";
       if (item === bet) {
         // Bought at / price now / sells at take the places of price, average and lambda.
         const cents = value => value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value).toFixed(1).replace(".", ",") + "¢" : "—";

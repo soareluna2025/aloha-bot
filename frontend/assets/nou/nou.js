@@ -249,7 +249,7 @@
     const card = homeSource = bet || choice || live[0] || byKickoff[0] || null;
     const root = $("homeMatchCard"), copy = root.firstElementChild;
     const label = $("homeMatchLabel"), order = bet && bet.classList.contains("is-order");
-    put(label, bet ? order ? "Ordin de cumpărare pus" : "Pariul botului" : choice ? "Urmează să parieze" : live[0] ? "Cea mai bună medie" : "Următorul meci");
+    put(label, bet ? order ? "Ordin de cumpărare pus" : "Pariul botului" : choice ? "Urmează să parieze" : live[0] ? "Primul din clasament" : "Următorul meci");
     label.classList.toggle("is-bet", Boolean(bet));
     label.classList.toggle("is-choice", Boolean(choice) && !bet);
     // The bet card says everything the position card does.

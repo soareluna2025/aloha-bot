@@ -102,7 +102,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .next-match{order:2;display:grid;grid-template-columns:minmax(0,1fr) minmax(98px,auto) minmax(0,1fr);grid-template-areas:"comp comp date" "home mid away" "foot foot foot";gap:12px 8px;align-items:center;padding:13px 14px 12px;border-radius:18px;border:1px solid rgba(var(--pk-a),.34);background:linear-gradient(135deg,rgba(var(--pk-a),.13),rgba(var(--pk-b),.04))}
 .next-match.is-live{order:1;border-color:rgba(255,77,94,.5);background:linear-gradient(135deg,rgba(255,77,94,.12),rgba(var(--pk-b),.04))}
 .next-match.is-live{grid-template-areas:"comp comp date" "home mid away" "price avg lam" "act act act" "upd upd upd"}
-/* Live: price, action average and lambda side by side, each with its own small title */
+/* Live: price, points of the last 10 minutes and lambda side by side, each with its own small title */
 .is-live .match-price,.is-live .match-average,.is-live .match-lambda{align-self:stretch;justify-self:stretch;display:flex;flex-direction:column;align-items:center;gap:3px;padding:12px 0 0;border-top:1px solid rgba(255,255,255,.1);font-size:20px;line-height:24px}
 .is-live .match-average{margin:0 -8px;font-size:25px}
 .is-live .lambda-sign{display:none}
@@ -111,7 +111,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .is-live .match-price::before,.is-live .match-average::before,.is-live .match-lambda::before{font-size:11px;line-height:14px;font-weight:600;color:var(--mu)}
 .is-live .match-price::before{content:"Preț"}
 .is-live .match-price.is-over::before{content:"Peste BUY";color:#ffbe28}
-.is-live .match-average::before{content:"Media"}
+.is-live .match-average::before{content:"Ultimele 10 min";white-space:nowrap}
 .is-live .match-lambda::before{content:"λ"}
 .is-live .match-price-updated{grid-area:upd;max-width:none;margin-top:-4px;font-size:10px;line-height:12px}
 .next-match.is-live.is-choice{border-color:rgba(34,197,94,.85);background:linear-gradient(135deg,rgba(34,197,94,.22),rgba(34,197,94,.05))}
