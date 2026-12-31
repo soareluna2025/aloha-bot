@@ -10,6 +10,8 @@
 #   2. fetches <branch> and requires a pure fast-forward of the current commit
 #   3. runs the full unit suite on the NEW code in a temporary copy (production untouched)
 #   4. backs up the SQLite database with the online backup API + integrity_check
+#   For the version with several bots (its tables are not in the database yet) it also refuses to
+#   continue while the bot runs or while a bet, an order or a withdrawal is open.
 #   5. fast-forwards production, restarts the service, waits for /health
 #   6. if the health check fails: resets the code to the previous commit and restarts
 #
@@ -34,6 +36,30 @@ say() { printf '[install] %s\n' "$*"; }
 die() { printf '[install] EROARE: %s\n' "$*" >&2; exit 1; }
 as_app() { runuser -u "$APP_USER" -- "$@"; }
 git_app() { as_app git -C "$APP_DIR" --no-pager "$@"; }
+
+first_start_is_clean() {
+  "$PYTHON" - "$DB_PATH" <<'PY' || die "prima instalare cu mai multi boti se face doar cu botul pe STOP si fara nimic deschis."
+import sqlite3, sys
+conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=10)
+tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+if "bots" in tables:
+    raise SystemExit(0)
+found = ["botul nu este pe STOP"] if conn.execute(
+    "SELECT 1 FROM live_engine_control WHERE state<>'stopped'").fetchone() else []
+found += ["pozitie deschisa: " + str(row[0]) for row in conn.execute(
+    "SELECT match_name FROM positions WHERE status IN ('pending_entry','open','partially_filled','closing')")]
+found += [f"ordin deschis: {row[0]} {row[1]}" for row in conn.execute(
+    """SELECT o.side,o.status FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+       WHERE m.reconcile_status IN ('pending','reconciliation_required')
+          OR o.status IN ('pending_submit','submitting','submitted','submission_unknown','partially_filled')""")]
+if "withdrawal_transfers" in tables and conn.execute(
+        "SELECT 1 FROM withdrawal_transfers WHERE status IN ('sending','unknown')").fetchone():
+    found.append("retragere neterminata")
+for line in found:
+    print("[install] " + line)
+raise SystemExit(1 if found else 0)
+PY
+}
 
 [ "$(id -u)" -eq 0 ] || die "ruleaza ca root (backup in folder root + systemctl)."
 [ -n "$BRANCH" ] || die "lipseste branch-ul. Exemplu: scripts/install.sh production"
@@ -62,6 +88,9 @@ git_app merge-base --is-ancestor "$PREV" "$NEW" \
 say "noua versiune: $(git_app log -1 --format='%h %s' "$NEW")"
 git_app diff --stat "$PREV" "$NEW" | tail -n 25
 
+[ -f "$DB_PATH" ] || die "nu gasesc baza $DB_PATH."
+first_start_is_clean
+
 # 3. tests on a temporary export of the new code (production untouched)
 TMP="$(mktemp -d /tmp/aloha-install.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
@@ -79,7 +108,6 @@ fi
 # 4. database backup (online backup API, consistent while the service runs)
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP="$BACKUP_DIR/aloha-bot-$STAMP.sqlite3"
-[ -f "$DB_PATH" ] || die "nu gasesc baza $DB_PATH."
 install -d -m 0750 "$BACKUP_DIR"
 "$PYTHON" - "$DB_PATH" "$BACKUP" <<'PY'
 import sqlite3, sys
@@ -101,6 +129,7 @@ rollback() {
   say "codul a fost readus; baza NU a fost restaurata (backup: $BACKUP)."
 }
 
+first_start_is_clean   # the tests took a minute: look again right before the change
 git_app merge --ff-only "$NEW" || die "merge --ff-only a esuat; codul nu a fost schimbat."
 systemctl restart "$SERVICE" || { rollback; die "restart esuat."; }
 

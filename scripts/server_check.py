@@ -159,7 +159,12 @@ def database():
     show("info", "stare bot", f"{state['state']} de {age(state['updated_at_utc']) / 60:.0f} min")
     settings = conn.execute("SELECT * FROM bot_settings WHERE id=1").fetchone()
     show("info", "setări", f"BUY {settings['max_buy_price_cents_x100'] / 100:g}¢, SELL {settings['min_sell_price_cents_x100'] / 100:g}¢, "
-         f"STAKE {settings['stake_mode']} {settings['stake_amount_usdc']}, minutele {settings['min_minute']}-{settings['exclude_minute']}")
+         f"minutele {settings['min_minute']}-{settings['exclude_minute']}")
+    if one("SELECT COUNT(*) FROM sqlite_master WHERE name='bot_ledger'"):
+        for item in rows("SELECT * FROM bots ORDER BY place"):
+            free = sum((D(str(line[0])) for line in rows("SELECT amount FROM bot_ledger WHERE bot_id=?", item["id"])), D(0))
+            show("ok" if free >= D("-0.05") else "bad", item["name"], f"{'pornit' if item['enabled'] else 'oprit'}, "
+                 f"liberi {free:.2f} $, miza " + (f"{item['stake_amount_usdc']} $" if item["stake_mode"] == "fixed" else "tot soldul lui"))
     for item in rows("SELECT service,status,checked_at_utc FROM service_checks WHERE service<>'telegram_updates'"):
         judge(item["status"] == "connected", "legătura " + item["service"], f"{item['status']}, acum {age(item['checked_at_utc']) or 0:.0f} s")
     by_state = {item[0]: item[1] for item in rows("SELECT state,COUNT(*) FROM match_eligibility GROUP BY 1")}

@@ -110,6 +110,22 @@ def run(*args: str, timeout: int = 20) -> str:
         return ""
 
 
+def bots(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Each bot with its free money and its bet; empty on a database from before the bots."""
+    if not rows(conn, "SELECT 1 FROM sqlite_master WHERE name='bot_ledger'"):
+        return []
+    result = []
+    for item in rows(conn, "SELECT id,name,enabled,stake_mode,stake_amount_usdc,alert FROM bots ORDER BY place"):
+        register = rows(conn, "SELECT amount,reason FROM bot_ledger WHERE bot_id=?", item["id"])
+        given = sum((Decimal(str(row["amount"])) for row in register if row["reason"] in ("given", "taken")), Decimal(0))
+        free = sum((Decimal(str(row["amount"])) for row in register), Decimal(0))
+        bet = rows(conn, """SELECT match_name,status,filled_shares FROM positions WHERE bot_id=?
+                            AND status IN ('pending_entry','open','partially_filled','closing')""", item["id"])
+        result.append({**item, "enabled": bool(item["enabled"]), "given_usdc": str(given), "free_usdc": str(free),
+                       "bet": bet[0] if bet else None})
+    return result
+
+
 # ---- tools ----------------------------------------------------------------------------------
 
 def overview() -> dict[str, Any]:
@@ -146,11 +162,13 @@ def overview() -> dict[str, Any]:
                                         stake_mode,stake_amount_usdc,min_minute,exclude_minute,updated_at_utc FROM bot_settings WHERE id=1""")
         connections = rows(conn, "SELECT service,status,checked_at_utc FROM service_checks")
         monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
+        every_bot = bots(conn)
         size = os.path.getsize(DB)
     state = json.loads(monitor[0]["state_json"]) if monitor else {}
     return {
         "version": run("git", "-c", f"safe.directory={APP}", "-C", APP, "log", "-1", "--format=%h %cI %s"),
         "services": services, "health": health, "engine": engine, "settings": settings,
+        "bots": every_bot, "unallocated_usdc": _unallocated((state.get("balance") or {}).get("wallet"), every_bot),
         "connections": [{**item, "seconds_ago": age(item["checked_at_utc"])} for item in connections],
         "open_incidents": list((state.get("incidents") or {}).keys()),
         "last_known_wallet_usdc": (state.get("balance") or {}).get("wallet"), "watchdog": watchdog,
@@ -159,9 +177,22 @@ def overview() -> dict[str, Any]:
     }
 
 
+def _unallocated(wallet: Any, every_bot: list[dict[str, Any]]) -> str | None:
+    """Cash in the wallet that no bot has; the bots + this = the account."""
+    if wallet is None:
+        return None
+    return str(Decimal(str(wallet)) - sum((Decimal(item["free_usdc"]) for item in every_bot), Decimal(0)))
+
+
+def _bot_column(conn: sqlite3.Connection) -> str:
+    """The bot of position p; None = before the bots existed."""
+    known = any(item["name"] == "bot_id" for item in rows(conn, "PRAGMA table_info(positions)"))
+    return "(SELECT name FROM bots WHERE id=p.bot_id) AS bot" if known else "NULL AS bot"
+
+
 def positions(limit: int = 20) -> Any:
     with database() as conn:
-        found = rows(conn, """SELECT p.id,p.match_name,p.status,p.filled_shares AS open_shares,p.average_entry_price,
+        found = rows(conn, f"""SELECT p.id,{_bot_column(conn)},p.match_name,p.status,p.filled_shares AS open_shares,p.average_entry_price,
                                      m.original_invested,m.sold_shares,m.sell_proceeds,m.sell_fees,m.redeem_status,
                                      p.created_at_utc,p.closed_at_utc
                               FROM positions p LEFT JOIN live_position_metadata m ON m.position_id=p.id
@@ -176,7 +207,7 @@ def positions(limit: int = 20) -> Any:
 def orders(limit: int = 30, only_open: bool = False) -> Any:
     where = "WHERE m.reconcile_status IN ('pending','reconciliation_required')" if only_open else ""
     with database() as conn:
-        return rows(conn, f"""SELECT o.id,p.match_name,o.side,o.status,m.reconcile_status,o.requested_shares,o.filled_shares,
+        return rows(conn, f"""SELECT o.id,{_bot_column(conn)},p.match_name,o.side,o.status,m.reconcile_status,o.requested_shares,o.filled_shares,
                                      o.average_price,o.fees,m.request_json,m.last_error,o.created_at_utc,o.updated_at_utc
                               FROM orders o LEFT JOIN live_order_metadata m ON m.order_id=o.id
                               LEFT JOIN positions p ON p.id=o.position_id {where}
@@ -263,6 +294,18 @@ def full_check() -> Any:
         if conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='withdrawal_transfers'").fetchone()[0]:
             for item in rows(conn, "SELECT id,status FROM withdrawal_transfers WHERE status IN ('sending','unknown')"):
                 problems.append(f"retragere nerezolvată #{item['id']} ({item['status']})")
+        every_bot = bots(conn)
+        for item in every_bot:
+            if Decimal(item["free_usdc"]) < Decimal("-0.05"):
+                problems.append(f"{item['name']}: sold negativ {item['free_usdc']}")
+        monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
+        wallet = ((json.loads(monitor[0]["state_json"]).get("balance") or {}).get("wallet")) if monitor else None
+        left = _unallocated(wallet, every_bot)
+        if every_bot and left is not None:
+            notes.append("boți: " + ", ".join(f"{item['name']} {item['free_usdc']}" for item in every_bot)
+                         + f"; neîmpărțit {left}; bani în cont {wallet}")
+            if Decimal(left) < Decimal("-0.05"):
+                problems.append(f"contul nu acoperă banii boților: lipsesc {-Decimal(left)}")
         waiting = conn.execute("SELECT COUNT(*) FROM telegram_outbox WHERE status='pending'").fetchone()[0]
         if waiting > 20:
             problems.append(f"{waiting} mesaje Telegram în așteptare")

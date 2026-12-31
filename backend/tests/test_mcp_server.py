@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.app.db import Database
+from backend.tests.boti import ready
 
 SPEC = importlib.util.spec_from_file_location("aloha_mcp", Path(__file__).resolve().parents[2] / "mcp" / "aloha_mcp.py")
 mcp = importlib.util.module_from_spec(SPEC)
@@ -53,6 +54,18 @@ class McpServerTests(unittest.TestCase):
 
     def tool(self, name, **arguments):
         return self.rpc("tools/call", name=name, arguments=arguments)
+
+    def test_the_bots_their_money_and_what_nobody_has(self):
+        ready(self.db, "A", "B", amount="20")
+        with self.db.connection() as conn:
+            conn.execute("INSERT INTO monitor_state(name,state_json) VALUES('health_monitor',?)",
+                         (json.dumps({"balance": {"wallet": "35", "booked": "0"}}),))
+        seen = json.loads(self.tool("overview")["result"]["content"][0]["text"])
+        self.assertEqual([(item["name"], item["enabled"], item["free_usdc"]) for item in seen["bots"]],
+                         [("Bot A", True, "20"), ("Bot B", True, "20"), ("Bot C", False, "0")])
+        self.assertEqual(seen["unallocated_usdc"], "-5")
+        check = json.loads(self.tool("full_check")["result"]["content"][0]["text"])
+        self.assertIn("contul nu acoperă banii boților: lipsesc 5", check["problems"])
 
     def test_nothing_is_answered_without_the_token(self):
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
