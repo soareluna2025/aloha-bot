@@ -745,6 +745,7 @@ def aloha_rules() -> dict:
     buy = int(settings["max_buy_price_cents_x100"]) / 100
     return {"exclude_minute": int(settings["exclude_minute"]), "min_minute": int(settings["min_minute"]), "buy_cents": buy,
             "max_entry_cents": buy + float(LIMIT_BUY_TRIGGER_OFFSET * 100),
+            "sell_cents": int(settings["min_sell_price_cents_x100"]) / 100,  # only for the colours on the history page
             "held_match_ids": DB.held_match_ids()}
 
 

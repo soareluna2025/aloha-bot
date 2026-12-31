@@ -178,6 +178,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         rules = response.json()
         self.assertIsInstance(rules["exclude_minute"], int)
         self.assertEqual(rules["max_entry_cents"], rules["buy_cents"] + 1)
+        self.assertEqual(rules["sell_cents"], DB.get_bot_settings()["min_sell_price_cents_x100"] / 100)
         self.assertEqual(rules["held_match_ids"], [])
         # AlohaAdmin shows whether the bot runs and which of the three may buy; no money goes out.
         self.assertIn(rules["bot"]["engine"], ("stopped", "stopping", "running", "error"))
