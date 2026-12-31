@@ -228,7 +228,8 @@
     sheet = makeCard(id);
     $("sheetCard").replaceChildren(sheet.card);
     show($("botSheet"), true); drawSheet();
-    $("sheetClose").focus();
+    // The panel, not the ×: iOS would draw the focus frame around a button nobody chose.
+    $("sheetPanel").focus();
   }
   function closeSheet(back) {
     if (!opened) return;

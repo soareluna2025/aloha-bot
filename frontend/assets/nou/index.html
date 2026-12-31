@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=22">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=23">
   <!-- Wide screens only; a phone never applies it. -->
   <link rel="stylesheet" href="/assets/nou/laptop.css?v=13" media="(min-width:1024px)">
   <link rel="stylesheet" href="/assets/nou/inel.css?v=11">
@@ -20,7 +20,7 @@
   <script src="/assets/nou/inel.js?v=6" defer></script>
   <script src="/assets/nou/sold-inel.js?v=5" defer></script>
   <script src="/assets/nou/fire.js?v=1" defer></script>
-  <script src="/assets/nou/boti.js?v=3" defer></script>
+  <script src="/assets/nou/boti.js?v=4" defer></script>
   <script src="/assets/js/app.js?v=pas4-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
@@ -255,7 +255,7 @@
   <!-- The details of one bot: opened by a tap on its ring (boti.js). -->
   <div class="sheet" id="botSheet" hidden>
     <div class="sheet-back" id="sheetBack"></div>
-    <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <section class="sheet-panel" id="sheetPanel" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="sheet-top"><h2 id="sheetTitle"></h2><button class="sheet-close" id="sheetClose" type="button" aria-label="Închide">×</button></div>
       <div id="sheetCard"></div>
       <div class="sheet-facts"><span><small>Bani liberi</small><b id="sheetFree">—</b></span><span><small>În pariu</small><b id="sheetIn">—</b></span><span><small>Miza</small><b id="sheetStake">—</b></span></div>

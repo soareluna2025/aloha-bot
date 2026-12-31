@@ -100,6 +100,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .sheet{position:fixed;top:0;right:0;bottom:0;left:0;z-index:12}
 .sheet-back{position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.66)}
 .sheet-panel{position:absolute;right:0;bottom:0;left:0;max-width:560px;max-height:88%;margin:0 auto;padding:6px 16px calc(18px + env(safe-area-inset-bottom));overflow:hidden auto;border:1px solid rgba(var(--pk-a),.42);border-bottom:0;border-radius:24px 24px 0 0;background:linear-gradient(180deg,#1b1204,#080501 45%);box-shadow:0 -14px 50px rgba(0,0,0,.9);animation:sheet .22s ease-out}
+.sheet-panel:focus{outline:none}
 @keyframes sheet{from{transform:translateY(40px);opacity:0}}
 .sheet-top{display:flex;align-items:center;justify-content:space-between}
 .sheet-top h2{font-size:19px;font-weight:800;overflow-wrap:anywhere}
