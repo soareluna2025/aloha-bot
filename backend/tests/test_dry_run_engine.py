@@ -31,7 +31,7 @@ class DryRunEngineTests(unittest.IsolatedAsyncioTestCase):
                     "home": {"name": f"Home {source_id}"}, "away": {"name": f"Away {source_id}"},
                     "kickoff_utc": self.stamp, "updated_at_utc": self.stamp,
                     "status": "live", "status_short": "1H", "minute": 20,
-                    "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
+                    "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0}, "action": {"last10": 5, "played": 20},
                 }
                 conn.execute(
                     """INSERT INTO selected_matches

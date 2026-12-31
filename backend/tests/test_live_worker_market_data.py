@@ -63,7 +63,7 @@ class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
             "home": {"name": "Home FC"}, "away": {"name": "Away FC"},
             "kickoff_utc": self.stamp, "updated_at_utc": self.stamp,
             "status": "live", "status_short": "1H", "minute": 20,
-            "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
+            "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0}, "action": {"last10": 5, "played": 20},
         }
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")

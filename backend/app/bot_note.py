@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .entry_choice import entry_rank
+
 _BLOCKERS = {
     "polymarket_available_balance_empty": "nu sunt bani în cont",
     "polymarket_allowance_zero": "contul nu are permisiunea de cheltuire",
@@ -25,6 +27,9 @@ _REASONS = {
     "red_card_data_missing": "lipsesc datele despre cartonașe",
     "minute_limit_reached": "a trecut de minutul setat",
     "minute_too_early": "așteaptă minutul de la care cumpără",
+    "action_missing": "nu are statistici live",
+    "action_collecting": "se adună date pentru ultimele 10 minute",
+    "no_action_now": "fără acțiune acum",
     "match_data_stale_or_unsynchronized": "Aloha nu a trimis date noi",
     "fee_schedule_unknown": "comisionul pieței nu poate fi verificat",
     "entry_price_above_configured_limit": "prețul este prea sus față de BUY",
@@ -92,14 +97,11 @@ def bot_note(
         reason = str(entry.get("reason") or "")
         if reason in ("match_not_live",):
             return 2
-        return 1 if reason in ("score_not_0_0", "red_card_present", "minute_limit_reached") else 0
+        return 1 if reason in ("score_not_0_0", "red_card_present", "minute_limit_reached", "minute_too_early",
+                               "action_missing", "action_collecting", "no_action_now") else 0
 
-    # Equally close: the highest action average, the one the bot takes first.
-    def rank(item: dict[str, Any]) -> tuple[int, float]:
-        average = (item.get("action") or {}).get("average")
-        return closeness(item), -float(average) if isinstance(average, (int, float)) else 1.0
-
-    match = min(matches, key=rank)
+    # Equally close: the one the bot takes first.
+    match = min(matches, key=lambda item: (closeness(item), *entry_rank(item)))
     decision = decisions.get(str(match.get("source_match_id") or ""))
     if decision is None:
         return "Verifică meciurile."

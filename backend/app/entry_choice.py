@@ -17,13 +17,25 @@ def _match_lambda(match: dict[str, Any]) -> Decimal | None:
     return value if value.is_finite() and value > 0 else None
 
 
-def _match_average(match: dict[str, Any]) -> Decimal | None:
-    """AlohaScan's action average (points / minute); None when there are no live statistics."""
-    try:
-        value = Decimal(str(match["action"]["average"]))
-    except (ArithmeticError, KeyError, TypeError, ValueError):
-        return None
-    return value if value.is_finite() and value >= 0 else None
+def _number(match: dict[str, Any], field: str) -> int | None:
+    action = match.get("action")
+    value = action.get(field) if isinstance(action, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def last_points(match: dict[str, Any]) -> int | None:
+    """Points of the last 10 played minutes, worked out by AlohaScan; None while it has no 10 minutes of data."""
+    return _number(match, "last10")
+
+
+def action_blocker(match: dict[str, Any]) -> str | None:
+    """Why the action of a match does not allow a BUY; None means it was active in the last 10 played minutes."""
+    if not isinstance(match.get("action"), dict):
+        return "action_missing"
+    points = last_points(match)
+    if points is None:
+        return "action_collecting"
+    return None if points > 0 else "no_action_now"
 
 
 def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
@@ -34,17 +46,19 @@ def _market_ask(market: dict[str, Any] | None) -> Decimal | None:
     return ask if ask.is_finite() else None
 
 
-def _entry_rank(match: dict[str, Any], market: dict[str, Any] | None) -> tuple[Decimal, Decimal, Decimal]:
-    """Highest action average first; only at equal averages the highest lambda, then the lowest ask.
+def entry_rank(match: dict[str, Any]) -> tuple[int, int, Decimal, int]:
+    """The same order as in AlohaScan (byAction, action-score.js), checked on the same data in both.
 
-    A match without an average comes after every match that has one, even 0. A stable sort keeps
-    the list order for the rest.
-
-    Whether the price fits the BUY slider is not decided here: plan_limit_entry skips those that don't.
+    Most points in the last 10 played minutes; then the younger match (fewer minutes played); then the
+    higher lambda; the match id only makes the order the same everywhere. Smallest comes first.
     """
-    average, value, ask = _match_average(match), _match_lambda(match), _market_ask(market)
-    return (-average if average is not None else Decimal("1"),
-            -value if value is not None else Decimal("0"), ask if ask is not None else Decimal("2"))
+    points, played, value = last_points(match), _number(match, "played"), _match_lambda(match)
+    try:
+        number = int(str(match.get("source_match_id")))
+    except ValueError:
+        number = 0
+    return (-points if points is not None else 1, played if played is not None else 999,
+            -value if value is not None else Decimal("0"), number)
 
 
 def next_choice(
@@ -57,15 +71,15 @@ def next_choice(
     """
     limit = Decimal(int(settings["max_buy_price_cents_x100"])) / Decimal("10000") + price_margin
     passed = []
-    for match in sorted(matches, key=lambda item: str(item.get("kickoff_utc") or "")):
+    for match in matches:
         source_id = str(match.get("source_match_id") or "")
         quote = quotes.get(source_id) or {}
-        market = {"book": {"best_ask": quote.get("best_ask")}}
-        ask = _market_ask(market)
+        ask = _market_ask({"book": {"best_ask": quote.get("best_ask")}})
         if quote.get("quoted") is not True or quote.get("source") == "stale" or ask is None or ask > limit:
             continue
         decision = evaluate_entry_candidate(match, None, now, max_live_minute=int(settings["exclude_minute"]),
                                             min_live_minute=int(settings["min_minute"]))
-        if decision.reason == "market_data_missing":  # every rule of the match itself is met
-            passed.append((_entry_rank(match, market), source_id))
+        # "market_data_missing" = every rule of the match itself is met
+        if decision.reason == "market_data_missing" and action_blocker(match) is None:
+            passed.append((entry_rank(match), source_id))
     return min(passed, key=lambda item: item[0])[1] if passed else None

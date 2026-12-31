@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from . import control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
-from .entry_choice import _entry_rank, _market_ask, _match_average, _match_lambda
+from .entry_choice import _market_ask, _match_lambda, _number, action_blocker, entry_rank, last_points
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import SHARE_DUST, find_redeem_transaction, record_outside_sales
 from .live_trading import (
@@ -1025,9 +1025,7 @@ class LiveTradingEngine:
                    (str(item.get("source_match_id") or "") for item in candidates) if key in current]
         now = _utc_now()
         now_text = _iso(now)
-        # The highest action average comes first; only at equal averages the highest lambda decides.
-        matches.sort(key=lambda item: _entry_rank(
-            item, markets.get(str(item.get("source_match_id") or ""))))
+        matches.sort(key=entry_rank)
         may_wait = self.execution_enabled
         for match in matches:
             if self._bot_state() != "running":
@@ -1144,12 +1142,12 @@ class LiveTradingEngine:
         """
         try:
             chosen_id = str(chosen.get("source_match_id") or "")
-            chosen_average, chosen_lambda = _match_average(chosen), _match_lambda(chosen) or Decimal("0")
+            best = entry_rank(chosen)
             details = []
             for match in matches:
                 source_id = str(match.get("source_match_id") or "")
                 market, ask, value = markets.get(source_id), _market_ask(markets.get(source_id)), _match_lambda(match)
-                average = _match_average(match)
+                rank = entry_rank(match)
                 if source_id == chosen_id:
                     reason = "chosen"
                 elif self._rejected_buys.get(source_id, (0, now))[0] >= REJECTED_BUY_ATTEMPTS:
@@ -1162,15 +1160,13 @@ class LiveTradingEngine:
                     except Exception as exc:
                         reason = "entry_plan_" + type(exc).__name__
                     if reason == "eligible":
-                        if average != chosen_average:
-                            reason = "no_average" if average is None else "lower_average"
-                        elif (value or Decimal("0")) < chosen_lambda:
-                            reason = "same_average_lower_lambda"
-                        else:
-                            reason = "same_average_and_lambda_not_first"
+                        reason = ("fewer_points_last_10_minutes" if rank[0] != best[0]
+                                  else "same_points_older_match" if rank[1] != best[1]
+                                  else "same_points_lower_lambda" if rank[2] != best[2]
+                                  else "same_points_and_lambda_not_first")
                 details.append({
                     "match": _match_name(match), "source_match_id": source_id, "reason": reason,
-                    "average": str(average) if average is not None else None,
+                    "last10": last_points(match), "played": _number(match, "played"),
                     "lambda": str(value) if value is not None else None,
                     "ask": str(ask) if ask is not None else None, "minute": match.get("minute"),
                     "chosen_match_id": chosen_id,
@@ -1203,7 +1199,9 @@ class LiveTradingEngine:
         decision = evaluate_entry_candidate(
             match, None, now, max_live_minute=int(settings["exclude_minute"]),
             min_live_minute=int(settings["min_minute"]))
-        return self.score_blocker(match) if decision.reason == "market_data_missing" else decision.reason
+        if decision.reason != "market_data_missing":
+            return decision.reason
+        return self.score_blocker(match) or action_blocker(match)
 
     def _may_attempt(self, key: str, now: datetime) -> bool:
         previous = self._last_attempt.get(key)

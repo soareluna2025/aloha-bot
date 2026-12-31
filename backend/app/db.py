@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import notifications, telegram_texts
+from .entry_choice import entry_rank, last_points
 from .match_eligibility import advance_eligibility, match_minute, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
@@ -2251,12 +2252,11 @@ class Database:
             and str(match.get("status_short", "")).upper() not in finished_shorts
             and within_selection_window(match)
         ]
-        def by_average(match: dict[str, Any]) -> tuple[float, str, int]:  # the order in which the bot looks at them
-            average = (match.get("action") or {}).get("average")
-            return (-float(average) if isinstance(average, (int, float)) else 1.0,
-                    match.get("kickoff_utc") or "", match["selection_order"])
+        def by_action(match: dict[str, Any]) -> tuple[Any, ...]:  # the order in which the bot looks at them
+            return (0, *entry_rank(match)) if last_points(match) else (
+                1, match.get("kickoff_utc") or "", match["selection_order"])
 
-        visible.sort(key=by_average)
+        visible.sort(key=by_action)
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,
