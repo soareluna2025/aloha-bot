@@ -156,34 +156,30 @@
       paint({ rings: [{ node: $("clockRing"), part: ahead1 ? Math.max(0, 1 - time / (DAY / 2)) : began ? 1 : 0, rgb: list.length ? GOLD : DIM, marks: 72, size: 13, key: 5 }], threads: [] }, 0);
       drawn = "";
     }
-    const first = order[0], main = first ? days.get(first) : [], second = order[1], width = racing ? 3 : 6;
-    const key = JSON.stringify([racing, rules, today, main.map(item => [item.id, item.kickoff_utc, item.home.name, item.home.logo, item.away.logo, Date.parse(item.kickoff_utc) <= now]), second, second && days.get(second).map(item => [item.id, item.home.logo])]);
+    // While the race is on only the next three; otherwise every match of every day, with both teams.
+    const first = order[0], shown = racing ? order.slice(0, 1) : order;
+    const key = JSON.stringify([racing, rules, today, shown.map(day => days.get(day).map(item => [item.id, item.kickoff_utc, nameOf(item.home), nameOf(item.away), item.home.logo, item.away.logo, Date.parse(item.kickoff_utc) <= now]))]);
     show($("raceNext"), list.length > 0);
     if (key === shownNext) return;
     shownNext = key;
     if (!list.length) { $("raceNext").replaceChildren(); return; }
-    const nodes = [element("h3", "", racing ? "Urmează" + (first === today ? "" : " " + title(first).toLowerCase()) : title(first))];
-    main.slice(0, width).forEach(item => {
-      const at = Date.parse(item.kickoff_utc), row = element("div", "soon"), pair = element("span", "soon-pair"), text = element("span", "soon-text"), home = crest("is-mid"), away = crest("is-mid");
-      const others = main.filter(other => other !== item && meets(item, other)).length;
-      setCrest(home, item.home); setCrest(away, item.away); pair.append(home, away);
-      text.append(element("strong", "", nameOf(item.home) + " – " + nameOf(item.away)), element("small", "", at <= now ? "a început, intră la minutul " + rules.first : racing ? String(item.competition || "") : others ? "se compară cu încă " + others : "singur la ora lui"));
-      row.append(element("b", "soon-time", hour(at)), pair, text); nodes.push(row);
-    });
-    if (main.length > width) nodes.push(element("p", "soon-more", "și încă " + (main.length - width)));
-    // The bot buys only when it has at least two live matches to compare.
-    if (!racing && !main.some((item, index) => main.some((other, place) => place > index && meets(item, other)))) {
+    const nodes = [];
+    shown.forEach(day => {
+      const own = days.get(day), compared = own.some((item, index) => own.some((other, place) => place > index && meets(item, other)));
+      nodes.push(element("h3", "", racing ? "Urmează" + (first === today ? "" : " " + title(first).toLowerCase()) : title(day) + (own.length > 1 ? ": " + count(own.length, "meci", "meciuri") : "")));
+      (racing ? own.slice(0, 3) : own).forEach(item => {
+        const at = Date.parse(item.kickoff_utc), row = element("div", "soon"), pair = element("span", "soon-pair"), text = element("span", "soon-text"), home = crest("is-mid"), away = crest("is-mid");
+        const others = own.filter(other => other !== item && meets(item, other)).length;
+        setCrest(home, item.home); setCrest(away, item.away); pair.append(home, away);
+        text.append(element("strong", "", nameOf(item.home) + " – " + nameOf(item.away)), element("small", "", at <= now ? "a început, intră la minutul " + rules.first : racing ? String(item.competition || "") : others ? "se compară cu încă " + others : "singur la ora lui"));
+        row.append(element("b", "soon-time", hour(at)), pair, text); nodes.push(row);
+      });
+      // The bot buys only when it has at least two live matches to compare.
+      if (racing || compared) return;
       const note = element("div", "race-note");
-      note.append(element("strong", "", (first === today ? "Azi" : title(first)) + " botul nu are ce compara."), element("small", "", main.length === 1 ? "Cumpără doar când sunt cel puțin două meciuri live, iar în Alese e unul." : "Cumpără doar când sunt cel puțin două meciuri live, iar acestea nu se suprapun."));
+      note.append(element("strong", "", title(day) + " botul nu are ce compara."), element("small", "", "Cumpără doar când sunt cel puțin două meciuri live, iar " + (own.length === 1 ? "în Alese e unul." : "acestea nu se suprapun.")));
       nodes.push(note);
-    }
-    if (second) {
-      const after = days.get(second), beads = element("div", "beads"), room = Math.floor((($("raceNext").clientWidth || 390) - 8) / 34), fits = after.length <= room ? after.length : room - 1;
-      nodes.push(element("h3", "", title(second) + ": " + count(after.length, "meci", "meciuri")));
-      after.slice(0, fits).forEach(item => { const bead = crest("is-bead"); setCrest(bead, item.home); beads.append(bead); });
-      if (after.length > fits) beads.append(element("b", "", "+" + (after.length - fits)));
-      nodes.push(beads, element("p", "soon-more", "primul la " + hour(Date.parse(after[0].kickoff_utc))));
-    }
+    });
     $("raceNext").replaceChildren(...nodes);
   }
 

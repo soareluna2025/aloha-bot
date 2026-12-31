@@ -230,7 +230,6 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .crest.has-logo{border:0;border-radius:0;background:none}
 .crest.is-big{width:56px;height:56px;font-size:13px}
 .crest.is-mid{width:30px;height:30px;font-size:12px}
-.crest.is-bead{width:26px;height:26px;font-size:11px}
 .lead{display:grid;grid-template-columns:minmax(0,1fr) 176px minmax(0,1fr);align-items:center;margin-top:10px;text-align:center}
 .lead-side{display:flex;flex-direction:column;align-items:center;gap:9px;min-width:0}
 .lead-side strong{max-width:100%;font-size:14.5px;line-height:18px;overflow-wrap:anywhere}
@@ -263,19 +262,16 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .clock-ring b{font-size:44px;line-height:54px;font-weight:800;letter-spacing:-1.4px;white-space:nowrap}
 .clock-ring span{max-width:170px;font-size:15px;line-height:20px;font-weight:700;color:var(--pk)}
 .soon-list{padding:0 8px}
-.soon-list h3{margin:14px 0 8px;font-size:15px;font-weight:800}
-.soon{display:flex;align-items:center;gap:12px;min-height:54px}
+.soon-list h3{margin:20px 0 8px;font-size:15px;font-weight:800}
+.soon{display:flex;align-items:center;gap:12px;min-height:54px;padding:5px 0}
 .soon-time{flex:none;min-width:44px;font-size:15px;font-weight:800;color:var(--pk)}
 .soon-pair{display:flex;gap:5px}
 .soon-text{min-width:0}
-.soon-text strong{display:block;overflow:hidden;font-size:15px;line-height:20px;text-overflow:ellipsis;white-space:nowrap}
+.soon-text strong{display:block;font-size:15px;line-height:19px;overflow-wrap:anywhere}
 .soon-text small{display:block;font-size:12.5px;line-height:17px;color:var(--mu)}
-.soon-more{font-size:12.5px;line-height:18px;color:var(--mu)}
 .race-note{margin:10px -8px 4px;padding:11px 16px;border:1px solid rgba(var(--pk-a),.25);border-radius:16px;background:rgba(var(--pk-a),.07)}
 .race-note strong{display:block;font-size:13.5px;line-height:19px;color:var(--pk)}
 .race-note small{display:block;font-size:12.5px;line-height:17px;color:#a9b4cf}
-.beads{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}
-.beads b{font-size:13px;color:var(--mu)}
 #nextMatchEmpty{display:none}
 @media(max-width:1023px){#bestHead,#matchDays,#nextMatchDetails{display:none}}
 @media(max-width:374px){.lead{grid-template-columns:minmax(0,1fr) 160px minmax(0,1fr)}.lead-ring{width:160px;height:160px}.lead-ring em{top:143px}.lead-side strong{font-size:13px}}
