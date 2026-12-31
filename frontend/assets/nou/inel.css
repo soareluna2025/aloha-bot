@@ -14,7 +14,8 @@
 .ring-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none}
 .ring-core.is-away{visibility:hidden}
 .ring-coin{width:56px;height:56px;margin-bottom:6px;border-radius:50%;box-shadow:0 0 26px rgba(39,117,202,.55)}
-.ring-euro{color:var(--pk);font-size:15px;line-height:20px;font-weight:700}
+/* On the lower edge of the ring, like a clasp on its strands */
+.ring-euro{position:absolute;left:50%;top:87.6%;padding:3px 14px;border:1px solid rgba(255,190,50,.55);border-radius:99px;background:#0b0802;color:var(--pk);font-size:15px;line-height:20px;font-weight:700;white-space:nowrap;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%)}
 .ring-value{font-size:62px;line-height:66px;font-weight:750;letter-spacing:-2.4px;white-space:nowrap}
 .ring-value.is-long{font-size:46px;letter-spacing:-1.6px}
 .ring-value.is-longer{font-size:36px;letter-spacing:-1.2px}
