@@ -18,6 +18,8 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
 *{scrollbar-width:thin;scrollbar-color:rgba(143,160,196,.4) transparent}
 
 /* Matches: the same cards as AlohaScan (big crests, the score in the middle, titled numbers, rounded labels), side by side */
+/* Wide screens keep the full cards; the race page shows here only what comes next */
+.race.is-racing{display:none}
 .days{margin:0 0 12px;padding:0;overflow:visible}
 .days button{flex:0 0 auto;height:40px}
 .matches{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:12px}

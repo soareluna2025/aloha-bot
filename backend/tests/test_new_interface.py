@@ -153,6 +153,18 @@ class NewInterfaceTests(unittest.TestCase):
         self.assertLess(self.new.index("pupitru.js"), self.new.index("boti.js"))
         self.assertLess(self.new.index("reguli.js"), self.new.index("/assets/js/app.js"))
 
+    def test_the_race_only_shows_what_was_read(self):
+        script = read("assets/nou/cursa.js")
+        for word in ("fetch(", "/api/", "WebSocket", ".click()"):
+            self.assertNotIn(word, script)
+        for name in set(re.findall(r'\$\("([^"]+)"\)', script)):
+            self.assertIn(name, ids(self.new))
+        # The same order as in entry_choice.py: points, then the younger match, then the higher lambda.
+        self.assertLess(script.index("b.points === null"), script.index("a.played - b.played"))
+        self.assertLess(script.index("a.played - b.played"), script.index("b.lambda - a.lambda"))
+        self.assertIn('data.next_choice', script)
+        self.assertLess(self.new.index("cursa.js"), self.new.index("/assets/js/app.js"))
+
     def test_the_strands_rest_while_nothing_happens(self):
         drawing = read("assets/nou/fire.js")
         self.assertIn("if (plays.size && canvas.offsetParent) running = window.requestAnimationFrame(frame);", drawing)

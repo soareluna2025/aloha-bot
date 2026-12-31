@@ -1,5 +1,6 @@
-// The drawings of the settings: the money columns of the bots, the price line and the pitch of the minutes.
-// It only draws, once for every change; it reads no data and sends nothing (boti.js and reguli.js do).
+// The drawings of the settings: the money columns of the bots, the price line and the pitch of the minutes;
+// and those of the race between the matches (cursa.js).
+// It only draws, once for every change; it reads no data and sends nothing (boti.js, reguli.js and cursa.js say what to draw).
 window.AlohaPupitru = (() => {
   "use strict";
   const TAU = Math.PI * 2, GOLD = "255,190,50", DIM = "150,116,40", GREEN = "47,224,119";
@@ -36,16 +37,16 @@ window.AlohaPupitru = (() => {
       g.strokeStyle = "rgba(" + rgb + "," + alpha + ")"; g.stroke();
     }
   }
-  function ring(g, x, y, r, rgb, alpha, key, light) {
+  function ring(g, x, y, r, rgb, alpha, key, light, wave, count) {
     const fill = g.createRadialGradient(x, y, 0, x, y, r);
     fill.addColorStop(0, "rgba(" + (light ? "66,45,6" : "24,18,6") + ",1)"); fill.addColorStop(1, "rgba(12,8,1,1)");
     g.fillStyle = fill; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
     g.lineWidth = 0.8; g.strokeStyle = "rgba(" + rgb + "," + alpha + ")";
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < (count || 7); i++) {
       const a = seed(key + i) * TAU, b = seed(key + i + 50) * TAU;
       g.beginPath();
       for (let j = 0; j <= 60; j++) {
-        const t = j / 60 * TAU, q = r + 1.3 * (Math.sin(2 * t + a) + 0.7 * Math.sin(3 * t + b));
+        const t = j / 60 * TAU, q = r + (wave || 1.3) * (0.5 + i / (count || 7)) * (Math.sin(2 * t + a) + 0.7 * Math.sin(3 * t + b));
         if (j) g.lineTo(x + q * Math.cos(t), y + q * Math.sin(t)); else g.moveTo(x + q * Math.cos(t), y + q * Math.sin(t));
       }
       g.stroke();
@@ -122,6 +123,40 @@ window.AlohaPupitru = (() => {
         stream(g, a.x, b.x, a.y, 15, 2.6, 3.2, GOLD, 0.5, 61);
         ring(g, a.x, a.y, a.r, GOLD, 0.85, 21, true); ring(g, b.x, b.y, b.r, GOLD, 0.85, 33, true);
       });
+    },
+    // The race. rings: [{ node, rgb, part: 0..1 of the marks lit, marks, size, key }], threads: [{ from, to, lines, rgb, key }].
+    // follow = for how many milliseconds the panel is still moving; after that nothing is drawn any more.
+    race(canvas) {
+      let told = { rings: [], threads: [] }, until = 0;
+      const draw = sheet(canvas, (g, box) => {
+        told.threads.forEach(({ from, to, lines, rgb, key }) => {
+          const a = middle(from, box), b = middle(to, box), x0 = a.x + a.r * 0.5, w = b.x - x0;
+          g.lineWidth = 0.9; g.strokeStyle = "rgba(" + rgb + ",.62)";
+          for (let k = 0; k < Math.min(lines, 38); k++) {
+            const p = seed(key + k) * TAU, off = (k - (lines - 1) / 2) * Math.min(1.25, 26 / lines);
+            g.beginPath();
+            for (let i = 0; i <= 26; i++) { const t = i / 26, open = Math.sin(Math.PI * Math.min(1, 0.22 + t * 0.78)), y = b.y + (off + 1.6 * Math.sin(i / 3.6 + p)) * open; if (i) g.lineTo(x0 + w * t, y); else g.moveTo(x0, y); }
+            g.stroke();
+          }
+        });
+        told.rings.forEach(({ node, rgb, part, marks, size, key }) => {
+          const { x, y, r } = middle(node, box);
+          if (!r) return;
+          if (size > 9) { const glow = g.createRadialGradient(x, y, 0, x, y, r * 1.6); glow.addColorStop(0, "rgba(" + rgb + ",.13)"); glow.addColorStop(1, "rgba(" + rgb + ",0)"); g.fillStyle = glow; g.beginPath(); g.arc(x, y, r * 1.6, 0, TAU); g.fill(); }
+          ring(g, x, y, r - 2, rgb, size > 9 ? 0.7 : 0.65, key, false, size > 9 ? 2.4 : 1.3, size > 9 ? 14 : 7);
+          if (!marks) return;
+          const near = r - (size > 9 ? 13 : 6), long = size > 9 ? 9 : 4;
+          g.lineCap = "round"; g.lineWidth = size > 9 ? 2.4 : 1.6;
+          for (let i = 0; i < marks; i++) {
+            const at = (i + 0.5) / marks, angle = at * TAU - Math.PI / 2;
+            g.strokeStyle = at < part ? "rgba(" + rgb + ",.95)" : "rgba(" + rgb + ",.2)";
+            g.beginPath(); g.moveTo(x + near * Math.cos(angle), y + near * Math.sin(angle)); g.lineTo(x + (near - long) * Math.cos(angle), y + (near - long) * Math.sin(angle)); g.stroke();
+          }
+          g.lineCap = "butt";
+        });
+        if (performance.now() < until) window.requestAnimationFrame(draw);
+      });
+      return (next, follow) => { told = next; until = Math.max(until, performance.now() + follow); draw(); };
     },
     // A finger on a ring: move(change in pixels from where it started), tap() without a move. Shared by all the rings.
     handle(node, { start, move, end, tap, key }) {

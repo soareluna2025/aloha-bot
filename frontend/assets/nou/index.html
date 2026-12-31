@@ -11,18 +11,19 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=24">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=25">
   <!-- Wide screens only; a phone never applies it. -->
-  <link rel="stylesheet" href="/assets/nou/laptop.css?v=14" media="(min-width:1024px)">
+  <link rel="stylesheet" href="/assets/nou/laptop.css?v=15" media="(min-width:1024px)">
   <link rel="stylesheet" href="/assets/nou/inel.css?v=12">
   <!-- The commands and the data come from the same script as the main page. -->
   <!-- Before app.js, so the ring hears the first data. -->
   <script src="/assets/nou/inel.js?v=6" defer></script>
   <script src="/assets/nou/sold-inel.js?v=5" defer></script>
   <script src="/assets/nou/fire.js?v=1" defer></script>
-  <script src="/assets/nou/pupitru.js?v=1" defer></script>
+  <script src="/assets/nou/pupitru.js?v=2" defer></script>
   <script src="/assets/nou/boti.js?v=5" defer></script>
   <script src="/assets/nou/reguli.js?v=1" defer></script>
+  <script src="/assets/nou/cursa.js?v=1" defer></script>
   <script src="/assets/js/app.js?v=pas7-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
   <script src="/assets/nou/buton.js?v=1" defer></script>
@@ -81,6 +82,24 @@
     </section>
 
     <section class="page" data-page="meciuri" aria-label="Meciuri" hidden>
+      <div class="race" id="race">
+        <canvas id="raceCanvas" aria-hidden="true"></canvas>
+        <div class="race-head"><h2>Cursa</h2><span id="raceCount"></span></div>
+        <div id="raceLive" hidden>
+          <div class="lead" id="raceLead">
+            <div class="lead-side"><i class="crest is-big" id="leadHomeCrest" aria-hidden="true"></i><strong id="leadHome"></strong></div>
+            <div class="lead-ring" id="leadRing"><small id="leadMinute"></small><b id="leadScore"></b><span id="leadPrice"></span><em id="leadSays"></em></div>
+            <div class="lead-side"><i class="crest is-big" id="leadAwayCrest" aria-hidden="true"></i><strong id="leadAway"></strong></div>
+            <p id="leadFacts"></p><p id="leadAbout"></p>
+          </div>
+          <p class="race-alone" id="raceAlone" hidden>Botul așteaptă încă un meci bun, ca să aibă ce compara.</p>
+          <div class="lanes" id="raceLanes"></div>
+          <p class="race-hint" id="raceHint" hidden>Firul e mai lung cu cât atacă mai mult în ultimele 10 minute</p>
+        </div>
+        <div class="clock" id="raceClock" hidden><div class="clock-ring" id="clockRing"><small id="clockTop"></small><b id="clockTime"></b><span id="clockUnder"></span></div></div>
+        <div class="soon-list" id="raceNext" hidden></div>
+      </div>
+      <!-- The full cards, for wide screens; on a phone the race takes their place. app.js fills them, the first tab reads them. -->
       <button id="nextMatchToggle" type="button" hidden></button><span id="selectedMatchCount" hidden></span>
       <div class="best" id="bestHead" hidden><span>Cele mai bune șase din Alese</span><b id="bestCount"></b></div>
       <div class="days" id="matchDays" role="group" aria-label="Ziua" hidden></div>

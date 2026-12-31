@@ -49,6 +49,7 @@ from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import COMPARE_AT_LEAST, LiveTradingEngine, LiveTradingPreflightError
 from .score_feed import ScoreFeed
+from .upcoming import UpcomingMatches
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
 
 SYNTHETIC_PAPER_ENABLED = os.getenv("ALOHABOT_SYNTHETIC_PAPER_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
@@ -582,12 +583,16 @@ TELEGRAM.set_update_callback(broadcast_market_update)
 TELEGRAM.balance_reader = read_wallet_total
 
 
+UPCOMING = UpcomingMatches()  # only for the "Cursa" page; nothing is bought from it
+
+
 def dashboard_snapshot() -> dict:
     now = utc_now()
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
     data["updated_at_local"] = local_timestamp(now)
     attach_quotes(data, now)
+    data["upcoming"] = UPCOMING.current(now)
     try:
         data["next_choice"] = next_choice(
             [item for item in DB.eligible_selected_matches() if SCORE_FEED.blocker(item) is None],
@@ -774,6 +779,10 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
                 )
 
         await asyncio.to_thread(record_ingest_heartbeat)
+        try:
+            UPCOMING.put(payload.get("upcoming"))
+        except Exception:  # only shown: never worth refusing the live matches for
+            LOGGER.exception("Could not read the upcoming matches")
         if counts["inserted"] > 0:
             inserted_matches = [
                 item for item in normalized

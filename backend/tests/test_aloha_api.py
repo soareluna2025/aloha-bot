@@ -57,6 +57,18 @@ class AlohaIngestionApiTests(unittest.TestCase):
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
 
+    def test_what_comes_next_is_only_shown(self):
+        headers = {"Authorization": "Bearer test-only-secret"}
+        kickoff = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+        body = {"schema_version": "1.0", "generated_at_utc": "2026-12-31T05:00:00Z", "matches": [], "upcoming": [
+            {"id": "77", "home": {"name": "Al Kholood", "logo": None}, "away": {"name": "Al-Hazm", "logo": None}, "kickoff_utc": kickoff}]}
+        self.assertEqual(self.client.post("/api/v1/integration/aloha/matches", json=body, headers=headers).status_code, 200)
+        shown = self.client.get("/api/v1/dashboard").json()
+        self.assertEqual([item["id"] for item in shown["upcoming"]], ["77"])
+        self.assertEqual(shown["selected_matches"], [])
+        with DB.connection() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM selected_matches").fetchone()[0], 0)
+
     def test_old_and_new_alohascan_are_both_accepted_but_only_the_new_data_can_buy(self):
         """An old AlohaScan sends the average only: its matches are taken, but never bought by the old rule."""
         from backend.app.main import LIVE_ENGINE
