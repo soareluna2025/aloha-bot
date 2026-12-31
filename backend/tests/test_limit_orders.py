@@ -776,7 +776,7 @@ class CompareTests(LimitFlowTests):
         await self.scan(engine)
         self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.post_calls], [("1001", "0.81"), ("1001", "0.84")])
 
-    async def test_a_refused_buy_is_tried_again_alone(self):
+    async def test_a_refused_buy_waits_for_a_second_match(self):
         engine = self.start()
         self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 9, "2001": 5})
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.80")
@@ -791,7 +791,25 @@ class CompareTests(LimitFlowTests):
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97")
         engine._rejected_buys[("A", "1001")] = (1, self.now - timedelta(seconds=31))
         await self.again(engine)
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(engine._rejected_buys[("A", "1001")][0], 1)  # waiting spends no attempt
+        # A second good match is back, even a better one: the refused match is bought, once.
+        with self.db.connection() as conn:
+            conn.execute("""UPDATE selected_matches SET payload_json=json_set(payload_json,'$.action.last10',12)
+                            WHERE source_match_id='2001'""")
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.80")
+        await self.again(engine)
         self.assertEqual([c["asset_id"] for c in self.sdk.post_calls], ["1001"])
+
+    async def test_a_refused_buy_that_no_longer_passes_spends_its_attempts(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.0, "2001": 3.9, "2002": 3.1}, {"1001": 9, "2001": 5, "2002": 4})
+        engine._rejected_buys[("A", "1001")] = (2, self.now - timedelta(seconds=31))
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.97", m2001="0.80", m2002="0.80")
+        await self.scan(engine)
+        self.assertEqual((self.sdk.post_calls, engine._rejected_buys[("A", "1001")][0]), ([], 3))
+        await self.again(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.post_calls], ["2001"])
 
 
 # The flows of one match run once, in LimitFlowTests; here only the tests above.

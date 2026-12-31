@@ -132,6 +132,17 @@ class MatchEligibilityTests(unittest.TestCase):
         self.assertEqual(corrected["state"], "disqualified")
         self.assertEqual(corrected["reason"], "red_card")
 
+    def test_an_unreadable_score_or_minute_only_pauses_the_match(self):
+        for wrong in ({"score": {"home": None, "away": 0}}, {"score": {"home": "x", "away": 0}}, {"minute": "x"}):
+            with self.subTest(wrong=wrong):
+                paused = advance_eligibility(dict(self.match, **wrong), None, "2026-12-15T10:00:00Z")
+                self.assertEqual(paused["state"], "disqualified")
+                self.assertEqual(advance_eligibility(self.match, paused, "2026-12-15T10:00:02Z")["state"], "eligible")
+                goal = dict(self.match, score={"home": 1, "away": 0})
+                self.assertEqual(advance_eligibility(goal, paused, "2026-12-15T10:00:02Z")["state"], "goal_pending")
+                red = dict(self.match, cards={"home_red": 1, "away_red": 0})
+                self.assertEqual(advance_eligibility(red, paused, "2026-12-15T10:00:02Z")["reason"], "red_card")
+
 
 if __name__ == "__main__":
     unittest.main()

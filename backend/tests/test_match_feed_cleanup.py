@@ -48,3 +48,28 @@ class MatchFeedCleanupTests(unittest.TestCase):
                        VALUES (?,?,'m','c','a',?)""", (match_id, match_id, old))
         self.assertEqual(self.db.prune_match_feed("2026-12-10T00:00:00Z"), 1)
         self.assertEqual(self.left(), [("open", old)])
+
+    def test_finished_matches_leave_the_list_unless_money_is_on_them(self):
+        old, new, cut = "2026-12-01T10:00:00Z", "2026-12-01T23:00:00Z", "2026-12-01T12:00:00Z"
+        with self.db.connection() as conn:
+            for order, (match_id, short, stamp) in enumerate((
+                    ("done", "FT", old), ("called_off", "CANC", old), ("fresh", "FT", new), ("live", "2H", old), ("bet", "FT", old))):
+                conn.execute("""INSERT INTO selected_matches(source_match_id,selection_order,payload_json,
+                                source_updated_at_utc,received_at_utc) VALUES (?,?,?,?,?)""",
+                             (match_id, order, '{"status_short":"%s"}' % short, stamp, stamp))
+                conn.execute("INSERT INTO match_eligibility(source_match_id,state,updated_at_utc) VALUES (?,'eligible',?)", (match_id, stamp))
+            for match_id, status in (("bet", "open"), ("done", "closed")):
+                conn.execute("""INSERT INTO positions(id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc)
+                                VALUES (?,?,'A vs B','m',?,?,?)""", (match_id, match_id, status, old, old))
+
+        def listed(table):
+            with self.db.connection() as conn:
+                return {row[0] for row in conn.execute(f"SELECT source_match_id FROM {table}")}
+
+        self.assertEqual(self.db.prune_finished_matches(cut, new), 2)
+        for table in ("selected_matches", "match_eligibility"):
+            self.assertEqual(listed(table), {"fresh", "live", "bet"})
+        self.assertEqual(listed("positions"), {"bet", "done"})
+        with self.db.connection() as conn:
+            conn.execute("UPDATE positions SET status='closed'")
+        self.assertEqual(self.db.prune_finished_matches(cut, new), 1)

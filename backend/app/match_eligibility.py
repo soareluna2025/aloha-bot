@@ -7,6 +7,8 @@ GOAL_CONFIRMATION_SECONDS = 300
 DEFAULT_MAX_MATCH_MINUTE = 70
 FINISHED_STATUSES = {"ft", "aet", "pen", "full_time", "finished", "cancelled", "canceled", "abandoned"}
 FINISHED_SHORTS = {"FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"}
+# One unreadable score or minute keeps the match out only until AlohaScan sends good data again.
+UNREADABLE_REASONS = {"invalid_score", "invalid_match_minute"}
 
 
 def _parse_utc(value: str | None) -> datetime | None:
@@ -87,6 +89,8 @@ def advance_eligibility(
     previous = previous or {}
     previous_state = str(previous.get("state") or "eligible")
     previous_reason = previous.get("reason")
+    if previous_state == "disqualified" and previous_reason in UNREADABLE_REASONS:
+        previous_state, previous_reason = "eligible", None  # judged again from this snapshot alone
     now = _parse_utc(now_utc) or datetime.now(timezone.utc)
 
     status = str(match.get("status") or "").casefold().replace("-", "_")

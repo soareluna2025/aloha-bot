@@ -12,7 +12,7 @@ from typing import Any, Iterator
 
 from . import bots, notifications, telegram_texts
 from .entry_choice import entry_rank, last_points
-from .match_eligibility import advance_eligibility, match_minute, within_selection_window
+from .match_eligibility import FINISHED_SHORTS, FINISHED_STATUSES, advance_eligibility, match_minute, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
 
@@ -1386,6 +1386,25 @@ class Database:
                            WHERE p.status IN ('pending_entry','open','partially_filled','closing'))
                        LIMIT ?)""", (before_utc, limit),
             ).rowcount
+
+    def prune_finished_matches(self, before_utc: str, now_utc: str) -> int:
+        """Take finished matches off the list; one with shares or an order stays. Bets and their history are other tables."""
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            gone = []
+            for row in conn.execute(
+                    "SELECT source_match_id,payload_json FROM selected_matches WHERE received_at_utc<?", (before_utc,)).fetchall():
+                match = json.loads(row["payload_json"])
+                finished = (str(match.get("status") or "").casefold().replace("-", "_") in FINISHED_STATUSES
+                            or str(match.get("status_short") or "").upper() in FINISHED_SHORTS)
+                if finished and not self._match_is_held(conn, str(row["source_match_id"])):
+                    gone.append((row["source_match_id"],))
+            conn.executemany("DELETE FROM selected_matches WHERE source_match_id=?", gone)
+            conn.executemany("DELETE FROM match_eligibility WHERE source_match_id=?", gone)
+            if gone:
+                conn.execute("INSERT INTO audit_log(event_type, detail, created_at_utc) VALUES (?,?,?)",
+                             ("finished_matches_removed", str(len(gone)), now_utc))
+        return len(gone)
 
     def live_open_matches(self) -> list[dict[str, Any]]:
         """Return persisted source snapshots for live positions, even after queue removal."""

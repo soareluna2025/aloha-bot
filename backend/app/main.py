@@ -95,6 +95,7 @@ ALOHA_HEARTBEAT_CHECK_SECONDS = 10
 LOGIN_GUARD = login_guard.LoginGuard()
 MATCH_FEED_KEEP_DAYS = 7
 MATCH_FEED_CLEANUP_SECONDS = 60 * 60
+FINISHED_MATCH_KEEP_HOURS = 12
 
 
 def utc_now() -> datetime:
@@ -391,9 +392,11 @@ async def monitor_synthetic_paper() -> None:
 
 
 async def clean_match_feed() -> None:
-    """Drop old match history every hour; the live match list is a separate table."""
+    """Every hour: finished matches leave the list, old match history is dropped."""
     while True:
         try:
+            now = utc_now()
+            await asyncio.to_thread(DB.prune_finished_matches, iso_utc(now - timedelta(hours=FINISHED_MATCH_KEEP_HOURS)), iso_utc(now))
             cutoff = iso_utc(utc_now() - timedelta(days=MATCH_FEED_KEEP_DAYS))
             while await asyncio.to_thread(DB.prune_match_feed, cutoff):
                 await asyncio.sleep(0.1)

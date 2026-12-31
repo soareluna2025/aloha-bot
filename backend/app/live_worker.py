@@ -1044,9 +1044,9 @@ class LiveTradingEngine:
             if moving is not None and moving not in ids:
                 self._moving_buys.pop(bot["id"])
                 moving = None
-            if held or moving:
-                ids = {held or moving}
-            else:
+            if moving:
+                ids = {moving}
+            else:  # a refused BUY is tried again on its own match, but the others are judged with it
                 ids -= {match_id for bot_id, match_id in returning.items() if bot_id != bot["id"] and match_id}
             looks.append((bot, held, moving, ids))
         # Judge every match on AlohaScan data first: only those that pass cost a Polymarket read.
@@ -1213,8 +1213,10 @@ class LiveTradingEngine:
             passed.append((match, market, plan, used))
         if too_small and len(passed) < COMPARE_AT_LEAST <= len(passed) + too_small:
             self._tell_stake_problem(bot, "minimum", available)
-        # Moving an order and trying a refused one again are not a new choice: they need no second match.
-        if passed and held is None and moving is None and len(passed) < COMPARE_AT_LEAST:
+        if held is not None and not any(str(item[0].get("source_match_id") or "") == held for item in passed):
+            return False  # its attempt is already spent above
+        # Moving an order is not a new choice: it needs no second match. A refused BUY does need one.
+        if passed and moving is None and len(passed) < COMPARE_AT_LEAST:
             alone = str(passed[0][0].get("source_match_id") or "")
             self.last_entry_decisions[alone].update(eligible=False, reason="waiting_for_second_match")
             if alone != self._alone:
@@ -1223,6 +1225,8 @@ class LiveTradingEngine:
             return False
         if passed:
             self._alone = None
+        if held is not None:
+            passed = [item for item in passed if str(item[0].get("source_match_id") or "") == held]
         for match, market, plan, used in passed:
             if self._bot_state() != "running":
                 return True
