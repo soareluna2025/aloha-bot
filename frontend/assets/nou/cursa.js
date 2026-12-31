@@ -34,6 +34,8 @@
     image.addEventListener("load", () => { if (node.dataset.key === key) { node.replaceChildren(image); node.classList.add("has-logo"); } });
     image.src = logo;
   }
+  // A very long word is written smaller instead of being cut.
+  const name = side => element("strong", nameOf(side).split(/[\s-]+/).some(word => word.length > 12) ? "is-long" : "", nameOf(side));
   const nameOf = side => String(side && typeof side === "object" ? side.name || "?" : side || "?");
 
   let rules = { buy: 87, first: 15, last: 75 }, choice = "", live = [], next = null, openId = "", drawn = "";
@@ -167,12 +169,20 @@
     shown.forEach(day => {
       const own = days.get(day), compared = own.some((item, index) => own.some((other, place) => place > index && meets(item, other)));
       nodes.push(element("h3", "", racing ? "Urmează" + (first === today ? "" : " " + title(first).toLowerCase()) : title(day) + (own.length > 1 ? ": " + count(own.length, "meci", "meciuri") : "")));
-      (racing ? own.slice(0, 3) : own).forEach(item => {
-        const at = Date.parse(item.kickoff_utc), row = element("div", "soon"), pair = element("span", "soon-pair"), text = element("span", "soon-text"), home = crest("is-mid"), away = crest("is-mid");
-        const others = own.filter(other => other !== item && meets(item, other)).length;
-        setCrest(home, item.home); setCrest(away, item.away); pair.append(home, away);
-        text.append(element("strong", "", nameOf(item.home) + " – " + nameOf(item.away)), element("small", "", at <= now ? "a început, intră la minutul " + rules.first : racing ? String(item.competition || "") : others ? "se compară cu încă " + others : "singur la ora lui"));
-        row.append(element("b", "soon-time", hour(at)), pair, text); nodes.push(row);
+      // One panel per hour; in it each team stands next to its own crest, home on the left, away on the right.
+      const hours = new Map();
+      (racing ? own.slice(0, 3) : own).forEach(item => { const at = Date.parse(item.kickoff_utc); hours.set(at, (hours.get(at) || []).concat(item)); });
+      hours.forEach((group, at) => {
+        const panel = element("div", "slot"), top = element("div", "slot-top"), together = own.filter(other => meets(group[0], other)).length;
+        top.append(element("b", "", hour(at)), element("span", "", at <= now ? "a început, intră la minutul " + rules.first : together > 1 ? together + " de comparat" : "singur"));
+        panel.append(top);
+        group.forEach(item => {
+          const row = element("div", "duel"), home = element("span", "duel-side is-home"), away = element("span", "duel-side"), homeCrest = crest("is-mid"), awayCrest = crest("is-mid");
+          setCrest(homeCrest, item.home); setCrest(awayCrest, item.away);
+          home.append(name(item.home), homeCrest); away.append(awayCrest, name(item.away));
+          row.append(home, element("i", "", "–"), away); panel.append(row);
+        });
+        nodes.push(panel);
       });
       // The bot buys only when it has at least two live matches to compare.
       if (racing || compared) return;
