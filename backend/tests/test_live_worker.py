@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.app.db import Database
 from backend.app.live_worker import LiveTradingEngine, LiveTradingPreflightError
@@ -90,6 +91,9 @@ class FakeTelegram:
 
 class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        one = patch("backend.app.live_worker.COMPARE_AT_LEAST", 1)   # one match from BUY to the end
+        one.start()
+        self.addCleanup(one.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "live-worker.sqlite3")
         self.db.initialize()

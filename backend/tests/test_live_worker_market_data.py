@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.app.db import Database
 from backend.app.live_worker import LiveTradingEngine
@@ -53,6 +54,10 @@ class FakeMarketStream:
 
 class WorkerMarketDataTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Most tests follow one match from BUY to the end; the comparison has its own tests (CompareTests).
+        one = patch("backend.app.live_worker.COMPARE_AT_LEAST", 1)
+        one.start()
+        self.addCleanup(one.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "w.sqlite3")
         self.db.initialize()

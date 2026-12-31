@@ -63,9 +63,9 @@ def entry_rank(match: dict[str, Any]) -> tuple[int, int, Decimal, int]:
 
 def next_choice(
     matches: list[dict[str, Any]], quotes: dict[str, dict[str, Any]], settings: dict[str, Any],
-    price_margin: Decimal, now: datetime,
+    price_margin: Decimal, now: datetime, compare_at_least: int = 1,
 ) -> str | None:
-    """The match the bot would buy now if it were free; None when no match passes every rule.
+    """The match the bot would buy now if it were free; None when too few matches pass every rule.
 
     Display only. ``quotes`` are the dashboard prices; the LIVE worker checks its own again.
     """
@@ -82,4 +82,4 @@ def next_choice(
         # "market_data_missing" = every rule of the match itself is met
         if decision.reason == "market_data_missing" and action_blocker(match) is None:
             passed.append((entry_rank(match), source_id))
-    return min(passed, key=lambda item: item[0])[1] if passed else None
+    return min(passed, key=lambda item: item[0])[1] if len(passed) >= max(1, compare_at_least) else None

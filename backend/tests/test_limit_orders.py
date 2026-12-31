@@ -713,6 +713,92 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.rows("SELECT status FROM positions"), [{"status": status}])
 
 
+class CompareTests(LimitFlowTests):
+    """A BUY needs at least two matches that pass every rule at the same moment."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        two = patch("backend.app.live_worker.COMPARE_AT_LEAST", 2)
+        two.start()
+        self.addCleanup(two.stop)
+
+    async def again(self, engine):
+        engine._last_entry_scan_at = None
+        await self.cycle(engine)
+
+    async def test_one_good_match_waits_and_the_first_of_two_is_bought(self):
+        engine = self.start()
+        with self.assertLogs("uvicorn.error", "INFO") as journal:
+            for _ in range(4):
+                await self.scan(engine)
+        self.assertEqual(self.sdk.post_calls, [])
+        self.assertEqual(engine.last_entry_decisions["1001"]["reason"], "waiting_for_second_match")
+        self.assertEqual(sum("asteapta al doilea meci" in line for line in journal.output), 1)
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 9, "2001": 5})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.80")
+        await self.scan(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["1001"])
+        self.assertEqual({key: (item["reason"], item["last10"]) for key, item in self.choices().items()},
+                         {"1001": ("chosen", 9), "2001": ("fewer_points_last_10_minutes", 5)})
+
+    async def test_the_second_match_must_pass_every_rule_with_a_fresh_price(self):
+        import json
+        engine = self.start()
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 9, "2001": 5})
+        good = self.markets(m1001="0.80", m2001="0.80").results
+        for second in ({**good["2001"], **self.NO_PRICE}, {**good["2001"], "quote_confirmed_at_utc": "2026-01-01T00:00:00Z"},
+                       self.markets(m2001="0.97").results["2001"], {"status": "not_matched", "reason": "event_not_found"}):
+            engine.market_data_factory = lambda sdk: FakeMarketData({"1001": good["1001"], "2001": second})
+            await self.again(engine)
+        engine.market_data_factory = lambda sdk: FakeMarketData(good)
+        with self.db.connection() as conn:
+            saved = conn.execute("SELECT payload_json FROM selected_matches WHERE source_match_id='2001'").fetchone()[0]
+            for change in ({"minute": 14}, {"minute": 80}, {"score": {"home": 1, "away": 0}}, {"cards": {"home_red": 1, "away_red": 0}},
+                           {"action": {"last10": 0, "played": 20}}, {"action": {"last10": None, "played": 8}}):
+                conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='2001'", (json.dumps({**json.loads(saved), **change}),))
+                conn.commit()
+                await self.again(engine)
+            conn.execute("UPDATE selected_matches SET payload_json=? WHERE source_match_id='2001'", (saved,))
+        self.assertEqual(self.sdk.post_calls, [])
+        await self.again(engine)   # the same match, whole again: now there is a choice
+        self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["1001"])
+
+    async def test_moving_an_order_needs_no_second_match(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 9, "2001": 5})
+        self.ask = "0.80"
+        engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80" if self.ask == "0.80" else "0.97")
+        await self.scan(engine)
+        self.sdk.asks, self.ask = ["0.83"], "0.83"
+        await self.scan(engine)
+        self.cancelled()
+        await self.scan(engine)
+        self.assertEqual([(c["asset_id"], c["price"]) for c in self.sdk.post_calls], [("1001", "0.81"), ("1001", "0.84")])
+
+    async def test_a_refused_buy_is_tried_again_alone(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": 9, "2001": 5})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.80")
+        really = self.sdk.post_order
+
+        async def reject(signed):
+            return {"ok": False, "code": "rejected", "message": "no"}
+
+        self.sdk.post_order = reject
+        await self.scan(engine)
+        self.sdk.post_order = really
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97")
+        engine._rejected_buys["1001"] = (1, self.now - timedelta(seconds=31))
+        await self.again(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.post_calls], ["1001"])
+
+
+# The flows of one match run once, in LimitFlowTests; here only the tests above.
+for _name in [name for name in dir(LimitFlowTests) if name.startswith("test_")]:
+    if _name not in CompareTests.__dict__:
+        setattr(CompareTests, _name, None)
+
+
 class LimitPlanningTests(unittest.TestCase):
     settings = {"max_buy_price_cents_x100": 9000, "stake_mode": "fixed",
                 "stake_amount_usdc": 10, "exclude_minute": 70, "min_minute": 15}

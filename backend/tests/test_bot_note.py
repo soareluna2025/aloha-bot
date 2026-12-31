@@ -20,6 +20,12 @@ class BotNoteTests(unittest.TestCase):
             "START blocat: nu sunt bani în cont.")
         self.assertEqual(note(state="stopped"), "")
 
+    def test_the_match_that_waits_for_a_second_one_is_named(self):
+        matches = [{"source_match_id": key, "home": {"name": key}, "away": {"name": "B"}, "action": {"last10": points, "played": 20}} for key, points in (("1", 9), ("2", 5))]
+        self.assertEqual(note(matches=matches, decisions={"1": {"reason": "entry_price_above_configured_limit"}, "2": {"reason": "waiting_for_second_match"}}),
+                         "2 – B: așteaptă al doilea meci (verificate 2 meciuri).")
+        self.assertEqual(note(matches=matches, decisions={"1": {"reason": "no_action_now"}}), "1 – B: fără acțiune acum.")
+
     def test_running_explains_why_it_waits(self):
         self.assertEqual(note(decisions={"1": {"reason": "match_not_live"}}), "A – B: așteaptă să înceapă.")
         self.assertEqual(note(orders=[{"side": "BUY", "status": "submitted"}]),

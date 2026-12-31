@@ -30,6 +30,7 @@ _REASONS = {
     "action_missing": "nu are statistici live",
     "action_collecting": "se adună date pentru ultimele 10 minute",
     "no_action_now": "fără acțiune acum",
+    "waiting_for_second_match": "așteaptă al doilea meci",
     "match_data_stale_or_unsynchronized": "Aloha nu a trimis date noi",
     "fee_schedule_unknown": "comisionul pieței nu poate fi verificat",
     "entry_price_above_configured_limit": "prețul este prea sus față de BUY",
@@ -95,6 +96,8 @@ def bot_note(
         if entry is None:
             return 3
         reason = str(entry.get("reason") or "")
+        if reason == "waiting_for_second_match":
+            return -1
         if reason in ("match_not_live",):
             return 2
         return 1 if reason in ("score_not_0_0", "red_card_present", "minute_limit_reached", "minute_too_early",

@@ -78,6 +78,8 @@ _PRICE_MISSING = {"market_quote_not_websocket_valid", "market_quote_stale_or_uns
                   "full_order_book_depth_missing", "ask_depth_missing"}
 # A rejected BUY is retried on the same match this many times in total before moving on.
 REJECTED_BUY_ATTEMPTS = 3
+# A BUY is a choice: this many matches must pass every rule, the fresh price included, at the same moment.
+COMPARE_AT_LEAST = 2
 
 
 def _utc_now() -> datetime:
@@ -208,6 +210,8 @@ class LiveTradingEngine:
         self._price_waits: dict[str, datetime] = {}
         # The match whose BUY is being moved to the new market price: it is bought first, without a pause.
         self._moving_buy: str | None = None
+        # The only match that passed every rule while a second one is waited for (written down once).
+        self._alone: str | None = None
         # exchange order id -> last cancel reason written down (a cancel can take several tries)
         self._cancel_reasons: dict[str, str] = {}
 
@@ -1027,9 +1031,8 @@ class LiveTradingEngine:
         now_text = _iso(now)
         matches.sort(key=entry_rank)
         may_wait = self.execution_enabled
+        passed: list[tuple[dict[str, Any], dict[str, Any], Any, int]] = []  # best first
         for match in matches:
-            if self._bot_state() != "running":
-                return
             source_id = str(match.get("source_match_id") or "")
             used = self._rejected_buys.get(source_id, (0, now))[0]
             if used >= REJECTED_BUY_ATTEMPTS:
@@ -1048,7 +1051,7 @@ class LiveTradingEngine:
                     "at_utc": now_text,
                 }
                 # Its market is known but could not be read just now: that is a missing price too.
-                if may_wait and str((market or {}).get("reason") or "").startswith("market_data_unavailable"):
+                if may_wait and not passed and str((market or {}).get("reason") or "").startswith("market_data_unavailable"):
                     if self._waits_for_price(source_id, None, None, now):
                         return
                     may_wait = False
@@ -1073,7 +1076,7 @@ class LiveTradingEngine:
                 "at_utc": now_text,
             }
             if not plan.decision.eligible:
-                if may_wait and str(plan.decision.reason) in _PRICE_MISSING:
+                if may_wait and not passed and str(plan.decision.reason) in _PRICE_MISSING:
                     if self._waits_for_price(source_id, market, plan.price, now):
                         return
                     may_wait = False  # one wait per purchase: the next one is judged as it is
@@ -1086,6 +1089,21 @@ class LiveTradingEngine:
                 self.last_entry_decisions[source_id]["reason"] = "execution_disabled_dry_run"
                 # Dry run: record a decision for every eligible match, not only the first one.
                 continue
+            passed.append((match, market, plan, used))
+        # Moving an order and trying a refused one again are not a new choice: they need no second match.
+        if passed and held is None and moving is None and len(passed) < COMPARE_AT_LEAST:
+            alone = str(passed[0][0].get("source_match_id") or "")
+            self.last_entry_decisions[alone].update(eligible=False, reason="waiting_for_second_match")
+            if alone != self._alone:
+                self._alone = alone
+                JOURNAL.info("LIVE BUY: asteapta al doilea meci, doar %s trece toate regulile", alone)
+            return
+        if passed:
+            self._alone = None
+        for match, market, plan, used in passed:
+            if self._bot_state() != "running":
+                return
+            source_id = str(match.get("source_match_id") or "")
             if source_id == moving:
                 self._moving_buy = None
                 self._last_attempt.pop("buy:" + source_id, None)

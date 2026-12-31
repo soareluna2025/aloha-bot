@@ -65,6 +65,12 @@ class NextChoiceTests(unittest.TestCase):
         self.assertIsNone(next_choice([match(1, 9, **pause)], {"1": {"quoted": True, "best_ask": "0.80", "source": "websocket"}},
                                       {**SETTINGS, "exclude_minute": 45}, Decimal("0.01"), NOW))
 
+    def test_with_a_single_good_match_nothing_is_next_yet(self):
+        quotes = {key: {"quoted": True, "best_ask": "0.80", "source": "websocket"} for key in "12"}
+        args = (quotes, SETTINGS, Decimal("0.01"), NOW, 2)
+        self.assertIsNone(next_choice([match(1, 9), match(2, 0)], *args))
+        self.assertEqual(next_choice([match(1, 9), match(2, 1)], *args), "1")
+
     def test_nothing_is_coloured_when_nothing_can_be_bought(self):
         self.assertIsNone(choose([]))
         self.assertIsNone(choose([match(1, 9, minute=60)]))

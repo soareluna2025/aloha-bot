@@ -47,7 +47,7 @@ from .live_trading import LIMIT_BUY_TRIGGER_OFFSET
 from . import control_messages, login_guard, notifications, team_links, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
-from .live_worker import LiveTradingEngine, LiveTradingPreflightError
+from .live_worker import COMPARE_AT_LEAST, LiveTradingEngine, LiveTradingPreflightError
 from .score_feed import ScoreFeed
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
 
@@ -593,7 +593,7 @@ def dashboard_snapshot() -> dict:
             [item for item in DB.eligible_selected_matches() if SCORE_FEED.blocker(item) is None],
             {str(item.get("source_match_id")): item.get("market_quote") or {}
              for item in data.get("selected_matches") or []},
-            DB.get_bot_settings(), LIMIT_BUY_TRIGGER_OFFSET, now)
+            DB.get_bot_settings(), LIMIT_BUY_TRIGGER_OFFSET, now, COMPARE_AT_LEAST)
     except Exception:  # only a colour on the screen: never worth losing the dashboard for
         LOGGER.exception("Could not work out the next choice")
         data["next_choice"] = None
