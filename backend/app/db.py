@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import notifications, telegram_texts
+from . import bots, notifications, telegram_texts
 from .entry_choice import entry_rank, last_points
 from .match_eligibility import advance_eligibility, match_minute, within_selection_window
 
@@ -285,6 +285,7 @@ class Database:
             if "adjusted_shares" not in position_columns:
                 # Shares that left the wallet without a trade the bot could read.
                 conn.execute("ALTER TABLE live_position_metadata ADD COLUMN adjusted_shares TEXT NOT NULL DEFAULT '0'")
+            bots.prepare(conn)
             conn.execute("PRAGMA user_version = 11")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             conn.execute(
