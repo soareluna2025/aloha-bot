@@ -66,7 +66,7 @@ class DashboardConnectivityTests(unittest.TestCase):
             "connection": {"status": "connected", "authenticated": True},
             "safety": {"real_order_execution_enabled": False},
         }
-        base = {"connectivity": {"aloha_api": {}}}
+        base = {"connectivity": {"aloha_api": {}}, "bot_settings": {"min_sell_price_cents_x100": 9900}}
         with (
             patch.object(main_module.DB, "dashboard", return_value=base),
             patch.object(main_module, "polymarket_account_status", return_value=account),

@@ -219,7 +219,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
         from backend.app import main as main_module
 
         # Fresh objects per call, like the real ones: the app also builds snapshots in the background.
-        base = {"connectivity": {"aloha_api": {}}}
+        base = {"connectivity": {"aloha_api": {}}, "bot_settings": {"min_sell_price_cents_x100": 9900}}
         bot = {"state": "stopped", "can_start": True, "can_stop": False}
         account = {"safety": {"real_order_execution_enabled": False}}
         with (
@@ -240,7 +240,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
     def test_dashboard_snapshot_excludes_public_market_projection(self):
         from backend.app import main as main_module
 
-        base = {"connectivity": {"aloha_api": {}}}
+        base = {"connectivity": {"aloha_api": {}}, "bot_settings": {"min_sell_price_cents_x100": 9900}}
         account = {"safety": {"real_order_execution_enabled": False}}
         with (
             patch.object(main_module.DB, "dashboard", side_effect=lambda: copy.deepcopy(base)),

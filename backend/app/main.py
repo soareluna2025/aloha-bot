@@ -44,7 +44,7 @@ from .market_prices import (
 from .bot_note import bot_note
 from .entry_choice import next_choice
 from .live_trading import LIMIT_BUY_TRIGGER_OFFSET
-from . import control_messages, login_guard, notifications, team_links, withdrawal
+from . import bots, bots_screen, control_messages, login_guard, notifications, team_links, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
 from .live_worker import COMPARE_AT_LEAST, LiveTradingEngine, LiveTradingPreflightError
@@ -70,8 +70,9 @@ LIVE_ENGINE = LiveTradingEngine(
     DB, None, TELEGRAM, execution_enabled=_real_order_execution_configured(),
     score_blocker=SCORE_FEED.blocker,
 )
+BOTS_MONEY = bots.Account()
 HEALTH_MONITOR = HealthMonitor(
-    DB, account_status=polymarket_account_status,
+    DB, money=BOTS_MONEY, account_status=polymarket_account_status,
     polymarket_status=lambda: polymarket_connectivity_status(polymarket_account_status()),
     prices_status=market_prices_connectivity_status,
     stream_connected=stream_connected,
@@ -81,7 +82,6 @@ LIVE_START_IN_PROGRESS = False
 LIVE_START_CANCEL_REQUESTED = False
 START_REFUSALS = {
     "polymarket_collateral_empty": "START refuzat: nu sunt bani în cont.",
-    "polymarket_fixed_stake_unfunded": "START refuzat: soldul este sub STAKE.",
     "polymarket_untracked_open_orders": "START refuzat: ai în Polymarket ordine puse de mână.",
     "polymarket_untracked_positions": "START refuzat: ai în Polymarket poziții deschise de mână.",
     "polymarket_trading_approvals_missing": "START refuzat: lipsesc aprobările de tranzacționare.",
@@ -632,15 +632,23 @@ def dashboard_snapshot() -> dict:
             "match_name": item.get("match_name"),
             "price": (item.get("request_json") or {}).get("price"),
             "size": (item.get("request_json") or {}).get("size"),
+            "bot": item.get("bot_name"),
         }
         for item in orders
     ]
+    data.update(bots_screen.screen(
+        DB, account_status, BOTS_MONEY, now, running=bot_status.get("state") == "running",
+        blocker=LIVE_ENGINE.wallet_blocker, unfilled_since=LIVE_ENGINE._unfilled_since,
+        bet_matches=data.get("bet_matches") or [],
+        sell_cents=int(data["bot_settings"]["min_sell_price_cents_x100"]) / 100,
+        lone=any(item.get("reason") == "waiting_for_second_match" for item in bot_status["entry_decisions"].values())))
     bot_status["note"] = bot_note(
         state=str(bot_status.get("state") or "stopped"), blockers=bot_status.get("start_blockers") or [],
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
         matches=data.get("selected_matches") or [], orders=orders,
-        has_position=bool(DB.live_open_positions()), wallet_blocker=LIVE_ENGINE.wallet_blocker,
-        bet=data.get("bet_match"),
+        bots=data["bots"],
+        wallet_blocker="bots_money_short" if data["split"]["short"] else
+        None if LIVE_ENGINE.wallet_blocker == "bots_money_short" else LIVE_ENGINE.wallet_blocker,
     )
     data["bot"] = bot_status
     data["paper"] = PAPER.status()
@@ -1006,6 +1014,60 @@ def update_bot_price_settings(payload: dict) -> dict:
         max_buy_price_cents_x100=buy_x100,
         min_sell_price_cents_x100=sell_x100,
     )
+
+
+def _bots_change(change: Any, *args: Any) -> None:
+    try:
+        change(DB, *args)
+    except bots.BotError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+async def _bots_answer() -> dict:
+    LIVE_ENGINE.wake()  # a bot switched off gives up its waiting BUY at once
+    data = await asyncio.to_thread(dashboard_snapshot)
+    await sockets.request_dashboard_update()
+    return {"bots": data["bots"], "split": data["split"]}
+
+
+@app.put("/api/v1/bots/{bot_id}", dependencies=[Depends(require_api_token)])
+async def change_bot(bot_id: str, payload: dict) -> dict:
+    """Its switch or its stake."""
+    now = iso_utc(utc_now())
+    if set(payload) == {"enabled"}:
+        await asyncio.to_thread(_bots_change, bots.set_enabled, bot_id, payload["enabled"], now)
+    elif "stake_mode" in payload and set(payload) <= {"stake_mode", "stake_amount_usdc"}:
+        await asyncio.to_thread(_bots_change, bots.set_stake, bot_id, payload["stake_mode"],
+                                payload.get("stake_amount_usdc"), now)
+    else:
+        raise HTTPException(status_code=422, detail="Trimite butonul sau miza botului.")
+    return await _bots_answer()
+
+
+@app.post("/api/v1/bots/{bot_id}/money", dependencies=[Depends(require_api_token)])
+async def move_bot_money(bot_id: str, payload: dict) -> dict:
+    """Give a bot unallocated money or take back its free money. Bookkeeping only: nothing moves on Polymarket."""
+    def change() -> None:
+        giving = payload.get("direction") == "give"
+        if not giving and payload.get("direction") != "take":
+            raise bots.BotError("Alege Adaugă sau Ia.")
+        amount = bots.parse_amount(payload.get("amount"))
+        if giving:
+            if withdrawal.in_progress(DB, utc_now()):
+                raise bots.BotError("O retragere este în curs. Dă bani după ce se termină.")
+            account = polymarket_account_status()
+            with DB.connection() as conn:
+                BOTS_MONEY.observe(conn, ((account.get("account_data") or {}).get("balance") or {}).get("total"),
+                                   (account.get("connection") or {}).get("checked_at_utc"))
+            if BOTS_MONEY.settling:
+                raise bots.BotError("Se înregistrează o mișcare de bani. Încearcă din nou în câteva secunde.")
+        bots.move_money(DB, bot_id, amount if giving else -amount, BOTS_MONEY.base, iso_utc(utc_now()))
+
+    try:
+        await asyncio.to_thread(change)
+    except bots.BotError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return await _bots_answer()
 
 
 @app.put("/api/v1/withdrawal", dependencies=[Depends(require_api_token)])
