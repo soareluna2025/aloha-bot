@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from backend.app.live_trading import plan_live_entry
+from backend.app.live_trading import plan_limit_entry
 from backend.app.paper import evaluate_entry_candidate
 from backend.app.private_market_data import (
     PrivateMarketData,
@@ -365,10 +365,10 @@ class PlannerContractTests(unittest.TestCase):
         result = run(service(FakeClient()).resolve_market(match(), [event()]))
         decision = evaluate_entry_candidate(match(), result, NOW)
         self.assertTrue(decision.eligible, decision.reason)
-        plan = plan_live_entry(
-            match(), result,
-            {"stake_mode": "fixed", "stake_amount_usdc": 100, "max_buy_price_cents_x100": 8500},
-            Decimal("500"), result["fee_info"], NOW,
+        plan = plan_limit_entry(
+            {**match(), "lambda_total": 3.1}, result,
+            {"stake_mode": "fixed", "stake_amount_usdc": 100, "buy_steps_x100": [8500] * 6, "exclude_minute": 70, "min_minute": 15},
+            Decimal("500"), NOW,
         )
         self.assertTrue(plan.decision.eligible)
         self.assertEqual(plan.asset_id, "tok-over")

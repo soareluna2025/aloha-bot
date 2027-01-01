@@ -123,7 +123,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
 
     def test_all_requested_http_routes_reject_missing_authentication(self):
         requests = (
-            ("put", "/api/v1/bot/settings", {"json": {"max_buy_price_cents": 85}}),
+            ("put", "/api/v1/bot/settings", {"json": {"buy_steps": [80, 84, 88, 92, 94, 96]}}),
             ("post", "/api/v1/bot/start", {}),
             ("post", "/api/v1/bot/stop", {}),
             ("get", "/api/v1/polymarket/account/status", {}),
@@ -139,7 +139,7 @@ class DashboardApiSecurityTests(unittest.TestCase):
     def test_authenticated_routes_pass_authentication_gate(self):
         response = self.client.put(
             "/api/v1/bot/settings",
-            json={"max_buy_price_cents": 85},
+            json={"buy_steps": [80, 84, 88, 92, 94, 96]},
             headers=AUTH_HEADERS,
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -166,23 +166,23 @@ class DashboardApiSecurityTests(unittest.TestCase):
         response = self.client.put(
             "/api/v1/bot/settings",
             json={
-                "max_buy_price_cents_exact": "85.12",
+                "buy_steps": ["80", "84", "85.12", "92", "94", "96"],
                 "min_sell_price_cents_exact": "99.12",
             },
             headers=AUTH_HEADERS,
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["max_buy_price_cents_exact"], "85.12")
+        self.assertEqual(response.json()["buy_steps_x100"][2], 8512)
         self.assertEqual(response.json()["min_sell_price_cents_exact"], "99.12")
         saved = self.client.get("/api/v1/bot/settings", headers=AUTH_HEADERS)
         self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(saved.json()["max_buy_price_cents_x100"], 8512)
+        self.assertEqual(saved.json()["buy_steps_x100"], [8000, 8400, 8512, 9200, 9400, 9600])
         self.assertEqual(saved.json()["min_sell_price_cents_x100"], 9912)
 
     def test_precise_price_endpoint_rejects_out_of_range_or_more_than_two_decimals(self):
         for payload in (
-            {"max_buy_price_cents_exact": "95.01"},
-            {"max_buy_price_cents_exact": "85.123"},
+            {"buy_steps": [80, 84, 88, 92, 94, "98.01"]},
+            {"buy_steps": [80, 84, "85.123", 92, 94, 96]},
             {"min_sell_price_cents_exact": "79.99"},
             {"min_sell_price_cents_exact": "99.999"},
         ):

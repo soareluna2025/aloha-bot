@@ -25,11 +25,12 @@ class BotNoteTests(unittest.TestCase):
             "START blocat: nu sunt bani în cont.")
         self.assertEqual(note(state="stopped"), "")
 
-    def test_the_match_that_waits_for_a_second_one_is_named(self):
-        matches = [{"source_match_id": key, "home": {"name": key}, "away": {"name": "B"}, "action": {"last10": points, "played": 20}} for key, points in (("1", 9), ("2", 5))]
-        self.assertEqual(note(matches=matches, decisions={"1": {"reason": "entry_price_above_configured_limit"}, "2": {"reason": "waiting_for_second_match"}}),
-                         "2 – B: așteaptă al doilea meci, cel mult 60 de secunde (verificate 2 meciuri).")
-        self.assertEqual(note(matches=matches, decisions={"1": {"reason": "no_action_now"}}), "1 – B: fără acțiune acum.")
+    def test_the_match_with_the_highest_lambda_is_named_with_its_reason(self):
+        matches = [{"source_match_id": key, "home": {"name": key}, "away": {"name": "B"}, "lambda_total": value}
+                   for key, value in (("1", 2.6), ("2", 3.8))]
+        self.assertEqual(note(matches=matches, decisions={key: {"reason": "entry_price_above_configured_limit"} for key in "12"}),
+                         "2 – B: încă prea scump pentru λ lui (verificate 2 meciuri).")
+        self.assertEqual(note(matches=matches, decisions={"1": {"reason": "lambda_missing"}}), "1 – B: AlohaScan nu a trimis λ.")
 
     def test_running_explains_why_it_waits(self):
         self.assertEqual(note(decisions={"1": {"reason": "match_not_live"}}), "A – B: așteaptă să înceapă.")

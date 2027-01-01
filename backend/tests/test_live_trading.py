@@ -6,13 +6,11 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from backend.app.live_trading import (
-    build_fak_buy_arguments,
     build_fak_sell_arguments,
     collateral_usdc_from_base_units,
     is_trade_for_order,
     parse_account_trade,
     parse_order_response,
-    plan_live_entry,
     resolve_stake_budget,
     resolve_sell_minimum_price,
 )
@@ -70,64 +68,6 @@ class LiveTradingPlanningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collateral_usdc_from_base_units(True)
 
-    def test_live_entry_cutoff_is_sixty_minutes(self):
-        settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
-        fee = {"supported": True, "rate": "0", "exponent": "1"}
-        self.assertTrue(plan_live_entry(match(59), market(), settings, Decimal("20"), fee, NOW).decision.eligible)
-        rejected = plan_live_entry(match(60), market(), settings, Decimal("20"), fee, NOW)
-        self.assertFalse(rejected.decision.eligible)
-        self.assertEqual(rejected.decision.reason, "minute_limit_reached")
-
-    def test_fak_entry_accepts_partial_depth_but_keeps_full_stake_cap(self):
-        settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 90}
-        fee = {"supported": True, "rate": "0", "exponent": "1"}
-        plan = plan_live_entry(match(), market("0.87"), settings, Decimal("20"), fee, NOW)
-        self.assertTrue(plan.decision.eligible)
-        self.assertEqual(plan.max_price, Decimal("0.90"))
-        shallow = plan_live_entry(match(), market("0.87", "1"), settings, Decimal("20"), fee, NOW)
-        self.assertTrue(shallow.decision.eligible)
-        self.assertEqual(shallow.bankroll_budget, Decimal("10"))
-        self.assertEqual(shallow.gross_order_amount, Decimal("10"))
-        self.assertEqual(shallow.estimated_total, Decimal("0.87"))
-        args = build_fak_buy_arguments(shallow)
-        self.assertEqual(args["amount"], "10")
-        self.assertEqual(args["max_spend"], "10")
-
-    def test_fak_entry_rejects_when_no_ask_is_within_saved_price_limit(self):
-        settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
-        fee = {"supported": True, "rate": "0", "exponent": "1"}
-        rejected = plan_live_entry(match(), market("0.87", "100"), settings, Decimal("20"), fee, NOW)
-        self.assertFalse(rejected.decision.eligible)
-        self.assertEqual(rejected.decision.reason, "entry_price_above_85_cents")
-
-    def test_missing_authoritative_fee_schedule_fails_closed(self):
-        settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
-        with self.assertRaisesRegex(ValueError, "fee schedule is not verified"):
-            plan_live_entry(match(), market(), settings, Decimal("20"), {"supported": False}, NOW)
-
-    def test_buy_order_is_signed_then_posted_separately_with_fak_and_caps(self):
-        settings = {"stake_mode": "fixed", "stake_amount_usdc": 10, "max_buy_price_cents": 85}
-        fee = {"supported": True, "rate": "0", "exponent": "1"}
-        plan = plan_live_entry(match(), market(), settings, Decimal("20"), fee, NOW)
-        args = build_fak_buy_arguments(plan)
-        self.assertEqual(args["side"], "BUY")
-        self.assertEqual(args["order_type"], "FAK")
-        self.assertEqual(args["max_price"], "0.85")
-        self.assertEqual(args["max_spend"], "10")
-        self.assertEqual(args["asset_id"], "123456789")
-
-    def test_fractional_cent_buy_limit_is_used_in_live_entry_plan(self):
-        settings = {
-            "stake_mode": "fixed", "stake_amount_usdc": 10,
-            "max_buy_price_cents_x100": 8512,
-        }
-        fee = {"supported": True, "rate": "0", "exponent": "1"}
-        plan = plan_live_entry(match(), market("0.8512", tick_size="0.0001"), settings, Decimal("20"), fee, NOW)
-        self.assertTrue(plan.decision.eligible)
-        self.assertEqual(plan.max_price, Decimal("0.8512"))
-        rejected = plan_live_entry(match(), market("0.8513", tick_size="0.0001"), settings, Decimal("20"), fee, NOW)
-        self.assertFalse(rejected.decision.eligible)
-
     def test_sell_floor_respects_market_tick_and_never_rounds_down(self):
         self.assertEqual(
             resolve_sell_minimum_price(Decimal("0.9912"), Decimal("0.001")),
@@ -144,23 +84,6 @@ class LiveTradingPlanningTests(unittest.TestCase):
             resolve_sell_minimum_price(Decimal("0.99"), Decimal("0.01")),
             Decimal("0.99"),
         )
-
-    def test_buy_ceiling_rounds_down_to_market_tick(self):
-        settings = {
-            "stake_mode": "fixed", "stake_amount_usdc": 10,
-            "max_buy_price_cents_x100": 8512,
-        }
-        fee = {"supported": True, "rate": "0", "exponent": "1"}
-        plan = plan_live_entry(
-            match(), market("0.851", tick_size="0.001"),
-            settings, Decimal("20"), fee, NOW,
-        )
-        self.assertEqual(plan.max_price, Decimal("0.851"))
-        rejected = plan_live_entry(
-            match(), market("0.8511", tick_size="0.001"),
-            settings, Decimal("20"), fee, NOW,
-        )
-        self.assertFalse(rejected.decision.eligible)
 
     def test_sell_order_uses_configured_fractional_cent_minimum(self):
         args = build_fak_sell_arguments(

@@ -108,7 +108,7 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         self.path = Path(self.tmp.name) / "bots.sqlite3"
         self.db = Database(self.path)
         self.db.initialize()
-        self.db.update_bot_settings(85, "2026-01-01T00:00:00Z")
+        self.db.update_bot_settings("2026-01-01T00:00:00Z", buy_steps_x100=[8500] * 6)
         self.now = datetime.now(timezone.utc)
         self.telegram, self.engines = FakeTelegram(), []
         with self.db.connection() as conn:
@@ -123,7 +123,7 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
     # ---- the world around the bots ------------------------------------------------------------
 
     def send_list(self, **changes):
-        """AlohaScan sends its list (all matches live, 0-0, best action first)."""
+        """AlohaScan sends its list (all matches live, 0-0, highest lambda first)."""
         stamp = self.stamp()
         with self.db.connection() as conn:
             for order, source_id in enumerate(MATCHES, 1):
@@ -131,7 +131,7 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
                          "home": {"name": f"Home {source_id}"}, "away": {"name": f"Away {source_id}"},
                          "kickoff_utc": stamp, "updated_at_utc": stamp, "status": "live", "status_short": "1H",
                          "minute": 20, "score": {"home": 0, "away": 0}, "cards": {"home_red": 0, "away_red": 0},
-                         "lambda_total": 3, "action": {"last10": 20 - order, "played": 20}, **changes.get("m" + source_id, {})}
+                         "lambda_total": round(4 - order / 10, 1), "action": {"shots_on_target": 1}, **changes.get("m" + source_id, {})}
                 conn.execute("""INSERT INTO selected_matches(source_match_id,selection_order,payload_json,
                                 source_updated_at_utc,received_at_utc) VALUES (?,?,?,?,?)
                                 ON CONFLICT(source_match_id) DO UPDATE SET payload_json=excluded.payload_json""",
@@ -150,7 +150,7 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
 
         def markets(sdk):
             return FakeMarketData({item: {
-                **matched_market(self.stamp(), ask=self.asks.get(item, "0.86")), "market_id": item, "yes_asset_id": item,
+                **matched_market(self.stamp(), ask=self.asks.get(item, "0.85")), "market_id": item, "yes_asset_id": item,
                 "condition_id": "c" + item} for item in MATCHES})
         engine = LiveTradingEngine(db or self.db, None, self.telegram, geoblock_checker=geo, execution_enabled=True,
                                    market_data_factory=markets)
@@ -209,13 +209,12 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         await self.step(engine)
         self.assertEqual(len(self.buys()), before + 1)
         self.sdk.fill(self.order_of(self.buys()[-1]))
-        await self.step(engine)
+        with patch.object(engine, "_bots_in_turn", return_value=[]):  # only booked: the next bot buys at the next step
+            await self.step(engine)
 
     async def three_bets(self, engine):
-        for number in range(3):
+        for _ in range(3):
             await self.buy_and_fill(engine)
-            if number < 2:
-                await self.step(engine, 59)
 
     def screen(self, engine):
         account = {"connection": {"checked_at_utc": self.stamp()},
@@ -225,8 +224,8 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
             self.now += timedelta(seconds=30)
             account["connection"]["checked_at_utc"] = self.stamp()
             data = bots_screen.screen(self.db, account, money, self.now, running=True, blocker=engine.wallet_blocker,
-                                      unfilled_since=engine._unfilled_since, bet_matches=self.db.dashboard()["bet_matches"],
-                                      sell_cents=99, lone=False)
+                                      bet_matches=self.db.dashboard()["bet_matches"],
+                                      sell_cents=99)
         everything = self.sdk.cash + sum((Decimal(item["current_value"]) for item in self.sdk.positions), Decimal("0"))
         shown = sum(item["balance_usdc"] for item in data["bots"]) + data["split"]["unallocated_usdc"] + data["split"]["outside_usdc"]
         self.assertAlmostEqual(shown, float(everything), 4)
@@ -234,10 +233,10 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
 
     # ---- the stories the owner asked for ------------------------------------------------------
 
-    async def test_60_dollars_in_three_give_three_matches_a_minute_apart(self):
+    async def test_60_dollars_in_three_give_three_matches_at_once(self):
         engine = self.account(60, "A", "B", "C", amount="20")
         times = []
-        for _ in range(200):
+        for _ in range(10):
             count = len(self.buys())
             await self.step(engine)
             if len(self.buys()) > count:
@@ -245,22 +244,12 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
                 times.append(self.now)
         self.assertEqual(self.bets(), {"A": "2001", "B": "2002", "C": "2003"})
         self.assertEqual(len(times), 3)
-        self.assertTrue(all((later - before).total_seconds() >= 60 for before, later in zip(times, times[1:])))
+        self.assertLessEqual((times[-1] - times[0]).total_seconds(), 3)   # no pause between two bots
         costs = [Decimal(item["price"]) * Decimal(item["size"]) for item in self.sdk.post_calls if item["side"] == "BUY"]
         self.assertTrue(all(Decimal("19.9") < cost <= 20 for cost in costs), costs)
         data = self.screen(engine)
         self.assertEqual([item["state"] for item in data["bots"]], ["bet"] * 3)
         self.assertEqual([item["bet"]["match"]["source_match_id"] for item in data["bots"]], ["2001", "2002", "2003"])
-
-    async def test_after_a_buy_the_next_one_also_needs_a_new_list(self):
-        engine = self.account(60, "A", "B", amount="20")
-        await self.step(engine)
-        self.sdk.fill("order-1")
-        await self.step(engine, fresh=False)
-        await self.step(engine, 80, fresh=False)      # a minute passed, but AlohaScan sent nothing since
-        self.assertEqual(self.buys(), ["2001"])
-        await self.step(engine)
-        self.assertEqual(self.buys(), ["2001", "2002"])
 
     async def test_a_wins_and_b_loses_and_c_keeps_its_money(self):
         engine = self.account(60, "A", "B", "C", amount="20")
@@ -310,8 +299,7 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         engine = self.account(40, "A", "B", amount="20")
         await self.buy_and_fill(engine)
         await self.step(engine)
-        self.assertEqual([item["side"] for item in self.sdk.open_orders], ["SELL"])
-        await self.step(engine, 60)
+        self.assertEqual([item["side"] for item in self.sdk.open_orders], ["SELL", "BUY"])
         self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
         self.assertIsNone(engine.wallet_blocker)
         self.assertFalse([text for _, text in self.telegram.messages if "BLOCAT" in text])
@@ -350,15 +338,12 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         with self.db.connection() as conn:
             conn.execute("UPDATE live_order_metadata SET submitted_at_utc=?", ((self.now - timedelta(hours=1)).isoformat(),))
         await self.step(engine, 60, passes=2)
-        self.assertEqual(self.bets(), {"B": "2001"})
+        self.assertEqual(self.bets(), {"B": "2002"})
         self.assertEqual(books(self.db), {"A": "20.00", "B": "20.00", "C": "0.00"})
 
-    async def test_a_waiting_order_holds_the_others_a_minute_at_most(self):
+    async def test_a_waiting_order_does_not_hold_the_others(self):
         engine = self.account(40, "A", "B", amount="20")
-        await self.step(engine)
-        await self.step(engine, 30)
-        self.assertEqual(self.bets(), {"A": "2001"})
-        await self.step(engine, 31)
+        await self.step(engine, passes=2)
         self.assertEqual(self.bets(), {"A": "2001", "B": "2002"})
         self.assertEqual(self.sdk.cancel_calls, [])
 
@@ -432,7 +417,6 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         engine = self.account(75, "A", "B", "C", amount="20")
         await self.buy_and_fill(engine)
         await self.step(engine)
-        self.assertEqual([item["side"] for item in self.sdk.open_orders], ["SELL"])
         before = books(self.db)
         with patch.dict("os.environ", {"ALOHABOT_WITHDRAW_ADDRESS_EXODUS": RECIPIENT}):
             withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="4", interval_hours=1), self.now)
@@ -460,7 +444,6 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_an_order_placed_by_hand_blocks(self):
         engine = self.account(60, "A", "B", amount="20")
         await self.buy_and_fill(engine)
-        await self.step(engine)
         self.sdk.open_orders.append({"id": "by-hand", "asset_id": "other", "side": "BUY", "price": "0.5", "size": "10"})
         await self.step(engine, 61)
         self.assertEqual((self.buys(), engine.wallet_blocker), (["2001"], "untracked_open_orders"))
@@ -524,7 +507,7 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_fraction_of_a_cent_missing_makes_the_stake_smaller_and_sends_nothing(self):
         engine = self.account("19.99999", "A", "B", amount="10", mode="fixed", stake=10)
         await self.step(engine, passes=3)
-        self.assertEqual(self.buys(), ["2001"])
+        self.assertEqual(self.buys(), ["2001", "2002"])
         order = self.sdk.post_calls[0]
         self.assertTrue(Decimal("9.9") < Decimal(order["price"]) * Decimal(order["size"]) <= Decimal("9.99"))
         self.assertFalse([item for item in self.telegram.messages if "NU POATE" in str(item)])
@@ -567,44 +550,15 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         await self.step(engine, 0, fresh=False)
         self.assertEqual((engine.wallet_blocker, self.buys()), (None, []))
 
-    async def test_the_match_left_starts_from_zero_when_it_stopped_passing_in_the_pause(self):
-        for broken in ({"m2002": {"action": {"last10": 0, "played": 20}}}, None):   # no action, or too expensive
-            with self.subTest(broken=broken):
-                self.setUp()
-                engine = self.account(60, "A", "B", "C", amount="20")
-                good = {item: "0.99" for item in MATCHES[2:]}
-                self.asks = dict(good)
-                await self.buy_and_fill(engine)
-                self.now += timedelta(seconds=20)
-                self.send_list(**(broken or {}))
-                self.asks = good if broken else {**good, "2002": "0.99"}
-                await self.step(engine, 0, fresh=False)
-                self.asks = good
-                await self.step(engine, 41)
-                await self.step(engine, 40)
-                self.assertEqual(self.buys(), ["2001"])
-                await self.step(engine, 21)
-                self.assertEqual(self.buys(), ["2001", "2002"])
-
-    async def test_the_match_left_by_one_bot_goes_to_the_next_after_60_seconds(self):
+    async def test_a_free_bot_takes_the_best_match_it_can_afford_now(self):
         engine = self.account(60, "A", "B", "C", amount="20")
-        self.asks = {item: "0.99" for item in MATCHES[2:]}    # only two matches have a good price
-        await self.buy_and_fill(engine)
-        await self.step(engine, 30)
-        self.assertEqual(self.buys(), ["2001"])
-        await self.step(engine, 31)
-        self.assertEqual(self.buys(), ["2001", "2002"])       # alone since the first BUY
-
-    async def test_a_new_single_match_waits_its_own_60_seconds(self):
-        engine = self.account(60, "A", "B", amount="20")
-        self.asks = {item: "0.99" for item in MATCHES[2:]}
-        await self.buy_and_fill(engine)
-        self.asks = {item: "0.99" for item in MATCHES if item != "2003"}   # the one left is too expensive now
-        await self.step(engine, 61)
-        await self.step(engine, 40)
-        self.assertEqual(self.buys(), ["2001"])
-        await self.step(engine, 21)
-        self.assertEqual(self.buys(), ["2001", "2003"])
+        self.db.update_bot_settings(self.stamp(), buy_steps_x100=[8000, 8400, 8800, 9200, 9400, 9600])
+        self.asks = {"2001": "0.97", "2002": "0.96", "2003": "0.94", "2004": "0.99", "2005": "0.99", "2006": "0.99"}   # lambda 3.9, 3.8, 3.7, 3.6
+        await self.step(engine, passes=3)
+        self.assertEqual(self.bets(), {"A": "2002", "B": "2003"})   # the best one is too dear, C finds nothing
+        self.asks["2001"] = "0.95"                                  # it came down: bought at once, alone and without a pause
+        await self.step(engine)
+        self.assertEqual(self.bets()["C"], "2001")
 
     async def test_the_fee_stays_inside_the_stake_of_the_bot(self):
         engine = self.account(60, "A", amount="20")

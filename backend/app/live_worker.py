@@ -9,14 +9,13 @@ from typing import Any, Callable
 
 from . import bots, control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
-from .entry_choice import _market_ask, _match_lambda, _number, action_blocker, entry_rank, last_points
+from .entry_choice import _market_ask, entry_rank, shots_on_target
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import SHARE_DUST, find_redeem_transaction, record_outside_sales
 from .live_trading import (
     best_entry_price,
     build_fak_sell_arguments,
     build_limit_arguments,
-    LIMIT_BUY_TRIGGER_OFFSET,
     limit_buy_price,
     plan_limit_entry,
     stake_setting,
@@ -27,6 +26,7 @@ from .live_trading import (
 )
 from .match_eligibility import match_minute, within_selection_window
 from .paper import evaluate_entry_candidate, match_max_age
+from .price_steps import limit_x100, match_lambda
 from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
     fetch_geoblock_state,
@@ -85,16 +85,9 @@ _PRICE_MISSING = {"market_quote_not_websocket_valid", "market_quote_stale_or_uns
                   "full_order_book_depth_missing", "ask_depth_missing"}
 # A rejected BUY is retried on the same match this many times in total before moving on.
 REJECTED_BUY_ATTEMPTS = 3
-# A BUY is a choice: this many matches that pass every rule at the same moment are compared at once.
-COMPARE_AT_LEAST = 2
-# A match that is the only one to pass waits this long for another, then it is bought by itself if it has
-# at least ALONE_MIN_POINTS in its last 10 played minutes; with fewer it goes on waiting.
-ALONE_WAIT_SECONDS = 60
-ALONE_MIN_POINTS = 3
-# Not looked at for longer than this (bot off, no money): the wait starts again. Longer than ORDER_RETRY_SECONDS.
-ALONE_UNSEEN_SECONDS = 45
-# How often the price of the match left by another bot is read in the pause between two bots.
-LEFT_OVER_PRICE_SECONDS = 5
+# A match whose live price is above its step is read from Polymarket in full only this often: the price stream
+# tells at once when it comes down, and only then is everything about it read again before the BUY.
+FULL_READ_SECONDS = 15
 # How often a reason that blocks the buying is read again while there is no match to buy.
 WALLET_RECHECK_SECONDS = 30
 
@@ -238,13 +231,8 @@ class LiveTradingEngine:
         self._price_waits: dict[str, datetime] = {}
         # bot id -> the match whose BUY is being moved to the new market price: bought first, without a pause.
         self._moving_buys: dict[str, str] = {}
-        # bot id -> since when its BUY waits unfilled; moving the order does not start the time again.
-        self._unfilled_since: dict[str, datetime] = {}
-        # bot id -> (the only match that passes every rule, alone since, last seen so)
-        self._alone: dict[str, tuple[str, datetime, datetime]] = {}
-        # The one match left when a bot bought the better of two: (match id, time of that BUY).
-        self._left_over: tuple[str, datetime] | None = None
-        self._left_over_price_at: datetime | None = None
+        # match id -> (its market as read in full, when): see FULL_READ_SECONDS
+        self._market_reads: dict[str, tuple[dict[str, Any], datetime]] = {}
         self._last_wallet_check: datetime | None = None
         # exchange order id -> last cancel reason written down (a cancel can take several tries)
         self._cancel_reasons: dict[str, str] = {}
@@ -959,8 +947,6 @@ class LiveTradingEngine:
 
     async def _run_once_locked(self, *, sdk: Any | None = None) -> None:
         state = self._bot_state()
-        if state != "running":
-            self._forget_alone()
         if state != "running" and state != "stopping":
             return
         sdk = sdk or await self._connect_sdk()
@@ -1026,24 +1012,14 @@ class LiveTradingEngine:
         pending = {str(item.get("bot_id")) for item in self.database.live_orders_requiring_reconciliation()}
         with self.database.connection() as conn:
             everyone = bots.listing(conn)
-            waiting = {bot["id"] for bot in everyone if bot["bet"] and not bot["bet"]["bought_at_utc"]}
-            for bot in everyone:
-                bot_id = bot["id"]
-                if not bot["enabled"] or (bot["bet"] and bot_id not in waiting):
-                    self._moving_buys.pop(bot_id, None)
-                if bot_id in waiting:
-                    self._unfilled_since.setdefault(bot_id, _parse(bot["bet"]["created_at_utc"]) or now)
-                elif bot_id not in self._moving_buys:
-                    self._unfilled_since.pop(bot_id, None)
-            gate = bots.next_buy(conn, everyone, self._unfilled_since)
-        open_now = not gate["needs_list"] and (gate["at"] is None or now >= gate["at"])
+        for bot in everyone:
+            if not bot["enabled"] or (bot["bet"] and bot["bet"]["bought_at_utc"]):
+                self._moving_buys.pop(bot["id"], None)
         result = []
         for bot in bots.in_turn(everyone):
             if bot["id"] in pending or bots.waits(bot, now) or not self._has_money(bot, bot["free"]):
                 continue
-            # Moving an order that already waited its turn is not a new purchase.
-            if open_now or bot["id"] in self._moving_buys:
-                result.append(bot)
+            result.append(bot)
         return result
 
     def _has_money(self, bot: dict[str, Any], available: Decimal) -> bool:
@@ -1086,7 +1062,6 @@ class LiveTradingEngine:
             return
         turn = self._bots_in_turn(now)
         if not turn:
-            await self._watch_left_over(sdk, now)
             await self._while_nothing_to_buy(sdk, now)
             return
         matches = [
@@ -1096,7 +1071,6 @@ class LiveTradingEngine:
         # Same order as the dashboard list: earliest kickoff first, then order of arrival.
         matches.sort(key=lambda item: str(item.get("kickoff_utc") or ""))
         if not matches:
-            self._forget_alone()
             await self._while_nothing_to_buy(sdk, now)
             return
         # What each bot looks at: the match of its refused or moved BUY alone, otherwise every match that
@@ -1135,7 +1109,6 @@ class LiveTradingEngine:
                 if source_id == held:
                     self._spend_attempt(bot["id"], source_id, now)
         if not candidates:
-            self._forget_alone()
             for bot, *_rest in looks:
                 self._moving_buys.pop(bot["id"], None)
             await self._while_nothing_to_buy(sdk, now)
@@ -1146,7 +1119,7 @@ class LiveTradingEngine:
         settings = self.database.get_bot_settings()
         # One authenticated read-only client resolves every match; no public endpoint exists.
         try:
-            markets = await self.market_data_factory(sdk).resolve_markets(candidates)
+            markets = await self._read_markets(sdk, candidates, settings, now)
             markets = await self._markets_with_websocket(sdk, markets, now)
         except Exception as exc:
             LOGGER.exception("LIVE market data unavailable: %s", type(exc).__name__)
@@ -1213,35 +1186,36 @@ class LiveTradingEngine:
                 or (now - self._last_wallet_check).total_seconds() >= WALLET_RECHECK_SECONDS):
             await self._wallet_check(sdk, now)
 
-    async def _watch_left_over(self, sdk: Any, now: datetime) -> None:
-        """Between two bots nobody looks at the one match left, yet its 60 seconds run: if it stops passing they end.
+    async def _read_markets(
+        self, sdk: Any, matches: list[dict[str, Any]], settings: dict[str, Any], now: datetime,
+    ) -> dict[str, dict[str, Any]]:
+        """Read every market in full, except those whose live price is above their step and were just read.
 
-        AlohaScan's data every pass, its price every few seconds. A price that is only missing ends nothing.
+        With every live match in the list this keeps a pass short. A match that can be bought is always read again.
         """
-        if self._left_over is None:
-            return
-        source_id = self._left_over[0]
-        match = next((item for item in self.database.eligible_selected_matches()
-                      if str(item.get("source_match_id") or "") == source_id), None)
-        if match is None or not within_selection_window(match, now) or self._match_blocker(match, now) is not None:
-            self._left_over = None
-            return
-        if self._left_over_price_at is not None and (now - self._left_over_price_at).total_seconds() < LEFT_OVER_PRICE_SECONDS:
-            return
-        self._left_over_price_at = now
-        try:
-            markets = await self.market_data_factory(sdk).resolve_markets([match])
-            market = (await self._markets_with_websocket(sdk, markets, now)).get(source_id)
-            if not market or market.get("status") != "matched":
-                return
-            # Judged with plenty of money: here only the market counts.
-            plan = plan_limit_entry(match, market, {**self.database.get_bot_settings(), "stake_mode": "unlimited"},
-                                    Decimal("100"), _utc_now())
-        except Exception as exc:
-            LOGGER.warning("The match left could not be read: %s", type(exc).__name__)
-            return
-        if not plan.decision.eligible and str(plan.decision.reason) not in _PRICE_MISSING:
-            self._left_over = None
+        known, wanted = {}, []
+        for match in matches:
+            source_id = str(match.get("source_match_id") or "")
+            market, at = self._market_reads.get(source_id, ({}, now))
+            if 0 <= (now - at).total_seconds() < FULL_READ_SECONDS and self._live_price_is_above(match, market, settings, now):
+                known[source_id] = market
+            else:
+                wanted.append(match)
+        fresh = await self.market_data_factory(sdk).resolve_markets(wanted) if wanted else {}
+        listed = {str(item.get("source_match_id") or "") for item in matches}
+        self._market_reads = {key: value for key, value in self._market_reads.items() if key in listed}
+        self._market_reads.update({key: (market, now) for key, market in fresh.items()})
+        return {**known, **fresh}
+
+    def _live_price_is_above(
+        self, match: dict[str, Any], market: dict[str, Any], settings: dict[str, Any], now: datetime,
+    ) -> bool:
+        asset, limit = str(market.get("yes_asset_id") or ""), limit_x100(settings, match)
+        if market.get("status") != "matched" or limit is None or asset not in self._market_stream_assets:
+            return False
+        live = self._market_stream_state.snapshot(asset, _utc_now())
+        ask = _market_ask(live)
+        return live.get("quote_valid") is True and ask is not None and ask * 10000 > limit
 
     async def _read_wallet(self, sdk: Any) -> tuple[Any, Any, Any]:
         async def money_then_orders() -> tuple[Any, Any]:
@@ -1261,32 +1235,6 @@ class LiveTradingEngine:
         with self.database.connection() as conn:
             on_the_way = sum(bots.reserved(conn, (str(item["id"]) for item in pending)).values(), Decimal("0"))
             return cash + on_the_way - bots.total_free(conn)
-
-    def _forget_alone(self, bot_id: str | None = None) -> None:
-        """The only match no longer passes: its next wait starts from zero."""
-        if bot_id is None:
-            self._alone.clear()
-        else:
-            self._alone.pop(bot_id, None)
-        self._left_over = None
-
-    def _alone_blocker(self, bot: dict[str, Any], match: dict[str, Any], now: datetime) -> str | None:
-        """Why the only match that passes every rule is not bought yet; None = this bot may buy it by itself."""
-        source_id = str(match.get("source_match_id") or "")
-        entry = self._alone.get(bot["id"])
-        if entry is None or entry[0] != source_id:
-            entry = None
-            if self._left_over is not None and self._left_over[0] == source_id:
-                # It waits since the other match was bought; the pause between two bots is part of that wait.
-                bought_at = self._left_over[1]
-                entry = (source_id, bought_at, bought_at + timedelta(seconds=bots.BUY_GAP_SECONDS))
-        if entry is None or (now - entry[2]).total_seconds() > ALONE_UNSEEN_SECONDS:
-            entry = (source_id, now, now)
-            JOURNAL.info("LIVE BUY: %s asteapta al doilea meci, doar %s trece toate regulile", bot["name"], source_id)
-        self._alone[bot["id"]] = (source_id, entry[1], now)
-        if (now - entry[1]).total_seconds() < ALONE_WAIT_SECONDS:
-            return "waiting_for_second_match"
-        return None if (last_points(match) or 0) >= ALONE_MIN_POINTS else "alone_without_enough_action"
 
     async def _buy_for(
         self, sdk: Any, bot: dict[str, Any], matches: list[dict[str, Any]], markets: dict[str, Any],
@@ -1356,22 +1304,10 @@ class LiveTradingEngine:
                 # Dry run: record a decision for every eligible match, not only the first one.
                 continue
             passed.append((match, market, plan, used))
-        if not passed:
-            self._forget_alone(bot_id)
-        if too_small and len(passed) < COMPARE_AT_LEAST:
+        if too_small and not passed:
             self._tell_stake_problem(bot, "minimum", available)
         if held is not None and not any(str(item[0].get("source_match_id") or "") == held for item in passed):
             return False  # its attempt is already spent above
-        # Moving an order is not a new choice: it needs no second match. A refused BUY is one.
-        if passed and moving is None and len(passed) < COMPARE_AT_LEAST:
-            reason = self._alone_blocker(bot, passed[0][0], now)
-            if reason is not None:
-                self.last_entry_decisions[str(passed[0][0].get("source_match_id") or "")].update(
-                    eligible=False, reason=reason)
-                return False
-        elif passed:
-            self._alone.pop(bot_id, None)
-        passed_ids = [str(item[0].get("source_match_id") or "") for item in passed]
         if held is not None:
             passed = [item for item in passed if str(item[0].get("source_match_id") or "") == held]
         for match, market, plan, used in passed:
@@ -1388,7 +1324,7 @@ class LiveTradingEngine:
             if self._bot_state() != "running":
                 return True
             arguments = build_limit_arguments(
-                plan.asset_id, "BUY", plan.price, plan.size, post_only=plan.post_only)
+                plan.asset_id, "BUY", plan.price, plan.size, post_only=False)
             market_id = str(market.get("market_id") or "")
             condition_id = str(market.get("condition_id") or "")
             asset_id = str(market.get("yes_asset_id") or "")
@@ -1426,10 +1362,6 @@ class LiveTradingEngine:
                     self._rejected_buys[(bot_id, source_id)] = (used + 1, now)
                 else:
                     self._rejected_buys.pop((bot_id, source_id), None)
-                    if moving is None:
-                        self._forget_alone()
-                        others = [item for item in passed_ids if item != source_id]
-                        self._left_over = (others[0], now) if len(others) == 1 else None
                     if bot["alert"]:
                         bots.note_alert(self.database, bot_id, None)
             self._record_choice(match, matches, markets, settings, available, now, now_text, bot["name"])
@@ -1451,7 +1383,7 @@ class LiveTradingEngine:
             details = []
             for match in matches:
                 source_id = str(match.get("source_match_id") or "")
-                market, ask, value = markets.get(source_id), _market_ask(markets.get(source_id)), _match_lambda(match)
+                market, ask, value = markets.get(source_id), _market_ask(markets.get(source_id)), match_lambda(match)
                 rank = entry_rank(match)
                 if source_id == chosen_id:
                     reason = "chosen"
@@ -1466,13 +1398,13 @@ class LiveTradingEngine:
                     except Exception as exc:
                         reason = "entry_plan_" + type(exc).__name__
                     if reason == "eligible":
-                        reason = ("fewer_points_last_10_minutes" if rank[0] != best[0]
-                                  else "same_points_older_match" if rank[1] != best[1]
-                                  else "same_points_lower_lambda" if rank[2] != best[2]
-                                  else "same_points_and_lambda_not_first")
+                        reason = ("lower_lambda" if rank[0] != best[0]
+                                  else "same_lambda_fewer_shots_on_target" if rank[1] != best[1]
+                                  else "same_lambda_older_match" if rank[2] != best[2]
+                                  else "same_lambda_not_first")
                 details.append({
                     "bot": bot_name, "match": _match_name(match), "source_match_id": source_id, "reason": reason,
-                    "last10": last_points(match), "played": _number(match, "played"),
+                    "shots_on_target": shots_on_target(match), "limit_x100": limit_x100(settings, match),
                     "lambda": str(value) if value is not None else None,
                     "ask": str(ask) if ask is not None else None, "minute": match.get("minute"),
                     "chosen_match_id": chosen_id,
@@ -1492,7 +1424,7 @@ class LiveTradingEngine:
     ) -> bool:
         """True while the best match gets its few seconds to show a fresh price again."""
         ask = _market_ask(market)  # the last price read, even when the live one is missing
-        if ask is not None and limit is not None and ask > limit + LIMIT_BUY_TRIGGER_OFFSET:
+        if ask is not None and limit is not None and ask > limit:
             return False  # too expensive is not a missing price
         since = self._price_waits.get(source_id)
         if since is None or (now - since).total_seconds() >= PRICE_WAIT_AGAIN_SECONDS:
@@ -1508,7 +1440,7 @@ class LiveTradingEngine:
             min_live_minute=int(settings["min_minute"]))
         if decision.reason != "market_data_missing":
             return decision.reason
-        return self.score_blocker(match) or action_blocker(match)
+        return self.score_blocker(match) or ("lambda_missing" if match_lambda(match) is None else None)
 
     def _may_attempt(self, key: str, now: datetime) -> bool:
         previous = self._last_attempt.get(key)
@@ -1550,18 +1482,22 @@ class LiveTradingEngine:
     async def _buy_settings_mismatch(
         self, sdk: Any, order: dict[str, Any], now: datetime, bot: dict[str, Any] | None,
     ) -> str | None:
-        """Why a resting BUY no longer fits the sliders or the market; None keeps it.
+        """Why a resting BUY no longer fits the settings or the market; None keeps it.
 
-        A price below the slider is a better one and never a reason by itself. An unfilled order that
-        the market left behind is moved up ("price_moved_up"), still at or under the slider.
+        An unfilled order that the market left behind is moved up ("price_moved_up"), still at or under the
+        price of its lambda. Once the market is above that price the order goes out ("market_above_step"):
+        the bot must be free for the next match it can afford.
         """
         settings = self.database.get_bot_settings()
         if bot is not None:
             settings = bots.stake_settings(settings, bot)
         request = order.get("request_json") or {}
         price = Decimal(str(request.get("price") or "0"))
-        # Never leave a bid above the slider, not even the unfilled rest of a partial fill.
-        if price > Decimal(int(settings["max_buy_price_cents_x100"])) / Decimal("10000"):
+        match = next((item for item in self.database.selected_matches()
+                      if str(item.get("source_match_id")) == str(order.get("match_id") or "")), {})
+        # Never leave a bid above the owner's price, not even the unfilled rest of a partial fill.
+        limit = limit_x100(settings, match)
+        if limit is None or price * 10000 > limit:
             return "price_above_slider"
         if str(order.get("status")) == "partially_filled":
             return None  # there is one BUY per match: its rest stays in the market
@@ -1573,11 +1509,13 @@ class LiveTradingEngine:
             if book["depth_valid"] is not True:
                 return None
             tick, ask = Decimal(book["tick_size"]), Decimal(book["best_ask"])
-            wanted = best_entry_price(limit_buy_price(settings, tick), ask, tick)
+            wanted = best_entry_price(limit_buy_price(settings, match, tick), ask, tick)
         except Exception:
             LOGGER.exception("Could not compare the resting BUY with the market")
             return None
-        return "price_moved_up" if wanted is not None and ask > price and wanted > price else None
+        if wanted is None:
+            return "market_above_step"
+        return "price_moved_up" if ask > price and wanted > price else None
 
     def _note_cancel(self, order: dict[str, Any], reason: str) -> None:
         """Write why an order is cancelled to the journal and the audit log, once per reason."""

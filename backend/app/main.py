@@ -44,11 +44,11 @@ from .market_prices import (
 )
 from .bot_note import bot_note
 from .entry_choice import next_choice
-from .live_trading import LIMIT_BUY_TRIGGER_OFFSET
+from . import price_steps
 from . import bots, bots_screen, control_messages, login_guard, notifications, team_links, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
 from .bot_control import bot_dashboard_status, polymarket_account_readiness
-from .live_worker import COMPARE_AT_LEAST, LiveTradingEngine, LiveTradingPreflightError
+from .live_worker import LiveTradingEngine, LiveTradingPreflightError
 from .score_feed import ScoreFeed
 from .upcoming import UpcomingMatches
 from .api_auth import (SESSION_COOKIE_NAME, api_token_configured, api_token_is_valid, create_dashboard_session, dashboard_password_is_valid, dashboard_session_is_valid, require_api_token, revoke_dashboard_session)
@@ -588,7 +588,6 @@ TELEGRAM.set_update_callback(broadcast_market_update)
 TELEGRAM.balance_reader = read_wallet_total
 
 
-ALONE_REASONS = ("waiting_for_second_match", "alone_without_enough_action")
 UPCOMING = UpcomingMatches()  # only for the "Cursa" page; nothing is bought from it
 
 
@@ -599,15 +598,13 @@ def dashboard_snapshot() -> dict:
     data["updated_at_local"] = now.astimezone(owner_zone()).strftime("%d.%m.%Y, %H:%M:%S")
     attach_quotes(data, now)
     data["upcoming"] = UPCOMING.current(now)
-    can_be_bought: set[str] = set()
     try:
         eligible = [item for item in DB.eligible_selected_matches() if SCORE_FEED.blocker(item) is None]
-        can_be_bought = {str(item.get("source_match_id")) for item in eligible}
         data["next_choice"] = next_choice(
             eligible,
             {str(item.get("source_match_id")): item.get("market_quote") or {}
              for item in data.get("selected_matches") or []},
-            DB.get_bot_settings(), LIMIT_BUY_TRIGGER_OFFSET, now, COMPARE_AT_LEAST)
+            DB.get_bot_settings(), now)
     except Exception:  # only a colour on the screen: never worth losing the dashboard for
         LOGGER.exception("Could not work out the next choice")
         data["next_choice"] = None
@@ -631,8 +628,6 @@ def dashboard_snapshot() -> dict:
     bot_status["execution_enabled"] = LIVE_ENGINE.execution_enabled
     bot_status["entry_decisions"] = {
         key: dict(value) for key, value in list(LIVE_ENGINE.last_entry_decisions.items())
-        # The engine keeps the last word about a match that has left: it waits for nothing any more.
-        if key in can_be_bought or value.get("reason") not in ALONE_REASONS
     }
     if LIVE_START_IN_PROGRESS:
         bot_status["state"] = "starting"
@@ -654,10 +649,9 @@ def dashboard_snapshot() -> dict:
     ]
     data.update(bots_screen.screen(
         DB, account_status, BOTS_MONEY, now, running=bot_status.get("state") == "running",
-        blocker=LIVE_ENGINE.wallet_blocker if bot_status.get("state") == "running" else None, unfilled_since=LIVE_ENGINE._unfilled_since,
+        blocker=LIVE_ENGINE.wallet_blocker if bot_status.get("state") == "running" else None,
         bet_matches=data.get("bet_matches") or [],
-        sell_cents=int(data["bot_settings"]["min_sell_price_cents_x100"]) / 100,
-        lone=any(item.get("reason") in ALONE_REASONS for item in bot_status["entry_decisions"].values())))
+        sell_cents=int(data["bot_settings"]["min_sell_price_cents_x100"]) / 100))
     bot_status["note"] = bot_note(
         state=str(bot_status.get("state") or "stopped"), blockers=bot_status.get("start_blockers") or [],
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
@@ -747,12 +741,17 @@ async def euro_rate() -> dict[str, Any]:
 
 
 def aloha_rules() -> dict:
-    """What AlohaScan needs to choose the six matches: the sliders (first and last minute, BUY, the ask up to which a BUY
-    is tried) and the match with a bet or an order, which stays apart from the six until the money is out."""
+    """What AlohaScan shows and needs: the minutes, the price by lambda, and the matches with a bet or an order.
+
+    AlohaScan chooses nothing by price; an older one still reads "buy_cents" and "max_entry_cents": the highest step,
+    so that it holds no match back.
+    """
     settings = DB.get_bot_settings()
-    buy = int(settings["max_buy_price_cents_x100"]) / 100
-    return {"exclude_minute": int(settings["exclude_minute"]), "min_minute": int(settings["min_minute"]), "buy_cents": buy,
-            "max_entry_cents": buy + float(LIMIT_BUY_TRIGGER_OFFSET * 100),
+    steps = [price / 100 for price in settings["buy_steps_x100"]]
+    return {"exclude_minute": int(settings["exclude_minute"]), "min_minute": int(settings["min_minute"]),
+            "buy_steps": [{"from_lambda": float(low), "cents": cents}
+                          for low, cents in zip((0, *price_steps.BOUNDS), steps)],
+            "buy_cents": max(steps), "max_entry_cents": max(steps), "sends_all": True,
             "sell_cents": int(settings["min_sell_price_cents_x100"]) / 100,  # only for the colours on the history page
             "held_match_ids": DB.held_match_ids()}
 
@@ -830,7 +829,7 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
             "received_at_utc": received_at,
             "matches_received": len(normalized),
             **counts,
-            # AlohaScan chooses its six matches by the owner's own sliders.
+            # AlohaScan keeps to the owner's own minutes and shows his prices.
             **await asyncio.to_thread(aloha_rules),
             **await asyncio.to_thread(aloha_state),
         }
@@ -996,18 +995,16 @@ def update_bot_price_settings(payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Settings payload must be an object.")
     current = DB.get_bot_settings()
-    if "max_buy_price_cents_exact" in payload:
-        buy_x100 = _price_cents_x100(
-            payload["max_buy_price_cents_exact"], field="max_buy_price_cents_exact",
-            minimum=Decimal("60"), maximum=Decimal("95"),
-        )
-    elif "max_buy_price_cents" in payload:
-        buy_x100 = _price_cents_x100(
-            payload["max_buy_price_cents"], field="max_buy_price_cents",
-            minimum=Decimal("60"), maximum=Decimal("95"),
-        )
-    else:
-        buy_x100 = int(current["max_buy_price_cents_x100"])
+    if {"max_buy_price_cents", "max_buy_price_cents_exact"} & payload.keys():
+        # An old page still open: the single price no longer exists, so it must not look as if it were saved.
+        raise HTTPException(status_code=422, detail="Prețul se alege acum după λ. Reîncarcă pagina.")
+    steps = None
+    if "buy_steps" in payload:
+        wanted = payload["buy_steps"]
+        if not isinstance(wanted, list) or len(wanted) != len(price_steps.DEFAULT_X100):
+            raise HTTPException(status_code=422, detail="buy_steps must hold six prices.")
+        steps = [_price_cents_x100(price, field="buy_steps", minimum=Decimal(price_steps.MIN_X100) / 100,
+                                   maximum=Decimal(price_steps.MAX_X100) / 100) for price in wanted]
 
     if "min_sell_price_cents_exact" in payload:
         sell_x100 = _price_cents_x100(
@@ -1041,10 +1038,11 @@ def update_bot_price_settings(payload: dict) -> dict:
         minutes[field] = int(minute)
     if minutes.keys() & payload.keys() and minutes["min_minute"] >= minutes["exclude_minute"]:
         raise HTTPException(status_code=422, detail="„Cumpără de la minutul” trebuie să fie mai mic decât „Până la minutul”.")
+    if (steps or "min_sell_price_cents_exact" in payload) and max(steps or current["buy_steps_x100"]) >= sell_x100:
+        raise HTTPException(status_code=422, detail="Prețul de cumpărare trebuie să fie sub cel de vânzare.")
     return DB.update_bot_settings(
-        buy_x100 // 100, iso_utc(utc_now()), mode, int(amount),
+        iso_utc(utc_now()), stake_mode=mode, stake_amount_usdc=int(amount), buy_steps_x100=steps,
         **{field: value for field, value in minutes.items() if field in payload},
-        max_buy_price_cents_x100=buy_x100,
         min_sell_price_cents_x100=sell_x100,
     )
 

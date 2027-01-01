@@ -44,8 +44,7 @@ def _wallet_values(account: dict[str, Any]) -> dict[str, tuple[Decimal, Decimal 
     return result
 
 
-def _state(bot: dict[str, Any], *, running: bool, blocker: str | None, gate: dict[str, Any], now: datetime,
-           lone: bool) -> tuple[str, str]:
+def _state(bot: dict[str, Any], *, running: bool, blocker: str | None, now: datetime) -> tuple[str, str]:
     """(state, one short line)."""
     if bot["bet"] is not None:
         if not bot["bet"]["bought_at_utc"]:
@@ -63,17 +62,13 @@ def _state(bot: dict[str, Any], *, running: bool, blocker: str | None, gate: dic
         begins = datetime.fromisoformat(bot["run_from_utc"].replace("Z", "+00:00")).astimezone(owner_zone())
         later = begins.date() > now.astimezone(owner_zone()).date()
         return "waiting", f"Pornește {'mâine ' if later else ''}la {begins:%H:%M}"
-    if gate["at"] is not None and now < gate["at"]:
-        return "waiting", "Compară meciurile"  # the screen adds the seconds left
-    if gate["needs_list"]:
-        return "waiting", "Așteaptă lista nouă de la AlohaScan"
-    return "free", "Așteaptă al doilea meci" if lone else "Compară meciurile"
+    return "free", "Caută cel mai bun meci"
 
 
 def screen(
     database: Any, account: dict[str, Any], money: bots.Account, now: datetime, *,
-    running: bool, blocker: str | None, unfilled_since: dict[str, datetime], bet_matches: list[dict[str, Any]],
-    sell_cents: float, lone: bool,
+    running: bool, blocker: str | None, bet_matches: list[dict[str, Any]],
+    sell_cents: float,
 ) -> dict[str, Any]:
     """{"bots": [...], "split": {...}}: sum of the balances + unallocated = the whole account."""
     data = account.get("account_data") or {}
@@ -83,7 +78,6 @@ def screen(
         listed = bots.listing(conn)
         money.observe(conn, cash, (account.get("connection") or {}).get("checked_at_utc"))
         left = money.unallocated(conn)
-        gate = bots.next_buy(conn, listed, dict(unfilled_since))
     # Money that left the account: known as soon as the reading is believed, not after the Telegram message.
     short = left is not None and not money.settling and left < -bots.TOLERANCE
     if short:
@@ -104,7 +98,7 @@ def screen(
             view = {"match": match, "name": bet["match_name"], "shares": float(shares), "cost_usdc": _money(bet["cost"]),
                     "value_usdc": _money(in_bet), "now_cents": round(float(price * 100), 2) if price is not None else None,
                     "bought_cents": (match or {}).get("bought_cents"), "sell_cents": sell_cents}
-        state, note = _state(bot, running=running, blocker=blocker, gate=gate, now=now, lone=lone)
+        state, note = _state(bot, running=running, blocker=blocker, now=now)
         result.append({
             "id": bot["id"], "name": bot["name"], "enabled": bot["enabled"], "state": state, "note": note,
             "stake_mode": bot["stake_mode"], "stake_amount_usdc": int(bot["stake_amount_usdc"]),
@@ -118,5 +112,4 @@ def screen(
     return {"bots": result, "split": {
         # What can be given, and what lies in bets that no bot placed.
         "unallocated_usdc": _money(left), "outside_usdc": _money(outside), "short": short,
-        "settling": money.settling, "next_buy_at_utc": gate["at"].isoformat() if gate["at"] else None,
-        "needs_list": gate["needs_list"]}}
+        "settling": money.settling}}

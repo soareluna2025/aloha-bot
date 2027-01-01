@@ -11,27 +11,14 @@ from typing import Any, Literal
 
 from .paper import (
     EntryDecision,
-    PaperFill,
     evaluate_entry_candidate,
     polymarket_fee_calculator,
 )
+from .price_steps import limit_x100
 
-LIVE_MAX_ENTRY_MINUTE = 60
 LIVE_MAX_QUOTE_AGE_SECONDS = 15
 LIVE_TAKE_PROFIT_PRICE = Decimal("0.99")
 USDC_BASE_UNITS = Decimal("1000000")
-
-
-@dataclass(frozen=True)
-class LiveEntryPlan:
-    decision: EntryDecision
-    stake_mode: str
-    bankroll_budget: Decimal
-    gross_order_amount: Decimal
-    estimated_fees: Decimal
-    estimated_total: Decimal
-    max_price: Decimal
-    asset_id: str
 
 
 @dataclass(frozen=True)
@@ -90,141 +77,7 @@ def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -
     raise ValueError("unknown stake mode")
 
 
-def simulate_fak_buy_budget(
-    budget: Decimal,
-    asks: list[dict[str, Any]],
-    fee_calculator: Any,
-    max_price: Decimal,
-) -> PaperFill:
-    """Estimate a FAK BUY: consume available depth up to the budget and allow partial fills."""
-    if not budget.is_finite() or budget <= 0:
-        return PaperFill(False, "available_balance_must_be_positive")
-    if fee_calculator is None:
-        return PaperFill(False, "fee_model_unverified")
-    levels: list[tuple[Decimal, Decimal]] = []
-    try:
-        for level in asks:
-            price, size = _decimal(level.get("price")), _decimal(level.get("size"))
-            if price is None or size is None or price <= 0 or price > 1 or size <= 0:
-                return PaperFill(False, "order_book_level_invalid")
-            levels.append((price, size))
-    except (AttributeError, TypeError):
-        return PaperFill(False, "order_book_invalid")
-    levels.sort(key=lambda item: item[0])
-
-    remaining = budget
-    gross = Decimal("0")
-    fees = Decimal("0")
-    fills: list[dict[str, Decimal]] = []
-    share_unit = Decimal("0.000001")
-    dust_limit = Decimal("0.00001")
-
-    for price, size in levels:
-        if remaining <= dust_limit or price > max_price:
-            break
-        max_units = int((min(size, remaining / price) / share_unit).to_integral_value(rounding=ROUND_DOWN))
-        low, high, best = 0, max_units, 0
-        while low <= high:
-            mid = (low + high) // 2
-            quantity = share_unit * mid
-            try:
-                fee = _decimal(fee_calculator(price, quantity))
-            except Exception:
-                return PaperFill(False, "fee_calculation_failed")
-            if fee is None or fee < 0:
-                return PaperFill(False, "fee_calculation_invalid")
-            if price * quantity + fee <= remaining:
-                best, low = mid, mid + 1
-            else:
-                high = mid - 1
-        if best == 0:
-            continue
-        quantity = share_unit * best
-        fee = _decimal(fee_calculator(price, quantity))
-        if fee is None or fee < 0:
-            return PaperFill(False, "fee_calculation_invalid")
-        fills.append({"price": price, "shares": quantity, "fee": fee})
-        gross += price * quantity
-        fees += fee
-        remaining -= price * quantity + fee
-
-    if not fills:
-        return PaperFill(False, "fak_no_fill_available")
-    return PaperFill(True, "fak_fillable", tuple(fills), gross, fees, gross + fees)
-
-
-def plan_live_entry(
-    match: dict[str, Any],
-    market: dict[str, Any] | None,
-    settings: dict[str, Any],
-    available_balance: Decimal,
-    fee_info: dict[str, Any],
-    now: Any = None,
-) -> LiveEntryPlan:
-    """Build a bounded FAK BUY plan; no SDK calls or side effects occur here."""
-    max_price_x100 = settings.get("max_buy_price_cents_x100")
-    if max_price_x100 is None:
-        legacy = settings.get("max_buy_price_cents")
-        if isinstance(legacy, bool) or not isinstance(legacy, int):
-            raise ValueError("max_buy_price_cents must be a valid price")
-        max_price_x100 = legacy * 100
-    if isinstance(max_price_x100, bool) or not isinstance(max_price_x100, int) or not 6000 <= max_price_x100 <= 9500:
-        raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
-    if not isinstance(market, dict):
-        raise ValueError("matched market data is required")
-    configured_max_price = Decimal(max_price_x100) / Decimal("10000")
-    book = market.get("book") if isinstance(market.get("book"), dict) else {}
-    tick_size = _decimal(book.get("tick_size"))
-    if tick_size is None or tick_size <= 0 or tick_size >= 1:
-        raise ValueError("authoritative market tick size is missing or invalid")
-    # BUY ceilings are rounded DOWN to the market's valid price grid; never exceed the saved cap.
-    max_price = (configured_max_price / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
-    if max_price < tick_size:
-        raise ValueError("saved BUY ceiling is below the market minimum tick")
-    decision = evaluate_entry_candidate(
-        match,
-        market,
-        now,
-        max_live_minute=LIVE_MAX_ENTRY_MINUTE,
-        max_entry_price=max_price,
-        max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
-    )
-    if not decision.eligible:
-        return LiveEntryPlan(decision, str(settings.get("stake_mode")), Decimal("0"),
-                             Decimal("0"), Decimal("0"), Decimal("0"), max_price, "")
-    asset_id = str(market.get("yes_asset_id") or "")
-    if not asset_id:
-        raise ValueError("authorized YES asset ID is missing")
-    if not isinstance(fee_info, dict) or fee_info.get("supported") is not True:
-        raise ValueError("authoritative market fee schedule is not verified")
-    rate = _decimal(fee_info.get("rate"))
-    exponent = _decimal(fee_info.get("exponent"))
-    if rate is None or exponent is None or rate < 0 or exponent < 0:
-        raise ValueError("authoritative market fee schedule is invalid")
-    budget = resolve_stake_budget(settings, available_balance)
-    fee_calculator = polymarket_fee_calculator(rate, exponent)
-    fill: PaperFill = simulate_fak_buy_budget(
-        budget,
-        book.get("asks") if isinstance(book.get("asks"), list) else [],
-        fee_calculator,
-        max_price,
-    )
-    if not fill.accepted:
-        rejected = EntryDecision(
-            decision.source_match_id, False, fill.reason,
-            decision.kickoff_utc, decision.fixture_id, decision.best_ask,
-        )
-        return LiveEntryPlan(rejected, str(settings.get("stake_mode")), budget,
-                             Decimal("0"), Decimal("0"), Decimal("0"), max_price, asset_id)
-    return LiveEntryPlan(
-        decision, str(settings.get("stake_mode")), budget,
-        budget, fill.fees, fill.total_amount, max_price, asset_id,
-    )
-
-
-# The resting BUY is placed once the best ask is within this distance above the limit.
-LIMIT_BUY_TRIGGER_OFFSET = Decimal("0.01")
-# A better price (ask at or below the slider) is ordered one cent above the ask, never above the slider:
+# A BUY is ordered one cent above the ask, never above the price of its lambda:
 # it fills at the ask, and a one-cent move while the order travels does not lose it.
 BETTER_PRICE_MARGIN = Decimal("0.01")
 SHARE_STEP = Decimal("0.01")
@@ -236,30 +89,22 @@ class LimitEntryPlan:
     price: Decimal
     size: Decimal
     asset_id: str
-    post_only: bool = True
     cost: Decimal = Decimal("0")  # the most this order can take, fee included
 
 
-def limit_buy_price(settings: dict[str, Any], tick_size: Decimal) -> Decimal:
-    """The buy slider, rounded DOWN to the market price grid."""
-    cents_x100 = settings.get("max_buy_price_cents_x100")
-    if isinstance(cents_x100, bool) or not isinstance(cents_x100, int) or not 6000 <= cents_x100 <= 9500:
-        raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500")
-    configured = Decimal(cents_x100) / Decimal("10000")
-    return (configured / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
+def limit_buy_price(settings: dict[str, Any], match: dict[str, Any], tick_size: Decimal) -> Decimal | None:
+    """The price of this match's lambda step, rounded DOWN to the market price grid; None without a lambda."""
+    limit = limit_x100(settings, match)
+    if limit is None:
+        return None
+    return (Decimal(limit) / Decimal("10000") / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
 
 
 def best_entry_price(limit: Decimal, ask: Decimal, tick: Decimal) -> Decimal | None:
-    """Where a BUY goes when the best ask is ``ask``; ``limit`` is the slider on the market grid.
-
-    None while the market is more than one cent above the slider.
-    """
-    if ask > limit + LIMIT_BUY_TRIGGER_OFFSET:
-        return None
+    """Where a BUY goes when the best ask is ``ask``; None while the market is above ``limit``."""
     if ask > limit:
-        return limit
-    price = min(limit, ask + BETTER_PRICE_MARGIN)
-    return (price / tick).to_integral_value(rounding=ROUND_DOWN) * tick
+        return None
+    return (min(limit, ask + BETTER_PRICE_MARGIN) / tick).to_integral_value(rounding=ROUND_DOWN) * tick
 
 
 def stake_setting(settings: dict[str, Any]) -> str:
@@ -272,11 +117,9 @@ def plan_limit_entry(
     match: dict[str, Any], market: dict[str, Any] | None, settings: dict[str, Any],
     available_balance: Decimal, now: Any = None,
 ) -> LimitEntryPlan:
-    """The BUY for one match, never above the slider price.
+    """The BUY for one match: taken at once at the market price, never above the price of its lambda.
 
-    Ask one cent above the slider: a post-only order rests at the slider price (no fee).
-    Ask already at or below it: the better price is taken at once, whatever it is (the taker fee fits
-    in the stake). Only the match itself (minute, goal, red card) ends the search.
+    The taker fee fits in the stake.
     """
     if not isinstance(market, dict):
         raise ValueError("matched market data is required")
@@ -284,13 +127,14 @@ def plan_limit_entry(
     tick = _decimal(book.get("tick_size"))
     if tick is None or not Decimal("0") < tick < Decimal("1"):
         raise ValueError("authoritative market tick size is missing or invalid")
-    price = limit_buy_price(settings, tick)
+    limit = limit_buy_price(settings, match, tick)
     decision = evaluate_entry_candidate(
         match, market, now, max_live_minute=int(settings["exclude_minute"]),
         min_live_minute=int(settings["min_minute"]),
-        max_entry_price=price + LIMIT_BUY_TRIGGER_OFFSET,
+        max_entry_price=Decimal("1") if limit is None else limit,
         max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
     )
+    price = limit or Decimal("0")
 
     def rejected(reason: str) -> LimitEntryPlan:
         return LimitEntryPlan(EntryDecision(
@@ -299,26 +143,23 @@ def plan_limit_entry(
 
     if not decision.eligible:
         return LimitEntryPlan(decision, price, Decimal("0"), "")
+    if limit is None:
+        return rejected("lambda_missing")
     asset_id = str(market.get("yes_asset_id") or "")
     if not asset_id:
         raise ValueError("authorized YES asset ID is missing")
     budget = resolve_stake_budget(settings, available_balance)
-    post_only = decision.best_ask > price
-    if post_only:
-        cost = price
-        size = (budget / price).quantize(SHARE_STEP, rounding=ROUND_DOWN)
-    else:
-        price = best_entry_price(price, decision.best_ask, tick)
-        cost = _cost_per_share(price, market.get("fee_info"))
-        if cost is None:
-            return rejected("fee_schedule_unknown")
-        size = (budget / cost).quantize(SHARE_STEP, rounding=ROUND_DOWN)
+    price = best_entry_price(limit, decision.best_ask, tick)
+    cost = _cost_per_share(price, market.get("fee_info"))
+    if cost is None:
+        return rejected("fee_schedule_unknown")
+    size = (budget / cost).quantize(SHARE_STEP, rounding=ROUND_DOWN)
     minimum = _decimal(book.get("min_order_size"))
     if minimum is None or minimum <= 0:
         return rejected("minimum_order_size_unknown")
     if size < minimum:
         return rejected("stake_below_polymarket_minimum")
-    return LimitEntryPlan(decision, price, size, asset_id, post_only, cost * size)
+    return LimitEntryPlan(decision, price, size, asset_id, cost * size)
 
 
 def _cost_per_share(price: Decimal, fee_info: Any) -> Decimal | None:
@@ -429,19 +270,6 @@ def parse_order_fill(
         fee = trade_fee(fee_rule, shares, price, maker=True) or Decimal("0")
         return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
     return None
-
-
-def build_fak_buy_arguments(plan: LiveEntryPlan) -> dict[str, Any]:
-    if not plan.decision.eligible or not plan.asset_id or plan.gross_order_amount <= 0:
-        raise ValueError("cannot create an order from a rejected entry plan")
-    return {
-        "asset_id": plan.asset_id,
-        "side": "BUY",
-        "amount": str(plan.gross_order_amount),
-        "max_spend": str(plan.bankroll_budget),
-        "max_price": str(plan.max_price),
-        "order_type": "FAK",
-    }
 
 
 def resolve_sell_minimum_price(configured_min_price: Decimal, tick_size: Decimal) -> Decimal | None:

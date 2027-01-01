@@ -92,13 +92,11 @@ class FakeTelegram:
 
 class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        one = patch("backend.app.live_worker.COMPARE_AT_LEAST", 1)   # one match from BUY to the end
-        one.start()
-        self.addCleanup(one.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "live-worker.sqlite3")
         self.db.initialize()
         ready(self.db, amount="100", mode="fixed", stake=100)
+        self.db.update_bot_settings("2026-01-01T00:00:00Z", buy_steps_x100=[8500] * 6)
         self.now = datetime.now(timezone.utc)
         self.stamp = self.now.isoformat().replace("+00:00", "Z")
         with self.db.connection() as conn:
@@ -112,7 +110,7 @@ class LiveTradingWorkerTests(unittest.IsolatedAsyncioTestCase):
                 "updated_at_utc": self.stamp,
                 "status": "live", "status_short": "1H", "minute": 20,
                 "score": {"home": 0, "away": 0},
-                "cards": {"home_red": 0, "away_red": 0}, "action": {"last10": 5, "played": 20},
+                "cards": {"home_red": 0, "away_red": 0}, "lambda_total": 3.1, "action": {"shots_on_target": 1},
             }
             conn.execute(
                 """INSERT INTO selected_matches

@@ -59,12 +59,12 @@ class TextTests(unittest.TestCase):
     def test_the_start_and_stop_texts(self):
         start, stop, stop_open, program = samples("live_control", at(0))
         self.assertEqual(program, "🛑 <b>Bot A · OPRIT</b>\n3 din 3 câștigate\nCumpără din nou doar după ce îl pornești tu.")
-        self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 84¢ · SELL 99¢",
+        self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 80¢–96¢ după λ · SELL 99¢",
                                            "Bot A: 20,00 $ liberi · miza tot soldul lui", "Bot B: 20,00 $ liberi · miza 5 $",
                                            "Cumpără între minutele 15 și 65 · 11 meciuri în listă", "Sold cont: <b>7,32 $</b>")))
         self.assertEqual(stop, "🛑 <b>BOT OPRIT</b>\nNicio poziție deschisă\nSold cont: <b>7,32 $</b>")
         self.assertIn("Ordinul de vânzare rămâne în Polymarket", stop_open)
-        text = telegram_texts.start_message(buy_price=Decimal("0.8512"), sell_price=Decimal("0.995"), first_minute=15, minute=70,
+        text = telegram_texts.start_message(buy_prices=[Decimal("0.8512")] * 6, sell_price=Decimal("0.995"), first_minute=15, minute=70,
                                             matches=25, bots=[], bets=[("Bot B", "A vs B"), (None, "C vs D")])
         self.assertIn("BUY 85,12¢ · SELL 99,5¢\nNiciun bot nu este pornit", text)
         self.assertIn("25 de meciuri", text)
@@ -150,7 +150,7 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
         self.fill(intent["order_id"], "SELL", trade, shares, "0.99", seconds, terminal_status="filled")
 
     def test_start_and_stop_describe_the_real_state(self):
-        self.db.update_bot_settings(84, at(0), "fixed", 5, exclude_minute=65)
+        self.db.update_bot_settings(at(0), buy_steps_x100=[8400] * 6, stake_mode="fixed", stake_amount_usdc=5, exclude_minute=65)
         self.assertIn("BUY 84¢ · SELL 99¢\nBot A: 100,00 $ liberi · miza 100 $\nCumpără între minutele 15 și 65", control_messages.started(self.db, T0))
         self.assertIn("Nicio poziție deschisă", control_messages.stopped(self.db))  # the BUY is not filled yet
         self.fill(self.buy["order_id"], "BUY", "b1", "5", "0.9", 0, terminal_status="filled")

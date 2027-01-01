@@ -25,7 +25,7 @@ def started(database: Any, now: datetime) -> str:
     try:
         settings = database.get_bot_settings()
         return telegram_texts.start_message(
-            buy_price=Decimal(settings["max_buy_price_cents_x100"]) / 10000,
+            buy_prices=[Decimal(price) / 10000 for price in settings["buy_steps_x100"]],
             sell_price=Decimal(settings["min_sell_price_cents_x100"]) / 10000,
             first_minute=int(settings["min_minute"]),
             minute=int(settings["exclude_minute"]),

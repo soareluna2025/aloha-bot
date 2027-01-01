@@ -10,8 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import bots, notifications, telegram_texts
-from .entry_choice import entry_rank, last_points
+from . import bots, notifications, price_steps, telegram_texts
+from .entry_choice import entry_rank
 from .match_eligibility import FINISHED_SHORTS, FINISHED_STATUSES, advance_eligibility, match_minute, within_selection_window
 
 DEFAULT_DB_PATH = Path(os.getenv("ALOHABOT_DB_PATH", "/var/lib/aloha-bot/aloha-bot.sqlite3"))
@@ -283,6 +283,10 @@ class Database:
                 conn.execute("ALTER TABLE bot_settings ADD COLUMN min_minute INTEGER NOT NULL DEFAULT 15 CHECK (min_minute BETWEEN 1 AND 60)")
                 # Always under the last minute, also when that one is already set very low.
                 conn.execute("UPDATE bot_settings SET min_minute=MIN(15,MAX(1,exclude_minute-1)) WHERE id=1")
+            if "buy_steps_x100" not in settings_columns:
+                # The price by lambda. The old single price stays in its column only for the older version.
+                conn.execute("ALTER TABLE bot_settings ADD COLUMN buy_steps_x100 TEXT NOT NULL DEFAULT '"
+                             + json.dumps(price_steps.DEFAULT_X100) + "'")
             position_columns = {row["name"] for row in conn.execute("PRAGMA table_info(live_position_metadata)").fetchall()}
             if "adjusted_shares" not in position_columns:
                 # Shares that left the wallet without a trade the bot could read.
@@ -2077,26 +2081,20 @@ class Database:
     def get_bot_settings(self) -> dict[str, Any]:
         with self.connection() as conn:
             row = conn.execute(
-                """SELECT max_buy_price_cents,max_buy_price_cents_x100,
-                          min_sell_price_cents_x100,stake_mode,stake_amount_usdc,exclude_minute,
-                          min_minute,updated_at_utc
+                """SELECT buy_steps_x100,min_sell_price_cents_x100,stake_mode,stake_amount_usdc,
+                          exclude_minute,min_minute,updated_at_utc
                    FROM bot_settings WHERE id=1"""
             ).fetchone()
         if row is None:
             return {
-                "max_buy_price_cents": 85, "max_buy_price_cents_x100": 8500,
-                "max_buy_price_cents_exact": "85.00",
+                "buy_steps_x100": list(price_steps.DEFAULT_X100),
                 "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00",
                 "stake_mode": "fixed", "stake_amount_usdc": 100, "exclude_minute": 70, "min_minute": 15,
                 "updated_at_utc": None,
             }
-        buy_x100 = int(row["max_buy_price_cents_x100"])
         sell_x100 = int(row["min_sell_price_cents_x100"])
         return {
-            # Legacy integer key remains available for older clients; exact keys are canonical.
-            "max_buy_price_cents": buy_x100 // 100,
-            "max_buy_price_cents_x100": buy_x100,
-            "max_buy_price_cents_exact": f"{buy_x100 // 100}.{buy_x100 % 100:02d}",
+            "buy_steps_x100": json.loads(row["buy_steps_x100"]),
             "min_sell_price_cents_x100": sell_x100,
             "min_sell_price_cents_exact": f"{sell_x100 // 100}.{sell_x100 % 100:02d}",
             "stake_mode": str(row["stake_mode"]),
@@ -2107,25 +2105,20 @@ class Database:
         }
 
     def update_bot_settings(
-        self, max_buy_price_cents: int, updated_at_utc: str,
+        self, updated_at_utc: str, *,
         stake_mode: str | None = None, stake_amount_usdc: int | None = None,
-        max_buy_price_cents_x100: int | None = None,
+        buy_steps_x100: list[int] | None = None,
         min_sell_price_cents_x100: int | None = None,
         exclude_minute: int | None = None,
         min_minute: int | None = None,
     ) -> dict[str, Any]:
-        if max_buy_price_cents_x100 is None:
-            if isinstance(max_buy_price_cents, bool) or not isinstance(max_buy_price_cents, int):
-                raise ValueError("max_buy_price_cents must be an integer between 60 and 95.")
-            max_buy_x100 = max_buy_price_cents * 100
-        else:
-            max_buy_x100 = max_buy_price_cents_x100
-        if isinstance(max_buy_x100, bool) or not isinstance(max_buy_x100, int) or not 6000 <= max_buy_x100 <= 9500:
-            raise ValueError("max_buy_price_cents_x100 must be between 6000 and 9500.")
         current = self.get_bot_settings()
+        steps = price_steps.checked(current["buy_steps_x100"] if buy_steps_x100 is None else buy_steps_x100)
         min_sell_x100 = current["min_sell_price_cents_x100"] if min_sell_price_cents_x100 is None else min_sell_price_cents_x100
         if isinstance(min_sell_x100, bool) or not isinstance(min_sell_x100, int) or not 8000 <= min_sell_x100 <= 9999:
             raise ValueError("min_sell_price_cents_x100 must be between 8000 and 9999.")
+        if (buy_steps_x100 is not None or min_sell_price_cents_x100 is not None) and max(steps) >= min_sell_x100:
+            raise ValueError("every BUY price must be lower than the SELL price.")
         mode = current["stake_mode"] if stake_mode is None else stake_mode
         amount = current["stake_amount_usdc"] if stake_amount_usdc is None else stake_amount_usdc
         if mode not in ("fixed", "unlimited"):
@@ -2140,20 +2133,17 @@ class Database:
             raise ValueError("min_minute must be an integer between 1 and 60.")
         if (exclude_minute is not None or min_minute is not None) and first_minute >= minute_limit:
             raise ValueError("min_minute must be lower than exclude_minute.")
-        legacy_buy = max_buy_x100 // 100
         with self.connection() as conn:
             conn.execute(
-                """UPDATE bot_settings SET max_buy_price_cents=?,max_buy_price_cents_x100=?,
+                """UPDATE bot_settings SET buy_steps_x100=?,
                    min_sell_price_cents_x100=?,stake_mode=?,stake_amount_usdc=?,
                    exclude_minute=?,min_minute=?,updated_at_utc=? WHERE id=1""",
-                (legacy_buy, max_buy_x100, min_sell_x100, mode, amount, minute_limit, first_minute, updated_at_utc),
+                (json.dumps(steps), min_sell_x100, mode, amount, minute_limit, first_minute, updated_at_utc),
             )
             if minute_limit != current["exclude_minute"]:
                 self._apply_exclude_minute(conn, minute_limit, updated_at_utc)
             detail = {
-                "max_buy_price_cents": legacy_buy,
-                "max_buy_price_cents_x100": max_buy_x100,
-                "max_buy_price_cents_exact": f"{max_buy_x100 // 100}.{max_buy_x100 % 100:02d}",
+                "buy_steps_x100": list(steps),
                 "min_sell_price_cents_x100": min_sell_x100,
                 "min_sell_price_cents_exact": f"{min_sell_x100 // 100}.{min_sell_x100 % 100:02d}",
                 "stake_mode": mode,
@@ -2345,11 +2335,7 @@ class Database:
             and str(match.get("status_short", "")).upper() not in finished_shorts
             and within_selection_window(match)
         ]
-        def by_action(match: dict[str, Any]) -> tuple[Any, ...]:  # the order in which the bot looks at them
-            return (0, *entry_rank(match)) if last_points(match) else (
-                1, match.get("kickoff_utc") or "", match["selection_order"])
-
-        visible.sort(key=by_action)
+        visible.sort(key=entry_rank)  # the order in which the bot looks at them
         next_match = visible[0] if visible else None
         return {
             "bot": {"state": bot["state"], "can_start": False,

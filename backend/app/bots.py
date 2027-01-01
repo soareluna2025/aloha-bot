@@ -25,8 +25,6 @@ PENDING = """(m.reconcile_status IN ('pending','reconciliation_required')
 CENT = Decimal("0.01")
 # Rounded fees: a difference this small is not missing money.
 TOLERANCE = Decimal("0.05")
-# After an executed BUY the next bot waits this long and for a new list from AlohaScan.
-BUY_GAP_SECONDS = 60
 # The wallet reading and the books do not change in the same second.
 SETTLE_SECONDS = 10
 
@@ -433,24 +431,6 @@ def in_turn(bots: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Switched on and without a bet: the one that bought longest ago first."""
     return sorted((bot for bot in bots if bot["enabled"] and bot["bet"] is None),
                   key=lambda bot: (bot["last_buy_at_utc"] or "", bot["place"]))
-
-
-def next_buy(conn: Any, bots: list[dict[str, Any]], unfilled_since: dict[str, datetime] | None = None) -> dict[str, Any]:
-    """When the next BUY may be sent: {"at": datetime or None, "needs_list": bool}.
-
-    An executed BUY holds the others for BUY_GAP_SECONDS and until AlohaScan sends its list again.
-    An order that is still waiting holds them for BUY_GAP_SECONDS at most, however often it is moved.
-    """
-    bought = [moment for moment in (_time(bot["last_buy_at_utc"]) for bot in bots) if moment is not None]
-    waits = list(bought)
-    unfilled = {bot["id"]: _time(bot["bet"]["created_at_utc"]) for bot in bots
-                if bot["bet"] is not None and not bot["bet"]["bought_at_utc"]}
-    # The engine also remembers an order that is being moved: it counts from its first placing.
-    waits += [moment for moment in {**unfilled, **(unfilled_since or {})}.values() if moment is not None]
-    row = conn.execute("SELECT checked_at_utc FROM service_checks WHERE service='aloha_api'").fetchone()
-    received = _time(row["checked_at_utc"]) if row and row["checked_at_utc"] else None
-    return {"at": max(waits) + timedelta(seconds=BUY_GAP_SECONDS) if waits else None,
-            "needs_list": bool(bought) and (received is None or received <= max(bought))}
 
 
 def possibly_filled(orders: list[dict[str, Any]], open_orders: list[Any]) -> list[dict[str, Any]]:

@@ -48,7 +48,7 @@ def samples(option: str, at_utc: str) -> list[str]:
         return [texts.order_rejected("BUY", MATCH, "not enough balance / allowance", attempt=1, bot="Bot A")]
     if option == "live_control":
         return [texts.with_balance(item, D("7.32")) for item in (
-            texts.start_message(buy_price=D("0.84"), sell_price=D("0.99"), first_minute=15, minute=65, matches=11,
+            texts.start_message(buy_prices=[D("0.80"), D("0.96")], sell_price=D("0.99"), first_minute=15, minute=65, matches=11,
                                 bots=[("Bot A", D("20"), None), ("Bot B", D("20"), D("5"))], bets=[]),
             texts.stop_message(bets=[]), texts.stop_message(bets=[("Bot A", MATCH, True)]),
             texts.bot_program_done("Bot A", "3 din 3 câștigate"))]

@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from backend.app.live_trading import plan_live_entry
+from backend.app.live_trading import plan_limit_entry
 from backend.app.market_stream import MarketBookState, MarketStream, with_stream_quote
 from backend.app.paper import evaluate_entry_candidate
 from backend.app.private_market_data import PrivateMarketData
@@ -194,9 +194,10 @@ class PlannerIntegrationTests(unittest.TestCase):
         self.assertEqual(merged["quote_connection"], "websocket")
         self.assertEqual(merged["book"]["best_ask"], "0.80")
         self.assertTrue(evaluate_entry_candidate(match(), merged, T0).eligible)
-        plan = plan_live_entry(match(), merged,
-                               {"stake_mode": "fixed", "stake_amount_usdc": 100, "max_buy_price_cents_x100": 8500},
-                               Decimal("500"), merged["fee_info"], T0)
+        merged["book"]["min_order_size"] = "5"   # from the market read in full, as the LIVE worker does
+        plan = plan_limit_entry({**match(), "lambda_total": 3.1}, merged,
+                               {"stake_mode": "fixed", "stake_amount_usdc": 100, "buy_steps_x100": [8500] * 6, "exclude_minute": 70, "min_minute": 15},
+                               Decimal("500"), T0)
         self.assertTrue(plan.decision.eligible)
 
     def test_invalid_stream_leaves_the_rest_market_unchanged_and_stale_stream_blocks_entry(self):

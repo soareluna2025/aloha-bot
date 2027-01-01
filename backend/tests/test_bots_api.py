@@ -35,7 +35,7 @@ class BotsApiTests(unittest.TestCase):
         self.assertEqual([(item["name"], item["state"], item["balance_usdc"]) for item in data["bots"]],
                          [("Bot A", "off", 0), ("Bot B", "off", 0), ("Bot C", "off", 0)])
         self.assertEqual((data["split"]["unallocated_usdc"], data["split"]["outside_usdc"], data["split"]["short"]), (60, 8, False))
-        self.assertIsNone(data["split"]["next_buy_at_utc"])
+        self.assertNotIn("next_buy_at_utc", data["split"])   # no pause between two bots
 
     def test_money_the_switch_and_the_stake(self):
         given = self.client.post("/api/v1/bots/B/money", json={"direction": "give", "amount": "20,50"})

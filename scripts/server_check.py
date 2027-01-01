@@ -168,7 +168,7 @@ def database():
     state = conn.execute("SELECT state,message,updated_at_utc FROM live_engine_control").fetchone()
     show("info", "stare bot", f"{state['state']} de {age(state['updated_at_utc']) / 60:.0f} min")
     settings = conn.execute("SELECT * FROM bot_settings WHERE id=1").fetchone()
-    show("info", "setări", f"BUY {settings['max_buy_price_cents_x100'] / 100:g}¢, SELL {settings['min_sell_price_cents_x100'] / 100:g}¢, "
+    show("info", "setări", f"BUY după λ {', '.join(f'{price / 100:g}' for price in json.loads(settings['buy_steps_x100']))}¢, SELL {settings['min_sell_price_cents_x100'] / 100:g}¢, "
          f"minutele {settings['min_minute']}-{settings['exclude_minute']}")
     if one("SELECT COUNT(*) FROM sqlite_master WHERE name='bot_ledger'"):
         for item in rows("SELECT * FROM bots ORDER BY place"):

@@ -27,15 +27,11 @@ _REASONS = {
     "red_card_data_missing": "lipsesc datele despre cartonașe",
     "minute_limit_reached": "a trecut de minutul setat",
     "minute_too_early": "așteaptă minutul de la care cumpără",
-    "action_missing": "nu are statistici live",
-    "action_not_sent": "AlohaScan nu trimite încă acțiunea din ultimele 10 minute",
-    "action_collecting": "se adună date pentru ultimele 10 minute",
-    "no_action_now": "fără acțiune acum",
-    "waiting_for_second_match": "așteaptă al doilea meci, cel mult 60 de secunde",
-    "alone_without_enough_action": "singurul meci bun, așteaptă mai multă acțiune",
+    "lambda_missing": "AlohaScan nu a trimis λ",
     "match_data_stale_or_unsynchronized": "Aloha nu a trimis date noi",
     "fee_schedule_unknown": "comisionul pieței nu poate fi verificat",
-    "entry_price_above_configured_limit": "prețul este prea sus față de BUY",
+    "entry_price_above_85_cents": "încă prea scump pentru λ lui",  # the same, when its step is 85¢
+    "entry_price_above_configured_limit": "încă prea scump pentru λ lui",
     "stake_below_polymarket_minimum": "suma este sub minimul Polymarket",
     "entry_plan_ValueError": "banii botului nu ajung pentru miză",
     "event_not_found": "nu există pe Polymarket",
@@ -107,12 +103,10 @@ def bot_note(
         if entry is None:
             return 3
         reason = str(entry.get("reason") or "")
-        if reason in ("waiting_for_second_match", "alone_without_enough_action"):
-            return -1
         if reason in ("match_not_live",):
             return 2
         return 1 if reason in ("score_not_0_0", "red_card_present", "minute_limit_reached", "minute_too_early",
-                               "action_missing", "action_not_sent", "action_collecting", "no_action_now") else 0
+                               "lambda_missing") else 0
 
     # Equally close: the one the bot takes first.
     match = min(matches, key=lambda item: (closeness(item), *entry_rank(item)))

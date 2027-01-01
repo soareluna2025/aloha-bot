@@ -24,7 +24,7 @@ class SlowMarketData:
 class FreshnessTests(base_tests.WorkerMarketDataTests):
     async def test_quote_fetched_during_the_cycle_is_fresh(self):
         engine = self.engine(SlowMarketData(), execution_enabled=False,
-                             market_stream_factory=self.stream_factory("0.86"))
+                             market_stream_factory=self.stream_factory("0.85"))
         await engine.run_once(sdk=self.sdk)
         self.assertEqual("execution_disabled_dry_run", engine.last_entry_decisions["1001"]["reason"])
 

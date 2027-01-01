@@ -129,13 +129,14 @@ def with_balance(text: str, balance: Decimal | None) -> str:
     return BALANCE_TOKEN.sub(line, text)
 
 
-def start_message(*, buy_price: Decimal, sell_price: Decimal, first_minute: int, minute: int,
+def start_message(*, buy_prices: list[Decimal], sell_price: Decimal, first_minute: int, minute: int,
                   matches: int, bots: list[tuple[str, Decimal, Decimal | None]], bets: list[tuple[str | None, str]]) -> str:
     """``bots``: the ones switched on (name, free money, fixed stake); ``bets``: (bot, match)."""
+    low, high = min(buy_prices), max(buy_prices)
     listed = "1 meci" if matches == 1 else f"{matches} meciuri" if matches % 100 < 20 and matches else f"{matches} de meciuri"
     return _lines(
         START_TITLE,
-        f"BUY {cents(buy_price)} · SELL {cents(sell_price)}",
+        "BUY " + (cents(low) if low == high else f"{cents(low)}–{cents(high)} după λ") + f" · SELL {cents(sell_price)}",
         *(f"{html.escape(name)}: {money(free)} liberi · miza "
           + ("tot soldul lui" if stake is None else number(stake).removesuffix(",00") + " $") for name, free, stake in bots),
         None if bots else "Niciun bot nu este pornit: nu cumpără nimic",

@@ -14,7 +14,7 @@ Pipeline for each AlohaScan match:
 4. ``get_market`` supplies fee_schedule, closed, resolution_status and
    minimum_tick_size; ``get_order_book`` supplies asks and the live tick_size.
 5. The result is the ``market`` dict that ``evaluate_entry_candidate`` and
-   ``plan_live_entry`` already consume. Anything unverifiable becomes
+   ``plan_limit_entry`` already consume. Anything unverifiable becomes
    ``status != "matched"`` with a reason; nothing is estimated.
 """
 from __future__ import annotations

@@ -764,19 +764,20 @@ class DatabaseFoundationTests(unittest.TestCase):
                 "paper_decisions", "telegram_outbox",
             }.issubset(tables))
 
-    def test_max_buy_price_setting_defaults_persists_and_is_audited(self):
+    def test_the_six_prices_by_lambda_have_defaults_persist_and_are_audited(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "settings.sqlite3")
             db.initialize()
-            self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 85)
-            saved = db.update_bot_settings(91, "2026-12-16T12:00:00Z")
-            self.assertEqual(saved["max_buy_price_cents"], 91)
+            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+            steps = [7000, 8400, 8800, 9200, 9400, 9500]
+            self.assertEqual(db.update_bot_settings("2026-12-16T12:00:00Z", buy_steps_x100=steps)["buy_steps_x100"], steps)
             db.initialize()
-            self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 91)
-            self.assertEqual(db.dashboard()["bot_settings"]["max_buy_price_cents"], 91)
+            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], steps)
+            self.assertEqual(db.dashboard()["bot_settings"]["buy_steps_x100"], steps)
+            self.assertFalse([key for key in db.get_bot_settings() if "max_buy" in key])   # the single price is gone
             with db.connection() as conn:
                 event = conn.execute("SELECT detail FROM audit_log WHERE event_type='bot_setting_updated'").fetchone()
-            self.assertEqual(json.loads(event["detail"]), {"max_buy_price_cents": 91, "max_buy_price_cents_x100": 9100, "max_buy_price_cents_exact": "91.00", "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100, "exclude_minute": 70, "min_minute": 15})
+            self.assertEqual(json.loads(event["detail"]), {"buy_steps_x100": steps, "min_sell_price_cents_x100": 9900, "min_sell_price_cents_exact": "99.00", "stake_mode": "fixed", "stake_amount_usdc": 100, "exclude_minute": 70, "min_minute": 15})
 
     def test_schema_v10_migration_preserves_legacy_settings_and_adds_sell_default(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -804,8 +805,9 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(path)
             db.initialize()
             settings = db.get_bot_settings()
-            self.assertEqual(settings["max_buy_price_cents_x100"], 8800)
-            self.assertEqual(settings["max_buy_price_cents_exact"], "88.00")
+            self.assertEqual(settings["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+            with db.connection() as conn:   # kept for the older version, should it be installed again
+                self.assertEqual(conn.execute("SELECT max_buy_price_cents_x100 FROM bot_settings").fetchone()[0], 8800)
             self.assertEqual(settings["min_sell_price_cents_x100"], 9900)
             self.assertEqual(settings["min_sell_price_cents_exact"], "99.00")
             self.assertEqual(settings["stake_mode"], "fixed")
@@ -817,28 +819,27 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(Path(tmp) / "precise-settings.sqlite3")
             db.initialize()
             saved = db.update_bot_settings(
-                85, "2026-12-17T12:00:00Z",
-                max_buy_price_cents_x100=8512,
+                "2026-12-17T12:00:00Z",
+                buy_steps_x100=[8512] * 6,
                 min_sell_price_cents_x100=9912,
             )
-            self.assertEqual(saved["max_buy_price_cents_exact"], "85.12")
+            self.assertEqual(saved["buy_steps_x100"], [8512] * 6)
             self.assertEqual(saved["min_sell_price_cents_exact"], "99.12")
             db.initialize()
             persisted = db.get_bot_settings()
-            self.assertEqual(persisted["max_buy_price_cents_x100"], 8512)
+            self.assertEqual(persisted["buy_steps_x100"], [8512] * 6)
             self.assertEqual(persisted["min_sell_price_cents_x100"], 9912)
 
-    def test_max_buy_price_setting_rejects_out_of_range_values(self):
+    def test_prices_by_lambda_out_of_range_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "settings-range.sqlite3")
             db.initialize()
-            for value in (59, 96):
-                with self.assertRaises(ValueError):
-                    db.update_bot_settings(value, "2026-12-16T12:00:00Z")
-            self.assertEqual(db.get_bot_settings()["max_buy_price_cents"], 85)
-            for value in (85.5, True):
-                with self.assertRaises(ValueError):
-                    db.update_bot_settings(value, "2026-12-16T12:00:00Z")
+            for steps in ([9000] * 5, [9000] * 7, [4999] * 6, [9000] * 5 + [9801], [85.5] * 6, [True] * 6, "9000", []):
+                with self.subTest(steps=steps), self.assertRaises(ValueError):
+                    db.update_bot_settings("2026-12-16T12:00:00Z", buy_steps_x100=steps)
+            with self.assertRaises(ValueError):   # never at or above the SELL price
+                db.update_bot_settings("2026-12-16T12:00:00Z", min_sell_price_cents_x100=9600)
+            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
 
     def test_stake_mode_and_amount_persist_across_initialization(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -847,14 +848,13 @@ class DatabaseFoundationTests(unittest.TestCase):
             defaults = db.get_bot_settings()
             self.assertEqual(defaults["stake_mode"], "fixed")
             self.assertEqual(defaults["stake_amount_usdc"], 100)
-            saved = db.update_bot_settings(88, "2026-12-17T10:00:00Z", "unlimited", 100)
+            saved = db.update_bot_settings("2026-12-17T10:00:00Z", stake_mode="unlimited", stake_amount_usdc=100)
             self.assertEqual(saved["stake_mode"], "unlimited")
             self.assertEqual(saved["stake_amount_usdc"], 100)
             db.initialize()
             persisted = db.get_bot_settings()
             self.assertEqual(persisted["stake_mode"], "unlimited")
             self.assertEqual(persisted["stake_amount_usdc"], 100)
-            self.assertEqual(persisted["max_buy_price_cents"], 88)
 
     def test_stake_settings_reject_invalid_mode_and_amount(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -862,10 +862,10 @@ class DatabaseFoundationTests(unittest.TestCase):
             db.initialize()
             for mode in ("", "unlimited-ish"):
                 with self.assertRaises(ValueError):
-                    db.update_bot_settings(85, "2026-12-17T10:00:00Z", mode, 100)
+                    db.update_bot_settings("2026-12-17T10:00:00Z", stake_mode=mode, stake_amount_usdc=100)
             for amount in (0, 5001, 1.5, True):
                 with self.assertRaises(ValueError):
-                    db.update_bot_settings(85, "2026-12-17T10:00:00Z", "fixed", amount)
+                    db.update_bot_settings("2026-12-17T10:00:00Z", stake_mode="fixed", stake_amount_usdc=amount)
 
     def test_dashboard_remains_compatible_with_legacy_sqlite_match_payload(self):
         with tempfile.TemporaryDirectory() as tmp:

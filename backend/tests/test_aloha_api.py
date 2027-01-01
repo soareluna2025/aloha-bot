@@ -69,19 +69,18 @@ class AlohaIngestionApiTests(unittest.TestCase):
         with DB.connection() as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM selected_matches").fetchone()[0], 0)
 
-    def test_old_and_new_alohascan_are_both_accepted_but_only_the_new_data_can_buy(self):
-        """An old AlohaScan sends the average only: its matches are taken, but never bought by the old rule."""
+    def test_only_lambda_is_needed_statistics_never_stop_a_match(self):
         from backend.app.main import LIVE_ENGINE
         headers, now = {"Authorization": "Bearer test-only-secret"}, datetime.now(timezone.utc)
-        old = {"average": 0.44, "points": 14, "shots_on_target": 3, "other_shots": 3, "corners": 2}
-        for number, (action, reason) in enumerate(((old, "action_not_sent"), ({**old, "last10": 7, "played": 32}, None), ({**old, "last10": None, "played": 32}, "action_collecting"),
-                                                   ({**old, "last10": 0, "played": 32}, "no_action_now"), (old, "action_not_sent"), (None, "action_missing"))):
+        full = {"average": 0.44, "points": 14, "shots_on_target": 3, "other_shots": 3, "corners": 2}
+        for number, (action, value, reason) in enumerate((
+                (full, 2.9, None), ({**full, "last10": 0, "played": 32}, 2.9, None), (None, 2.9, None), (full, None, "lambda_missing"))):
             stamp = (now + timedelta(seconds=number)).isoformat()
-            match = {**PAYLOAD["matches"][0], "kickoff_utc": now.isoformat(), "updated_at_utc": stamp, "action": action}
+            match = {**PAYLOAD["matches"][0], "kickoff_utc": now.isoformat(), "updated_at_utc": stamp, "action": action,
+                     "lambda_total": value}
             answer = self.client.post("/api/v1/integration/aloha/matches", headers=headers,
                                       json={**PAYLOAD, "sent_at_utc": stamp, "matches": [match]})
             self.assertEqual(answer.status_code, 200, answer.text)
-            self.assertIsInstance(answer.json()["min_minute"], int)   # how AlohaScan learns that this bot knows the new fields
             saved = DB.eligible_selected_matches()[0]
             self.assertEqual(LIVE_ENGINE._match_blocker(saved, now + timedelta(seconds=number)), reason)
 
@@ -177,7 +176,11 @@ class AlohaIngestionApiTests(unittest.TestCase):
         self.assertEqual(response.json()["matches_received"], 0)
         rules = response.json()
         self.assertIsInstance(rules["exclude_minute"], int)
-        self.assertEqual(rules["max_entry_cents"], rules["buy_cents"] + 1)
+        self.assertEqual([step["from_lambda"] for step in rules["buy_steps"]], [0, 2, 2.5, 3, 3.3, 3.7])
+        prices = [step["cents"] for step in rules["buy_steps"]]
+        self.assertEqual(prices, [price / 100 for price in DB.get_bot_settings()["buy_steps_x100"]])
+        # An older AlohaScan keeps nothing back by price.
+        self.assertEqual((rules["buy_cents"], rules["max_entry_cents"], rules["sends_all"]), (max(prices), max(prices), True))
         self.assertEqual(rules["sell_cents"], DB.get_bot_settings()["min_sell_price_cents_x100"] / 100)
         self.assertEqual(rules["held_match_ids"], [])
         # AlohaAdmin shows whether the bot runs and which of the three may buy; no money goes out.
