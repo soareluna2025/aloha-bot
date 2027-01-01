@@ -14,7 +14,7 @@
   <title>Aloha-Bot</title>
   <script src="/assets/js/alege-interfata.js?v=1"></script>
   <link rel="stylesheet" href="/assets/css/app.css?v=boti-v1">
-  <script src="/assets/js/app.js?v=pas7-v1" defer></script>
+  <script src="/assets/js/app.js?v=trepte-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
 </head>
 <body>
@@ -72,17 +72,9 @@
         <span class="next-match-heading"><span class="next-match-title">TRADING SETTINGS</span></span>
         <span class="next-match-chevron" aria-hidden="true">▾</span>
       </button>
-      <div class="trading-settings-summary" id="tradingSettingsSummary" aria-live="polite"><span id="tradingSummaryBuy">BUY: —</span><span>·</span><span id="tradingSummarySell">SELL: —</span><span>·</span><span id="tradingSummaryMinute">MIN: —</span></div>
+      <div class="trading-settings-summary" id="tradingSettingsSummary" aria-live="polite"><span id="tradingSummarySell">SELL: —</span><span>·</span><span id="tradingSummaryMinute">MIN: —</span></div>
       <div class="next-match-content" id="tradingSettingsContent" hidden>
-    <section class="card buy-price-card" aria-labelledby="buyPriceTitle">
-      <div class="section-top compact">
-        <h2 id="buyPriceTitle">BUY</h2>
-        <strong class="buy-price-current" id="maxBuyPriceValue">85¢</strong>
-      </div>
-      <input class="buy-price-slider" id="maxBuyPriceSlider" type="range" min="6000" max="9500" step="1" value="8500" aria-describedby="buyPriceHelp">
-      <div class="buy-price-manual-row"><div class="buy-price-input-wrap"><input id="maxBuyPriceInput" type="text" inputmode="decimal" maxlength="5" value="85" aria-describedby="buyPriceHelp"><span>¢</span></div><button class="buy-price-save" id="saveBuyPriceButton" type="button" disabled>SALVEAZĂ</button></div>
-    </section>
-
+    <p class="account-empty">Prețul de cumpărare se alege după λ, în pagina nouă, la Setări.</p>
     <section class="card buy-price-card sell-price-card" aria-labelledby="sellPriceTitle">
       <div class="section-top compact">
         <h2 id="sellPriceTitle">SELL</h2>

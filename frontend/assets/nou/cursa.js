@@ -1,4 +1,4 @@
-// "Cursa": the matches the bot compares, as a race. The most active of the last 10 minutes leads.
+// "Cursa": the matches the bot compares, as a race. The highest lambda leads.
 // Without live matches: the time until the next one and what follows, as AlohaScan sends it.
 // It only shows what app.js has read; it asks for nothing and sends nothing.
 (() => {
@@ -40,7 +40,7 @@
 
   window.AlohaTeam = { crest, setCrest, name };  // for pariuri.js
 
-  let rules = { buy: 87, first: 15, last: 75 }, choice = "", live = [], next = null, openId = "", drawn = "";
+  let rules = { first: 15, last: 75 }, everything = false, choice = "", live = [], next = null, openId = "", drawn = "";
   const lanes = new Map();
   const RUNNING = ["1H", "HT", "2H", "LIVE", "ET", "BT", "P", "INT", "SUSP"];
 
@@ -49,16 +49,16 @@
     const action = match.action && typeof match.action === "object" ? match.action : null, short = String(match.status_short || "").toUpperCase();
     const minute = known(match.elapsed_minute) ? Number(match.elapsed_minute) : null, score = match.score || {}, red = match.red_cards || {};
     const quote = match.market_quote || {}, price = quote.quoted && quote.source !== "stale" && known(quote.best_ask) ? Number(quote.best_ask) * 100 : null;
-    const points = action && Number.isInteger(action.last10) ? action.last10 : null, goals = Number(score.home || 0) + Number(score.away || 0);
+    const lambda = Number(match.lambda_total) || 0, limit = window.AlohaTrepte.limit(lambda), goals = Number(score.home || 0) + Number(score.away || 0);
     const why = goals > 0 ? "are gol" : Number(red.home || 0) + Number(red.away || 0) > 0 ? "cartonaș roșu" : match.eligibility_state === "goal_pending" ? "se verifică un gol" :
       minute === null ? "fără minut" : minute < rules.first ? "înainte de " + rules.first + "'" : minute >= rules.last ? "după " + rules.last + "'" :
-      price === null ? "fără preț" : price > rules.buy + 1 + 1e-6 ? "peste " + cents(rules.buy) :
-      !action ? "fără statistici" : points === null ? "se adună date" : points === 0 ? "nu atacă acum" : "";
-    return { id: String(match.source_match_id), match, action, points, price, why, minute, played: action && known(action.played) ? Number(action.played) : 999, lambda: Number(match.lambda_total) || 0,
+      !lambda ? "fără λ" : price === null ? "fără preț" : limit !== null && price > limit + 1e-6 ? "așteaptă " + cents(limit) : "";
+    return { id: String(match.source_match_id), match, action, price, why, minute, lambda, shots: action && Number(action.shots_on_target) || 0,
       time: short === "HT" ? "pauză" : minute === null ? "…" : minute + "'", score: (score.home || 0) + "–" + (score.away || 0) };
   }
-  const ahead = (a, b) => (a.why ? 1 : 0) - (b.why ? 1 : 0) || (b.points === null ? -1 : b.points) - (a.points === null ? -1 : a.points) ||
-    a.played - b.played || b.lambda - a.lambda || Number(a.id) - Number(b.id);
+  const tenth = value => Math.round(value * 10 + 1e-9);
+  const ahead = (a, b) => tenth(b.lambda) - tenth(a.lambda) || b.shots - a.shots || (a.minute === null ? 999 : a.minute) - (b.minute === null ? 999 : b.minute) || b.lambda - a.lambda || Number(a.id) - Number(b.id);
+  const LANES = 8;  // the first ones; the others stay under a button
 
   function facts(item) {
     const action = item.action, parts = !action ? ["fără statistici live"] : [[action.shots_on_target, "șut pe poartă", "șuturi pe poartă"], [action.other_shots, "alt șut", "alte șuturi"], [action.corners, "cornier", "cornere"]].filter(([n]) => Number(n) > 0).map(([n, one, many]) => count(Number(n), one, many));
@@ -74,14 +74,14 @@
     root.addEventListener("click", () => { openId = openId === id ? "" : id; draw(); });
     return { root, minute, home, away, homeCrest, awayCrest, price, knob, why, more };
   }
-  function drawLane(view, item, most) {
+  function drawLane(view, item, next) {
     const { match } = item;
     view.root.classList.toggle("is-out", Boolean(item.why));
     put(view.minute, item.time); view.minute.classList.toggle("is-word", item.time.length > 3);
     put(view.home, nameOf(match.home)); put(view.away, nameOf(match.away)); setCrest(view.homeCrest, match.home); setCrest(view.awayCrest, match.away);
-    put(view.price, item.price === null ? "—" : cents(item.price)); put(view.why, item.why);
-    put(view.knob, item.points === null ? "–" : String(item.points));
-    const place = "calc(18px + (100% - 36px) * " + (item.points ? Math.max(0.12, item.points / most) : 0).toFixed(3) + ")";
+    put(view.price, item.price === null ? "—" : cents(item.price)); put(view.why, item.why || (next ? "urmează" : "")); view.why.classList.toggle("is-next", !item.why && next);
+    put(view.knob, item.lambda ? item.lambda.toLocaleString("ro-RO", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "–");
+    const place = "calc(18px + (100% - 36px) * " + (item.lambda ? Math.min(1, Math.max(0.12, (item.lambda - 1) / 3.5)) : 0).toFixed(3) + ")";
     if (view.knob.style.left !== place) view.knob.style.left = place;
     const open = openId === item.id;
     view.root.setAttribute("aria-expanded", String(open)); show(view.more, open);
@@ -90,26 +90,25 @@
 
   function drawLive() {
     const items = live.map(read).sort(ahead), fit = items.filter(item => !item.why);
-    // Who leads is what the bot itself says, when it says it.
-    const chosen = fit.findIndex(item => item.id === choice);
-    if (chosen > 0) items.unshift(...items.splice(chosen, 1));
-    const lead = items[0], rest = items.slice(1), most = Math.max(6, ...items.map(item => item.points || 0));
+    // The next one to be bought is what the bot itself says, when it says it.
+    const next = fit.some(item => item.id === choice) ? choice : fit.length ? fit[0].id : "";
+    const lead = items[0], others = items.slice(1), rest = everything ? others : others.slice(0, LANES - 1);
+    show($("raceMore"), others.length > rest.length || (everything && others.length >= LANES));
+    put($("raceMore"), everything ? "arată mai puține" : "încă " + (others.length - rest.length));
     put($("raceCount"), items.length === 1 ? "un meci live" : count(items.length, "meci", "meciuri") + (fit.length === 0 ? ", niciunul de cumpărat" : fit.length === 1 ? ", unul poate fi cumpărat" : ", " + fit.length + " pot fi cumpărate"));
     setCrest($("leadHomeCrest"), lead.match.home); setCrest($("leadAwayCrest"), lead.match.away);
     put($("leadHome"), nameOf(lead.match.home)); put($("leadAway"), nameOf(lead.match.away));
     put($("leadMinute"), lead.time === "pauză" ? "pauză" : lead.minute === null ? "live" : "minutul " + lead.minute); put($("leadScore"), lead.score);
     put($("leadPrice"), lead.price === null ? "fără preț" : cents(lead.price) + " acum");
     $("raceLead").classList.toggle("is-out", Boolean(lead.why));
-    const points = lead.points === null ? "" : count(lead.points, "punct", "puncte");
-    put($("leadSays"), lead.why ? lead.why.charAt(0).toUpperCase() + lead.why.slice(1) : points + (fit.length > 1 ? ", conduce" : ", singur în cursă"));
+    put($("leadSays"), lead.why ? lead.why.charAt(0).toUpperCase() + lead.why.slice(1) : lead.id === next ? "Urmează să fie cumpărat" : "Poate fi cumpărat");
     put($("leadFacts"), facts(lead)); put($("leadAbout"), about(lead));
-    show($("raceAlone"), fit.length === 1);
 
     const root = $("raceLanes"), before = new Map(Array.from(lanes, ([id, view]) => [id, view.root.isConnected ? view.root.offsetTop : null]));
     Array.from(lanes.keys()).forEach(id => { if (!rest.some(item => item.id === id)) { lanes.get(id).root.remove(); lanes.delete(id); } });
     rest.forEach((item, index) => {
       if (!lanes.has(item.id)) lanes.set(item.id, makeLane(item.id));
-      const view = lanes.get(item.id); drawLane(view, item, most);
+      const view = lanes.get(item.id); drawLane(view, item, item.id === next);
       if (root.children[index] !== view.root) root.insertBefore(view.root, root.children[index] || null);
     });
     show($("raceHint"), rest.length > 0);
@@ -120,14 +119,14 @@
       node.style.transition = "none"; node.style.transform = "translateY(" + by + "px)"; node.getBoundingClientRect();
       node.style.transition = ""; node.style.transform = "";
     });
-    const key = JSON.stringify([items.map(item => [item.id, item.minute, item.points, item.why, item.price]), openId, fit.length, $("race").clientWidth]);
+    const key = JSON.stringify([items.map(item => [item.id, item.minute, item.lambda, item.why, item.price]), openId, everything, next, $("race").clientWidth]);
     const rgb = item => item.why ? DIM : GOLD;
     paint({
       rings: [{ node: $("leadRing"), part: (lead.minute || 0) / 90, rgb: rgb(lead), marks: 60, size: 13, key: 1 }].concat(...rest.map((item, i) => {
         const view = lanes.get(item.id);
         return [{ node: view.minute, part: (item.minute || 0) / 90, rgb: rgb(item), marks: 30, size: 5, key: 10 + i * 3 }, { node: view.knob, rgb: rgb(item), size: 6, key: 11 + i * 3 }];
       })),
-      threads: rest.map((item, i) => { const view = lanes.get(item.id); return { from: view.minute, to: view.knob, lines: 2 + 3 * (item.points || 0), rgb: rgb(item), key: 100 + i * 40 }; }),
+      threads: rest.map((item, i) => { const view = lanes.get(item.id); return { from: view.minute, to: view.knob, lines: Math.round(2 + 4 * Math.min(5, item.lambda)), rgb: rgb(item), key: 100 + i * 40 }; }),
     }, key !== drawn && drawn ? 650 : 0);
     drawn = key;
   }
@@ -136,10 +135,6 @@
     const minutes = Math.max(1, Math.ceil(time / MINUTE)), hours = Math.floor(minutes / 60);
     return hours >= 24 ? count(Math.floor(hours / 24), "zi", "zile") + (hours % 24 ? " " + hours % 24 + " h" : "") : hours ? hours + " h " + String(minutes % 60).padStart(2, "0") : minutes + " min";
   }
-  // The minutes in which the bot may buy, on the clock; the break counts too.
-  const span = item => { const at = Date.parse(item.kickoff_utc), clock = minute => at + (minute + (minute > 45 ? 16 : 0)) * MINUTE; return [clock(rules.first), clock(rules.last)]; };
-  const meets = (a, b) => { const x = span(a), y = span(b); return x[0] < y[1] && y[0] < x[1]; };
-
   let shownNext = "";
   function drawNext(racing) {
     const now = Date.now(), list = (next || []).filter(item => Date.parse(item.kickoff_utc) > now - 30 * MINUTE), ahead1 = list.find(item => Date.parse(item.kickoff_utc) > now);
@@ -169,14 +164,14 @@
     if (!list.length) { $("raceNext").replaceChildren(); return; }
     const nodes = [];
     shown.forEach(day => {
-      const own = days.get(day), compared = own.some((item, index) => own.some((other, place) => place > index && meets(item, other)));
+      const own = days.get(day);
       nodes.push(element("h3", "", racing ? "Urmează" + (first === today ? "" : " " + title(first).toLowerCase()) : title(day) + (own.length > 1 ? ": " + count(own.length, "meci", "meciuri") : "")));
       // One panel per hour; in it each team stands next to its own crest, home on the left, away on the right.
       const hours = new Map();
       (racing ? own.slice(0, 3) : own).forEach(item => { const at = Date.parse(item.kickoff_utc); hours.set(at, (hours.get(at) || []).concat(item)); });
       hours.forEach((group, at) => {
-        const panel = element("div", "slot"), top = element("div", "slot-top"), together = own.filter(other => meets(group[0], other)).length;
-        top.append(element("b", "", hour(at)), element("span", "", at <= now ? "a început, intră la minutul " + rules.first : together > 1 ? together + " de comparat" : "singur"));
+        const panel = element("div", "slot"), top = element("div", "slot-top");
+        top.append(element("b", "", hour(at)), element("span", "", at <= now ? "a început, intră la minutul " + rules.first : ""));
         panel.append(top);
         group.forEach(item => {
           const row = element("div", "duel"), home = element("span", "duel-side is-home"), away = element("span", "duel-side"), homeCrest = crest("is-mid"), awayCrest = crest("is-mid");
@@ -186,11 +181,6 @@
         });
         nodes.push(panel);
       });
-      // Without two live matches at once there is nothing to compare: the bot waits a minute, then judges the one alone.
-      if (racing || compared) return;
-      const note = element("div", "race-note");
-      note.append(element("strong", "", title(day) + (own.length === 1 ? " e un singur meci." : " meciurile nu se suprapun.")), element("small", "", "Pe un meci singur, botul așteaptă cel mult 60 de secunde altul, apoi îl ia doar cu minimum 3 puncte în ultimele 10 minute."));
-      nodes.push(note);
     });
     $("raceNext").replaceChildren(...nodes);
   }
@@ -204,7 +194,7 @@
 
   document.addEventListener("aloha:dashboard", event => {
     const data = event.detail || {}, settings = data.bot_settings || {}, all = Array.isArray(data.selected_matches) ? data.selected_matches : [];
-    if (Number(settings.max_buy_price_cents_x100) > 0) rules = { buy: Number(settings.max_buy_price_cents_x100) / 100, first: Number(settings.min_minute) || 0, last: Number(settings.exclude_minute) || 90 };
+    if (Number(settings.exclude_minute) > 0) rules = { first: Number(settings.min_minute) || 0, last: Number(settings.exclude_minute) || 90 };
     const runs = match => RUNNING.includes(String(match.status_short || "").toUpperCase());
     live = all.filter(runs); choice = String(data.next_choice || "");
     // A match sent to the bot before its start is still to come.
@@ -214,6 +204,7 @@
       .sort((a, b) => Date.parse(a.kickoff_utc) - Date.parse(b.kickoff_utc));
     draw();
   });
+  $("raceMore").addEventListener("click", () => { everything = !everything; draw(); });
   window.setInterval(draw, 20000);
   window.addEventListener("resize", draw);
   window.addEventListener("hashchange", () => window.requestAnimationFrame(draw));

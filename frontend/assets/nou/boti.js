@@ -26,7 +26,6 @@
   };
 
   let bots = [], split = {}, orders = [];
-  let nextBuy = null;  // on the clock of this device: when the next purchase is allowed
   const cards = new Map(), blocks = new Map(), rings = new Map(), sending = new Set();
   const fire = window.AlohaFire($("fire"), $("ring")), sold = window.AlohaSold;
   sold.share([]);
@@ -104,12 +103,6 @@
     return match.elapsed_minute + (Number(match.added_time) > 0 ? "+" + match.added_time : "") + "'";
   }
 
-  function noteOf(bot) {
-    if (bot.state !== "waiting" || !nextBuy || bot.problem || bot.note.indexOf("Compară") !== 0) return bot.note;
-    const left = Math.ceil((nextBuy - Date.now()) / 1000);
-    return left > 0 ? bot.note + " · mai așteaptă " + left + " s" : bot.note;
-  }
-
   // What is left of the program of a bot that is on: its won bets and its last hour.
   const planOf = bot => { const plan = bot.program || {}; return !bot.enabled ? ["", ""] : [known(plan.stop_wins) ? plan.wins + " din " + plan.stop_wins + " câștigate" : "", plan.to ? "până la " + plan.to : ""]; };
 
@@ -133,7 +126,7 @@
     if (view.card.className !== look) view.card.className = look;
     show(view.match, Boolean(bet)); show(view.prices, Boolean(bet));
     const stopped = !bot.enabled && !bet && bot.program && bot.program.stopped;
-    put(view.note, [noteOf(bot) + (stopped ? ": " + stopped : ""), ...planOf(bot)].filter(Boolean).join(" · "));
+    put(view.note, [bot.note + (stopped ? ": " + stopped : ""), ...planOf(bot)].filter(Boolean).join(" · "));
     view.note.classList.toggle("is-problem", Boolean(bot.problem));
     if (!bet) return;
     const home = match.home || String(bet.name || "").split(" vs ")[0], away = match.away || String(bet.name || "").split(" vs ")[1];
@@ -188,7 +181,7 @@
     const money = { value: dollars(bot.free_usdc), sub: "liberi" };
     if (bot.problem) return { look: "problem", ...money, lines: ["Nu poate cumpăra", "", ""] };
     if (!bot.enabled) return { look: "off", ...money, lines: ["Oprit", bot.program && bot.program.stopped || "", "atinge"] };
-    return { look: "wait", ...money, note: noteOf(bot), lines: ["", ...planOf(bot)] };
+    return { look: "wait", ...money, note: bot.note, lines: ["", ...planOf(bot)] };
   }
   function drawRing(view, bot) {
     const told = sayRing(bot), before = view.look, lines = told.lines || ["", "", ""];
@@ -357,6 +350,13 @@
     $("botSettingsSplitValue").classList.toggle("negative", known(left) && Number(left) + outside <= -0.005);
     put($("botSettingsSplitNote"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "neîmpărțiți, din care " + dollars(outside) + " în pariuri fără bot" : list.length ? "rămân neîmpărțiți" : "neîmpărțiți");
   }
+  // The door of this page in the settings: what each bot has.
+  function drawDoor() {
+    const key = JSON.stringify(bots.map(bot => [bot.name, bot.balance_usdc])), door = $("doorBots");
+    if (door.dataset.key === key) return;
+    door.dataset.key = key;
+    door.replaceChildren(...bots.map(bot => { const fact = element("span"); fact.append(element("small", "", bot.name), element("b", "", shortMoney(Number(bot.balance_usdc) || 0))); return fact; }));
+  }
   // What is taken goes first, so that it can be given to the others. The first refusal stops the rest.
   $("moneySave").addEventListener("click", async () => {
     if (confirming || !ready()) return;
@@ -446,7 +446,7 @@
       if (!await send(id, "/program", "PUT", body, "Programul a fost salvat.")) return;
       if (view.draft === draft) view.draft = null;
       const bot = current();
-      if (bot && start) toast(bot.name + " este pornit. " + noteOf(bot));
+      if (bot && start) toast(bot.name + " este pornit. " + bot.note);
       if (editor === view) closeSheet(true);
       draw();
     };
@@ -513,7 +513,7 @@
     if (bots.length) drawRings();
     drawProblems(); drawSheet();
     drawSplit("botSplit");
-    if (bots.length) drawMoney();
+    if (bots.length) { drawMoney(); drawDoor(); }
     show($("botAlert"), Boolean(split.short));
     put($("botAlert"), split.short ? "Contul nu mai acoperă banii boților: lipsesc " + dollars(-Number(split.unallocated_usdc)) + ". Niciun bot nu cumpără. Ia din banii boților la Setări sau depune diferența." : "");
   }
@@ -522,15 +522,6 @@
     const data = event.detail || {};
     if (!Array.isArray(data.bots)) return;
     bots = data.bots; split = data.split || {}; orders = Array.isArray(data.pending_orders) ? data.pending_orders : [];
-    // The time left is measured on the clock of the server, so a phone with a wrong clock shows it right.
-    const left = split.next_buy_at_utc ? Date.parse(split.next_buy_at_utc) - Date.parse(data.updated_at_utc || "") : NaN;
-    nextBuy = Number.isFinite(left) && left > 0 ? Date.now() + Math.min(left, 60000) : null;
     draw();
   });
-  // Only the seconds until the next purchase change between two readings.
-  window.setInterval(() => {
-    if (!nextBuy) return;
-    bots.forEach(bot => { if (cards.has(bot.id)) { put(cards.get(bot.id).note, noteOf(bot)); drawRing(rings.get(bot.id), bot); } });
-    drawSheet();
-  }, 1000);
 })();

@@ -27,7 +27,7 @@ class NewInterfaceTests(unittest.TestCase):
     def test_every_field_the_shared_script_needs_is_present(self):
         used = set(re.findall(r'"([A-Za-z][A-Za-z0-9]+)"', read("assets/js/app.js")))
         self.assertEqual((used & set(ids(self.old))) - set(ids(self.new)) - {
-            "tradingSummaryBuy", "tradingSummarySell", "tradingSummaryMinute"}, set())
+            "tradingSummarySell", "tradingSummaryMinute"}, set())
 
     def test_the_same_notifications_and_wallets_are_offered(self):
         for attribute in ("data-notify", "data-notify-test", "data-wallet"):
@@ -90,11 +90,26 @@ class NewInterfaceTests(unittest.TestCase):
         places = [home.index(item) for item in ('id="powerCard"', 'id="soldCard"', 'id="botCards"', 'id="botSplit"')]
         self.assertEqual(places, sorted(places))
         self.assertIn("<span>Neîmpărțit", home)
-        self.assertLess(settings.index("Banii boților"), settings.index('id="botSettings"'))
-        self.assertLess(settings.index('id="botSettings"'), settings.index("Reguli comune pentru toți"))
-        rules = settings[settings.index("Reguli comune pentru toți"):]
-        self.assertEqual(re.findall(r'<label for="[A-Za-z]+Input">([^<]+)<small>', rules),
-                         ["Cumpără la cel mult", "Vinde la", "Cumpără de la minutul", "Până la minutul"])
+        # Three pages: the doors, the bots, the rules.
+        doors, money, rules = re.split(r'data-page="(?:boti|reguli)"', settings)
+        for item in ('href="#boti"', 'href="#reguli"', "Altele"):
+            self.assertIn(item, doors)
+        self.assertLess(money.index("Banii boților"), money.index('id="botSettings"'))
+        places = [rules.index(item) for item in ('id="steps"', 'id="minSellPriceInput"', 'id="minutePanel"', 'id="rulesBar"')]
+        self.assertEqual(places, sorted(places))
+
+    def test_the_single_price_is_gone_and_the_steps_are_those_of_the_server(self):
+        for text in (self.old, self.new, *(read(path) for path in ("assets/js/app.js", "assets/nou/nou.js", "assets/nou/reguli.js",
+                                                                   "assets/nou/cursa.js", "assets/nou/boti.js"))):
+            self.assertNotRegex(text, r"(?i)max_?buy|next_buy|al doilea meci|60 de secunde")
+        from backend.app import price_steps
+        script = read("assets/nou/trepte.js")
+        lows = json.loads(re.search(r"LOWS = (\[[^]]*\])", script)[1])
+        self.assertEqual(lows, [0, *(float(low) for low in price_steps.BOUNDS)])
+        self.assertIn(f"MIN = {price_steps.MIN_X100 // 100}, MAX = {price_steps.MAX_X100 // 100};", script)
+        # One command, sent only after the confirmation in the save bar.
+        self.assertEqual((script.count("fetch("), re.findall(r'"(/api/[^"]*)"', script)), (1, ["/api/v1/bot/settings"]))
+        self.assertEqual(read("assets/nou/reguli.js").count("steps.save()"), 1)
 
     def test_the_bots_come_from_the_server_and_are_not_written_in_the_page(self):
         script = read("assets/nou/boti.js")
@@ -153,7 +168,7 @@ class NewInterfaceTests(unittest.TestCase):
         rules, drawing = read("assets/nou/reguli.js"), read("assets/nou/pupitru.js")
         for word in ("fetch(", "/api/", "WebSocket"):
             self.assertNotIn(word, rules + drawing)
-        for save in ("saveBuyPriceButton", "saveSellPriceButton", "saveMinMinuteButton", "saveMinuteButton"):
+        for save in ("saveSellPriceButton", "saveMinMinuteButton", "saveMinuteButton"):
             self.assertIn(save, rules)
             self.assertIn(save, ids(self.new))
         self.assertIn('"aloha:forget-drafts"', read("assets/js/app.js"))
@@ -166,9 +181,9 @@ class NewInterfaceTests(unittest.TestCase):
             self.assertNotIn(word, script)
         for name in set(re.findall(r'\$\("([^"]+)"\)', script)):
             self.assertIn(name, ids(self.new))
-        # The same order as in entry_choice.py: points, then the younger match, then the higher lambda.
-        self.assertLess(script.index("b.points === null"), script.index("a.played - b.played"))
-        self.assertLess(script.index("a.played - b.played"), script.index("b.lambda - a.lambda"))
+        # The same order as in entry_choice.py: lambda to a tenth, shots on target, the younger match, the exact lambda.
+        places = [script.index(item) for item in ("tenth(b.lambda) - tenth(a.lambda)", "b.shots - a.shots", "a.minute === null", "|| b.lambda - a.lambda")]
+        self.assertEqual(places, sorted(places))
         self.assertIn('data.next_choice', script)
         self.assertLess(self.new.index("cursa.js"), self.new.index("/assets/js/app.js"))
 

@@ -95,21 +95,6 @@ window.AlohaPupitru = (() => {
       });
       return next => { columns = next; draw(); };
     },
-    // The price: from what is paid to what is received; green while it brings something.
-    price(canvas, buy, sell) {
-      let gains = true;
-      const draw = sheet(canvas, (g, box) => {
-        const a = middle(buy, box), b = middle(sell, box), far = Math.max(a.x, b.x);
-        stream(g, 14, Math.max(16, a.x), a.y, 5, 1.6, 1.4, DIM, 0.5, 31);
-        if (far < box.width - 16) stream(g, far, box.width - 14, a.y, 5, 1.6, 1.4, DIM, 0.3, 41);
-        const paint = g.createLinearGradient(a.x, 0, b.x + 0.1, 0);
-        paint.addColorStop(0, "rgba(" + GOLD + ",.85)"); paint.addColorStop(1, gains ? "rgba(" + GREEN + ",.85)" : "rgba(255,90,104,.85)");
-        g.lineWidth = 0.9; g.strokeStyle = paint;
-        for (let k = -6; k <= 6; k++) { const d = (b.x - a.x) / 3; g.beginPath(); g.moveTo(a.x, a.y + k * 1.4); g.bezierCurveTo(a.x + d, a.y + k * 3.6, b.x - d, a.y + k * 3.6, b.x, a.y + k * 1.4); g.stroke(); }
-        ring(g, a.x, a.y, a.r, GOLD, 0.85, 3, true); ring(g, b.x, b.y, b.r, gains ? GREEN : "255,90,104", 0.85, 12, true);
-      });
-      return good => { gains = good; draw(); };
-    },
     // The minutes on a pitch: the part between the two rings is where the bots may buy.
     minutes(canvas, first, last) {
       return sheet(canvas, (g, box) => {

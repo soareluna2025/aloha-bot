@@ -52,7 +52,7 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
   #homeAlert,#polymarketConnectRow{grid-column:1/-1}
   #homeAlert{grid-row:1}
   [data-tab-open=acasa] .power-card{grid-area:2/1}
-  [data-tab-open=acasa] a.card[href="#setari"]{border:1px solid var(--line);background:rgba(255,255,255,.03)}
+  [data-tab-open=acasa] a.card[href="#reguli"]{border:1px solid var(--line);background:rgba(255,255,255,.03)}
   [data-tab-open=acasa] .home-match{display:none}
   [data-tab-open=acasa] .bots{grid-area:2/3/4/4;min-height:0;overflow-y:auto}
   [data-tab-open=acasa] .bots .bot{padding:2px 12px 8px}
@@ -81,11 +81,7 @@ button:not(:disabled):hover,a.card:hover{filter:brightness(1.18)}
 }
 @media (max-width:1199px){[data-tab-open=acasa] [data-page=operatiuni],[data-tab-open=acasa] .home-match{display:none}}
 [data-tab-open=meciuri] main{width:min(100%,1180px)}
-/* Settings: the rules on the left, the rest on the right */
-@media (min-width:1100px){
-  [data-tab-open=setari] main{width:min(100%,1160px)}
-  [data-page=setari]{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:0 40px;align-items:start}
-  .desk-money{grid-area:1/1/3/2}
-  .desk-rules{grid-area:1/2;margin-top:0}
-  .desk-other{grid-area:2/2}
+/* Settings: three narrow pages, one behind the other */
+@media (min-width:1024px){
+  [data-tab-open=setari] main,[data-tab-open=boti] main,[data-tab-open=reguli] main{width:min(100%,560px)}
 }

@@ -17,11 +17,12 @@
   function openTab() {
     const wanted = location.hash.slice(1);
     const current = pages.some(page => page.dataset.page === wanted) ? wanted : "acasa";
+    const tabOf = ["boti", "reguli"].includes(current) ? "setari" : current;  // the two pages behind the settings
     const together = wide.matches && current === "acasa";
     document.body.dataset.tabOpen = current;
-    pages.forEach(page => show(page, page.dataset.page === current || (together && page.dataset.page !== "setari")));
+    pages.forEach(page => show(page, page.dataset.page === current || (together && !["setari", "boti", "reguli"].includes(page.dataset.page))));
     all("[data-tab]").forEach(tab => {
-      if (tab.dataset.tab === current) tab.setAttribute("aria-current", "page");
+      if (tab.dataset.tab === tabOf) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     });
     toTop();
@@ -71,7 +72,6 @@
 
   // − and + only edit the draft, exactly as typing does; nothing is sent before "Salvează".
   const RULES = {
-    buy: { input: "maxBuyPriceInput", min: 60, max: 95, digits: 2, bad: "Între 60 și 95¢, cu cel mult două zecimale." },
     sell: { input: "minSellPriceInput", min: 80, max: 99.99, digits: 2, bad: "Între 80 și 99,99¢, cu cel mult două zecimale." },
     minute: { input: "minuteInput", min: 1, max: 90, digits: 0, bad: "Un minut întreg, până la 90, peste primul minut." },
     minMinute: { input: "minMinuteInput", min: 1, max: 60, digits: 0, bad: "Un minut întreg, până la 60, sub ultimul minut." },
@@ -95,18 +95,6 @@
     if (content != null) node.textContent = content;
     return node;
   };
-
-  // Chance of a goal in the rest of the match when it is still 0-0, λ from 2.9 up. Measured in
-  // AlohaScan (Istoric) on 25.12.2026; shown only as a guide, the bot does not use it.
-  const STILL_00 = [[15, 94.8], [20, 93.8], [25, 93.0], [30, 91.6], [35, 90.0], [40, 88.5], [45, 84.5], [60, 74.6]];
-  function chanceAt(minute) {
-    const last = STILL_00[STILL_00.length - 1];
-    if (!(minute >= STILL_00[0][0]) || minute > last[0]) return null;
-    const i = STILL_00.findIndex(([m]) => m >= minute), [m1, p1] = STILL_00[i];
-    if (m1 === minute) return p1;
-    const [m0, p0] = STILL_00[i - 1];
-    return p0 + (p1 - p0) * (minute - m0) / (m1 - m0);
-  }
 
   const plain = value => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   const inProgress = card => {
@@ -174,7 +162,7 @@
       if (competition.dataset.label !== label) competition.dataset.label = label;
     });
     const live = cards.filter(inProgress), next = cards.filter(card => !inProgress(card));
-    const today = dayOf(Date.now()), limit = number($("maxBuyPriceInput").value), days = new Map();
+    const today = dayOf(Date.now()), days = new Map();
     cards.forEach(card => {
       const kickoff = Number(card.querySelector(".match-countdown").dataset.kickoff);
       const isLive = live.includes(card), day = isLive ? today : kickoff ? dayOf(kickoff) : "-";
@@ -182,11 +170,10 @@
       if (card.dataset.day !== day) card.dataset.day = day;
       card.classList.toggle("is-live", isLive);
       const lambda = number(card.querySelector(".match-lambda").textContent.replace("λ", ""));
-      card.querySelector(".match-lambda").classList.toggle("is-low", lambda < 2.9);
+      const limit = window.AlohaTrepte.limit(lambda);  // the price of its own lambda
       const price = card.querySelector(".match-price");
-      price.classList.toggle("is-hit", amountOf(price.textContent) > 0 && amountOf(price.textContent) <= limit);
-      // The bot tries up to one cent above BUY; beyond that the match waits for a lower price.
-      price.classList.toggle("is-over", limit > 0 && amountOf(price.textContent) > limit + 1);
+      price.classList.toggle("is-hit", limit !== null && amountOf(price.textContent) > 0 && amountOf(price.textContent) <= limit);
+      price.classList.toggle("is-over", limit !== null && amountOf(price.textContent) > limit);  // it waits to come down
     });
     const order = Array.from(days.keys()).sort((a, b) => a === "-" ? 1 : b === "-" ? -1 : a < b ? -1 : 1);
     if (!days.has(chosenDay)) chosenDay = "";
@@ -222,9 +209,9 @@
     put($("homeMatchLabel"), choice ? "Urmează să parieze" : live[0] ? "Primul din clasament" : "Următorul meci");
     $("homeMatchLabel").classList.toggle("is-choice", Boolean(choice));
     put($("homeMatchName"), card ? teamName(card, "home") + " – " + teamName(card, "away") : "Niciun meci live acum");
-    const points = text(".match-average"), told = text(".min-val") || text(".match-countdown"), minute = /(\d+(?:\+\d+)?)'/.exec(told);
+    const told = text(".min-val") || text(".match-countdown"), minute = /(\d+(?:\+\d+)?)'/.exec(told);
     const info = !card ? "" : !live.includes(card) ? [text(".match-date-day"), text(".match-date-time")].filter(Boolean).join(", ") :
-      [minute ? "minutul " + minute[1] : told, /^\d+$/.test(points) ? points + (points === "1" ? " punct" : " puncte") + " în ultimele 10 minute" : ""].filter(Boolean).join(" · ");
+      [minute ? "minutul " + minute[1] : told, text(".match-lambda").replace(".", ",")].filter(Boolean).join(" · ");
     put($("homeMatchInfo"), info); show($("homeMatchInfo"), Boolean(info));
     const price = card && live.includes(card) ? card.querySelector(".match-price") : null;
     put($("homeMatchPrice"), price ? price.textContent.trim() : "");
@@ -274,20 +261,11 @@
     Object.entries(RULES).forEach(([name, rule]) => {
       const note = document.querySelector('[data-setting="' + name + '"] .bad');
       // app.js writes "—" for a draft it refuses; before the first data the value is "—" too.
-      const refused = document.querySelector('[data-setting="' + name + '"] strong').textContent === "—" && $("headerDot").classList.contains("online") && $("maxBuyPriceValue").dataset.seen === "1";
+      const refused = document.querySelector('[data-setting="' + name + '"] strong').textContent === "—" && $("headerDot").classList.contains("online") && $("minSellPriceValue").dataset.seen === "1";
       put(note, refused ? rule.bad : "");
       show(note, refused);
     });
-    if ($("maxBuyPriceValue").textContent !== "—" && !$("maxBuyPriceValue").dataset.seen) $("maxBuyPriceValue").dataset.seen = "1";
-
-    const minute = number($("minuteInput").value), buy = number($("maxBuyPriceInput").value), sell = number($("minSellPriceInput").value);
-    const chance = chanceAt(minute), need = 100 * buy / sell, odds = $("minuteOdds");
-    const visible = chance != null && need > 0 && need <= 100;
-    show(odds, visible);
-    if (visible) {
-      put(odds, "Încă 0–0 la minutul " + minute + ": mai cade gol în " + Math.round(chance) + "% din meciuri (λ de la 2.9). La prețurile tale ai nevoie de " + Math.round(need) + "%.");
-      odds.classList.toggle("is-good", chance > need);
-    }
+    if ($("minSellPriceValue").textContent !== "—" && !$("minSellPriceValue").dataset.seen) $("minSellPriceValue").dataset.seen = "1";
 
     const options = all(".telegram-option-input");
     const master = $("telegramMasterToggle");
