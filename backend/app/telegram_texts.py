@@ -34,16 +34,20 @@ def cents(price: Decimal) -> str:
     return text.replace(".", ",") + "¢"
 
 
+def owner_zone() -> Any:
+    """The owner's time zone: Sweden unless configured otherwise."""
+    try:
+        return ZoneInfo(os.getenv("ALOHABOT_TELEGRAM_TIMEZONE", "Europe/Stockholm"))
+    except (ZoneInfoNotFoundError, ValueError):
+        return timezone.utc
+
+
 def clock(value: Any) -> str:
     """Hour and minute in the owner's time zone (Sweden unless configured otherwise)."""
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    try:
-        zone: Any = ZoneInfo(os.getenv("ALOHABOT_TELEGRAM_TIMEZONE", "Europe/Stockholm"))
-    except (ZoneInfoNotFoundError, ValueError):
-        zone = timezone.utc
-    return parsed.astimezone(zone).strftime("%H:%M")
+    return parsed.astimezone(owner_zone()).strftime("%H:%M")
 
 
 def match_title(name: str) -> str:
@@ -329,6 +333,12 @@ def bot_stake_problem(bot: str, free: Decimal, stake: Decimal | None, *, below_m
     return alert("💰", who(bot, "NU POATE CUMPĂRA"), f"Bani liberi: <b>{money(free)}</b> · miza: {chosen}",
                  "Miza este sub minimul Polymarket." if below_minimum else "Banii lui nu ajung pentru miză.",
                  "Dă-i bani sau schimbă miza în Setări. Ceilalți boți continuă.")
+
+
+def bot_program_done(bot: str, why: str, *, open_bet: bool = False) -> str:
+    return alert("🛑", who(bot, "OPRIT"), safe(why[:1].upper() + why[1:]),
+                 "Pariul deschis merge până la capăt." if open_bet else None,
+                 "Cumpără din nou doar după ce îl pornești tu.")
 
 
 def bots_money_short(missing: Decimal) -> str:

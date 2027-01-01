@@ -1070,6 +1070,16 @@ async def change_bot(bot_id: str, payload: dict) -> dict:
     return await _bots_answer()
 
 
+@app.put("/api/v1/bots/{bot_id}/program", dependencies=[Depends(require_api_token)])
+async def change_bot_program(bot_id: str, payload: dict) -> dict:
+    """Its hours and the number of won bets after which it stops; ``start`` also switches it on."""
+    if set(payload) != {"from", "to", "stop_wins", "start"}:
+        raise HTTPException(status_code=422, detail="Trimite programul întreg al botului.")
+    await asyncio.to_thread(_bots_change, bots.set_program, bot_id, payload["from"], payload["to"],
+                            payload["stop_wins"], payload["start"], iso_utc(utc_now()))
+    return await _bots_answer()
+
+
 @app.post("/api/v1/bots/{bot_id}/money", dependencies=[Depends(require_api_token)])
 async def move_bot_money(bot_id: str, payload: dict) -> dict:
     """Give a bot unallocated money or take back its free money. Bookkeeping only: nothing moves on Polymarket."""

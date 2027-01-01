@@ -592,6 +592,7 @@ class LiveTradingEngine:
         """Background loop. START wakes it immediately; STOP runs only its exit path."""
         while not self._stop.is_set():
             self._release_profit()
+            self._finish_programs()
             state = self._bot_state()
             if state not in {"running", "stopping"}:
                 try:
@@ -626,6 +627,20 @@ class LiveTradingEngine:
                 JOURNAL.info("LIVE bot %s: %s $ above its fixed stake went to the unallocated money", bot_id, amount)
         except Exception:
             LOGGER.exception("Could not release the money above the fixed stake")
+
+    def _finish_programs(self, now: datetime | None = None) -> bool:
+        """Switch off the bots whose hour or number of wins has come. False = not known, so nothing may be bought."""
+        try:
+            now_text = _iso(now or _utc_now())
+            for done in bots.finish_programs(self.database, now_text):
+                JOURNAL.info("LIVE %s switched off by its program: %s", done["name"], done["why"])
+                self.telegram.enqueue(
+                    notifications.notify_id("live_control", f"program:{done['id']}:{now_text}"),
+                    telegram_texts.bot_program_done(done["name"], done["why"], open_bet=done["open_bet"]))
+            return True
+        except Exception:
+            LOGGER.exception("Could not follow the programs of the bots")
+            return False
 
     async def sync_while_stopped(self) -> bool:
         """STOP still keeps the database true: reads Polymarket, never sends an order.
@@ -1018,7 +1033,7 @@ class LiveTradingEngine:
         open_now = not gate["needs_list"] and (gate["at"] is None or now >= gate["at"])
         result = []
         for bot in bots.in_turn(everyone):
-            if bot["id"] in pending or not self._has_money(bot, bot["free"]):
+            if bot["id"] in pending or bots.waits(bot, now) or not self._has_money(bot, bot["free"]):
                 continue
             # Moving an order that already waited its turn is not a new purchase.
             if open_now or bot["id"] in self._moving_buys:
@@ -1060,6 +1075,9 @@ class LiveTradingEngine:
         ):
             return
         self._last_entry_scan_at = now
+        # A win booked in this very pass counts before the next purchase.
+        if not self._finish_programs(now):
+            return
         turn = self._bots_in_turn(now)
         if not turn:
             return
@@ -1548,7 +1566,7 @@ class LiveTradingEngine:
             if not order_id:
                 continue
             bot_id, bot = str(order.get("bot_id") or ""), everyone.get(str(order.get("bot_id") or ""))
-            reason = ("bot_off" if bot is not None and not bot["enabled"]
+            reason = ("bot_off" if bot is not None and (not bot["enabled"] or bots.waits(bot, now))
                       else self._buy_cancel_reason(order, now)
                       or await self._buy_settings_mismatch(sdk, order, now, bot))
             # The new order is only sent once the reconciliation has proved that this one is gone

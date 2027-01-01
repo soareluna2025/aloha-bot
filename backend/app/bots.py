@@ -13,9 +13,11 @@ sum of the bots + unallocated = the whole account, at any moment.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import Any, Iterable
+
+from .telegram_texts import owner_zone
 
 ACTIVE = "('pending_entry','open','partially_filled','closing')"
 PENDING = """(m.reconcile_status IN ('pending','reconciliation_required')
@@ -59,6 +61,15 @@ CREATE VIEW IF NOT EXISTS bot_ledger AS
 """
 
 
+# The program of a bot. Hours are minutes of the day in the owner's zone, both or none; run_* belong to one
+# run, from the moment the owner switches it on until it is off again.
+PROGRAM_COLUMNS = {
+    "from_minute": "INTEGER", "to_minute": "INTEGER", "stop_wins": "INTEGER",
+    "run_started_utc": "TEXT", "run_from_utc": "TEXT", "run_until_utc": "TEXT", "stopped_why": "TEXT",
+}
+MOST_WINS = 100
+
+
 class BotError(ValueError):
     """Refused, with a text for the owner."""
 
@@ -92,6 +103,10 @@ def prepare(conn: Any) -> None:
     if "bought_at_utc" not in columns:  # when the first fill was recorded
         conn.execute("ALTER TABLE positions ADD COLUMN bought_at_utc TEXT")
     conn.executescript(SCHEMA_ON_POSITIONS)
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(bots)").fetchall()}
+    for name, kind in PROGRAM_COLUMNS.items():
+        if name not in have:
+            conn.execute(f"ALTER TABLE bots ADD COLUMN {name} {kind}")
     if conn.execute("SELECT 1 FROM bots LIMIT 1").fetchone() is None:
         now = _iso(_utc_now())
         conn.executemany("INSERT INTO bots(id,name,place,updated_at_utc) VALUES (?,?,?,?)",
@@ -155,6 +170,7 @@ def listing(conn: Any) -> list[dict[str, Any]]:
         bot, bet = {**dict(row), **amounts[str(row["id"])]}, bets.get(str(row["id"]))
         bot["enabled"] = bool(row["enabled"])
         bot["last_buy_at_utc"] = last.get(str(row["id"]))
+        bot["wins"] = _wins(conn, bot)
         if bet is not None:
             # What is still in the bet, at what it cost: the shares already sold took their part with them.
             fills = conn.execute(
@@ -167,6 +183,46 @@ def listing(conn: Any) -> list[dict[str, Any]]:
         bot["bet"] = bet
         result.append(bot)
     return result
+
+
+def _wins(conn: Any, bot: dict[str, Any]) -> int:
+    """Bets bought in this run and closed with a profit. Zero while it is off: every run counts from the start."""
+    started = _time(bot["run_started_utc"]) if bot["enabled"] else None
+    if started is None:
+        return 0
+    booked: dict[str, Decimal] = {}
+    for row in conn.execute(
+        """SELECT l.position_id,l.amount,p.created_at_utc FROM bot_ledger l JOIN positions p ON p.id=l.position_id
+           WHERE l.bot_id=? AND p.status='closed'""", (bot["id"],)).fetchall():
+        created = _time(row["created_at_utc"])
+        if created is not None and created >= started:
+            booked[row["position_id"]] = booked.get(row["position_id"], Decimal("0")) + Decimal(str(row["amount"]))
+    return sum(1 for amount in booked.values() if amount > 0)
+
+
+def hour(minute: int | None) -> str | None:
+    return None if minute is None else f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+def _window(bot: dict[str, Any], now: datetime) -> tuple[str | None, str | None]:
+    """The hours of this run: the ones we are in, or the next ones. They may pass midnight."""
+    first, last = bot["from_minute"], bot["to_minute"]
+    if first is None or last is None:
+        return None, None
+    zone = owner_zone()
+    for shift in (-1, 0, 1):
+        day = now.astimezone(zone).date() + timedelta(days=shift)
+        begin = datetime.combine(day, time(first // 60, first % 60), zone)
+        end = datetime.combine(day + timedelta(days=int(last < first)), time(last // 60, last % 60), zone)
+        if end > now:
+            return _iso(begin), _iso(end)
+    raise AssertionError("tomorrow ends after now")
+
+
+def waits(bot: dict[str, Any], now: datetime) -> bool:
+    """Switched on, but its hour has not come yet."""
+    begins = _time(bot.get("run_from_utc"))
+    return begins is not None and now < begins
 
 
 def overview(database: Any) -> list[dict[str, Any]]:
@@ -196,9 +252,85 @@ def set_enabled(database: Any, bot_id: str, enabled: bool, now_utc: str) -> None
     if not isinstance(enabled, bool):
         raise BotError("Butonul poate fi doar pornit sau oprit.")
     with database.connection() as conn:
-        _begin(conn, bot_id)
-        conn.execute("UPDATE bots SET enabled=?,alert=NULL,updated_at_utc=? WHERE id=?", (int(enabled), now_utc, bot_id))
-        _audit(conn, "bot_switched", {"bot": bot_id, "enabled": enabled}, now_utc)
+        _switch(conn, _begin(conn, bot_id), enabled, now_utc)
+
+
+def _switch(conn: Any, bot: dict[str, Any], enabled: bool, now_utc: str, why: str | None = None) -> None:
+    if enabled and bot["enabled"]:
+        return  # already running: its hours and its wins go on
+    begins, ends = _window(bot, _time(now_utc) or _utc_now()) if enabled else (None, None)
+    conn.execute(
+        """UPDATE bots SET enabled=?,alert=NULL,run_started_utc=?,run_from_utc=?,run_until_utc=?,stopped_why=?,
+           updated_at_utc=? WHERE id=?""",
+        (int(enabled), now_utc if enabled else None, begins, ends, why, now_utc, bot["id"]))
+    _audit(conn, "bot_switched", {"bot": bot["id"], "enabled": enabled, **({"why": why} if why else {})}, now_utc)
+
+
+def _minute(value: Any) -> int | None:
+    if value is None:
+        return None
+    parts = str(value).split(":")
+    if len(parts) != 2 or not all(part.isascii() and part.isdigit() and len(part) == 2 for part in parts):
+        raise BotError("Ora se scrie ca 16:00.")
+    hours, minutes = int(parts[0]), int(parts[1])
+    if hours > 23 or minutes > 59:
+        raise BotError("Ora se scrie ca 16:00.")
+    return hours * 60 + minutes
+
+
+def set_program(database: Any, bot_id: str, begins: Any, ends: Any, wins: Any, start: Any, now_utc: str) -> None:
+    """Its hours (both or none) and after how many won bets it stops (None = never). ``start``: also switch it on.
+
+    A bot that is already on keeps its won bets, unless its new hours begin later.
+    """
+    first, last = _minute(begins), _minute(ends)
+    if (first is None) != (last is None):
+        raise BotError("Pune și ora de pornire, și ora de oprire.")
+    if first is not None and first == last:
+        raise BotError("Ora de oprire trebuie să fie alta decât ora de pornire.")
+    if wins is not None and (type(wins) is not int or not 1 <= wins <= MOST_WINS):
+        raise BotError(f"Numărul de câștiguri este între 1 și {MOST_WINS}.")
+    if not isinstance(start, bool):
+        raise BotError("Botul poate fi doar pornit sau lăsat cum este.")
+    with database.connection() as conn:
+        bot = {**_begin(conn, bot_id), "from_minute": first, "to_minute": last, "stop_wins": wins}
+        conn.execute("UPDATE bots SET from_minute=?,to_minute=?,stop_wins=?,updated_at_utc=? WHERE id=?",
+                     (first, last, wins, now_utc, bot_id))
+        _audit(conn, "bot_program_updated", {"bot": bot_id, "from": hour(first), "to": hour(last), "wins": wins}, now_utc)
+        if bot["enabled"]:
+            now = _time(now_utc) or _utc_now()
+            bot["run_from_utc"], bot["run_until_utc"] = _window(bot, now)
+            started = now_utc if waits(bot, now) else bot["run_started_utc"] or now_utc
+            conn.execute("UPDATE bots SET run_started_utc=?,run_from_utc=?,run_until_utc=? WHERE id=?",
+                         (started, bot["run_from_utc"], bot["run_until_utc"], bot_id))
+        elif start:
+            _switch(conn, bot, True, now_utc)
+
+
+def _done(bot: dict[str, Any], now: datetime) -> str | None:
+    if not bot["enabled"]:
+        return None
+    if bot["stop_wins"] is not None and bot["wins"] >= bot["stop_wins"]:
+        return f"{bot['wins']} din {bot['stop_wins']} câștigate"
+    ends = _time(bot["run_until_utc"])
+    return f"ora {hour(bot['to_minute'])}" if ends is not None and now >= ends else None
+
+
+def finish_programs(database: Any, now_utc: str) -> list[dict[str, Any]]:
+    """Switch off every bot whose program is over. Only the owner switches it on again; an open bet goes on."""
+    now = _time(now_utc) or _utc_now()
+    with database.connection() as conn:
+        if not any(_done(bot, now) for bot in listing(conn)):  # almost always: no write lock for nothing
+            return []
+        conn.execute("BEGIN IMMEDIATE")
+        finished = []
+        for bot in listing(conn):
+            why = _done(bot, now)
+            if why:
+                _switch(conn, bot, False, now_utc, why)
+                finished.append({"id": bot["id"], "name": bot["name"], "why": why,
+                                 "open_bet": bool(bot["bet"] and bot["bet"]["bought_at_utc"])})
+    return finished
 
 
 def set_stake(database: Any, bot_id: str, mode: Any, amount: Any, now_utc: str) -> None:

@@ -176,6 +176,26 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .mix-word{display:block;margin:9px 0 5px;font-size:12px;line-height:14px;color:var(--mu)}
 .mix-stake{width:calc(100% - 16px);max-width:110px;height:44px;padding:0 4px;border:1px solid rgba(var(--pk-a),.42);border-radius:14px;background:rgba(var(--pk-a),.09);font-size:15px;font-weight:800;white-space:nowrap;cursor:pointer}
 .mix-stake.is-bad{border-color:rgba(255,90,104,.75);background:rgba(255,90,104,.13);color:#ff8a94}
+.mix-plan{width:calc(100% - 16px);max-width:110px;min-height:44px;padding:5px 4px;border:1px solid rgba(var(--pk-a),.42);border-radius:14px;background:rgba(var(--pk-a),.09);font-size:13px;line-height:17px;font-weight:800;cursor:pointer}
+.mix-plan small{display:block;font-size:11px;line-height:15px;font-weight:600;color:var(--pk)}
+.mix-plan small:empty,.mix-plan span:empty{display:none}
+.mix-plan.is-none{border-style:dashed;border-color:rgba(255,255,255,.2);background:none;color:var(--mu)}
+.plan-part+.plan-part{margin-top:8px;padding-top:4px;border-top:1px solid var(--line)}
+.plan-part .hint{margin:0 0 10px}
+.plan-hours{display:flex;align-items:center;gap:10px;margin:2px 0 10px}
+.plan-hours label{flex:1;min-width:0;padding:8px 6px;text-align:center;border:1px solid rgba(var(--pk-a),.42);border-radius:16px;background:rgba(var(--pk-a),.07);font-size:12px;color:var(--mu)}
+.plan-hours input{display:block;width:100%;min-width:0;height:36px;margin:0;padding:0;border:0;outline:0;background:none;-webkit-appearance:none;appearance:none;font-size:26px;line-height:36px;font-weight:800;text-align:center;color:var(--pk)}
+.plan-hours input::-webkit-date-and-time-value{margin:0;text-align:center}
+.plan-hours input::-webkit-calendar-picker-indicator{display:none}
+.plan-hours input::-webkit-datetime-edit{display:inline-block;padding:0}
+.plan-hours label:focus-within{border-color:var(--pk)}
+.plan-wins{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 8px}
+.plan-wins button{width:52px;height:48px;border:1px solid rgba(var(--pk-a),.42);border-radius:14px;background:rgba(var(--pk-a),.09);font-size:24px;font-weight:800;color:var(--pk);cursor:pointer}
+.plan-wins label{font-size:12px;text-align:center;color:var(--mu)}
+.plan-wins input{display:block;width:90px;height:36px;margin:0 auto;padding:0;border:0;outline:0;background:none;font-size:30px;font-weight:800;text-align:center;color:var(--tx);-moz-appearance:textfield;appearance:textfield}
+.plan-wins input::-webkit-inner-spin-button{-webkit-appearance:none}
+.plan-only{width:100%;height:44px;border:0;background:none;color:var(--mu);font-size:15px;font-weight:700;cursor:pointer}
+.plan-only:disabled{display:none}
 .mix-note{min-height:32px;margin:6px 4px 0;font-size:12px;line-height:16px;color:var(--mu)}
 .mix-note.is-bad{color:#ff8a94}
 .desk-bar{margin-top:10px;padding:12px 14px;border:1px solid rgba(var(--pk-a),.42);border-radius:18px;background:linear-gradient(135deg,rgba(var(--pk-a),.13),rgba(var(--pk-b),.05))}

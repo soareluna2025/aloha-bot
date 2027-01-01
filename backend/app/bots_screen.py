@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from . import bots
+from .telegram_texts import owner_zone
 
 ALERTS = {"funds": "Banii lui nu ajung pentru miză.", "minimum": "Miza este sub minimul Polymarket."}
 BLOCKERS = {
@@ -58,6 +59,10 @@ def _state(bot: dict[str, Any], *, running: bool, blocker: str | None, gate: dic
         return "waiting", ALERTS.get(bot["alert"] or "funds", ALERTS["funds"])
     if not running:
         return "waiting", "Așteaptă START"
+    if bots.waits(bot, now):
+        begins = datetime.fromisoformat(bot["run_from_utc"].replace("Z", "+00:00")).astimezone(owner_zone())
+        later = begins.date() > now.astimezone(owner_zone()).date()
+        return "waiting", f"Pornește {'mâine ' if later else ''}la {begins:%H:%M}"
     if gate["at"] is not None and now < gate["at"]:
         return "waiting", "Compară meciurile"  # the screen adds the seconds left
     if gate["needs_list"]:
@@ -106,6 +111,8 @@ def screen(
             "balance_usdc": _money(bot["free"] + in_bet), "free_usdc": _money(bot["free"] - bot["reserved"]),
             "in_bet_usdc": _money(in_bet + bot["reserved"]), "earned_usdc": _money(bot["earned"] + in_bet),
             "problem": note in PROBLEMS,
+            "program": {"from": bots.hour(bot["from_minute"]), "to": bots.hour(bot["to_minute"]),
+                        "stop_wins": bot["stop_wins"], "wins": bot["wins"], "stopped": bot["stopped_why"]},
             "bet": view})
     outside = sum((value[1] for asset, value in wallet.items() if asset not in ours and value[1]), Decimal("0"))
     return {"bots": result, "split": {

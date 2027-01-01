@@ -72,6 +72,7 @@
 .br-label strong{font-size:12.5px;line-height:16px;font-weight:700}
 .br-label strong:empty,.br-label small:empty{display:none}
 .br-label small{font-size:11.5px;line-height:16px;color:var(--mu)}
+.br.is-note .br-label strong+strong{font-size:11.5px}
 .br.is-note .br-label strong{overflow:visible;font-weight:600;color:var(--mu);white-space:normal}
 .br.is-bet .br-core b,.br.is-order .br-core b{font-size:20px}
 .br.is-goal .br-core b{color:#2fe077}.br.is-lost .br-core b,.br.is-problem .br-label strong{color:var(--red)}

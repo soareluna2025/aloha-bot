@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -572,6 +572,121 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         await self.step(engine)
         self.assertEqual(books(self.db)["A"], "20.00")
         self.assertIsNone(self.db.dashboard()["operations"][0]["bot"])
+
+    # ---- the program of a bot: its hours, and the won bets after which it stops ----------------
+
+    def bot(self, bot_id="A"):
+        return next(item for item in bots.overview(self.db) if item["id"] == bot_id)
+
+    def program(self, begins=None, ends=None, wins=None, start=False, bot_id="A"):
+        bots.set_program(self.db, bot_id, begins, ends, wins, start, self.stamp())
+
+    def sweden(self, hour, minute=0):
+        self.now = datetime(2027, 1, 4, hour, minute, tzinfo=timezone.utc) - timedelta(hours=1)
+
+    async def win(self, engine):
+        """One whole bet: bought, filled, sold at a profit."""
+        for _ in range(4):
+            if self.bets().get("A"):
+                break
+            await self.step(engine, 61)
+        match_id = self.bets()["A"]
+        self.sdk.fill(self.order_of(match_id))
+        await self.step(engine, passes=2)
+        self.sdk.fill(self.order_of(match_id, "SELL"))
+
+    async def test_program_stops_after_the_wins_and_stays_off(self):
+        engine = self.account(20, "A", amount="20")
+        bots.set_enabled(self.db, "A", False, self.stamp())
+        self.program(wins=2, start=True)
+        await self.win(engine)
+        await self.step(engine)
+        self.assertEqual((self.bot()["wins"], self.bot()["enabled"]), (1, True))
+        await self.win(engine)
+        await self.step(engine, 61, passes=5)
+        self.assertEqual(len(self.buys()), 2)
+        bot = self.bot()
+        self.assertEqual((bot["enabled"], bot["wins"], bot["stopped_why"]), (False, 0, "2 din 2 câștigate"))
+        self.assertEqual(sum("2 din 2 câștigate" in str(item) for item in self.telegram.messages), 1)
+        await self.step(engine, 86400)
+        self.assertEqual(len(self.buys()), 2)                 # not the next day either
+        bots.set_enabled(self.db, "A", True, self.stamp())    # the owner: from zero, with the same program
+        self.assertEqual((self.bot()["wins"], self.bot()["stop_wins"], self.bot()["stopped_why"]), (0, 2, None))
+        await self.step(engine, 61)
+        self.assertEqual(len(self.buys()), 3)
+
+    async def test_program_waits_for_its_hour_and_stops_at_the_other(self):
+        self.sweden(15, 50)
+        engine = self.account(20, "A", amount="20")
+        bots.set_enabled(self.db, "A", False, self.stamp())
+        self.program("16:00", "19:00", start=True)
+        await self.step(engine, 60)
+        self.assertEqual(self.buys(), [])
+        self.assertEqual(self.screen(engine)["bots"][0]["note"], "Pornește la 16:00")
+        self.sweden(16)
+        await self.step(engine)
+        self.assertEqual(len(self.buys()), 1)
+        self.sweden(18, 59)
+        await self.step(engine)
+        self.assertTrue(self.bot()["enabled"])
+        self.sweden(19)
+        await self.step(engine, 0)
+        self.assertEqual((self.bot()["enabled"], self.bot()["stopped_why"]), (False, "ora 19:00"))
+        before = len(self.buys())
+        await self.step(engine, 21 * 3600)                    # the next day at 16:00
+        self.assertEqual((self.bot()["enabled"], len(self.buys())), (False, before))
+
+    async def test_program_open_bet_goes_on_after_the_hour(self):
+        self.sweden(18, 50)
+        engine = self.account(20, "A", amount="20")
+        self.program("16:00", "19:00")
+        await self.buy_and_fill(engine)
+        self.sweden(19)
+        await self.step(engine, passes=2)
+        self.assertFalse(self.bot()["enabled"])
+        self.assertEqual(self.bets(), {"A": "2001"})
+        self.sdk.fill(self.order_of("2001", "SELL"))
+        await self.step(engine, 11)
+        self.assertEqual(self.bets(), {})
+        self.assertGreater(Decimal(self.bot()["free"]), 20)
+        self.assertTrue(any("merge până la capăt" in str(item) for item in self.telegram.messages))
+
+    async def test_program_without_a_program_it_never_stops(self):
+        engine = self.account(20, "A", amount="20")
+        for _ in range(3):
+            await self.win(engine)
+            await self.step(engine)
+        self.assertTrue(self.bot()["enabled"])
+        self.assertEqual(self.bot()["wins"], 3)
+
+    async def test_program_changing_it_while_on_keeps_the_wins(self):
+        engine = self.account(20, "A", amount="20")
+        bots.set_enabled(self.db, "A", False, self.stamp())
+        self.program(wins=3, start=True)
+        await self.win(engine)
+        await self.step(engine)
+        self.program(wins=5)
+        self.assertEqual((self.bot()["wins"], self.bot()["stop_wins"]), (1, 5))
+
+    def test_program_hours(self):
+        def hours(now_hour, begins, ends):
+            self.sweden(now_hour)
+            bots.set_enabled(self.db, "A", False, self.stamp())
+            self.program(begins, ends, start=True)
+            return tuple((datetime.fromisoformat(self.bot()[key].replace("Z", "+00:00")) + timedelta(hours=1)).strftime("%d %H:%M")
+                         for key in ("run_from_utc", "run_until_utc"))
+        self.assertEqual(hours(12, "16:00", "19:00"), ("04 16:00", "04 19:00"))
+        self.assertEqual(hours(17, "16:00", "19:00"), ("04 16:00", "04 19:00"))
+        self.assertEqual(hours(20, "16:00", "19:00"), ("05 16:00", "05 19:00"))
+        self.assertEqual(hours(1, "22:00", "02:00"), ("03 22:00", "04 02:00"))
+        self.assertEqual(hours(12, "22:00", "02:00"), ("04 22:00", "05 02:00"))
+
+    def test_program_refusals(self):
+        for begins, ends, wins in (("16:00", None, None), ("16:00", "16:00", None), ("24:00", "19:00", None), ("4", "19:00", None),
+                                   (None, None, 0), (None, None, 101), (None, None, True), (None, None, "3")):
+            with self.subTest(begins=begins, ends=ends, wins=wins), self.assertRaises(bots.BotError):
+                self.program(begins, ends, wins)
+
 
 
 if __name__ == "__main__":

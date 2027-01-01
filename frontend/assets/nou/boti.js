@@ -110,6 +110,9 @@
     return left > 0 ? bot.note + " · mai așteaptă " + left + " s" : bot.note;
   }
 
+  // What is left of the program of a bot that is on: its won bets and its last hour.
+  const planOf = bot => { const plan = bot.program || {}; return !bot.enabled ? ["", ""] : [known(plan.stop_wins) ? plan.wins + " din " + plan.stop_wins + " câștigate" : "", plan.to ? "până la " + plan.to : ""]; };
+
   function makeCard(id) {
     const card = element("article", "bot"), top = head(id), match = element("div", "bot-match"), prices = element("div", "bot-prices"), note = element("p", "bot-note");
     const price = [0, 1, 2].map(() => {
@@ -129,7 +132,8 @@
     const look = "bot" + (bet ? ordered ? " is-order" : goal ? " is-bet is-goal" : " is-bet" : "") + (!bet && !bot.enabled ? " is-off" : "");
     if (view.card.className !== look) view.card.className = look;
     show(view.match, Boolean(bet)); show(view.prices, Boolean(bet));
-    put(view.note, noteOf(bot));
+    const stopped = !bot.enabled && !bet && bot.program && bot.program.stopped;
+    put(view.note, [noteOf(bot) + (stopped ? ": " + stopped : ""), ...planOf(bot)].filter(Boolean).join(" · "));
     view.note.classList.toggle("is-problem", Boolean(bot.problem));
     if (!bet) return;
     const home = match.home || String(bet.name || "").split(" vs ")[0], away = match.away || String(bet.name || "").split(" vs ")[1];
@@ -183,8 +187,8 @@
     }
     const money = { value: dollars(bot.free_usdc), sub: "liberi" };
     if (bot.problem) return { look: "problem", ...money, lines: ["Nu poate cumpăra", "", ""] };
-    if (!bot.enabled) return { look: "off", ...money, lines: ["Oprit", "", "atinge"] };
-    return { look: "wait", ...money, note: noteOf(bot) };
+    if (!bot.enabled) return { look: "off", ...money, lines: ["Oprit", bot.program && bot.program.stopped || "", "atinge"] };
+    return { look: "wait", ...money, note: noteOf(bot), lines: ["", ...planOf(bot)] };
   }
   function drawRing(view, bot) {
     const told = sayRing(bot), before = view.look, lines = told.lines || ["", "", ""];
@@ -193,7 +197,7 @@
     const look = "br is-" + told.look + long + (told.note ? " is-note" : "");
     if (view.root.className !== look) view.root.className = look;
     put(view.first, told.note || lines[0]); put(view.second, lines[1]); put(view.last, lines[2]);
-    const spoken = [bot.name, told.value + " " + told.sub, told.note || lines.filter(Boolean).join(", "), "Deschide detaliile"].join(". ");
+    const spoken = [bot.name, told.value + " " + told.sub, [told.note, ...lines].filter(Boolean).join(", "), "Deschide detaliile"].join(". ");
     if (view.root.getAttribute("aria-label") !== spoken) view.root.setAttribute("aria-label", spoken);
     const open = view.open;
     view.look = told.look; view.part = told.part || 0; view.open = Boolean(bot.bet);
@@ -226,7 +230,7 @@
   let editor = null;
   function openSheet(id, from, edits) {
     opened = id; opener = from; openedAt = Date.now();
-    sheet = edits ? null : makeCard(id); editor = edits ? makeEditor(id) : null;
+    sheet = edits ? null : makeCard(id); editor = edits === "plan" ? makePlanner(id) : edits ? makeEditor(id) : null;
     $("sheetCard").replaceChildren(...(sheet ? [sheet.card] : [])); $("sheetEdit").replaceChildren(...(editor ? [editor.root] : []));
     show($("sheetFacts"), !edits); show($("sheetMore"), !edits);
     show($("toast"), false);  // an older message would cover the sheet
@@ -243,8 +247,8 @@
     if (!opened) return;
     const bot = bots.find(item => item.id === opened);
     if (!bot) { closeSheet(false); return; }
-    if (sheet) drawCard(sheet, bot); else drawEditor(editor, bot);
-    put($("sheetTitle"), bot.name);
+    if (sheet) drawCard(sheet, bot); else editor.draw(bot);
+    put($("sheetTitle"), bot.name + (editor && editor.plans ? " · program" : ""));
     put($("sheetFree"), dollars(bot.free_usdc)); put($("sheetIn"), dollars(bot.in_bet_usdc));
     put($("sheetStake"), bot.stake_mode === "fixed" ? "Fixă, " + bot.stake_amount_usdc + " $" : "Tot soldul lui");
   }
@@ -293,10 +297,12 @@
   function makeColumn(id) {
     const column = element("div", "mix-one"), track = element("div", "mix-track"), ring = element("button", "knob mix-knob"), name = element("small"), value = element("b");
     const label = element("span", "mix-word", "miza"), stake = button("mix-stake", "", () => openSheet(id, stake, true)), note = element("p", "mix-note");
+    const plan = button("mix-plan", null, () => openSheet(id, plan, "plan")), hours = element("span"), wins = element("small");
+    plan.append(hours, wins);
     const current = () => bots.find(item => item.id === id);
     let from = 0, height = 1;
     ring.type = "button"; ring.setAttribute("role", "slider"); ring.setAttribute("aria-orientation", "vertical");
-    ring.append(name, value); track.append(ring); column.append(track, label, stake, note);
+    ring.append(name, value); track.append(ring); column.append(track, label, stake, note, element("span", "mix-word", "program"), plan);
     // Whole dollars for an ordinary account, finer steps for a small one; the ends are always exact.
     const step = () => total() >= 20 ? 100 : total() >= 5 ? 50 : 1;
     const to = cents => {
@@ -311,7 +317,7 @@
       tap() { openSheet(id, ring, true); },
       key(by) { to(moved(id) + by * step()); },
     });
-    return { column, track, ring, name, value, stake, note };
+    return { column, track, ring, name, value, stake, note, plan, hours, wins };
   }
   function drawColumn(view, bot) {
     const now = Math.max(0, Number(bot.balance_usdc) || 0) + moved(bot.id) / 100, all = total(), part = all > 0 ? Math.min(1, now / all) : 0;
@@ -327,6 +333,11 @@
     const bad = !fixed || (now >= 0.005 && !bot.bet && times < 1);
     view.stake.classList.toggle("is-bad", !fixed); view.note.classList.toggle("is-bad", bad);
     view.part = part; view.on = bot.enabled;
+    const plan = bot.program || {}, limited = known(plan.stop_wins);
+    put(view.hours, plan.from ? plan.from + " – " + plan.to : limited ? "" : "Fără program");
+    put(view.wins, limited ? "stop la " + plan.stop_wins + (Number(plan.stop_wins) === 1 ? " câștigat" : " câștigate") : "");
+    view.plan.classList.toggle("is-none", !plan.from && !limited);
+    const spoken = "Programul pentru " + bot.name; if (view.plan.getAttribute("aria-label") !== spoken) view.plan.setAttribute("aria-label", spoken);
   }
   function drawMoney() {
     // A bet bought meanwhile, or money moved from another device, may leave less than what was asked for.
@@ -386,7 +397,68 @@
       if (await send(id, "", "PUT", body, "Miza pentru " + bot.name + " a fost salvată.") && view.draft === draft) { view.draft = null; if (editor === view) closeSheet(true); draw(); }
     });
     root.append(row, bad, view.use, stake, fixed, stakeBad, keeps, warn, view.save);
-    return Object.assign(view, { limit, input, bad, fixed, sum, stakeBad, keeps, warn });
+    return Object.assign(view, { limit, input, bad, fixed, sum, stakeBad, keeps, warn, draw: bot => drawEditor(view, bot) });
+  }
+
+  // The program of one bot: its hours, and after how many won bets it stops. Each part has its own switch.
+  function makePlanner(id) {
+    const root = element("div", "edit"), view = { root, plans: true, draft: null }, current = () => bots.find(item => item.id === id);
+    const saved = bot => { const plan = bot.program || {}, limited = known(plan.stop_wins); return { hours: Boolean(plan.from), from: plan.from || "16:00", to: plan.to || "19:00", count: limited, wins: limited ? String(plan.stop_wins) : "3" }; };
+    const edit = change => { const bot = current(); if (!bot) return; view.draft = { ...saved(bot), ...view.draft, ...change }; draw(); };
+    const now = () => view.draft || saved(current());
+    const part = (title, under, key) => {
+      const box = element("div", "plan-part"), line = element("div", "line"), label = element("label", "", title), power = button("sw", null, () => edit({ [key]: !now()[key] })), body = element("div");
+      label.append(element("small", "", under)); power.setAttribute("role", "switch"); power.setAttribute("aria-label", title); power.append(element("i"));
+      line.append(label, power); box.append(line, body); root.append(box);
+      return { power, body };
+    };
+    const hours = part("Merge între ore", "ora Suediei", "hours"), count = part("Se oprește după câștiguri", "numărate de la pornire", "count");
+    const row = element("div", "plan-hours"), time = (title, key) => {
+      const label = element("label", "", title), input = element("input");
+      input.type = "time"; input.required = true; input.addEventListener("input", () => edit({ [key]: input.value.slice(0, 5) }));
+      label.append(input); row.append(label); return input;
+    };
+    const from = time("Pornește la", "from"), to = time("Se oprește la", "to"), night = element("p", "hint"), hoursBad = element("p", "bad", "Pune două ore diferite.");
+    hours.body.append(row, night, hoursBad);
+    const wins = element("div", "plan-wins"), label = element("label"), input = element("input"), winsBad = element("p", "bad", "Un număr între 1 și 100.");
+    const by = step => edit({ wins: String(Math.min(100, Math.max(1, (Number(now().wins) || 0) + step))) });
+    const less = button("", "−", () => by(-1)), more = button("", "+", () => by(1));
+    less.setAttribute("aria-label", "Mai puține câștiguri"); more.setAttribute("aria-label", "Mai multe câștiguri");
+    input.type = "number"; input.inputMode = "numeric"; input.min = "1"; input.max = "100"; input.step = "1";
+    input.addEventListener("input", () => edit({ wins: input.value }));
+    label.append(input, element("span", "", "pariuri câștigate")); wins.append(less, label, more); count.body.append(wins, winsBad);
+    const hint = element("p", "hint");
+    const save = async start => {
+      const plan = now(), draft = view.draft;
+      const body = { from: plan.hours ? plan.from : null, to: plan.hours ? plan.to : null, stop_wins: plan.count ? Number(plan.wins) : null, start };
+      if (!await send(id, "/program", "PUT", body, "Programul a fost salvat.")) return;
+      if (view.draft === draft) view.draft = null;
+      const bot = current();
+      if (bot && start) toast(bot.name + " este pornit. " + noteOf(bot));
+      if (editor === view) closeSheet(true);
+      draw();
+    };
+    const main = button("btn btn-main save", "", () => { const bot = current(); if (bot) save(!bot.enabled); }), only = button("plan-only", "Doar salvează", () => save(false));
+    root.append(hint, main, only);
+    const text = plan => {
+      const stops = [plan.count ? plan.wins + (Number(plan.wins) === 1 ? " câștig" : " câștiguri") : "", plan.hours ? "ora " + plan.to : ""].filter(Boolean);
+      return !stops.length ? "Merge non-stop, până îl oprești tu." : "Se oprește la " + stops.join(" sau ") + (stops.length > 1 ? ", ce vine primul" : "") + ". Apoi pornește din nou doar când îl pornești tu.";
+    };
+    view.draw = bot => {
+      const plan = view.draft || saved(bot), before = saved(bot), busy = sending.has(id);
+      hours.power.setAttribute("aria-checked", String(plan.hours)); count.power.setAttribute("aria-checked", String(plan.count));
+      show(hours.body, plan.hours); show(count.body, plan.count);
+      [[from, plan.from], [to, plan.to], [input, plan.wins]].forEach(([node, value]) => { if (node.value !== value && document.activeElement !== node) node.value = value; });
+      const goodHours = !plan.hours || Boolean(plan.from && plan.to && plan.from !== plan.to), goodWins = !plan.count || (/^\d+$/.test(plan.wins) && Number(plan.wins) >= 1 && Number(plan.wins) <= 100);
+      show(hoursBad, !goodHours); show(winsBad, !goodWins);
+      show(night, goodHours && plan.to < plan.from); put(night, "Ora " + plan.to + " este a doua zi.");
+      show(hint, goodHours && goodWins); put(hint, text(plan));
+      const same = plan.hours === before.hours && plan.count === before.count && (!plan.hours || (plan.from === before.from && plan.to === before.to)) && (!plan.count || Number(plan.wins) === Number(before.wins));
+      put(main, bot.enabled ? "Salvează programul" : same ? "Pornește " + bot.name : "Salvează și pornește");
+      main.disabled = busy || !goodHours || !goodWins || (bot.enabled && same);
+      only.disabled = busy || !goodHours || !goodWins || bot.enabled || same;
+    };
+    return view;
   }
   // Zero is an amount here: the bot is left with nothing.
   const centsIn = text => /^\s*0+([.,]0{1,2})?\s*\$?\s*$/.test(text) ? 0 : amountIn(text) === null ? null : Math.round(Number(amountIn(text)) * 100);
