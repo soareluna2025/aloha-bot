@@ -21,6 +21,18 @@ class NewInterfaceTests(unittest.TestCase):
     def setUp(self):
         self.old, self.new = read("index.html"), read("assets/nou/index.html")
 
+    def test_every_style_rule_is_closed_and_the_phone_rule_is_not_inside_another(self):
+        """One missing bracket hid the phone layout on 1 January 2027: the bottom bar moved with the page."""
+        for path in ("assets/nou/nou.css", "assets/nou/inel.css", "assets/nou/laptop.css", "assets/css/app.css"):
+            text, depth = re.sub(r"/\*.*?\*/", "", read(path), flags=re.S), 0
+            for place, sign in enumerate(text):
+                depth += {"{": 1, "}": -1}.get(sign, 0)
+                self.assertGreaterEqual(depth, 0, path)
+                if text.startswith("@media", place):
+                    self.assertEqual(depth, 0, (path, text[place:place + 60]))
+            self.assertEqual(depth, 0, path)
+        self.assertRegex(read("assets/nou/nou.css"), r"html,body\{height:100%;min-height:0;overflow:hidden")
+
     def test_ids_are_unique(self):
         self.assertEqual(len(ids(self.new)), len(set(ids(self.new))))
 

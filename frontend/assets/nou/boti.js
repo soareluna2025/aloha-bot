@@ -287,6 +287,10 @@
     if (next) moves.set(bot.id, next); else moves.delete(bot.id);
     draw();
   }
+  // A few cents of rounding (bots.TOLERANCE on the server) are neither money to give nor money that is missing.
+  const DUST = 0.05, tidy = value => Math.abs(value) < DUST ? 0 : value;
+  // Nothing in the account to move: the rings rest at the bottom and the page says why.
+  const nothing = () => known(split.unallocated_usdc) && !split.settling && total() < DUST;
   const total = () => bots.reduce((sum, bot) => sum + Math.max(0, Number(bot.balance_usdc) || 0), 0) + most(split.unallocated_usdc);
   const shortMoney = value => (Math.abs(value % 1) < 0.005 || Math.abs(value % 1) > 0.995 ? Math.round(value).toLocaleString("ro-RO") : two(value)) + " $";
 
@@ -316,7 +320,7 @@
     return { column, track, ring, name, value, stake, note, plan, hours, wins };
   }
   function drawColumn(view, bot) {
-    const now = Math.max(0, Number(bot.balance_usdc) || 0) + moved(bot.id) / 100, all = total(), part = all > 0 ? Math.min(1, now / all) : 0;
+    const now = Math.max(0, Number(bot.balance_usdc) || 0) + moved(bot.id) / 100, all = total(), part = all >= DUST ? Math.min(1, now / all) : 0;
     const place = "calc((100% - 62px) * " + part.toFixed(4) + ")";
     if (view.ring.style.bottom !== place) view.ring.style.bottom = place;
     put(view.name, bot.name); put(view.value, shortMoney(now)); view.ring.classList.toggle("is-small", view.value.textContent.length > 7);
@@ -346,8 +350,12 @@
     put($("moneySave"), confirming ? "Se mută…" : "Confirmă");
     const left = split.unallocated_usdc, outside = Number(split.outside_usdc) || 0;
     show($("botSettingsSplit"), bots.length > 0);
-    put($("botSettingsSplitValue"), known(left) ? dollars(Number(left) + outside - allMoved() / 100) : "—");
-    $("botSettingsSplitValue").classList.toggle("negative", known(left) && Number(left) + outside <= -0.005);
+    put($("botSettingsSplitValue"), known(left) ? dollars(tidy(Number(left) + outside - allMoved() / 100)) : "—");
+    const empty = nothing() && bots.every(bot => !bot.bet);
+    put($("moneyTip"), empty ? "Inelele nu se mișcă pentru că nu sunt bani în cont. După ce depui în Polymarket, tragi inelul în sus ca să dai bani fiecărui bot." :
+      "Tragi inelul în sus ca să dai bani, în jos ca să iei. Îl atingi ca să scrii suma exact.");
+    $("moneyTip").classList.toggle("is-told", empty);
+    $("botSettingsSplitValue").classList.toggle("negative", known(left) && tidy(Number(left) + outside) <= -0.005);
     put($("botSettingsSplitNote"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "neîmpărțiți, din care " + dollars(outside) + " în pariuri fără bot" : list.length ? "rămân neîmpărțiți" : "neîmpărțiți");
   }
   // The door of this page in the settings: what each bot has.
@@ -495,8 +503,8 @@
   function drawSplit(prefix) {
     const left = split.unallocated_usdc, outside = Number(split.outside_usdc) || 0;
     show($(prefix), bots.length > 0);
-    put($(prefix + "Value"), known(left) ? dollars(Number(left) + outside) : "—");
-    $(prefix + "Value").classList.toggle("negative", known(left) && Number(left) + outside <= -0.005);
+    put($(prefix + "Value"), known(left) ? dollars(tidy(Number(left) + outside)) : "—");
+    $(prefix + "Value").classList.toggle("negative", known(left) && tidy(Number(left) + outside) <= -0.005);
     put($(prefix + "Note"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "din care " + dollars(outside) + " în pariuri fără bot" : "");
   }
 

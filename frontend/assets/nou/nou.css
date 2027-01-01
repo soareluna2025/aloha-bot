@@ -159,6 +159,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .desk-head small{display:block;font-size:12px;line-height:15px;color:var(--mu)}
 .desk-name{margin:14px 8px 0;font-size:15px;font-weight:800}
 .desk-tip{margin:10px 14px 0;font-size:12px;line-height:17px;text-align:center;color:#6d7b98}
+.desk-tip.is-told{font-size:13.5px;line-height:19px;font-weight:600;color:var(--pk)}
 .desk-other{margin-top:26px}
 .place{display:flex;align-items:center;gap:12px;min-height:44px;margin:0 2px 6px}
 h1.place,.place h1{font-size:24px;line-height:30px;font-weight:800;letter-spacing:-.4px}
@@ -517,7 +518,8 @@ h1.place,.place h1{font-size:24px;line-height:30px;font-weight:800;letter-spacin
 .login-card .btn{margin:0;border:1.5px solid rgba(var(--pk-a),.65);background:linear-gradient(135deg,rgba(var(--pk-a),.34),rgba(var(--pk-b),.16));color:#fff}
 .login-error{min-height:22px;margin-top:14px;color:#ffb3be;font-size:14px;text-align:center}
 .toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:auto;padding:13px 15px;border:1px solid rgba(var(--pk-a),.4);border-radius:14px;background:#140d02}
-@media(max-width:374px){.edit .seg button{padding:0 9px;font-size:13px}.others .row-title{font-size:12.5px}@media(prefers-reduced-motion:reduce){.sw i,.sw i::after{transition:none}.min-dot,.chip-live{animation:none}.chev{transition:none}.sheet-panel{animation:none}}
+@media(max-width:374px){.edit .seg button{padding:0 9px;font-size:13px}.others .row-title{font-size:12.5px}}
+@media(prefers-reduced-motion:reduce){.sw i,.sw i::after{transition:none}.min-dot,.chip-live{animation:none}.chev{transition:none}.sheet-panel{animation:none}}
 @media(max-width:374px){.hero-value{font-size:32px}.rules{gap:7px;padding:4px 8px}.rules b{font-size:15px}.rules small{font-size:11px}.box{width:84px;padding:0 7px}.wide-box{width:130px}.line{gap:6px}.tab[aria-current]{padding:0 12px}.match-team-name{font-size:14px}.next-match{grid-template-columns:minmax(0,1fr) minmax(88px,auto) minmax(0,1fr)}}
 
 /* The grey bar iOS draws on the right while scrolling is hidden; scrolling itself is unchanged. */
