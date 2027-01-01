@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from backend.app import bots
+from backend.app import bots, bots_screen
 from backend.app.db import Database
 from backend.tests.boti import books, ready
 
@@ -107,6 +107,29 @@ class MoneyTests(unittest.TestCase):
             self.move("A", "6.01")
         self.move("A", "6")
         self.assertEqual(books(self.db)["A"], "10.00")
+
+    def test_the_bots_together_never_hold_more_than_the_account(self):
+        """32 $: two bots with a fixed 10 $, the third one may get 12 $ and not a cent more."""
+        for bot in "AB":
+            bots.set_stake(self.db, bot, "fixed", 10, self.stamp())
+            self.move(bot, "10", base="32")
+        bots.set_stake(self.db, "C", "unlimited", None, self.stamp())
+        with self.assertRaisesRegex(bots.BotError, "neîmpărțită: 12,00"):
+            self.move("C", "12.01", base="32")
+        self.move("C", "12", base="32")
+        self.assertEqual(books(self.db), {"A": "10.00", "B": "10.00", "C": "12.00"})
+
+    def test_a_sale_not_booked_yet_is_not_money_to_give(self):
+        bot = {"bet": {"asset_id": "x", "filled_shares": "8.69"}}
+
+        def gone(items, **more):
+            return bots_screen.unbooked([bot, {"bet": None}], {"account_data": {"positions": {"items": items, **more}}})
+        self.assertEqual(gone([]), Decimal("8.69"))                                        # sold, not recorded
+        self.assertEqual(gone([{"asset_id": "x", "current_size": "4.69"}]), Decimal("4"))   # a part of it
+        self.assertEqual(gone([{"asset_id": "x", "current_size": "8.6881"}]), 0)            # rounding
+        self.assertEqual(gone([], status="not_synced"), 0)
+        self.assertEqual(gone([], count=21), 0)
+        self.assertEqual(bots_screen.unbooked([bot], {}), 0)
 
     def test_more_bots_need_no_code(self):
         with self.db.connection() as conn:

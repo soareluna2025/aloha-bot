@@ -1092,17 +1092,19 @@ async def move_bot_money(bot_id: str, payload: dict) -> dict:
         giving = payload.get("direction") == "give"
         if not giving and payload.get("direction") != "take":
             raise bots.BotError("Alege Adaugă sau Ia.")
-        amount = bots.parse_amount(payload.get("amount"))
+        amount, base = bots.parse_amount(payload.get("amount")), None
         if giving:
             if withdrawal.in_progress(DB, utc_now()):
                 raise bots.BotError("O retragere este în curs. Dă bani după ce se termină.")
             account = polymarket_account_status()
             with DB.connection() as conn:
+                held_back = bots_screen.unbooked(bots.listing(conn), account)
                 BOTS_MONEY.observe(conn, ((account.get("account_data") or {}).get("balance") or {}).get("total"),
                                    (account.get("connection") or {}).get("checked_at_utc"))
             if BOTS_MONEY.settling:
                 raise bots.BotError("Se înregistrează o mișcare de bani. Încearcă din nou în câteva secunde.")
-        bots.move_money(DB, bot_id, amount if giving else -amount, BOTS_MONEY.base, iso_utc(utc_now()))
+            base = BOTS_MONEY.base - held_back
+        bots.move_money(DB, bot_id, amount if giving else -amount, base, iso_utc(utc_now()))
 
     try:
         await asyncio.to_thread(change)

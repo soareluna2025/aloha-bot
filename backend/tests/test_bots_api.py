@@ -50,6 +50,18 @@ class BotsApiTests(unittest.TestCase):
         self.db.initialize()   # a restart keeps the switch
         self.assertEqual([item["enabled"] for item in bots.overview(self.db)], [False, True, False])
 
+    def test_a_sale_not_booked_yet_cannot_be_given_to_a_bot(self):
+        """1 January 2027: 8.68 $ of an unrecorded sale were given to the bot that had sold."""
+        self.client.post("/api/v1/bots/B/money", json={"direction": "give", "amount": "52"})
+        bet = {"bet": {"asset_id": "sold", "filled_shares": "8.69", "cost": 0}}
+        real = bots.listing
+        with patch.object(bots, "listing", side_effect=lambda conn: [{**item, **(bet if item["id"] == "B" else {})} for item in real(conn)]), \
+                patch.object(main.bots_screen, "screen", return_value={"bots": [], "split": {}}):
+            refused = self.client.post("/api/v1/bots/C/money", json={"direction": "give", "amount": "1"})
+        self.assertEqual(refused.status_code, 422, refused.text)
+        self.assertEqual(books(self.db)["C"], "0.00")
+        self.assertEqual(self.client.post("/api/v1/bots/C/money", json={"direction": "give", "amount": "1"}).status_code, 200)
+
     def test_the_program(self):
         plan = {"from": "16:00", "to": "19:00", "stop_wins": 3, "start": False}
         shown = self.client.put("/api/v1/bots/A/program", json=plan).json()["bots"][0]

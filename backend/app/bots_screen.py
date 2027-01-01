@@ -31,6 +31,27 @@ def _money(value: Decimal | None) -> float | None:
     return None if value is None else round(float(value), 6)
 
 
+def unbooked(listed: list[dict[str, Any]], account: dict[str, Any]) -> Decimal:
+    """The most that bets may already have paid into the account without the books knowing it.
+
+    Shares gone from the wallet while the books still hold them are a sale (or a win paid out) being recorded.
+    On 1 January 2027 such a sale waited 17 minutes: its 8.68 $ looked unallocated, were given to a bot, and
+    were then counted once more as the bet's own. Until it is booked, that money belongs to the bot of the bet.
+    """
+    positions = (account.get("account_data") or {}).get("positions") or {}
+    items = positions.get("items")
+    if items is None or positions.get("status") == "not_synced" or (positions.get("count") or 0) > len(items):
+        return Decimal("0")  # the wallet's shares are not all known
+    wallet, result = _wallet_values(account), Decimal("0")
+    for bot in listed:
+        if bot["bet"] is not None:
+            held = wallet.get(str(bot["bet"]["asset_id"]), (Decimal("0"),))[0]
+            gone = Decimal(str(bot["bet"]["filled_shares"] or 0)) - held
+            if gone > bots.TOLERANCE:
+                result += gone  # a share never pays more than 1 $
+    return result
+
+
 def _wallet_values(account: dict[str, Any]) -> dict[str, tuple[Decimal, Decimal | None, bool]]:
     """asset id -> (shares, value now, still worth something) from the account reading."""
     result = {}
@@ -78,6 +99,8 @@ def screen(
         listed = bots.listing(conn)
         money.observe(conn, cash, (account.get("connection") or {}).get("checked_at_utc"))
         left = money.unallocated(conn)
+    if left is not None and left > 0:
+        left = max(Decimal("0"), left - unbooked(listed, account))
     # Money that left the account: known as soon as the reading is believed, not after the Telegram message.
     short = left is not None and not money.settling and left < -bots.TOLERANCE
     if short:
