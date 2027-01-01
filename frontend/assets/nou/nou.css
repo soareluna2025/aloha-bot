@@ -183,12 +183,13 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .plan-part+.plan-part{margin-top:8px;padding-top:4px;border-top:1px solid var(--line)}
 .plan-part .hint{margin:0 0 10px}
 .plan-hours{display:flex;align-items:center;gap:10px;margin:2px 0 10px}
-.plan-hours label{flex:1;min-width:0;padding:8px 6px;text-align:center;border:1px solid rgba(var(--pk-a),.42);border-radius:16px;background:rgba(var(--pk-a),.07);font-size:12px;color:var(--mu)}
-.plan-hours input{display:block;width:100%;min-width:0;height:36px;margin:0;padding:0;border:0;outline:0;background:none;-webkit-appearance:none;appearance:none;font-size:26px;line-height:36px;font-weight:800;text-align:center;color:var(--pk)}
-.plan-hours input::-webkit-date-and-time-value{margin:0;text-align:center}
-.plan-hours input::-webkit-calendar-picker-indicator{display:none}
-.plan-hours input::-webkit-datetime-edit{display:inline-block;padding:0}
-.plan-hours label:focus-within{border-color:var(--pk)}
+.plan-time{flex:1;min-width:0;padding:8px 4px 4px;text-align:center;border:1px solid rgba(var(--pk-a),.42);border-radius:16px;background:rgba(var(--pk-a),.07)}
+.plan-time:focus-within{border-color:var(--pk)}
+.plan-time small{display:block;font-size:12px;color:var(--mu)}
+.plan-time span{display:flex;align-items:center;justify-content:center}
+.plan-time b{font-size:26px;line-height:44px;color:var(--pk)}
+.plan-time select{width:54px;height:44px;margin:0;padding:0;border:0;border-radius:0;outline:0;background:none;-webkit-appearance:none;appearance:none;font-family:inherit;font-size:28px;font-weight:800;text-align:center;text-align-last:center;color:var(--pk);cursor:pointer}
+.plan-time option{background:#1b1204;color:var(--tx)}
 .plan-wins{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 8px}
 .plan-wins button{width:52px;height:48px;border:1px solid rgba(var(--pk-a),.42);border-radius:14px;background:rgba(var(--pk-a),.09);font-size:24px;font-weight:800;color:var(--pk);cursor:pointer}
 .plan-wins label{font-size:12px;text-align:center;color:var(--mu)}

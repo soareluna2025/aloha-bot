@@ -414,9 +414,18 @@
     };
     const hours = part("Merge între ore", "ora Suediei", "hours"), count = part("Se oprește după câștiguri", "numărate de la pornire", "count");
     const row = element("div", "plan-hours"), time = (title, key) => {
-      const label = element("label", "", title), input = element("input");
-      input.type = "time"; input.required = true; input.addEventListener("input", () => edit({ [key]: input.value.slice(0, 5) }));
-      label.append(input); row.append(label); return input;
+      // Two lists, not a time field: that one follows the phone and may show AM and PM.
+      const box = element("div", "plan-time"), line = element("span");
+      const list = (count, name) => {
+        const node = element("select");
+        for (let value = 0; value < count; value += 1) node.append(element("option", "", String(value).padStart(2, "0")));
+        node.setAttribute("aria-label", title + ", " + name);
+        node.addEventListener("change", () => edit({ [key]: hour.value + ":" + minute.value }));
+        return node;
+      };
+      const hour = list(24, "ora"), minute = list(60, "minutul");
+      line.append(hour, element("b", "", ":"), minute); box.append(element("small", "", title), line); row.append(box);
+      return value => [hour, minute].forEach((node, index) => { const part = value.split(":")[index]; if (node.value !== part && document.activeElement !== node) node.value = part; });
     };
     const from = time("Pornește la", "from"), to = time("Se oprește la", "to"), night = element("p", "hint"), hoursBad = element("p", "bad", "Pune două ore diferite.");
     hours.body.append(row, night, hoursBad);
@@ -448,8 +457,9 @@
       const plan = view.draft || saved(bot), before = saved(bot), busy = sending.has(id);
       hours.power.setAttribute("aria-checked", String(plan.hours)); count.power.setAttribute("aria-checked", String(plan.count));
       show(hours.body, plan.hours); show(count.body, plan.count);
-      [[from, plan.from], [to, plan.to], [input, plan.wins]].forEach(([node, value]) => { if (node.value !== value && document.activeElement !== node) node.value = value; });
-      const goodHours = !plan.hours || Boolean(plan.from && plan.to && plan.from !== plan.to), goodWins = !plan.count || (/^\d+$/.test(plan.wins) && Number(plan.wins) >= 1 && Number(plan.wins) <= 100);
+      from(plan.from); to(plan.to);
+      if (input.value !== plan.wins && document.activeElement !== input) input.value = plan.wins;
+      const goodHours = !plan.hours || plan.from !== plan.to, goodWins = !plan.count || (/^\d+$/.test(plan.wins) && Number(plan.wins) >= 1 && Number(plan.wins) <= 100);
       show(hoursBad, !goodHours); show(winsBad, !goodWins);
       show(night, goodHours && plan.to < plan.from); put(night, "Ora " + plan.to + " este a doua zi.");
       show(hint, goodHours && goodWins); put(hint, text(plan));
