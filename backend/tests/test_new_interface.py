@@ -125,6 +125,13 @@ class NewInterfaceTests(unittest.TestCase):
         # The second half of a double tap never reaches the switch under the finger.
         self.assertIn('Date.now() - openedAt < 500) { event.preventDefault(); event.stopPropagation(); }', sheet)
 
+    def test_money_can_be_taken_back_while_the_account_does_not_cover_the_bots(self):
+        script = read("assets/nou/boti.js")
+        ready = script[script.index("const ready = "):].split("\n")[0]
+        self.assertNotIn("short", ready)
+        self.assertIn("settling", ready)
+        self.assertIn("split.short ? 0 :", script[script.index("const room = "):].split("\n")[0])
+
     def test_everything_the_cards_told_is_still_told_on_a_phone(self):
         script = read("assets/nou/boti.js")
         self.assertIn("sheet = edits ? null : makeCard(id)", script)  # the same card, with its switch, its match and its prices

@@ -281,11 +281,14 @@
   const whole = value => known(value) ? Math.round(most(value) * 100) : 0;
   const moved = id => moves.get(id) || 0;
   const allMoved = except => bots.reduce((sum, bot) => sum + (bot.id === except ? 0 : moved(bot.id)), 0);
-  const ready = () => known(split.unallocated_usdc) && !split.short && !split.settling && !confirming;
+  // Also when the account does not cover the bots: taking money back is how the owner puts it right.
+  const ready = () => known(split.unallocated_usdc) && !split.settling && !confirming;
   // The least and the most that can be moved now, with what the other columns ask for.
   // With a fixed stake a bot holds its stake and nothing more.
   const holds = bot => bot.stake_mode === "fixed" ? Math.max(0, Number(bot.stake_amount_usdc) * 100 - whole(bot.free_usdc)) : Infinity;
-  const room = bot => [-whole(bot.free_usdc), Math.max(-whole(bot.free_usdc), Math.min(holds(bot), whole(split.unallocated_usdc) - allMoved(bot.id)))];
+  // While money is missing, what is taken covers the gap first; only the rest can be given to another bot.
+  const spare = () => split.short ? Math.floor(Number(split.unallocated_usdc) * 100 + 1e-6) : whole(split.unallocated_usdc);
+  const room = bot => [-whole(bot.free_usdc), Math.max(split.short ? 0 : -whole(bot.free_usdc), Math.min(holds(bot), spare() - allMoved(bot.id)))];
   function move(bot, cents) {
     const [low, high] = room(bot), next = Math.min(high, Math.max(low, Math.round(cents)));
     if (next) moves.set(bot.id, next); else moves.delete(bot.id);
