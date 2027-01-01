@@ -5,6 +5,8 @@ The money of a bot is only bookkeeping: nothing moves on Polymarket when it is g
     free money of a bot = given - taken + everything its own fills, fees and redemptions booked
     unallocated         = cash in the wallet - the free money of all bots
 
+With a fixed stake a bot holds its stake and nothing more: see ``release_profit``.
+
 The shares of a bet belong to the bot that bought them, so
 sum of the bots + unallocated = the whole account, at any moment.
 """
@@ -230,6 +232,10 @@ def move_money(database: Any, bot_id: str, amount: Decimal, base: Decimal | None
         if amount > 0:
             if base is None:
                 raise BotError("Soldul contului nu este citit încă. Încearcă din nou în câteva secunde.")
+            bot = conn.execute("SELECT stake_mode,stake_amount_usdc FROM bots WHERE id=?", (bot_id,)).fetchone()
+            room = Decimal(bot["stake_amount_usdc"]) - max(Decimal("0"), amounts[bot_id]["free"])
+            if bot["stake_mode"] == "fixed" and amount > max(Decimal("0"), room):
+                raise BotError(f"Pe miză fixă botul ține doar miza. Îi mai poți da cel mult {dollars(max(Decimal('0'), room))}.")
             left = max(Decimal("0"), base - sum((item["given"] for item in amounts.values()), Decimal("0")))
             if amount > left:
                 raise BotError(f"Poți da cel mult suma neîmpărțită: {dollars(left)}.")
@@ -241,6 +247,38 @@ def move_money(database: Any, bot_id: str, amount: Decimal, base: Decimal | None
                      (bot_id, str(amount), "given" if amount > 0 else "taken", now_utc))
         conn.execute("UPDATE bots SET alert=NULL,updated_at_utc=? WHERE id=?", (now_utc, bot_id))
         _audit(conn, "bot_money_moved", {"bot": bot_id, "amount": str(amount)}, now_utc)
+
+
+def release_profit(database: Any, now_utc: str) -> dict[str, Decimal]:
+    """A bot with a fixed stake keeps its stake; what is above goes to the unallocated money, where no bot reaches it.
+
+    Only between bets, and only once the last movement has settled. "All its money" keeps and plays everything.
+    Bookkeeping, like ``move_money``: nothing moves on Polymarket, so it also runs while the engine is stopped.
+    """
+    with database.connection() as conn:
+        if not _above_stake(conn, now_utc):  # almost always: no write lock for nothing
+            return {}
+        conn.execute("BEGIN IMMEDIATE")
+        released = _above_stake(conn, now_utc)
+        for bot_id, above in released.items():
+            conn.execute("INSERT INTO bot_money(bot_id,amount,reason,created_at_utc) VALUES (?,?,'taken',?)",
+                         (bot_id, str(-above), now_utc))
+            _audit(conn, "bot_profit_released", {"bot": bot_id, "amount": str(above)}, now_utc)
+    return released
+
+
+def _above_stake(conn: Any, now_utc: str) -> dict[str, Decimal]:
+    now, result = _time(now_utc), {}
+    for bot in listing(conn):
+        if bot["stake_mode"] != "fixed" or bot["bet"] is not None or bot["reserved"] > 0:
+            continue
+        above = (bot["free"] - Decimal(bot["stake_amount_usdc"])).quantize(CENT, rounding=ROUND_DOWN)
+        if above < CENT:
+            continue
+        moved = _time(conn.execute("SELECT MAX(created_at_utc) FROM bot_ledger WHERE bot_id=?", (bot["id"],)).fetchone()[0])
+        if moved is None or (now - moved).total_seconds() >= SETTLE_SECONDS:
+            result[str(bot["id"])] = above
+    return result
 
 
 def note_alert(database: Any, bot_id: str, code: str | None) -> bool:

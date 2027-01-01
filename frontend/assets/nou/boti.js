@@ -279,7 +279,9 @@
   const allMoved = except => bots.reduce((sum, bot) => sum + (bot.id === except ? 0 : moved(bot.id)), 0);
   const ready = () => known(split.unallocated_usdc) && !split.short && !split.settling && !confirming;
   // The least and the most that can be moved now, with what the other columns ask for.
-  const room = bot => [-whole(bot.free_usdc), Math.max(-whole(bot.free_usdc), whole(split.unallocated_usdc) - allMoved(bot.id))];
+  // With a fixed stake a bot holds its stake and nothing more.
+  const holds = bot => bot.stake_mode === "fixed" ? Math.max(0, Number(bot.stake_amount_usdc) * 100 - whole(bot.free_usdc)) : Infinity;
+  const room = bot => [-whole(bot.free_usdc), Math.max(-whole(bot.free_usdc), Math.min(holds(bot), whole(split.unallocated_usdc) - allMoved(bot.id)))];
   function move(bot, cents) {
     const [low, high] = room(bot), next = Math.min(high, Math.max(low, Math.round(cents)));
     if (next) moves.set(bot.id, next); else moves.delete(bot.id);
@@ -370,6 +372,7 @@
     });
     const stake = element("div", "line"), seg = element("span", "seg"), fixed = element("div", "line"), fixedLabel = element("label", "", "Suma fixă"), fixedBox = element("span", "box wide-box"), sum = element("input"), stakeBad = element("p", "bad", "O sumă întreagă, între 1 și 5.000 $.");
     const warn = element("p", "bad", "Pune totul la fiecare pariu: o singură pierdere ia toți banii lui.");
+    const keeps = element("p", "hint", "Botul ține doar suma asta. Tot ce câștigă peste ea trece singur în balanța mare și nu mai poate fi pariat.");
     const edit = change => { const bot = current(); if (!bot) return; view.draft = { mode: bot.stake_mode, amount: String(bot.stake_amount_usdc), ...view.draft, ...change }; draw(); };
     view.all = button("", "Tot soldul lui", () => edit({ mode: "unlimited" })); view.one = button("", "Fixă", () => edit({ mode: "fixed" }));
     seg.append(view.one, view.all); stake.append(element("label", "", "Miza"), seg);
@@ -382,8 +385,8 @@
       const body = draft.mode === "fixed" ? { stake_mode: "fixed", stake_amount_usdc: Number(draft.amount) } : { stake_mode: "unlimited", stake_amount_usdc: bot.stake_amount_usdc };
       if (await send(id, "", "PUT", body, "Miza pentru " + bot.name + " a fost salvată.") && view.draft === draft) { view.draft = null; if (editor === view) closeSheet(true); draw(); }
     });
-    root.append(row, bad, view.use, stake, fixed, stakeBad, warn, view.save);
-    return Object.assign(view, { limit, input, bad, fixed, sum, stakeBad, warn });
+    root.append(row, bad, view.use, stake, fixed, stakeBad, keeps, warn, view.save);
+    return Object.assign(view, { limit, input, bad, fixed, sum, stakeBad, keeps, warn });
   }
   // Zero is an amount here: the bot is left with nothing.
   const centsIn = text => /^\s*0+([.,]0{1,2})?\s*\$?\s*$/.test(text) ? 0 : amountIn(text) === null ? null : Math.round(Number(amountIn(text)) * 100);
@@ -396,7 +399,7 @@
     view.use.disabled = !ready() || !view.touched || Boolean(wrong);
     const draft = view.draft || { mode: bot.stake_mode, amount: String(bot.stake_amount_usdc) }, isFixed = draft.mode === "fixed";
     view.all.setAttribute("aria-pressed", String(!isFixed)); view.one.setAttribute("aria-pressed", String(isFixed));
-    show(view.fixed, isFixed); show(view.warn, !isFixed);
+    show(view.fixed, isFixed); show(view.keeps, isFixed); show(view.warn, !isFixed);
     if (view.sum.value !== draft.amount && document.activeElement !== view.sum) view.sum.value = draft.amount;
     const right = /^\d+$/.test(draft.amount) && Number(draft.amount) >= 1 && Number(draft.amount) <= 5000;
     show(view.stakeBad, isFixed && !right);

@@ -82,6 +82,32 @@ class MoneyTests(unittest.TestCase):
         self.assertEqual(read(55, 10), 50)
         self.assertFalse(account.settling)
 
+    def test_only_a_fixed_stake_gives_up_what_is_above_it(self):
+        ready(self.db, "A", amount="12.345", mode="fixed", stake=10)
+        ready(self.db, "B", amount="12", mode="unlimited")
+        ready(self.db, "C", amount="7", mode="fixed", stake=10)
+        self.assertEqual(bots.release_profit(self.db, self.stamp()), {"A": Decimal("2.34")})
+        self.assertEqual(books(self.db), {"A": "10.00", "B": "12.00", "C": "7.00"})
+        self.assertEqual(bots.release_profit(self.db, self.stamp()), {})
+        with self.db.connection() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM audit_log WHERE event_type='bot_profit_released'").fetchone()[0], 1)
+
+    def test_a_movement_just_booked_is_left_to_settle(self):
+        bots.set_stake(self.db, "A", "unlimited", None, self.stamp())
+        self.move("A", "15")
+        bots.set_stake(self.db, "A", "fixed", 10, self.stamp())
+        self.assertEqual(bots.release_profit(self.db, self.stamp()), {})
+        self.now += timedelta(seconds=bots.SETTLE_SECONDS)
+        self.assertEqual(bots.release_profit(self.db, self.stamp()), {"A": Decimal("5.00")})
+
+    def test_a_fixed_bot_is_not_given_more_than_its_stake(self):
+        bots.set_stake(self.db, "A", "fixed", 10, self.stamp())
+        self.move("A", "4")
+        with self.assertRaisesRegex(bots.BotError, "cel mult 6,00"):
+            self.move("A", "6.01")
+        self.move("A", "6")
+        self.assertEqual(books(self.db)["A"], "10.00")
+
     def test_more_bots_need_no_code(self):
         with self.db.connection() as conn:
             conn.execute("INSERT INTO bots(id,name,place,updated_at_utc) VALUES ('D','Bot D',4,'t')")

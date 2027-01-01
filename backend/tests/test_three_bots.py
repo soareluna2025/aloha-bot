@@ -283,6 +283,29 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["C"], before)
         self.assertEqual(self.sdk.redeem_calls, ["c2001"])
 
+    async def test_with_a_fixed_stake_the_profit_leaves_the_bot_after_the_bet(self):
+        engine = self.account(60, "A", "B", amount="20", mode="fixed", stake=20)
+        bots.set_enabled(self.db, "B", False, self.stamp())
+        await self.buy_and_fill(engine)
+        bots.set_enabled(self.db, "A", False, self.stamp())
+        release = lambda: bots.release_profit(self.db, self.stamp())
+        self.now += timedelta(seconds=60)
+        self.assertEqual(release(), {})               # never while the bet is open
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_order_metadata SET submitted_at_utc=?", ((self.now - timedelta(hours=1)).isoformat(),))
+        self.sdk.open_orders, self.sdk.results = [], {"2001": True}
+        await self.step(engine, 60, passes=4)
+        won = Decimal(books(self.db)["A"])
+        self.assertGreater(won, 20)
+        self.now += timedelta(seconds=bots.SETTLE_SECONDS)
+        self.assertAlmostEqual(release()["A"], won - 20, 1)
+        self.assertIn(books(self.db)["A"], ("20.00", "20.01"))  # less than a cent stays behind
+        self.assertEqual(release(), {})               # once
+        self.assert_sum()                             # the account is the same, only whose money it is changed
+        bots.set_enabled(self.db, "A", True, self.stamp())
+        await self.step(engine, 90, passes=2)
+        self.assertEqual(self.bets().get("A"), "2002")  # its stake is whole: it plays on
+
     async def test_the_sell_order_of_a_does_not_stop_b(self):
         engine = self.account(40, "A", "B", amount="20")
         await self.buy_and_fill(engine)

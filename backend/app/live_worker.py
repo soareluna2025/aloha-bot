@@ -583,6 +583,7 @@ class LiveTradingEngine:
     async def run(self) -> None:
         """Background loop. START wakes it immediately; STOP runs only its exit path."""
         while not self._stop.is_set():
+            self._release_profit()
             state = self._bot_state()
             if state not in {"running", "stopping"}:
                 try:
@@ -609,6 +610,14 @@ class LiveTradingEngine:
                 self._enqueue_error("worker", type(exc).__name__)
             await self._wait_for_next_cycle()
         await self._close_sdk()
+
+    def _release_profit(self) -> None:
+        """What a bot with a fixed stake has above it leaves the bot; a failure here never stops the trading."""
+        try:
+            for bot_id, amount in bots.release_profit(self.database, _iso(_utc_now())).items():
+                JOURNAL.info("LIVE bot %s: %s $ above its fixed stake went to the unallocated money", bot_id, amount)
+        except Exception:
+            LOGGER.exception("Could not release the money above the fixed stake")
 
     async def sync_while_stopped(self) -> bool:
         """STOP still keeps the database true: reads Polymarket, never sends an order.
