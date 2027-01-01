@@ -194,7 +194,7 @@ async def reconcile_persisted_order(
         exchange_order = None
 
     fills = collect_fills_for_order(
-        trades, exchange_order_id, side, (order.get("request_json") or {}).get("fee"))  # type: ignore[arg-type]
+        trades, exchange_order_id, side, (order.get("request_json") or {}).get("fee"), order)  # type: ignore[arg-type]
     fill_rows = [
         {
             "trade_id": item.trade_id, "side": item.side,

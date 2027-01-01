@@ -649,7 +649,7 @@ class Database:
                 raise ValueError("LIVE fill amounts are invalid")
             if (not fill_id or side not in {"BUY", "SELL"} or
                 not shares.is_finite() or shares <= 0 or
-                not price.is_finite() or price <= 0 or price >= 1 or
+                not price.is_finite() or price <= 0 or price > 1 or (price == 1 and side == "BUY") or
                 not fee.is_finite() or fee < 0):
                 raise ValueError("LIVE fill fields are outside allowed bounds")
             normalized.append((fill_id, side, shares, price, fee,
@@ -807,7 +807,7 @@ class Database:
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("external LIVE sell fill amounts are invalid")
         if (not shares.is_finite() or shares <= 0 or not price.is_finite()
-                or price <= 0 or price >= 1 or not fee.is_finite() or fee < 0):
+                or price <= 0 or price > 1 or not fee.is_finite() or fee < 0):
             raise ValueError("external LIVE sell fill amounts are outside allowed bounds")
         idempotency_key = f"live-external-sell:v1:{position_id}:{trade_id}"
         with self.connection() as conn:
