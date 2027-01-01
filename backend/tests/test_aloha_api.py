@@ -74,7 +74,7 @@ class AlohaIngestionApiTests(unittest.TestCase):
         headers, now = {"Authorization": "Bearer test-only-secret"}, datetime.now(timezone.utc)
         full = {"average": 0.44, "points": 14, "shots_on_target": 3, "other_shots": 3, "corners": 2}
         for number, (action, value, reason) in enumerate((
-                (full, 2.9, None), ({**full, "last10": 0, "played": 32}, 2.9, None), (None, 2.9, None), (full, None, "lambda_missing"))):
+                (full, None, "lambda_missing"), (full, 2.9, None), ({**full, "last10": 0, "played": 32}, 2.9, None), (None, 2.9, None))):
             stamp = (now + timedelta(seconds=number)).isoformat()
             match = {**PAYLOAD["matches"][0], "kickoff_utc": now.isoformat(), "updated_at_utc": stamp, "action": action,
                      "lambda_total": value}

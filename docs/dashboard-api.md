@@ -161,7 +161,7 @@ The dashboard contains a dedicated PAPER panel. The operator must explicitly ent
 
 One account and one engine; the list of bots is in the database (`bots`). The snapshot carries `bots` (balance, free
 money, money in the bet, state, reason and the bet of each) and `split` (unallocated money, bets no bot placed,
-`short` when the account no longer covers the money of the bots, `next_buy_at_utc`). The balances of the bots plus
+`short` when the account no longer covers the money of the bots). The balances of the bots plus
 the unallocated money and the bets no bot placed are the whole account. `bet_matches` lists the match of every bet
 or BUY order, with its bot. The stake is a setting of each bot; the one in `bot_settings` is no longer used.
 
@@ -171,31 +171,29 @@ The authenticated `GET /api/v1/bot/settings` route returns the persisted setting
 The authenticated `PUT /api/v1/bot/settings` route updates only the fields supplied
 and preserves all other settings.
 
-- `max_buy_price_cents_exact`: maximum BUY price in cents, from `60.00` to
-  `95.00`, with two decimal places. One hundredth of a cent is represented
-  exactly in SQLite as `max_buy_price_cents_x100`.
+- `buy_steps`: six prices in cents, the most paid for a match by its lambda: below 2.0, 2.0-2.5, 2.5-3.0,
+  3.0-3.3, 3.3-3.7, from 3.7. Each from `50.00` to `98.00`, two decimals, below the SELL price. Returned and
+  stored as `buy_steps_x100`. The old single price (`max_buy_price_cents...`) is refused.
 - `min_sell_price_cents_exact`: minimum SELL price in cents, from `80.00` to
   `99.99`, with two decimal places. SQLite stores this as
   `min_sell_price_cents_x100`.
-- Legacy `max_buy_price_cents` remains in responses for compatibility; new
-  clients should use the exact field and `max_buy_price_cents_x100`.
 
 Example update:
 
 ```json
 {
-  "max_buy_price_cents_exact": "85.12",
+  "buy_steps": ["80", "84", "88", "92", "94", "96"],
   "min_sell_price_cents_exact": "99.20"
 }
 ```
 
-The LIVE worker uses the saved BUY ceiling when planning entries and the saved
+A free bot buys at once the match with the highest lambda whose ask is at or under the price of its step (almost
+equal lambda: more shots on target, then the younger match). The LIVE worker uses that ceiling when planning entries and the saved
 SELL floor when submitting normal FAK exits. Both are aligned to the active
 market tick size: BUY ceilings are rounded down (never above the saved ceiling),
 while SELL floors are rounded up (never below the saved floor). If no valid
 market price can satisfy the saved SELL floor, the worker waits instead of
 submitting an invalid or lower-priced order. A partial SELL leaves the position
 open; the worker reconciles fills and retries only the remaining shares. A
-bot holds at most one bet or BUY order; the others go on buying, one at a time, at least
-60 seconds and one new AlohaScan list after an executed purchase. The STOP exit path remains separate and retains its dedicated
+bot holds at most one bet or BUY order, and no match is ever bought by two bots. The STOP exit path remains separate and retains its dedicated
 99-cent minimum SELL rule.

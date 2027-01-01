@@ -70,7 +70,7 @@ class BotsApiTests(unittest.TestCase):
         with self.db.connection() as conn:
             conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
         with patch.object(main.LIVE_ENGINE, "last_entry_decisions", {"gone": {"reason": "waiting_for_second_match"}}):
-            self.assertEqual(main.dashboard_snapshot()["bots"][0]["note"], "Compară meciurile")
+            self.assertEqual(main.dashboard_snapshot()["bots"][0]["note"], "Caută cel mai bun meci")
 
     def test_refusals_say_why(self):
         for path, body, text in (("A/money", {"direction": "give", "amount": "60.01"}, "60,00"),
