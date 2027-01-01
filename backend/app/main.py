@@ -650,7 +650,7 @@ def dashboard_snapshot() -> dict:
         blocker=LIVE_ENGINE.wallet_blocker, unfilled_since=LIVE_ENGINE._unfilled_since,
         bet_matches=data.get("bet_matches") or [],
         sell_cents=int(data["bot_settings"]["min_sell_price_cents_x100"]) / 100,
-        lone=any(item.get("reason") == "waiting_for_second_match" for item in bot_status["entry_decisions"].values())))
+        lone=any(item.get("reason") in ("waiting_for_second_match", "alone_without_enough_action") for item in bot_status["entry_decisions"].values())))
     bot_status["note"] = bot_note(
         state=str(bot_status.get("state") or "stopped"), blockers=bot_status.get("start_blockers") or [],
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],

@@ -31,7 +31,8 @@ _REASONS = {
     "action_not_sent": "AlohaScan nu trimite încă acțiunea din ultimele 10 minute",
     "action_collecting": "se adună date pentru ultimele 10 minute",
     "no_action_now": "fără acțiune acum",
-    "waiting_for_second_match": "așteaptă al doilea meci",
+    "waiting_for_second_match": "așteaptă al doilea meci, cel mult 60 de secunde",
+    "alone_without_enough_action": "singurul meci bun, așteaptă mai multă acțiune",
     "match_data_stale_or_unsynchronized": "Aloha nu a trimis date noi",
     "fee_schedule_unknown": "comisionul pieței nu poate fi verificat",
     "entry_price_above_configured_limit": "prețul este prea sus față de BUY",
@@ -106,7 +107,7 @@ def bot_note(
         if entry is None:
             return 3
         reason = str(entry.get("reason") or "")
-        if reason == "waiting_for_second_match":
+        if reason in ("waiting_for_second_match", "alone_without_enough_action"):
             return -1
         if reason in ("match_not_live",):
             return 2

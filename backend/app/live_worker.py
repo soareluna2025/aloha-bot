@@ -85,8 +85,14 @@ _PRICE_MISSING = {"market_quote_not_websocket_valid", "market_quote_stale_or_uns
                   "full_order_book_depth_missing", "ask_depth_missing"}
 # A rejected BUY is retried on the same match this many times in total before moving on.
 REJECTED_BUY_ATTEMPTS = 3
-# A BUY is a choice: this many matches must pass every rule, the fresh price included, at the same moment.
+# A BUY is a choice: this many matches that pass every rule at the same moment are compared at once.
 COMPARE_AT_LEAST = 2
+# A match that is the only one to pass waits this long for another, then it is bought by itself if it has
+# at least ALONE_MIN_POINTS in its last 10 played minutes; with fewer it goes on waiting.
+ALONE_WAIT_SECONDS = 60
+ALONE_MIN_POINTS = 3
+# Not looked at for longer than this (bot off, no money): the wait starts again. Longer than ORDER_RETRY_SECONDS.
+ALONE_UNSEEN_SECONDS = 45
 
 
 def _utc_now() -> datetime:
@@ -230,8 +236,10 @@ class LiveTradingEngine:
         self._moving_buys: dict[str, str] = {}
         # bot id -> since when its BUY waits unfilled; moving the order does not start the time again.
         self._unfilled_since: dict[str, datetime] = {}
-        # The only match that passed every rule while a second one is waited for (written down once).
-        self._alone: str | None = None
+        # bot id -> (the only match that passes every rule, alone since, last seen so)
+        self._alone: dict[str, tuple[str, datetime, datetime]] = {}
+        # The one match left when a bot bought the better of two: (match id, time of that BUY).
+        self._left_over: tuple[str, datetime] | None = None
         # exchange order id -> last cancel reason written down (a cancel can take several tries)
         self._cancel_reasons: dict[str, str] = {}
 
@@ -930,6 +938,8 @@ class LiveTradingEngine:
 
     async def _run_once_locked(self, *, sdk: Any | None = None) -> None:
         state = self._bot_state()
+        if state != "running":
+            self._forget_alone()
         if state != "running" and state != "stopping":
             return
         sdk = sdk or await self._connect_sdk()
@@ -1060,6 +1070,7 @@ class LiveTradingEngine:
         # Same order as the dashboard list: earliest kickoff first, then order of arrival.
         matches.sort(key=lambda item: str(item.get("kickoff_utc") or ""))
         if not matches:
+            self._forget_alone()
             return
         # What each bot looks at: the match of its refused or moved BUY alone, otherwise every match that
         # no other bot is coming back to.
@@ -1097,6 +1108,7 @@ class LiveTradingEngine:
                 if source_id == held:
                     self._spend_attempt(bot["id"], source_id, now)
         if not candidates:
+            self._forget_alone()
             for bot, *_rest in looks:
                 self._moving_buys.pop(bot["id"], None)
             return
@@ -1175,6 +1187,32 @@ class LiveTradingEngine:
             on_the_way = sum(bots.reserved(conn, (str(item["id"]) for item in pending)).values(), Decimal("0"))
             return cash + on_the_way - bots.total_free(conn)
 
+    def _forget_alone(self, bot_id: str | None = None) -> None:
+        """The only match no longer passes: its next wait starts from zero."""
+        if bot_id is None:
+            self._alone.clear()
+        else:
+            self._alone.pop(bot_id, None)
+        self._left_over = None
+
+    def _alone_blocker(self, bot: dict[str, Any], match: dict[str, Any], now: datetime) -> str | None:
+        """Why the only match that passes every rule is not bought yet; None = this bot may buy it by itself."""
+        source_id = str(match.get("source_match_id") or "")
+        entry = self._alone.get(bot["id"])
+        if entry is None or entry[0] != source_id:
+            entry = None
+            if self._left_over is not None and self._left_over[0] == source_id:
+                # It waits since the other match was bought; the pause between two bots is part of that wait.
+                bought_at = self._left_over[1]
+                entry = (source_id, bought_at, bought_at + timedelta(seconds=bots.BUY_GAP_SECONDS))
+        if entry is None or (now - entry[2]).total_seconds() > ALONE_UNSEEN_SECONDS:
+            entry = (source_id, now, now)
+            JOURNAL.info("LIVE BUY: %s asteapta al doilea meci, doar %s trece toate regulile", bot["name"], source_id)
+        self._alone[bot["id"]] = (source_id, entry[1], now)
+        if (now - entry[1]).total_seconds() < ALONE_WAIT_SECONDS:
+            return "waiting_for_second_match"
+        return None if (last_points(match) or 0) >= ALONE_MIN_POINTS else "alone_without_enough_action"
+
     async def _buy_for(
         self, sdk: Any, bot: dict[str, Any], matches: list[dict[str, Any]], markets: dict[str, Any],
         settings: dict[str, Any], available: Decimal, now: datetime, *, held: str | None, moving: str | None,
@@ -1243,20 +1281,22 @@ class LiveTradingEngine:
                 # Dry run: record a decision for every eligible match, not only the first one.
                 continue
             passed.append((match, market, plan, used))
-        if too_small and len(passed) < COMPARE_AT_LEAST <= len(passed) + too_small:
+        if not passed:
+            self._forget_alone(bot_id)
+        if too_small and len(passed) < COMPARE_AT_LEAST:
             self._tell_stake_problem(bot, "minimum", available)
         if held is not None and not any(str(item[0].get("source_match_id") or "") == held for item in passed):
             return False  # its attempt is already spent above
-        # Moving an order is not a new choice: it needs no second match. A refused BUY does need one.
+        # Moving an order is not a new choice: it needs no second match. A refused BUY is one.
         if passed and moving is None and len(passed) < COMPARE_AT_LEAST:
-            alone = str(passed[0][0].get("source_match_id") or "")
-            self.last_entry_decisions[alone].update(eligible=False, reason="waiting_for_second_match")
-            if alone != self._alone:
-                self._alone = alone
-                JOURNAL.info("LIVE BUY: asteapta al doilea meci, doar %s trece toate regulile", alone)
-            return False
-        if passed:
-            self._alone = None
+            reason = self._alone_blocker(bot, passed[0][0], now)
+            if reason is not None:
+                self.last_entry_decisions[str(passed[0][0].get("source_match_id") or "")].update(
+                    eligible=False, reason=reason)
+                return False
+        elif passed:
+            self._alone.pop(bot_id, None)
+        passed_ids = [str(item[0].get("source_match_id") or "") for item in passed]
         if held is not None:
             passed = [item for item in passed if str(item[0].get("source_match_id") or "") == held]
         for match, market, plan, used in passed:
@@ -1311,6 +1351,10 @@ class LiveTradingEngine:
                     self._rejected_buys[(bot_id, source_id)] = (used + 1, now)
                 else:
                     self._rejected_buys.pop((bot_id, source_id), None)
+                    if moving is None:
+                        self._forget_alone()
+                        others = [item for item in passed_ids if item != source_id]
+                        self._left_over = (others[0], now) if len(others) == 1 else None
                     if bot["alert"]:
                         bots.note_alert(self.database, bot_id, None)
             self._record_choice(match, matches, markets, settings, available, now, now_text, bot["name"])

@@ -768,7 +768,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CompareTests(LimitFlowTests):
-    """A BUY needs at least two matches that pass every rule at the same moment."""
+    """Two matches are compared at once; a single one waits 60 seconds and needs 3 points."""
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -816,6 +816,79 @@ class CompareTests(LimitFlowTests):
         self.assertEqual(self.sdk.post_calls, [])
         await self.again(engine)   # the same match, whole again: now there is a choice
         self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["1001"])
+
+    def alone(self, engine, points=9):
+        """scan(seconds, **asks): one pass at that moment, with fresh AlohaScan data and prices."""
+        self.add_matches({"1001": 3.0, "2001": 3.9}, {"1001": points, "2001": 2})
+
+        async def scan(seconds, points=None, **asks):
+            now = self.now + timedelta(seconds=seconds)
+            stamp = now.isoformat().replace("+00:00", "Z")
+            engine.market_data_factory = lambda sdk: FakeMarketData(
+                {key: {**value, "quote_confirmed_at_utc": stamp} for key, value in self.markets(**asks).results.items()})
+            with self.db.connection() as conn:
+                conn.execute("UPDATE selected_matches SET payload_json=json_set(payload_json,'$.updated_at_utc',?)", (stamp,))
+                if points is not None:
+                    conn.execute("UPDATE selected_matches SET payload_json=json_set(payload_json,'$.action.last10',?)"
+                                 " WHERE source_match_id='1001'", (points,))
+            engine._last_entry_scan_at = None
+            with patch("backend.app.live_worker._utc_now", return_value=now):
+                await engine.run_once(sdk=self.sdk)
+            return [call["asset_id"] for call in self.sdk.create_calls]
+        return scan
+
+    async def test_a_single_match_is_bought_after_60_seconds(self):
+        engine = self.start()
+        scan = self.alone(engine, points=3)
+        for seconds in (0, 30, 59):
+            self.assertEqual(await scan(seconds, m1001="0.80"), [])
+        self.assertEqual(engine.last_entry_decisions["1001"]["reason"], "waiting_for_second_match")
+        self.assertEqual(await scan(60, m1001="0.80"), ["1001"])
+
+    async def test_a_second_match_ends_the_wait_at_once(self):
+        scan = self.alone(self.start())
+        self.assertEqual(await scan(0, m1001="0.80"), [])
+        self.assertEqual(await scan(10, m1001="0.80", m2001="0.80"), ["1001"])
+
+    async def test_a_single_match_with_little_action_waits_for_3_points(self):
+        engine = self.start()
+        scan = self.alone(engine, points=2)
+        for seconds in (0, 40, 61, 90):
+            self.assertEqual(await scan(seconds, m1001="0.80"), [])
+        self.assertEqual(engine.last_entry_decisions["1001"]["reason"], "alone_without_enough_action")
+        self.assertEqual(await scan(91, points=3, m1001="0.80"), ["1001"])
+
+    async def test_the_60_seconds_start_again_after_the_match_stopped_passing(self):
+        scan = self.alone(self.start())
+        for seconds, ask in ((0, "0.80"), (40, "0.80"), (50, "0.97"), (55, "0.80"), (90, "0.80"), (114, "0.80")):
+            self.assertEqual(await scan(seconds, m1001=ask), [])
+        self.assertEqual(await scan(115, m1001="0.80"), ["1001"])
+
+    async def test_stop_or_a_long_gap_starts_the_60_seconds_again(self):
+        engine = self.start()
+        scan = self.alone(engine)
+        for seconds in (0, 100, 130):   # not looked at for 100 seconds
+            self.assertEqual(await scan(seconds, m1001="0.80"), [])
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='stopped' WHERE id=1")
+        await scan(140, m1001="0.80")
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+        self.assertEqual(await scan(165, m1001="0.80"), [])
+        self.assertEqual(await scan(200, m1001="0.80"), [])
+        self.assertEqual(await scan(225, m1001="0.80"), ["1001"])
+
+    async def test_the_match_left_by_another_bot_waits_since_that_buy(self):
+        engine, match = self.start(), {"source_match_id": "2001", "action": {"last10": 3}}
+        bot, at = {"id": "B", "name": "Bot B"}, lambda seconds: self.now + timedelta(seconds=seconds)
+        engine._left_over = ("2001", self.now)
+        self.assertIsNone(engine._alone_blocker(bot, match, at(61)))
+        engine._forget_alone("B")   # it stopped passing: from zero
+        self.assertEqual(engine._alone_blocker(bot, match, at(70)), "waiting_for_second_match")
+        scan = self.alone(engine)
+        engine._forget_alone()
+        self.assertEqual(await scan(0, m1001="0.80", m2001="0.80"), ["1001"])
+        self.assertEqual(engine._left_over, ("2001", self.now))
 
     async def test_moving_an_order_needs_no_second_match(self):
         engine = self.start()
