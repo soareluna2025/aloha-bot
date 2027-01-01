@@ -521,15 +521,25 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bets()["A"], "2004")
         self.assertNotIn("C", self.bets())
 
-    async def test_each_buy_compares_at_least_two_free_matches(self):
+    async def test_the_match_left_by_one_bot_goes_to_the_next_after_60_seconds(self):
         engine = self.account(60, "A", "B", "C", amount="20")
         self.asks = {item: "0.99" for item in MATCHES[2:]}    # only two matches have a good price
         await self.buy_and_fill(engine)
-        await self.step(engine, 61, passes=3)
+        await self.step(engine, 30)
         self.assertEqual(self.buys(), ["2001"])
-        self.asks = {item: "0.99" for item in MATCHES[3:]}
+        await self.step(engine, 31)
+        self.assertEqual(self.buys(), ["2001", "2002"])       # alone since the first BUY
+
+    async def test_a_new_single_match_waits_its_own_60_seconds(self):
+        engine = self.account(60, "A", "B", amount="20")
+        self.asks = {item: "0.99" for item in MATCHES[2:]}
+        await self.buy_and_fill(engine)
+        self.asks = {item: "0.99" for item in MATCHES if item != "2003"}   # the one left is too expensive now
         await self.step(engine, 61)
-        self.assertEqual(self.buys(), ["2001", "2002"])
+        await self.step(engine, 40)
+        self.assertEqual(self.buys(), ["2001"])
+        await self.step(engine, 21)
+        self.assertEqual(self.buys(), ["2001", "2003"])
 
     async def test_the_fee_stays_inside_the_stake_of_the_bot(self):
         engine = self.account(60, "A", amount="20")
