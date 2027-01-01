@@ -50,6 +50,20 @@ class BotsApiTests(unittest.TestCase):
         self.db.initialize()   # a restart keeps the switch
         self.assertEqual([item["enabled"] for item in bots.overview(self.db)], [False, True, False])
 
+    def test_the_program(self):
+        plan = {"from": "16:00", "to": "19:00", "stop_wins": 3, "start": False}
+        shown = self.client.put("/api/v1/bots/A/program", json=plan).json()["bots"][0]
+        self.assertEqual((shown["enabled"], shown["program"]),
+                         (False, {"from": "16:00", "to": "19:00", "stop_wins": 3, "wins": 0, "stopped": None}))
+        shown = self.client.put("/api/v1/bots/A/program", json={**plan, "from": None, "to": None, "start": True}).json()["bots"][0]
+        self.assertEqual((shown["enabled"], shown["program"]["from"], shown["program"]["stop_wins"]), (True, None, 3))
+        self.db.initialize()   # a restart keeps the program
+        self.assertEqual(bots.overview(self.db)[0]["stop_wins"], 3)
+        for change in ({"from": "x"}, {"to": None}, {"to": "16:00"}, {"stop_wins": 0}, {"start": 1}):
+            self.assertEqual(self.client.put("/api/v1/bots/A/program", json={**plan, **change}).status_code, 422, change)
+        self.assertEqual(self.client.put("/api/v1/bots/A/program", json={"stop_wins": 3}).status_code, 422)
+        self.assertEqual(TestClient(main.app).put("/api/v1/bots/A/program", json=plan).status_code, 401)
+
     def test_refusals_say_why(self):
         for path, body, text in (("A/money", {"direction": "give", "amount": "60.01"}, "60,00"),
                                  ("A/money", {"direction": "take", "amount": "1"}, "banii liberi"),

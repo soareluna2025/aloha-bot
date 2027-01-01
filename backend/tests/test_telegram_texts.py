@@ -57,7 +57,8 @@ class TextTests(unittest.TestCase):
                          "💸💸💸 <b>Exodus</b> 🟢 <b>25,50$</b> 💸💸💸\n✅ Banii au ajuns")
 
     def test_the_start_and_stop_texts(self):
-        start, stop, stop_open = samples("live_control", at(0))
+        start, stop, stop_open, program = samples("live_control", at(0))
+        self.assertEqual(program, "🛑 <b>Bot A · OPRIT</b>\n3 din 3 câștigate\nCumpără din nou doar după ce îl pornești tu.")
         self.assertEqual(start, "\n".join(("🟢 <b>BOT PORNIT</b>", "BUY 84¢ · SELL 99¢",
                                            "Bot A: 20,00 $ liberi · miza tot soldul lui", "Bot B: 20,00 $ liberi · miza 5 $",
                                            "Cumpără între minutele 15 și 65 · 11 meciuri în listă", "Sold cont: <b>7,32 $</b>")))
