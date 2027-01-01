@@ -768,7 +768,7 @@ class DatabaseFoundationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "settings.sqlite3")
             db.initialize()
-            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], [7000, 7000, 7000, 9200, 9400, 9600])
             steps = [7000, 8400, 8800, 9200, 9400, 9500]
             self.assertEqual(db.update_bot_settings("2026-12-16T12:00:00Z", buy_steps_x100=steps)["buy_steps_x100"], steps)
             db.initialize()
@@ -805,7 +805,7 @@ class DatabaseFoundationTests(unittest.TestCase):
             db = Database(path)
             db.initialize()
             settings = db.get_bot_settings()
-            self.assertEqual(settings["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+            self.assertEqual(settings["buy_steps_x100"], [7000, 7000, 7000, 9200, 9400, 9600])
             with db.connection() as conn:   # kept for the older version, should it be installed again
                 self.assertEqual(conn.execute("SELECT max_buy_price_cents_x100 FROM bot_settings").fetchone()[0], 8800)
             self.assertEqual(settings["min_sell_price_cents_x100"], 9900)
@@ -839,7 +839,7 @@ class DatabaseFoundationTests(unittest.TestCase):
                     db.update_bot_settings("2026-12-16T12:00:00Z", buy_steps_x100=steps)
             with self.assertRaises(ValueError):   # never at or above the SELL price
                 db.update_bot_settings("2026-12-16T12:00:00Z", min_sell_price_cents_x100=9600)
-            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+            self.assertEqual(db.get_bot_settings()["buy_steps_x100"], [7000, 7000, 7000, 9200, 9400, 9600])
 
     def test_stake_mode_and_amount_persist_across_initialization(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -11,7 +11,7 @@ from typing import Any
 # The step of a lambda: below 2.0, 2.0-2.5, 2.5-3.0, 3.0-3.3, 3.3-3.7, 3.7 and above.
 BOUNDS = (Decimal("2.0"), Decimal("2.5"), Decimal("3.0"), Decimal("3.3"), Decimal("3.7"))
 # Hundredths of a cent, the lowest lambda first.
-DEFAULT_X100 = (8000, 8400, 8800, 9200, 9400, 9600)
+DEFAULT_X100 = (7000, 7000, 7000, 9200, 9400, 9600)  # December 2026: under lambda 3 only a very low price did not lose
 MIN_X100, MAX_X100 = 5000, 9800
 
 

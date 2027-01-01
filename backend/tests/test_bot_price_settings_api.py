@@ -22,7 +22,7 @@ class BotPriceSettingsApiTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_get_returns_persisted_default(self):
-        self.assertEqual(main.get_bot_price_settings()["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+        self.assertEqual(main.get_bot_price_settings()["buy_steps_x100"], [7000, 7000, 7000, 9200, 9400, 9600])
 
     def test_put_persists_integer_price_and_returns_timestamp(self):
         result = main.update_bot_price_settings({"buy_steps": [70, 84, 88, 92, 94, 95]})
@@ -70,7 +70,7 @@ class BotPriceSettingsApiTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as raised:
                     main.update_bot_price_settings(payload)
                 self.assertEqual(raised.exception.status_code, 422)
-        self.assertEqual(main.get_bot_price_settings()["buy_steps_x100"], [8000, 8400, 8800, 9200, 9400, 9600])
+        self.assertEqual(main.get_bot_price_settings()["buy_steps_x100"], [7000, 7000, 7000, 9200, 9400, 9600])
 
     def test_first_minute_is_saved_sent_to_alohascan_and_always_under_the_last_one(self):
         self.assertEqual(main.get_bot_price_settings()["min_minute"], 15)
