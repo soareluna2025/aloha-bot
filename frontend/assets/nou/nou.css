@@ -194,6 +194,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 .plan-wins label{font-size:12px;text-align:center;color:var(--mu)}
 .plan-wins input{display:block;width:90px;height:36px;margin:0 auto;padding:0;border:0;outline:0;background:none;font-size:30px;font-weight:800;text-align:center;color:var(--tx);-moz-appearance:textfield;appearance:textfield}
 .plan-wins input::-webkit-inner-spin-button{-webkit-appearance:none}
+.plan-part~.hint{margin:0 0 12px}
 .plan-only{width:100%;height:44px;border:0;background:none;color:var(--mu);font-size:15px;font-weight:700;cursor:pointer}
 .plan-only:disabled{display:none}
 .mix-note{min-height:32px;margin:6px 4px 0;font-size:12px;line-height:16px;color:var(--mu)}
