@@ -93,6 +93,10 @@ ALONE_WAIT_SECONDS = 60
 ALONE_MIN_POINTS = 3
 # Not looked at for longer than this (bot off, no money): the wait starts again. Longer than ORDER_RETRY_SECONDS.
 ALONE_UNSEEN_SECONDS = 45
+# How often the price of the match left by another bot is read in the pause between two bots.
+LEFT_OVER_PRICE_SECONDS = 5
+# How often a reason that blocks the buying is read again while there is no match to buy.
+WALLET_RECHECK_SECONDS = 30
 
 
 def _utc_now() -> datetime:
@@ -240,6 +244,8 @@ class LiveTradingEngine:
         self._alone: dict[str, tuple[str, datetime, datetime]] = {}
         # The one match left when a bot bought the better of two: (match id, time of that BUY).
         self._left_over: tuple[str, datetime] | None = None
+        self._left_over_price_at: datetime | None = None
+        self._last_wallet_check: datetime | None = None
         # exchange order id -> last cancel reason written down (a cancel can take several tries)
         self._cancel_reasons: dict[str, str] = {}
 
@@ -1080,6 +1086,8 @@ class LiveTradingEngine:
             return
         turn = self._bots_in_turn(now)
         if not turn:
+            await self._watch_left_over(sdk, now)
+            await self._while_nothing_to_buy(sdk, now)
             return
         matches = [
             item for item in self.database.eligible_selected_matches()
@@ -1089,6 +1097,7 @@ class LiveTradingEngine:
         matches.sort(key=lambda item: str(item.get("kickoff_utc") or ""))
         if not matches:
             self._forget_alone()
+            await self._while_nothing_to_buy(sdk, now)
             return
         # What each bot looks at: the match of its refused or moved BUY alone, otherwise every match that
         # no other bot is coming back to.
@@ -1129,35 +1138,11 @@ class LiveTradingEngine:
             self._forget_alone()
             for bot, *_rest in looks:
                 self._moving_buys.pop(bot["id"], None)
+            await self._while_nothing_to_buy(sdk, now)
             return
-        # The balance is read before the orders: an order still whole afterwards had taken nothing from it.
-        balance, wallet_orders, wallet_positions = await self._read_wallet(sdk)
-        if self._bot_state() != "running":
+        spare = await self._wallet_check(sdk, now)
+        if spare is None or self._bot_state() != "running":
             return
-        for result in (wallet_orders, wallet_positions, balance):
-            if isinstance(result, BaseException):
-                LOGGER.error("LIVE entry blocked, wallet could not be verified: %s", type(result).__name__)
-                return
-        if self._foreign_orders(wallet_orders):
-            self.wallet_blocker = "untracked_open_orders"
-            self._enqueue_error("wallet", self.wallet_blocker)
-            return
-        try:
-            untracked = self._has_untracked_wallet_positions(wallet_positions, now)
-        except ValueError:
-            LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
-            return
-        if untracked:
-            self.wallet_blocker = "untracked_positions_or_share_mismatch"
-            self._enqueue_error("wallet", self.wallet_blocker)
-            return
-        cash = collateral_usdc_from_base_units(_balance_data(balance).get("balance"))
-        spare = self._cash_above_bots(cash, wallet_orders)
-        if spare < -bots.TOLERANCE:
-            # Money left the account outside the bots. health_monitor.py sends the message.
-            self.wallet_blocker = "bots_money_short"
-            return
-        self.wallet_blocker = None
         settings = self.database.get_bot_settings()
         # One authenticated read-only client resolves every match; no public endpoint exists.
         try:
@@ -1177,14 +1162,86 @@ class LiveTradingEngine:
         now = _utc_now()
         matches.sort(key=entry_rank)
         for bot, held, moving, ids in looks:
-            # Rounded fees may leave the wallet a cent short of the books: the stake gives way, not the order.
-            available = min(bot["free"], bot["free"] + spare)
-            if not self._has_money(bot, available):
+            # Rounded fees may leave the wallet a few cents short of the books (at most bots.TOLERANCE, checked
+            # above): the stake gives way, not the order. Whether the bot has its money is judged by its books.
+            if not self._has_money(bot, bot["free"]):
                 continue
+            missing = max(Decimal("0"), -spare)
+            available = bot["free"] - missing
             if await self._buy_for(
                     sdk, bot, [item for item in matches if str(item.get("source_match_id") or "") in ids], markets,
-                    bots.stake_settings(settings, bot), available, now, held=held, moving=moving):
+                    {**bots.stake_settings(settings, bot), "stake_may_miss": missing}, available, now, held=held, moving=moving):
                 return
+
+    async def _wallet_check(self, sdk: Any, now: datetime) -> Decimal | None:
+        """The cash above the money of the bots; None = nothing may be bought. Keeps ``wallet_blocker`` true."""
+        self._last_wallet_check = now
+        # The balance is read before the orders: an order still whole afterwards had taken nothing from it.
+        balance, wallet_orders, wallet_positions = await self._read_wallet(sdk)
+        if self._bot_state() != "running":
+            return None
+        for result in (wallet_orders, wallet_positions, balance):
+            if isinstance(result, BaseException):
+                LOGGER.error("LIVE entry blocked, wallet could not be verified: %s", type(result).__name__)
+                return None
+        if self._foreign_orders(wallet_orders):
+            self.wallet_blocker = "untracked_open_orders"
+            self._enqueue_error("wallet", self.wallet_blocker)
+            return None
+        try:
+            untracked = self._has_untracked_wallet_positions(wallet_positions, now)
+        except ValueError:
+            LOGGER.exception("LIVE entry blocked because wallet positions could not be verified")
+            return None
+        if untracked:
+            self.wallet_blocker = "untracked_positions_or_share_mismatch"
+            self._enqueue_error("wallet", self.wallet_blocker)
+            return None
+        cash = collateral_usdc_from_base_units(_balance_data(balance).get("balance"))
+        spare = self._cash_above_bots(cash, wallet_orders)
+        if spare < -bots.TOLERANCE:
+            # Money left the account outside the bots. health_monitor.py sends the message.
+            self.wallet_blocker = "bots_money_short"
+            return None
+        self.wallet_blocker = None
+        return spare
+
+    async def _while_nothing_to_buy(self, sdk: Any, now: datetime) -> None:
+        """No match to choose from: a reason that stopped the buying is still read again, or it stays on the screen."""
+        if self.wallet_blocker is not None and (
+                self._last_wallet_check is None
+                or (now - self._last_wallet_check).total_seconds() >= WALLET_RECHECK_SECONDS):
+            await self._wallet_check(sdk, now)
+
+    async def _watch_left_over(self, sdk: Any, now: datetime) -> None:
+        """Between two bots nobody looks at the one match left, yet its 60 seconds run: if it stops passing they end.
+
+        AlohaScan's data every pass, its price every few seconds. A price that is only missing ends nothing.
+        """
+        if self._left_over is None:
+            return
+        source_id = self._left_over[0]
+        match = next((item for item in self.database.eligible_selected_matches()
+                      if str(item.get("source_match_id") or "") == source_id), None)
+        if match is None or not within_selection_window(match, now) or self._match_blocker(match, now) is not None:
+            self._left_over = None
+            return
+        if self._left_over_price_at is not None and (now - self._left_over_price_at).total_seconds() < LEFT_OVER_PRICE_SECONDS:
+            return
+        self._left_over_price_at = now
+        try:
+            markets = await self.market_data_factory(sdk).resolve_markets([match])
+            market = (await self._markets_with_websocket(sdk, markets, now)).get(source_id)
+            if not market or market.get("status") != "matched":
+                return
+            # Judged with plenty of money: here only the market counts.
+            plan = plan_limit_entry(match, market, {**self.database.get_bot_settings(), "stake_mode": "unlimited"},
+                                    Decimal("100"), _utc_now())
+        except Exception as exc:
+            LOGGER.warning("The match left could not be read: %s", type(exc).__name__)
+            return
+        if not plan.decision.eligible and str(plan.decision.reason) not in _PRICE_MISSING:
+            self._left_over = None
 
     async def _read_wallet(self, sdk: Any) -> tuple[Any, Any, Any]:
         async def money_then_orders() -> tuple[Any, Any]:

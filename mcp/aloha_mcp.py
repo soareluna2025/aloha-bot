@@ -115,15 +115,35 @@ def bots(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     if not rows(conn, "SELECT 1 FROM sqlite_master WHERE name='bot_ledger'"):
         return []
     result = []
-    for item in rows(conn, "SELECT id,name,enabled,stake_mode,stake_amount_usdc,alert FROM bots ORDER BY place"):
+    for item in rows(conn, "SELECT * FROM bots ORDER BY place"):
+        program = _program(conn, item)
+        item = {key: item[key] for key in ("id", "name", "enabled", "stake_mode", "stake_amount_usdc", "alert")}
         register = rows(conn, "SELECT amount,reason FROM bot_ledger WHERE bot_id=?", item["id"])
         given = sum((Decimal(str(row["amount"])) for row in register if row["reason"] in ("given", "taken")), Decimal(0))
         free = sum((Decimal(str(row["amount"])) for row in register), Decimal(0))
         bet = rows(conn, """SELECT match_name,status,filled_shares FROM positions WHERE bot_id=?
                             AND status IN ('pending_entry','open','partially_filled','closing')""", item["id"])
         result.append({**item, "enabled": bool(item["enabled"]), "given_usdc": str(given), "free_usdc": str(free),
-                       "bet": bet[0] if bet else None})
+                       "bet": bet[0] if bet else None, "program": program})
     return result
+
+
+def _program(conn: sqlite3.Connection, bot: dict[str, Any]) -> dict[str, Any] | None:
+    """Its hours (Sweden), its won bets in this run and why it stopped; None on a database from before the programs."""
+    if "stop_wins" not in bot:
+        return None
+    hour = lambda minute: None if minute is None else f"{minute // 60:02d}:{minute % 60:02d}"
+    wins = 0
+    if bot["enabled"] and bot["run_started_utc"]:
+        booked: dict[str, Decimal] = {}
+        for row in rows(conn, """SELECT l.position_id,l.amount FROM bot_ledger l JOIN positions p ON p.id=l.position_id
+                                 WHERE l.bot_id=? AND p.status='closed' AND julianday(p.created_at_utc)>=julianday(?)""",
+                        bot["id"], bot["run_started_utc"]):
+            booked[row["position_id"]] = booked.get(row["position_id"], Decimal(0)) + Decimal(str(row["amount"]))
+        wins = sum(1 for amount in booked.values() if amount > 0)
+    return {"from": hour(bot["from_minute"]), "to": hour(bot["to_minute"]), "stop_after_wins": bot["stop_wins"],
+            "wins": wins, "waits_until_utc": bot["run_from_utc"], "stops_at_utc": bot["run_until_utc"],
+            "stopped_why": bot["stopped_why"]}
 
 
 # ---- tools ----------------------------------------------------------------------------------
@@ -159,7 +179,7 @@ def overview() -> dict[str, Any]:
     with database() as conn:
         engine = rows(conn, "SELECT state,message,updated_at_utc FROM live_engine_control")
         settings = rows(conn, """SELECT max_buy_price_cents_x100/100.0 AS buy_cents, min_sell_price_cents_x100/100.0 AS sell_cents,
-                                        stake_mode,stake_amount_usdc,min_minute,exclude_minute,updated_at_utc FROM bot_settings WHERE id=1""")
+                                        min_minute,exclude_minute,updated_at_utc FROM bot_settings WHERE id=1""")
         connections = rows(conn, "SELECT service,status,checked_at_utc FROM service_checks")
         monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
         every_bot = bots(conn)

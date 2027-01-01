@@ -187,6 +187,14 @@ def _money_moving(database: Any, open_orders: list[Any]) -> bool:
             or any(str(item.get("redeem_status")) not in ("None", "not_started") for item in database.live_open_positions()))
 
 
+MOVED = "Amânat: un pariu s-a înregistrat chiar în timpul pregătirii."
+
+
+def _booked(conn: Any) -> int:
+    """Changes with every trade, fee or redemption written in the books."""
+    return int(conn.execute("SELECT COUNT(*) FROM capital_ledger").fetchone()[0])
+
+
 def in_progress(database: Any, now: datetime) -> bool:
     """A transfer the wallet reading may not show yet."""
     return any(now - _parse(item["created_at_utc"]) < timedelta(minutes=10)
@@ -211,12 +219,16 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
         return note("Amânat: retragerea anterioară nu este încă încheiată.")
     try:
         reserve = Decimal(row["reserve_usdc"])
+        with database.connection() as conn:
+            booked = _booked(conn)
         # The balance first: an order that still waits whole afterwards had moved nothing in it.
         balance = to_plain(await sdk.get_collateral_balance_allowance())
         cash = collateral_usdc_from_base_units(balance.get("balance"))
         if _money_moving(database, await sdk.list_wallet_open_orders_all()):
             return note("Amânat: un ordin sau o încasare nu este încă în evidență.")
         with database.connection() as conn:
+            if _booked(conn) != booked:  # the balance may be from before a trade that the books already have
+                return note(MOVED)
             unallocated = cash - bots.total_free(conn)
         amount = min(unallocated - reserve, MAXIMUM_AMOUNT).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
         if amount < MINIMUM_AMOUNT:
@@ -242,13 +254,18 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
     with database.connection() as conn:
         # One transaction with the insert: money given to a bot meanwhile is no longer free to leave.
         conn.execute("BEGIN IMMEDIATE")
-        given_away = cash - bots.total_free(conn) - reserve < amount
-        transfer_id = None if given_away else conn.execute(
+        if _booked(conn) != booked:
+            moved, given_away = True, False
+        else:
+            moved, given_away = False, cash - bots.total_free(conn) - reserve < amount
+        transfer_id = None if moved or given_away else conn.execute(
             """INSERT INTO withdrawal_transfers
                (created_at_utc,amount_usdc,wallet,recipient,bridge_address,status)
                VALUES (?,?,?,?,?,'sending')""",
             (_iso(now), str(amount), row["wallet"], recipient, target),
         ).lastrowid
+    if moved:
+        return note(MOVED)
     if transfer_id is None:
         return note("Anulat: banii au fost dați unui bot în timpul pregătirii.")
     label = f"{amount} USDC către {row['wallet']} (#{transfer_id})"

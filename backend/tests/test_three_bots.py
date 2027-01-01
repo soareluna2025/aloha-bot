@@ -521,6 +521,71 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bets()["A"], "2004")
         self.assertNotIn("C", self.bets())
 
+    async def test_a_fraction_of_a_cent_missing_makes_the_stake_smaller_and_sends_nothing(self):
+        engine = self.account("19.99999", "A", "B", amount="10", mode="fixed", stake=10)
+        await self.step(engine, passes=3)
+        self.assertEqual(self.buys(), ["2001"])
+        order = self.sdk.post_calls[0]
+        self.assertTrue(Decimal("9.9") < Decimal(order["price"]) * Decimal(order["size"]) <= Decimal("9.99"))
+        self.assertFalse([item for item in self.telegram.messages if "NU POATE" in str(item)])
+        self.assertEqual([item["alert"] for item in bots.overview(self.db)], [None] * 3)
+
+    async def test_a_dollar_missing_still_stops_the_buying(self):
+        engine = self.account("19", "A", "B", amount="10", mode="fixed", stake=10)
+        await self.step(engine, passes=3)
+        self.assertEqual((self.buys(), engine.wallet_blocker), ([], "bots_money_short"))
+
+    async def test_a_trade_booked_while_a_withdrawal_is_prepared_postpones_it(self):
+        engine = self.account(75, "A", "B", "C", amount="20")
+        await self.step(engine)
+        original = self.sdk.list_wallet_open_orders_all
+
+        async def meanwhile():
+            self.sdk.list_wallet_open_orders_all = original
+            self.sdk.fill("order-1")
+            await self.step(engine)
+            return await original()
+
+        with patch.dict("os.environ", {"ALOHABOT_WITHDRAW_ADDRESS_EXODUS": RECIPIENT}):
+            withdrawal.save(self.db, dict(SETTINGS, reserve_usdc="4", interval_hours=1), self.now)
+            self.sdk.list_wallet_open_orders_all = meanwhile
+            said = await withdrawal.run_once(self.db, self.sdk, self.now + timedelta(hours=1), lambda *_: None, bridge_api=Bridge())
+            self.assertEqual((said, self.sdk.sent), (withdrawal.MOVED, []))
+            await withdrawal.run_once(self.db, self.sdk, self.now + timedelta(hours=3), lambda *_: None, bridge_api=Bridge())
+        self.assertEqual([int(item["amount"]) for item in self.sdk.sent], [11_000_000])
+
+    async def test_a_reason_that_is_gone_leaves_the_screen_without_a_match(self):
+        engine = self.account(20, "A", amount="20")
+        self.sdk.open_orders = [{"id": "by-hand", "asset_id": "x", "side": "BUY", "price": "0.5", "size": "5"}]
+        await self.step(engine)
+        self.assertEqual(engine.wallet_blocker, "untracked_open_orders")
+        over = {"m" + item: {"score": {"home": 1, "away": 0}} for item in MATCHES}
+        self.send_list(**over)
+        self.sdk.open_orders = []
+        self.now += timedelta(seconds=31)
+        self.send_list(**over)
+        await self.step(engine, 0, fresh=False)
+        self.assertEqual((engine.wallet_blocker, self.buys()), (None, []))
+
+    async def test_the_match_left_starts_from_zero_when_it_stopped_passing_in_the_pause(self):
+        for broken in ({"m2002": {"action": {"last10": 0, "played": 20}}}, None):   # no action, or too expensive
+            with self.subTest(broken=broken):
+                self.setUp()
+                engine = self.account(60, "A", "B", "C", amount="20")
+                good = {item: "0.99" for item in MATCHES[2:]}
+                self.asks = dict(good)
+                await self.buy_and_fill(engine)
+                self.now += timedelta(seconds=20)
+                self.send_list(**(broken or {}))
+                self.asks = good if broken else {**good, "2002": "0.99"}
+                await self.step(engine, 0, fresh=False)
+                self.asks = good
+                await self.step(engine, 41)
+                await self.step(engine, 40)
+                self.assertEqual(self.buys(), ["2001"])
+                await self.step(engine, 21)
+                self.assertEqual(self.buys(), ["2001", "2002"])
+
     async def test_the_match_left_by_one_bot_goes_to_the_next_after_60_seconds(self):
         engine = self.account(60, "A", "B", "C", amount="20")
         self.asks = {item: "0.99" for item in MATCHES[2:]}    # only two matches have a good price

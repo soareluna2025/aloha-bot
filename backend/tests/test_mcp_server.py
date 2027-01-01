@@ -12,6 +12,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from backend.app import bots
 from backend.app.db import Database
 from backend.tests.boti import ready
 
@@ -66,6 +67,14 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(seen["unallocated_usdc"], "-5")
         check = json.loads(self.tool("full_check")["result"]["content"][0]["text"])
         self.assertIn("contul nu acoperă banii boților: lipsesc 5", check["problems"])
+
+    def test_the_program_of_each_bot(self):
+        bots.set_program(self.db, "A", "16:00", "19:00", 3, True, "2027-01-01T10:00:00Z")
+        seen = json.loads(self.tool("overview")["result"]["content"][0]["text"])
+        self.assertEqual(seen["bots"][0]["program"], {
+            "from": "16:00", "to": "19:00", "stop_after_wins": 3, "wins": 0, "waits_until_utc": "2027-01-01T15:00:00Z",
+            "stops_at_utc": "2027-01-01T18:00:00Z", "stopped_why": None})
+        self.assertNotIn("stake_mode", seen["settings"][0])
 
     def test_nothing_is_answered_without_the_token(self):
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}

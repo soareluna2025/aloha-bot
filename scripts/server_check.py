@@ -24,6 +24,16 @@ COUNTS = collections.Counter()
 D = Decimal
 
 
+def _program(bot) -> str:
+    """Its hours and the won bets after which it stops, when this version of the database has them."""
+    if "stop_wins" not in bot.keys():
+        return ""
+    hours = [f"{bot[key] // 60:02d}:{bot[key] % 60:02d}" for key in ("from_minute", "to_minute") if bot[key] is not None]
+    parts = [" – ".join(hours)] if hours else []
+    parts += [f"stop la {bot['stop_wins']} câștigate"] if bot["stop_wins"] else []
+    return ", program: " + (", ".join(parts) or "non-stop") + (f", oprit: {bot['stopped_why']}" if bot["stopped_why"] else "")
+
+
 def show(level, name, detail=""):
     COUNTS[level] += 1
     print(f"{ {'ok': '✅', 'warn': '⚠️ ', 'bad': '❌', 'info': '·  '}[level]} {name}" + (f": {detail}" if detail else ""))
@@ -164,7 +174,8 @@ def database():
         for item in rows("SELECT * FROM bots ORDER BY place"):
             free = sum((D(str(line[0])) for line in rows("SELECT amount FROM bot_ledger WHERE bot_id=?", item["id"])), D(0))
             show("ok" if free >= D("-0.05") else "bad", item["name"], f"{'pornit' if item['enabled'] else 'oprit'}, "
-                 f"liberi {free:.2f} $, miza " + (f"{item['stake_amount_usdc']} $" if item["stake_mode"] == "fixed" else "tot soldul lui"))
+                 f"liberi {free:.2f} $, miza " + (f"{item['stake_amount_usdc']} $" if item["stake_mode"] == "fixed" else "tot soldul lui")
+                 + _program(item))
     for item in rows("SELECT service,status,checked_at_utc FROM service_checks WHERE service<>'telegram_updates'"):
         judge(item["status"] == "connected", "legătura " + item["service"], f"{item['status']}, acum {age(item['checked_at_utc']) or 0:.0f} s")
     by_state = {item[0]: item[1] for item in rows("SELECT state,COUNT(*) FROM match_eligibility GROUP BY 1")}

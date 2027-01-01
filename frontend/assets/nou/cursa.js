@@ -186,10 +186,10 @@
         });
         nodes.push(panel);
       });
-      // The bot buys only when it has at least two live matches to compare.
+      // Without two live matches at once there is nothing to compare: the bot waits a minute, then judges the one alone.
       if (racing || compared) return;
       const note = element("div", "race-note");
-      note.append(element("strong", "", title(day) + " botul nu are ce compara."), element("small", "", "Cumpără doar când sunt cel puțin două meciuri live, iar " + (own.length === 1 ? "în Alese e unul." : "acestea nu se suprapun.")));
+      note.append(element("strong", "", title(day) + (own.length === 1 ? " e un singur meci." : " meciurile nu se suprapun.")), element("small", "", "Pe un meci singur, botul așteaptă cel mult 60 de secunde altul, apoi îl ia doar cu minimum 3 puncte în ultimele 10 minute."));
       nodes.push(note);
     });
     $("raceNext").replaceChildren(...nodes);

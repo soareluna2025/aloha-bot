@@ -180,6 +180,11 @@ def static_audit() -> None:
         inspector.feed(html)
         duplicates = sorted({x for x in inspector.ids if inspector.ids.count(x) > 1})
         missing_assets = [url for _, url in inspector.refs if not (ROOT / "frontend" / "assets" / url.removeprefix("/assets/")).is_file()]
+        # The owner's own logo of the old interface: it may exist only on the server and is not a broken page.
+        absent = [url for url in missing_assets if url == "/assets/images/connectivity/aloha-api.png"]
+        missing_assets = [url for url in missing_assets if url not in absent]
+        if absent:
+            add_check("Poze doar pe server", "INFO", ", ".join(absent))
         add_check("Frontend HTML IDs/assets", "PASS" if not duplicates and not missing_assets else "FAIL",
                   f"ID-uri duplicate={duplicates}; assets lipsă={missing_assets}")
         if duplicates or missing_assets:

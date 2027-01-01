@@ -66,7 +66,7 @@ def collateral_usdc_from_base_units(value: Any) -> Decimal:
 
 
 def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -> Decimal:
-    """FIXED never scales down; UNLIMITED uses all available collateral to cents."""
+    """FIXED never scales down, except for a few cents missing in the wallet; UNLIMITED uses all available collateral to cents."""
     if not available_balance.is_finite() or available_balance <= 0:
         raise ValueError("available collateral must be positive")
     mode = settings.get("stake_mode")
@@ -74,9 +74,12 @@ def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -
         amount = _decimal(settings.get("stake_amount_usdc"))
         if amount is None or amount != amount.to_integral_value() or amount < 1 or amount > 5000:
             raise ValueError("fixed stake must be an integer from 1 to 5000 USDC")
-        if available_balance < amount:
+        if available_balance >= amount:
+            return amount
+        # Only the cents that the wallet itself lacks (see LiveTradingEngine._maybe_buy) make the stake smaller.
+        if amount - available_balance > (_decimal(settings.get("stake_may_miss")) or Decimal("0")):
             raise ValueError("available collateral is below the saved fixed stake")
-        return amount
+        return available_balance.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
     if mode == "unlimited":
         # The SDK order amount is cent-precision; retain sub-cent dust rather than
         # rounding up and risking an overdraft.

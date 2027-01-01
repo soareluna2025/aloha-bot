@@ -64,6 +64,14 @@ class BotsApiTests(unittest.TestCase):
         self.assertEqual(self.client.put("/api/v1/bots/A/program", json={"stop_wins": 3}).status_code, 422)
         self.assertEqual(TestClient(main.app).put("/api/v1/bots/A/program", json=plan).status_code, 401)
 
+    def test_a_match_that_has_left_is_not_waited_for(self):
+        self.client.post("/api/v1/bots/A/money", json={"direction": "give", "amount": "20"})
+        self.client.put("/api/v1/bots/A", json={"enabled": True})
+        with self.db.connection() as conn:
+            conn.execute("UPDATE live_engine_control SET state='running' WHERE id=1")
+        with patch.object(main.LIVE_ENGINE, "last_entry_decisions", {"gone": {"reason": "waiting_for_second_match"}}):
+            self.assertEqual(main.dashboard_snapshot()["bots"][0]["note"], "Compară meciurile")
+
     def test_refusals_say_why(self):
         for path, body, text in (("A/money", {"direction": "give", "amount": "60.01"}, "60,00"),
                                  ("A/money", {"direction": "take", "amount": "1"}, "banii liberi"),

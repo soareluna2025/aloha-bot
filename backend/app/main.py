@@ -28,6 +28,7 @@ from .db import Database
 from .fx import EuroRate
 from .paper import PaperEngine
 from .telegram import TelegramService
+from .telegram_texts import owner_zone
 from .match_eligibility import within_selection_window
 from .polymarket_account import (
     _real_order_execution_configured,
@@ -587,6 +588,7 @@ TELEGRAM.set_update_callback(broadcast_market_update)
 TELEGRAM.balance_reader = read_wallet_total
 
 
+ALONE_REASONS = ("waiting_for_second_match", "alone_without_enough_action")
 UPCOMING = UpcomingMatches()  # only for the "Cursa" page; nothing is bought from it
 
 
@@ -594,12 +596,15 @@ def dashboard_snapshot() -> dict:
     now = utc_now()
     data = DB.dashboard()
     data["updated_at_utc"] = iso_utc(now)
-    data["updated_at_local"] = local_timestamp(now)
+    data["updated_at_local"] = now.astimezone(owner_zone()).strftime("%d.%m.%Y, %H:%M:%S")
     attach_quotes(data, now)
     data["upcoming"] = UPCOMING.current(now)
+    can_be_bought: set[str] = set()
     try:
+        eligible = [item for item in DB.eligible_selected_matches() if SCORE_FEED.blocker(item) is None]
+        can_be_bought = {str(item.get("source_match_id")) for item in eligible}
         data["next_choice"] = next_choice(
-            [item for item in DB.eligible_selected_matches() if SCORE_FEED.blocker(item) is None],
+            eligible,
             {str(item.get("source_match_id")): item.get("market_quote") or {}
              for item in data.get("selected_matches") or []},
             DB.get_bot_settings(), LIMIT_BUY_TRIGGER_OFFSET, now, COMPARE_AT_LEAST)
@@ -626,6 +631,8 @@ def dashboard_snapshot() -> dict:
     bot_status["execution_enabled"] = LIVE_ENGINE.execution_enabled
     bot_status["entry_decisions"] = {
         key: dict(value) for key, value in list(LIVE_ENGINE.last_entry_decisions.items())
+        # The engine keeps the last word about a match that has left: it waits for nothing any more.
+        if key in can_be_bought or value.get("reason") not in ALONE_REASONS
     }
     if LIVE_START_IN_PROGRESS:
         bot_status["state"] = "starting"
@@ -647,10 +654,10 @@ def dashboard_snapshot() -> dict:
     ]
     data.update(bots_screen.screen(
         DB, account_status, BOTS_MONEY, now, running=bot_status.get("state") == "running",
-        blocker=LIVE_ENGINE.wallet_blocker, unfilled_since=LIVE_ENGINE._unfilled_since,
+        blocker=LIVE_ENGINE.wallet_blocker if bot_status.get("state") == "running" else None, unfilled_since=LIVE_ENGINE._unfilled_since,
         bet_matches=data.get("bet_matches") or [],
         sell_cents=int(data["bot_settings"]["min_sell_price_cents_x100"]) / 100,
-        lone=any(item.get("reason") in ("waiting_for_second_match", "alone_without_enough_action") for item in bot_status["entry_decisions"].values())))
+        lone=any(item.get("reason") in ALONE_REASONS for item in bot_status["entry_decisions"].values())))
     bot_status["note"] = bot_note(
         state=str(bot_status.get("state") or "stopped"), blockers=bot_status.get("start_blockers") or [],
         gate_blocker=LIVE_ENGINE._last_gate_blocker, decisions=bot_status["entry_decisions"],
