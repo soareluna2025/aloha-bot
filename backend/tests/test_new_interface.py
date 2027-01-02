@@ -155,9 +155,9 @@ class NewInterfaceTests(unittest.TestCase):
     def test_money_can_be_taken_back_while_the_account_does_not_cover_the_bots(self):
         script = read("assets/nou/boti.js")
         ready = script[script.index("const ready = "):].split("\n")[0]
-        self.assertNotIn("short", ready)
-        self.assertIn("settling", ready)
-        self.assertIn("split.short ? 0 :", script[script.index("const room = "):].split("\n")[0])
+        for word in ("short", "unallocated", "held"):
+            self.assertNotIn(word, ready)
+        self.assertIn("spare() < 0 ? 0 :", script[script.index("const room = "):].split("\n")[0])
 
     def test_everything_the_cards_told_is_still_told_on_a_phone(self):
         script = read("assets/nou/boti.js")

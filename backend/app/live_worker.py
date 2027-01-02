@@ -1230,10 +1230,8 @@ class LiveTradingEngine:
 
         Money that an unfinished BUY may have taken already, before we booked it, is not missing.
         """
-        pending = bots.possibly_filled(
-            [item for item in self._pending_buys() if item.get("bot_id")], wallet_orders)
         with self.database.connection() as conn:
-            on_the_way = sum(bots.reserved(conn, (str(item["id"]) for item in pending)).values(), Decimal("0"))
+            on_the_way = sum(bots.on_the_way(conn, wallet_orders).values(), Decimal("0"))
             return cash + on_the_way - bots.total_free(conn)
 
     async def _buy_for(

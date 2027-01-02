@@ -31,27 +31,6 @@ def _money(value: Decimal | None) -> float | None:
     return None if value is None else round(float(value), 6)
 
 
-def unbooked(listed: list[dict[str, Any]], account: dict[str, Any]) -> Decimal:
-    """The most that bets may already have paid into the account without the books knowing it.
-
-    Shares gone from the wallet while the books still hold them are a sale (or a win paid out) being recorded.
-    On 1 January 2027 such a sale waited 17 minutes: its 8.68 $ looked unallocated, were given to a bot, and
-    were then counted once more as the bet's own. Until it is booked, that money belongs to the bot of the bet.
-    """
-    positions = (account.get("account_data") or {}).get("positions") or {}
-    items = positions.get("items")
-    if items is None or positions.get("status") == "not_synced" or (positions.get("count") or 0) > len(items):
-        return Decimal("0")  # the wallet's shares are not all known
-    wallet, result = _wallet_values(account), Decimal("0")
-    for bot in listed:
-        if bot["bet"] is not None:
-            held = wallet.get(str(bot["bet"]["asset_id"]), (Decimal("0"),))[0]
-            gone = Decimal(str(bot["bet"]["filled_shares"] or 0)) - held
-            if gone > bots.TOLERANCE:
-                result += gone  # a share never pays more than 1 $
-    return result
-
-
 def _wallet_values(account: dict[str, Any]) -> dict[str, tuple[Decimal, Decimal | None, bool]]:
     """asset id -> (shares, value now, still worth something) from the account reading."""
     result = {}
@@ -92,20 +71,14 @@ def screen(
     sell_cents: float,
 ) -> dict[str, Any]:
     """{"bots": [...], "split": {...}}: sum of the balances + unallocated = the whole account."""
-    data = account.get("account_data") or {}
-    cash = _amount((data.get("balance") or {}).get("total"))
     wallet = _wallet_values(account)
     with database.connection() as conn:
         listed = bots.listing(conn)
-        money.observe(conn, cash, (account.get("connection") or {}).get("checked_at_utc"))
-        left = money.unallocated(conn)
-    if left is not None and left > 0:
-        left = max(Decimal("0"), left - unbooked(listed, account))
+        split = money.split(conn, bots.reading(account), now)
     # Money that left the account: known as soon as the reading is believed, not after the Telegram message.
-    short = left is not None and not money.settling and left < -bots.TOLERANCE
-    if short:
+    if split.short:
         blocker = blocker or "bots_money_short"
-    elif blocker == "bots_money_short" and not money.settling:
+    elif blocker == "bots_money_short" and split.settled:
         blocker = None  # already put right by the owner; the engine sees it at its next pass
     ours, result = set(), []
     for bot in listed:
@@ -133,6 +106,7 @@ def screen(
             "bet": view})
     outside = sum((value[1] for asset, value in wallet.items() if asset not in ours and value[1]), Decimal("0"))
     return {"bots": result, "split": {
-        # What can be given, and what lies in bets that no bot placed.
-        "unallocated_usdc": _money(left), "outside_usdc": _money(outside), "short": short,
-        "settling": money.settling}}
+        # What can be given, what is kept aside until it is known whose it is, and what lies in bets that no bot placed.
+        "unallocated_usdc": _money(split.unallocated), "spare_usdc": _money(split.spare),
+        "held_usdc": _money(split.held), "held_why": split.why,
+        "outside_usdc": _money(outside), "short": split.short}}

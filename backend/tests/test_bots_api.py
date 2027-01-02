@@ -53,13 +53,18 @@ class BotsApiTests(unittest.TestCase):
     def test_a_sale_not_booked_yet_cannot_be_given_to_a_bot(self):
         """1 January 2027: 8.68 $ of an unrecorded sale were given to the bot that had sold."""
         self.client.post("/api/v1/bots/B/money", json={"direction": "give", "amount": "52"})
-        bet = {"bet": {"asset_id": "sold", "filled_shares": "8.69", "cost": 0}}
-        real = bots.listing
-        with patch.object(bots, "listing", side_effect=lambda conn: [{**item, **(bet if item["id"] == "B" else {})} for item in real(conn)]), \
-                patch.object(main.bots_screen, "screen", return_value={"bots": [], "split": {}}):
-            refused = self.client.post("/api/v1/bots/C/money", json={"direction": "give", "amount": "1"})
+        with self.db.connection() as conn:
+            conn.execute("""INSERT INTO positions(id,source_match_id,match_name,market,status,filled_shares,created_at_utc,updated_at_utc,bot_id)
+                            VALUES ('p','2001','m','m','open','8.69','t','t','B')""")
+            conn.execute("""INSERT INTO live_position_metadata(position_id,source_match_id,market_id,condition_id,asset_id,updated_at_utc)
+                            VALUES ('p','2001','x','x','sold','t')""")
+        main.BOTS_MONEY.__init__()   # a restart: the sale is already in the first reading
+        refused = self.client.post("/api/v1/bots/C/money", json={"direction": "give", "amount": "1"})
         self.assertEqual(refused.status_code, 422, refused.text)
+        self.assertIn("pariul lui Bot B", refused.json()["detail"])
         self.assertEqual(books(self.db)["C"], "0.00")
+        with self.db.connection() as conn:
+            conn.execute("UPDATE positions SET status='closed'")
         self.assertEqual(self.client.post("/api/v1/bots/C/money", json={"direction": "give", "amount": "1"}).status_code, 200)
 
     def test_the_program(self):

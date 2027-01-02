@@ -99,7 +99,9 @@ class Exchange(RestingSDK):
         return Handle(None)
 
 
-class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
+class World(unittest.IsolatedAsyncioTestCase):
+    """The account, the market and the clock around the bots; the stories are in the classes below."""
+
     def setUp(self):
         import tempfile
         from datetime import datetime, timezone
@@ -216,9 +218,14 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             await self.buy_and_fill(engine)
 
+    def waiting(self):
+        """The open orders as the private reading has them."""
+        return [{key: value for key, value in item.items() if key != "left"} for item in self.sdk.open_orders]
+
     def screen(self, engine):
         account = {"connection": {"checked_at_utc": self.stamp()},
-                   "account_data": {"balance": {"total": self.sdk.cash}, "positions": {"items": self.sdk.positions}}}
+                   "account_data": {"balance": {"total": self.sdk.cash}, "positions": {"items": self.sdk.positions},
+                                    "open_orders": {"items": self.waiting()}}}
         money = bots.Account()
         for _ in range(2):
             self.now += timedelta(seconds=30)
@@ -227,10 +234,13 @@ class ThreeBotsTests(unittest.IsolatedAsyncioTestCase):
                                       bet_matches=self.db.dashboard()["bet_matches"],
                                       sell_cents=99)
         everything = self.sdk.cash + sum((Decimal(item["current_value"]) for item in self.sdk.positions), Decimal("0"))
-        shown = sum(item["balance_usdc"] for item in data["bots"]) + data["split"]["unallocated_usdc"] + data["split"]["outside_usdc"]
+        shown = (sum(item["balance_usdc"] for item in data["bots"]) + data["split"]["unallocated_usdc"]
+                 + data["split"]["held_usdc"] + data["split"]["outside_usdc"])
         self.assertAlmostEqual(shown, float(everything), 4)
         return data
 
+
+class ThreeBotsTests(World):
     # ---- the stories the owner asked for ------------------------------------------------------
 
     async def test_60_dollars_in_three_give_three_matches_at_once(self):

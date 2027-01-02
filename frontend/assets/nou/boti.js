@@ -274,14 +274,17 @@
   const whole = value => known(value) ? Math.round(most(value) * 100) : 0;
   const moved = id => moves.get(id) || 0;
   const allMoved = except => bots.reduce((sum, bot) => sum + (bot.id === except ? 0 : moved(bot.id)), 0);
-  // Also when the account does not cover the bots: taking money back is how the owner puts it right.
-  const ready = () => known(split.unallocated_usdc) && !split.settling && !confirming;
+  // Free money can always be taken back, whatever is not known about the account: what can be given is in spare().
+  const ready = () => bots.length > 0 && !confirming;
   // The least and the most that can be moved now, with what the other columns ask for.
   // With a fixed stake a bot holds its stake and nothing more.
   const holds = bot => bot.stake_mode === "fixed" ? Math.max(0, Number(bot.stake_amount_usdc) * 100 - whole(bot.free_usdc)) : Infinity;
-  // While money is missing, what is taken covers the gap first; only the rest can be given to another bot.
-  const spare = () => split.short ? Math.floor(Number(split.unallocated_usdc) * 100 + 1e-6) : whole(split.unallocated_usdc);
-  const room = bot => [-whole(bot.free_usdc), Math.max(split.short ? 0 : -whole(bot.free_usdc), Math.min(holds(bot), spare() - allMoved(bot.id)))];
+  // Below zero while money is missing or kept aside: what is taken covers the gap first, only the rest can be given.
+  // Nothing can be given before the account is read.
+  const spare = () => known(split.spare_usdc) ? Math.floor(Number(split.spare_usdc) * 100 + 1e-6) : -Infinity;
+  const room = bot => [-whole(bot.free_usdc), Math.max(spare() < 0 ? 0 : -whole(bot.free_usdc), Math.min(holds(bot), spare() - allMoved(bot.id)))];
+  // Money that may belong to a bet not confirmed yet: how much and why, from the server.
+  const held = () => Number(split.held_usdc) >= 0.01 ? dollars(split.held_usdc) + " reținuți: " + split.held_why : "";
   function move(bot, cents) {
     const [low, high] = room(bot), next = Math.min(high, Math.max(low, Math.round(cents)));
     if (next) moves.set(bot.id, next); else moves.delete(bot.id);
@@ -290,7 +293,7 @@
   // A few cents of rounding (bots.TOLERANCE on the server) are neither money to give nor money that is missing.
   const DUST = 0.05, tidy = value => Math.abs(value) < DUST ? 0 : value;
   // Nothing in the account to move: the rings rest at the bottom and the page says why.
-  const nothing = () => known(split.unallocated_usdc) && !split.settling && total() < DUST;
+  const nothing = () => known(split.unallocated_usdc) && !held() && total() < DUST;
   const total = () => bots.reduce((sum, bot) => sum + Math.max(0, Number(bot.balance_usdc) || 0), 0) + most(split.unallocated_usdc);
   const shortMoney = value => (Math.abs(value % 1) < 0.005 || Math.abs(value % 1) > 0.995 ? Math.round(value).toLocaleString("ro-RO") : two(value)) + " $";
 
@@ -356,7 +359,7 @@
       "Tragi inelul în sus ca să dai bani, în jos ca să iei. Îl atingi ca să scrii suma exact.");
     $("moneyTip").classList.toggle("is-told", empty);
     $("botSettingsSplitValue").classList.toggle("negative", known(left) && tidy(Number(left) + outside) <= -0.005);
-    put($("botSettingsSplitNote"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "neîmpărțiți, din care " + dollars(outside) + " în pariuri fără bot" : list.length ? "rămân neîmpărțiți" : "neîmpărțiți");
+    put($("botSettingsSplitNote"), !known(left) ? "se citește contul" : [outside >= 0.01 ? "neîmpărțiți, din care " + dollars(outside) + " în pariuri fără bot" : list.length ? "rămân neîmpărțiți" : "neîmpărțiți", held()].filter(Boolean).join(" · "));
   }
   // The door of this page in the settings: what each bot has.
   function drawDoor() {
@@ -485,7 +488,7 @@
   const centsIn = text => /^\s*0+([.,]0{1,2})?\s*\$?\s*$/.test(text) ? 0 : amountIn(text) === null ? null : Math.round(Number(amountIn(text)) * 100);
   function drawEditor(view, bot) {
     const [, high] = room(bot), top = whole(bot.free_usdc) + high, cents = centsIn(view.input.value);
-    put(view.limit, ready() ? "cel mult " + dollars(top / 100) : "se citește contul");
+    put(view.limit, "cel mult " + dollars(top / 100) + (known(split.spare_usdc) ? "" : " · se citește contul"));
     if (!view.touched) { const text = two((whole(bot.free_usdc) + moved(bot.id)) / 100); if (view.input.value !== text && document.activeElement !== view.input) view.input.value = text; }
     const wrong = !view.touched ? "" : cents === null ? "O sumă cu cel mult două zecimale." : cents > top ? "Sunt cel mult " + dollars(top / 100) + "." : "";
     put(view.bad, wrong); show(view.bad, Boolean(wrong));
@@ -505,7 +508,7 @@
     show($(prefix), bots.length > 0);
     put($(prefix + "Value"), known(left) ? dollars(tidy(Number(left) + outside)) : "—");
     $(prefix + "Value").classList.toggle("negative", known(left) && tidy(Number(left) + outside) <= -0.005);
-    put($(prefix + "Note"), !known(left) ? "se citește contul" : split.settling ? "se înregistrează o mișcare de bani" : outside >= 0.01 ? "din care " + dollars(outside) + " în pariuri fără bot" : "");
+    put($(prefix + "Note"), !known(left) ? "se citește contul" : [outside >= 0.01 ? "din care " + dollars(outside) + " în pariuri fără bot" : "", held()].filter(Boolean).join(" · "));
   }
 
   function draw() {

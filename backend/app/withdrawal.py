@@ -195,15 +195,29 @@ def _booked(conn: Any) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM capital_ledger").fetchone()[0])
 
 
-def in_progress(database: Any, now: datetime) -> bool:
-    """A transfer the wallet reading may not show yet."""
-    return any(now - _parse(item["created_at_utc"]) < timedelta(minutes=10)
-               for item in transfers(database, only_open=True))
+def in_progress(conn: Any, now: datetime) -> bool:
+    """A transfer the wallet reading may not show yet. Asked in the transaction that gives the money."""
+    conn.execute(_TRANSFERS)
+    return any(now - _parse(row[0]) < bots.WITHDRAWAL_SHOWS for row in conn.execute(
+        f"SELECT created_at_utc FROM withdrawal_transfers WHERE status IN ({','.join('?' * len(OPEN_STATUSES))})",
+        OPEN_STATUSES).fetchall())
+
+
+async def _reading(database: Any, sdk: Any, cash: Decimal, open_orders: list[Any], now: datetime) -> bots.Reading:
+    """The account as it is now. The list of positions is asked only when a bet is open."""
+    shares = None
+    if database.live_open_positions():
+        try:
+            shares = bots.shares_of(to_plain(await sdk.list_positions_all()))
+        except Exception as exc:  # without it, the open bets are simply not confirmed
+            LOGGER.warning("Withdrawal without the list of positions: %s", type(exc).__name__)
+    return bots.Reading(cash=cash, at=now, orders=open_orders, shares=shares)
 
 
 async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
-                   bridge_api: Any = bridge) -> str | None:
+                   bridge_api: Any = bridge, money: bots.Account | None = None) -> str | None:
     """One due withdrawal; returns the text noted, or None when nothing is due."""
+    money = money or bots.Account()
     row = _row(database)
     if not _armed(row) or not row["next_run_at_utc"] or now < _parse(row["next_run_at_utc"]):
         return None
@@ -224,15 +238,18 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
         # The balance first: an order that still waits whole afterwards had moved nothing in it.
         balance = to_plain(await sdk.get_collateral_balance_allowance())
         cash = collateral_usdc_from_base_units(balance.get("balance"))
-        if _money_moving(database, await sdk.list_wallet_open_orders_all()):
+        open_orders = list(await sdk.list_wallet_open_orders_all())
+        if _money_moving(database, open_orders):
             return note("Amânat: un ordin sau o încasare nu este încă în evidență.")
+        seen = await _reading(database, sdk, cash, open_orders, now)
         with database.connection() as conn:
             if _booked(conn) != booked:  # the balance may be from before a trade that the books already have
                 return note(MOVED)
-            unallocated = cash - bots.total_free(conn)
-        amount = min(unallocated - reserve, MAXIMUM_AMOUNT).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+            split = money.split(conn, seen, now)
+        amount = min(split.spare - reserve, MAXIMUM_AMOUNT).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
         if amount < MINIMUM_AMOUNT:
-            return note(f"Nimic de retras: neîmpărțit {max(unallocated, Decimal('0')):.2f} USDC.")
+            held = f" Reținuți {split.held:.2f}: {split.why}." if split.held else ""
+            return note(f"Nimic de retras: neîmpărțit {max(split.spare, Decimal('0')):.2f} USDC.{held}")
         if not sdk.can_redeem:
             raise RuntimeError("Cheia Relayer nu este configurată.")
         recipient = _address(row["wallet"])
@@ -257,7 +274,7 @@ async def run_once(database: Any, sdk: Any, now: datetime, notify: Notify, *,
         if _booked(conn) != booked:
             moved, given_away = True, False
         else:
-            moved, given_away = False, cash - bots.total_free(conn) - reserve < amount
+            moved, given_away = False, money.split(conn, seen, now).spare - reserve < amount
         transfer_id = None if moved or given_away else conn.execute(
             """INSERT INTO withdrawal_transfers
                (created_at_utc,amount_usdc,wallet,recipient,bridge_address,status)
@@ -333,7 +350,7 @@ async def follow_transfers(database: Any, now: datetime, notify: Notify, *, brid
 async def run_withdrawal_monitor(
     database: Any, *, notify: Notify,
     on_change: Callable[[], Awaitable[Any]],
-    sdk_factory: Callable[[], Awaitable[Any]] | None = None,
+    sdk_factory: Callable[[], Awaitable[Any]] | None = None, money: bots.Account | None = None,
 ) -> None:
     """Independent of bot START/STOP; it is stopped only from the withdrawal card."""
     if sdk_factory is None:
@@ -352,7 +369,7 @@ async def run_withdrawal_monitor(
                             next_run_at_utc=_iso(_utc_now() + timedelta(hours=row["interval_hours"])))
                     raise
                 try:
-                    if await run_once(database, sdk, _utc_now(), notify) is not None:
+                    if await run_once(database, sdk, _utc_now(), notify, money=money) is not None:
                         await on_change()
                 finally:
                     await sdk.close()

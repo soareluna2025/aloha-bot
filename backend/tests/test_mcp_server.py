@@ -60,7 +60,8 @@ class McpServerTests(unittest.TestCase):
         ready(self.db, "A", "B", amount="20")
         with self.db.connection() as conn:
             conn.execute("INSERT INTO monitor_state(name,state_json) VALUES('health_monitor',?)",
-                         (json.dumps({"balance": {"wallet": "35", "booked": "0"}}),))
+                         (json.dumps({"balance": {"wallet": "35", "booked": "0"},
+                                      "money": {"base": "35", "held": "0", "why": None, "short": True}}),))
         seen = json.loads(self.tool("overview")["result"]["content"][0]["text"])
         self.assertEqual([(item["name"], item["enabled"], item["free_usdc"]) for item in seen["bots"]],
                          [("Bot A", True, "20"), ("Bot B", True, "20"), ("Bot C", False, "0")])

@@ -153,7 +153,7 @@ main{width:min(100%,560px);margin:0 auto;padding:14px 12px calc(94px + env(safe-
 
 /* The settings as a desk: the money of the bots (boti.js), the rules (reguli.js); pupitru.js draws behind them */
 .desk-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0 8px 6px}
-.desk-head h2{font-size:19px;font-weight:800;letter-spacing:-.3px}
+.desk-head h2{flex:none;font-size:19px;font-weight:800;letter-spacing:-.3px}
 .desk-head p{text-align:right}
 .desk-head b{display:block;font-size:18px;line-height:21px;font-weight:800;color:var(--pk);white-space:nowrap}
 .desk-head small{display:block;font-size:12px;line-height:15px;color:var(--mu)}

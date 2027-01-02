@@ -182,13 +182,13 @@ def overview() -> dict[str, Any]:
                                         min_minute,exclude_minute,updated_at_utc FROM bot_settings WHERE id=1""")
         connections = rows(conn, "SELECT service,status,checked_at_utc FROM service_checks")
         monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
-        every_bot = bots(conn)
+        every_bot, money = bots(conn), unallocated(conn)
         size = os.path.getsize(DB)
     state = json.loads(monitor[0]["state_json"]) if monitor else {}
     return {
         "version": run("git", "-c", f"safe.directory={APP}", "-C", APP, "log", "-1", "--format=%h %cI %s"),
         "services": services, "health": health, "engine": engine, "settings": settings,
-        "bots": every_bot, "unallocated_usdc": _unallocated((state.get("balance") or {}).get("wallet"), every_bot),
+        "bots": every_bot, **money,
         "connections": [{**item, "seconds_ago": age(item["checked_at_utc"])} for item in connections],
         "open_incidents": list((state.get("incidents") or {}).keys()),
         "last_known_wallet_usdc": (state.get("balance") or {}).get("wallet"), "watchdog": watchdog,
@@ -197,11 +197,15 @@ def overview() -> dict[str, Any]:
     }
 
 
-def _unallocated(wallet: Any, every_bot: list[dict[str, Any]]) -> str | None:
-    """Cash in the wallet that no bot has; the bots + this = the account."""
-    if wallet is None:
-        return None
-    return str(Decimal(str(wallet)) - sum((Decimal(item["free_usdc"]) for item in every_bot), Decimal(0)))
+def unallocated(conn: sqlite3.Connection) -> dict[str, Any]:
+    """What no bot has. Counted by the bot itself (bots.Account.split) every few seconds; only what was given since is added."""
+    monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
+    money = json.loads(monitor[0]["state_json"]).get("money") if monitor else None
+    if not money:
+        return {"unallocated_usdc": None, "held_usdc": None, "held_why": None}
+    left = Decimal(money["base"]) - sum((Decimal(item["given_usdc"]) for item in bots(conn)), Decimal(0))
+    return {"unallocated_usdc": str(left if money["short"] else max(Decimal(0), left)),
+            "held_usdc": money["held"], "held_why": money["why"]}
 
 
 def _bot_column(conn: sqlite3.Connection) -> str:
@@ -320,10 +324,13 @@ def full_check() -> Any:
                 problems.append(f"{item['name']}: sold negativ {item['free_usdc']}")
         monitor = rows(conn, "SELECT state_json FROM monitor_state WHERE name='health_monitor'")
         wallet = ((json.loads(monitor[0]["state_json"]).get("balance") or {}).get("wallet")) if monitor else None
-        left = _unallocated(wallet, every_bot)
+        money = unallocated(conn)
+        left = money["unallocated_usdc"]
         if every_bot and left is not None:
             notes.append("boți: " + ", ".join(f"{item['name']} {item['free_usdc']}" for item in every_bot)
                          + f"; neîmpărțit {left}; bani în cont {wallet}")
+            if money["held_why"]:
+                notes.append(f"reținuți {money['held_usdc']}: {money['held_why']}")
             if Decimal(left) < Decimal("-0.05"):
                 problems.append(f"contul nu acoperă banii boților: lipsesc {-Decimal(left)}")
         waiting = conn.execute("SELECT COUNT(*) FROM telegram_outbox WHERE status='pending'").fetchone()[0]

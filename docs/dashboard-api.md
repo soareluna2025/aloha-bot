@@ -162,7 +162,13 @@ The dashboard contains a dedicated PAPER panel. The operator must explicitly ent
 One account and one engine; the list of bots is in the database (`bots`). The snapshot carries `bots` (balance, free
 money, money in the bet, state, reason and the bet of each) and `split` (unallocated money, bets no bot placed,
 `short` when the account no longer covers the money of the bots). The balances of the bots plus
-the unallocated money and the bets no bot placed are the whole account. `bet_matches` lists the match of every bet
+the unallocated money and the bets no bot placed are the whole account.
+
+`split.unallocated_usdc` is what can be given now. Money that may belong to an open bet which is not confirmed yet
+is kept aside in `held_usdc`, with the reason in `held_why`; `spare_usdc` is the unallocated money before it is cut at
+zero. One function counts all of it (`bots.Account.split`): the screen, `POST /bots/{id}/money` (inside the transaction
+that writes the money), the automatic withdrawal and the alarm ask it, and the MCP server reads its last answer from
+the database. Free money can be taken back from a bot at any time. `bet_matches` lists the match of every bet
 or BUY order, with its bot. The stake is a setting of each bot; the one in `bot_settings` is no longer used.
 
 ## LIVE trading price settings

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from backend.app import bots, bots_screen
+from backend.app import bots
 from backend.app.db import Database
 from backend.tests.boti import books, ready
 
@@ -66,20 +66,20 @@ class MoneyTests(unittest.TestCase):
         def read(cash, seconds):
             self.now += timedelta(seconds=seconds)
             with self.db.connection() as conn:
-                account.observe(conn, cash, self.stamp())
-                return account.unallocated(conn)
+                split = account.split(conn, bots.Reading(Decimal(cash), self.now), self.now)
+                return (split.unallocated, split.held)
         ready(self.db, "A", amount="20")
-        self.assertEqual(read(60, 0), 40)
-        self.assertEqual(read(70, 10), 40)            # seen once: not believed yet
+        self.assertEqual(read(60, 0), (40, 0))
+        self.assertEqual(read(70, 10), (40, 10))      # seen once: not believed yet
         self.assertTrue(account.settling)
-        self.assertEqual(read(70, 10), 50)
-        self.assertEqual(read(55, 10), 50)            # a BUY that the books do not have yet
+        self.assertEqual(read(70, 10), (50, 0))
+        self.assertEqual(read(55, 10), (35, 15))      # a BUY that the books do not have yet
         with self.db.connection() as conn:
             conn.execute("""INSERT INTO positions(id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc,bot_id)
                             VALUES ('p','2001','m','m','closed','t','t','A')""")
             conn.execute("""INSERT INTO capital_ledger(event_type,amount,external_ref,created_at_utc)
                             VALUES ('buy_fill','-15','live-redeem:p',?)""", (self.stamp(),))
-        self.assertEqual(read(55, 10), 50)
+        self.assertEqual(read(55, 10), (50, 0))
         self.assertFalse(account.settling)
 
     def test_only_a_fixed_stake_gives_up_what_is_above_it(self):
@@ -119,17 +119,44 @@ class MoneyTests(unittest.TestCase):
         self.move("C", "12", base="32")
         self.assertEqual(books(self.db), {"A": "10.00", "B": "10.00", "C": "12.00"})
 
-    def test_a_sale_not_booked_yet_is_not_money_to_give(self):
-        bot = {"bet": {"asset_id": "x", "filled_shares": "8.69"}}
+    def bet(self, shares="8.69", redeem="not_started"):
+        with self.db.connection() as conn:
+            conn.execute("""INSERT OR IGNORE INTO positions(id,source_match_id,match_name,market,status,created_at_utc,updated_at_utc,bot_id)
+                            VALUES ('p','2001','m','m','open','t','t','A')""")
+            conn.execute("""INSERT OR IGNORE INTO live_position_metadata(position_id,source_match_id,market_id,condition_id,asset_id,updated_at_utc)
+                            VALUES ('p','2001','x','x','x','t')""")
+            conn.execute("UPDATE positions SET filled_shares=?", (shares,))
+            conn.execute("UPDATE live_position_metadata SET redeem_status=?", (redeem,))
 
-        def gone(items, **more):
-            return bots_screen.unbooked([bot, {"bet": None}], {"account_data": {"positions": {"items": items, **more}}})
-        self.assertEqual(gone([]), Decimal("8.69"))                                        # sold, not recorded
-        self.assertEqual(gone([{"asset_id": "x", "current_size": "4.69"}]), Decimal("4"))   # a part of it
-        self.assertEqual(gone([{"asset_id": "x", "current_size": "8.6881"}]), 0)            # rounding
-        self.assertEqual(gone([], status="not_synced"), 0)
-        self.assertEqual(gone([], count=21), 0)
-        self.assertEqual(bots_screen.unbooked([bot], {}), 0)
+    def test_what_confirms_an_open_bet(self):
+        """Its SELL still waiting, in the reading of the cash; anything else holds back what it may have paid."""
+        ready(self.db, "A", amount="0")
+
+        def held(orders=None, shares=None, redeem="not_started", size="8.69"):
+            self.bet(size, redeem)
+            with self.db.connection() as conn:
+                split = bots.Account().split(conn, bots.Reading(Decimal("60"), self.now, orders, shares), self.now)
+            self.assertEqual(split.unallocated + split.held, 60)
+            return split.held
+        sell = {"asset_id": "x", "side": "SELL", "original_size": "8.68", "size_matched": "0"}
+        self.assertEqual(held(), Decimal("8.69"))                                       # nothing is known
+        self.assertEqual(held([], {}), Decimal("8.69"))                                 # gone
+        self.assertEqual(held([], {"x": Decimal("8.69")}), Decimal("8.69"))             # the list may be late
+        self.assertEqual(held([sell]), 0)                                               # its size is rounded down
+        self.assertEqual(held([{**sell, "size_matched": "4"}]), Decimal("4.01"))        # a part of it was sold
+        self.assertEqual(held([{**sell, "asset_id": "y"}]), Decimal("8.69"))
+        self.assertEqual(held([{**sell, "side": "BUY"}]), Decimal("8.69"))
+        self.assertEqual(held([sell], redeem="submitting"), Decimal("8.69"))            # being paid right now
+        self.assertEqual(held(size="0"), 0)                                             # only an order, nothing bought
+
+    def test_a_list_that_is_cut_or_missing_is_never_an_empty_one(self):
+        account = {"connection": {"checked_at_utc": self.stamp()}, "account_data": {
+            "balance": {"total": 60}, "positions": {"status": "not_synced", "items": []}, "open_orders": {"items": [{"id": "1"}]}}}
+        seen = bots.reading(account)
+        self.assertEqual((seen.cash, seen.shares, seen.orders), (60, None, [{"id": "1"}]))
+        self.assertEqual(bots.reading({}), bots.Reading(None, None))
+        self.assertEqual(bots.shares_of([{"asset_id": "a", "current_size": "2"}, {"token_id": "b", "size": 3}, {"asset_id": "c"}]),
+                         {"a": 2, "b": 3})
 
     def test_more_bots_need_no_code(self):
         with self.db.connection() as conn:

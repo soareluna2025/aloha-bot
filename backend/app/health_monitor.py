@@ -163,14 +163,15 @@ class HealthMonitor:
     def _check_bots_money(self, state: dict[str, Any], now: float) -> None:
         """The account must cover what the bots have. Checked with the bot stopped too."""
         with self.database.connection() as conn:
-            self.money.observe(conn, self._total_balance(),
-                               (self._account_status().get("connection") or {}).get("checked_at_utc"))
-            left = self.money.unallocated(conn)
-        healthy = None if left is None or self.money.settling else left >= -bots.TOLERANCE
+            split = self.money.split(conn, bots.reading(self._account_status()), datetime.fromtimestamp(now, timezone.utc))
+        # For the MCP server, which only reads the database: without what was given, which it reads itself.
+        state["money"] = None if split.spare is None else {
+            "base": str(split.spare + split.given), "held": str(split.held), "why": split.why, "short": split.short}
+        healthy = None if split.spare is None or not split.settled else not split.short
         event = incidents.observe(state.setdefault("incidents", {}), "bots_money", healthy, now,
                                   down_after=BOTS_MONEY_CONFIRM_SECONDS, up_after=0)
         if event is not None and event[0] == "down":
-            self._send("insufficient_funds", "bots-short", telegram_texts.bots_money_short(-left), now)
+            self._send("insufficient_funds", "bots-short", telegram_texts.bots_money_short(-split.spare), now)
         elif event is not None:
             self._send("insufficient_funds", "bots-restored", telegram_texts.bots_money_restored(), now)
 

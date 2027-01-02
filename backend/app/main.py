@@ -34,6 +34,7 @@ from .polymarket_account import (
     _real_order_execution_configured,
     account_status as polymarket_account_status,
     connectivity_status as polymarket_connectivity_status,
+    for_screen as polymarket_account_for_screen,
     router as polymarket_account_router,
 )
 from .polymarket_private_auth import read_wallet_total, run_private_account_sync, sync_private_account
@@ -438,7 +439,8 @@ async def lifespan(_: FastAPI):
         run_account_positions_monitor(), name="polymarket-account-positions",
     )
     withdrawal_monitor = asyncio.create_task(
-        withdrawal.run_withdrawal_monitor(DB, notify=TELEGRAM.enqueue, on_change=broadcast_market_update),
+        withdrawal.run_withdrawal_monitor(
+            DB, notify=TELEGRAM.enqueue, on_change=broadcast_market_update, money=BOTS_MONEY),
         name="withdrawal",
     )
     # The engine loop idles while the bot is stopped. With execution off (the default) it only
@@ -620,7 +622,7 @@ def dashboard_snapshot() -> dict:
         except (TypeError, ValueError):
             aloha_check["status"] = "unknown"
     account_status = polymarket_account_status()
-    data["polymarket_account"] = account_status
+    data["polymarket_account"] = polymarket_account_for_screen(account_status)
     connectivity = data.setdefault("connectivity", {})
     connectivity["polymarket"] = polymarket_connectivity_status(account_status)
     connectivity["market_prices"] = market_prices_connectivity_status(now)
@@ -1092,19 +1094,13 @@ async def move_bot_money(bot_id: str, payload: dict) -> dict:
         giving = payload.get("direction") == "give"
         if not giving and payload.get("direction") != "take":
             raise bots.BotError("Alege Adaugă sau Ia.")
-        amount, base = bots.parse_amount(payload.get("amount")), None
-        if giving:
-            if withdrawal.in_progress(DB, utc_now()):
+        amount, now = bots.parse_amount(payload.get("amount")), utc_now()
+
+        def unallocated(conn) -> bots.Split:
+            if withdrawal.in_progress(conn, now):
                 raise bots.BotError("O retragere este în curs. Dă bani după ce se termină.")
-            account = polymarket_account_status()
-            with DB.connection() as conn:
-                held_back = bots_screen.unbooked(bots.listing(conn), account)
-                BOTS_MONEY.observe(conn, ((account.get("account_data") or {}).get("balance") or {}).get("total"),
-                                   (account.get("connection") or {}).get("checked_at_utc"))
-            if BOTS_MONEY.settling:
-                raise bots.BotError("Se înregistrează o mișcare de bani. Încearcă din nou în câteva secunde.")
-            base = BOTS_MONEY.base - held_back
-        bots.move_money(DB, bot_id, amount if giving else -amount, base, iso_utc(utc_now()))
+            return BOTS_MONEY.split(conn, bots.reading(polymarket_account_status()), now)
+        bots.move_money(DB, bot_id, amount if giving else -amount, unallocated, iso_utc(now))
 
     try:
         await asyncio.to_thread(change)

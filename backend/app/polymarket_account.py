@@ -65,6 +65,15 @@ def _total_pnl(points: list | None) -> float | None:
         return None
 
 
+def for_screen(status: dict) -> dict:
+    """The same account with short lists: inside the server every position and order counts, a page shows a few."""
+    data = dict(status.get("account_data") or {})
+    for name, most in (("positions", 20), ("open_orders", 25)):
+        if data.get(name):
+            data[name] = {**data[name], "items": (data[name].get("items") or [])[:most]}
+    return {**status, "account_data": data}
+
+
 def account_status() -> dict:
     """Return only authenticated private Deposit Wallet account data."""
     private = PRIVATE_ACCOUNT_SNAPSHOT
@@ -126,8 +135,8 @@ def account_status() -> dict:
                 "message": private.get("message") or "Soldul privat nu este sincronizat.",
             },
             "portfolio_value": {"status": "not_synced", "total": None, "asset": "USD"},
-            "positions": {"status": "synced" if positions is not None else "not_synced", "count": len(positions) if positions is not None else None, "items": (positions or [])[:20]},
-            "open_orders": {"status": "synced" if raw_orders is not None else "not_synced", "count": len(raw_orders) if raw_orders is not None else None, "items": (raw_orders or [])[:25]},
+            "positions": {"status": "synced" if positions is not None else "not_synced", "count": len(positions) if positions is not None else None, "items": positions or []},
+            "open_orders": {"status": "synced" if raw_orders is not None else "not_synced", "count": len(raw_orders) if raw_orders is not None else None, "items": raw_orders or []},
             "activity": {"status": "synced" if activity is not None else "not_synced", "count": len(activity) if activity is not None else None, "items": (activity or [])[:20]},
             "trades": {"status": "synced" if raw_trades is not None else "not_synced", "count": len(raw_trades) if raw_trades is not None else None, "items": (raw_trades or [])[:25]},
             "pnl_history": {
@@ -193,7 +202,7 @@ async def verify_polymarket_sdk_identity() -> dict:
 
 @router.get("/api/v1/polymarket/account/status")
 def get_polymarket_account_status() -> dict:
-    return account_status()
+    return for_screen(account_status())
 
 
 @router.post("/api/v1/polymarket/account/auth-challenge")
