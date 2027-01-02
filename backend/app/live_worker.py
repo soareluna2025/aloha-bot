@@ -11,7 +11,9 @@ from . import bots, control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
 from .entry_choice import _market_ask, entry_rank, shots_on_target
 from .live_engine import reconcile_persisted_order, submit_persisted_order
-from .reconciliation import SHARE_DUST, find_redeem_transaction, record_outside_sales
+from .reconciliation import (
+    SHARE_DUST, find_redeem_transaction, follow_trades, record_outside_sales, trades_to_follow,
+)
 from .live_trading import (
     best_entry_price,
     build_fak_sell_arguments,
@@ -218,6 +220,7 @@ class LiveTradingEngine:
         # Why the wallet blocks every entry (shown on the dashboard); None when it does not.
         self.wallet_blocker: str | None = None
         self._last_position_sync: datetime | None = None
+        self._last_trade_check: datetime | None = None
         # position id -> (first time the wallet showed fewer shares, reads since then)
         self._shortfalls: dict[str, tuple[datetime, int]] = {}
         # position id -> reads in a row that still show the shares of an unanswered redemption
@@ -643,6 +646,7 @@ class LiveTradingEngine:
         """
         if not self.execution_enabled or not (
             self.database.live_open_positions() or self.database.live_orders_requiring_reconciliation()
+            or trades_to_follow(self.database, _utc_now())
         ):
             return False
         now = _utc_now()
@@ -654,8 +658,41 @@ class LiveTradingEngine:
             if self._bot_state() in {"running", "stopping"}:
                 return True
             await self._reconcile_pending(sdk, _iso(now))
+            await self._follow_trades(sdk, now, _iso(now))
             await self._sync_positions(sdk, now, _iso(now))
         return True
+
+    async def _follow_trades(self, sdk: Any, now: datetime, now_text: str) -> None:
+        """Take out of the books what Polymarket cancelled after its order was finished."""
+        if (self._last_trade_check is not None
+                and (now - self._last_trade_check).total_seconds() < POSITION_SYNC_SECONDS):
+            return
+        self._last_trade_check = now
+        try:
+            for trade_id in await follow_trades(self.database, sdk, now, now_utc=now_text):
+                JOURNAL.info("LIVE trade %s was cancelled by Polymarket and left the books", trade_id)
+        except Exception as exc:
+            LOGGER.exception("Could not follow the trades on the chain")
+            self._enqueue_error("sync", "trades_" + type(exc).__name__)
+
+    async def _pull_sells_without_shares(self, sdk: Any, now: datetime) -> None:
+        """A SELL put for shares whose purchase was then cancelled: it goes, and the rest of the bet is sold anew."""
+        for order in self.database.live_orders_requiring_reconciliation():
+            order_id = str(order.get("exchange_order_id") or "")
+            if str(order.get("side")) != "SELL" or not order["trade_failed"] or not order_id:
+                continue
+            left = (Decimal(str((order.get("request_json") or {}).get("size") or "0"))
+                    - Decimal(str(order.get("filled_shares") or "0")))
+            if (left - Decimal(str(order.get("position_shares") or "0")) < SHARE_DUST
+                    or not self._may_attempt("cancel:" + order_id, now)):
+                continue
+            self._note_cancel(order, "purchase_cancelled_by_polymarket")
+            try:
+                await sdk.cancel_wallet_orders([order_id])
+            except Exception as exc:
+                LOGGER.exception("Could not cancel a SELL without shares")
+                self._last_attempt.pop("cancel:" + order_id, None)
+                self._enqueue_error(str(order.get("id")), "cancel_" + type(exc).__name__)
 
     async def _sync_positions(self, sdk: Any, now: datetime, now_text: str) -> None:
         """Make open positions agree with Polymarket (sold or redeemed outside the bot)."""
@@ -762,8 +799,9 @@ class LiveTradingEngine:
     ) -> None:
         position_id = str(position["id"])
         held = Decimal(str(position.get("filled_shares") or "0"))
-        # A BUY in progress changes the amount; the wallet read lags behind it.
-        if held <= 0 or any(str(item.get("side") or "").upper() == "BUY" for item in pending):
+        # A BUY in progress, or one the chain has not confirmed, changes the amount; the wallet read lags behind it.
+        arriving = "BUY" in self._unsettled(position_id, now)
+        if held <= 0 or arriving or any(str(item.get("side") or "").upper() == "BUY" for item in pending):
             self._shortfalls.pop(position_id, None)
             return
         wallet = self._wallet_position_shares(
@@ -813,6 +851,11 @@ class LiveTradingEngine:
             f"live-sync:v1:aligned:{position_id}:{now_text[:16]}",
             telegram_texts.position_aligned(name, held, remaining, BOT_COMMANDS, position.get("bot_name")),
         )
+
+    def _unsettled(self, position_id: str, now: datetime) -> set[str]:
+        """The sides of its booked trades that the chain has not confirmed."""
+        with self.database.connection() as conn:
+            return {item["side"] for item in bots.unsettled(conn, now) if str(item["position_id"]) == position_id}
 
     async def _market_result(self, sdk: Any, position: dict[str, Any]) -> str:
         """"won", "lost" or "half" for a resolved market, "unclear" for any other price, else "open".
@@ -982,6 +1025,8 @@ class LiveTradingEngine:
         if state_after_reconcile != "running":
             return
 
+        await self._follow_trades(sdk, now, now_text)
+        await self._pull_sells_without_shares(sdk, now)
         self._close_dust_positions(now_text)
         await self._sync_positions(sdk, now, now_text)
         await self._watch_resting_buys(sdk, now)
@@ -1554,12 +1599,16 @@ class LiveTradingEngine:
     async def _watch_resting_buys(self, sdk: Any, now: datetime) -> None:
         orders = self._pending_buys()
         everyone = {bot["id"]: bot for bot in bots.overview(self.database)} if orders else {}
+        with self.database.connection() as conn:
+            promised = bots.reserved(conn) if orders else {}
         for order in orders:
             order_id = str(order.get("exchange_order_id") or "")
             if not order_id:
                 continue
             bot_id, bot = str(order.get("bot_id") or ""), everyone.get(str(order.get("bot_id") or ""))
             reason = ("bot_off" if bot is not None and (not bot["enabled"] or bots.waits(bot, now))
+                      # Its last sale was cancelled by Polymarket: the order would be paid with the money of others.
+                      else "money_gone" if bot is not None and promised.get(bot_id, 0) > bot["free"] + bots.TOLERANCE
                       else self._buy_cancel_reason(order, now)
                       or await self._buy_settings_mismatch(sdk, order, now, bot))
             # The new order is only sent once the reconciliation has proved that this one is gone
@@ -1594,6 +1643,8 @@ class LiveTradingEngine:
             if market_result == "half" and not half_confirmed:
                 return
             if market_result in {"won", "half"}:
+                if self._unsettled(position_id, now):
+                    return  # which shares are paid is known only when its last trade is confirmed or cancelled
                 if getattr(sdk, "can_redeem", True) is False:
                     # Leave the position untouched so it is redeemed once the key exists.
                     self._enqueue_error(position_id, "relayer_key_missing_redeem_waiting")

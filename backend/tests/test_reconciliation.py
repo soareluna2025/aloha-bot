@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from polymarket.errors import RequestRejectedError
 
@@ -377,7 +378,9 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.engine._sdk = self.sdk
         self.assertTrue(await self.engine.sync_while_stopped())
         self.assertEqual(self.db.live_open_positions(), [])
-        self.assertFalse(await self.engine.sync_while_stopped())
+        self.assertTrue(await self.engine.sync_while_stopped())      # the sale may still be cancelled
+        with patch("backend.app.live_worker._utc_now", return_value=self.now + timedelta(hours=2)):
+            self.assertFalse(await self.engine.sync_while_stopped())
 
     async def test_alignment_survives_a_later_order_event(self):
         self.db.align_live_position_shares(self.position_id, Decimal("5"), iso(self.now))

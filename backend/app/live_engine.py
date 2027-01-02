@@ -8,12 +8,17 @@ from polymarket.errors import RequestRejectedError
 
 LIVE_ORDER_NOT_FOUND_GRACE_SECONDS = 120
 
-from .live_trading import collect_fills_for_order, parse_order_response
-from .reconciliation import describe_error, is_definite_refusal, resolve_unknown_order
+from .live_trading import (
+    SHARE_DUST, collect_fills_for_order, is_trade_for_order, parse_order_response, shares_in_trade, trade_status,
+)
+from .reconciliation import describe_error, is_definite_refusal, resolve_unknown_order, wallet_holds
 
 
 def _reconciliation_grace_elapsed(order: dict[str, Any], reconciled_at_utc: str) -> bool:
-    submitted_at = order.get("submitted_at_utc")
+    return _grace_since(order.get("submitted_at_utc"), reconciled_at_utc)
+
+
+def _grace_since(submitted_at: Any, reconciled_at_utc: str) -> bool:
     try:
         submitted = datetime.fromisoformat(str(submitted_at).replace("Z", "+00:00"))
         reconciled = datetime.fromisoformat(reconciled_at_utc.replace("Z", "+00:00"))
@@ -152,6 +157,19 @@ async def submit_persisted_order(
     return {"status": "submitted", "exchange_order_id": exchange_order_id}
 
 
+async def _close_failed_order(
+    database: Any, sdk: Any, order: dict[str, Any], *, reconciled_at_utc: str,
+) -> dict[str, Any]:
+    """All that this order traded was cancelled by Polymarket. For a BUY the wallet must agree: no shares."""
+    if str(order.get("side") or "").upper() == "BUY" and await wallet_holds(sdk, str(order.get("asset_id") or "")):
+        return {"status": "unresolved" if _reconciliation_grace_elapsed(order, reconciled_at_utc) else "pending",
+                "reason": "wallet_holds_shares_of_a_failed_trade"}
+    database.mark_live_order_reconciled_without_fill(
+        order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
+    )
+    return {"status": "no_fill", "reason": "trades_failed"}
+
+
 async def reconcile_persisted_order(
     database: Any,
     sdk: Any,
@@ -193,13 +211,29 @@ async def reconcile_persisted_order(
             raise
         exchange_order = None
 
+    # What Polymarket cancelled leaves the books (once) and is never booked again, whatever an older answer says.
+    known_failed, failed, retrying = database.failed_trades(), {}, False
+    for trade in trades:
+        if not is_trade_for_order(trade, exchange_order_id):
+            continue
+        trade_id = str(trade.get("id") if isinstance(trade, dict) else trade.id)
+        if trade_status(trade) == "FAILED" or trade_id in known_failed:
+            failed[trade_id] = shares_in_trade(trade, exchange_order_id)
+            database.drop_failed_trade(order["id"], trade_id, reconciled_at_utc)
+        elif trade_status(trade) == "RETRYING":
+            retrying = True
+    total_failed = sum(failed.values(), Decimal("0"))
+    # Another trade of the same order may not be listed yet: it gets the usual time to appear.
+    failed_is_all = all(_grace_since(known_failed.get(item), reconciled_at_utc) for item in failed)
+    trades = [trade for trade in trades
+              if str(trade.get("id") if isinstance(trade, dict) else trade.id) not in failed]
     fills = collect_fills_for_order(
         trades, exchange_order_id, side, (order.get("request_json") or {}).get("fee"), order)  # type: ignore[arg-type]
     fill_rows = [
         {
             "trade_id": item.trade_id, "side": item.side,
             "shares": str(item.shares), "price": str(item.price),
-            "fee": str(item.fee), "filled_at_utc": item.filled_at,
+            "fee": str(item.fee), "filled_at_utc": item.filled_at, "status": item.status,
         }
         for item in fills
     ]
@@ -210,6 +244,11 @@ async def reconcile_persisted_order(
             database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
         return {"status": "pending", "reason": "exchange_order_still_open",
                 "filled_shares": str(total_filled)}
+    if retrying:
+        # It may still go through or fail: until then the order is neither finished nor sent again.
+        if fill_rows:
+            database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
+        return {"status": "pending", "reason": "trade_still_settling", "filled_shares": str(total_filled)}
 
     if exchange_order is None:
         response_data = order.get("response_json") or {}
@@ -217,12 +256,18 @@ async def reconcile_persisted_order(
         expected_trade_ids = {
             str(item) for item in (response_data.get("trade_ids") or ())
         }
-        observed_trade_ids = {str(item.trade_id) for item in fills}
+        observed_trade_ids = {str(item.trade_id) for item in fills} | set(failed)
+        accounted = total_filled + total_failed
         grace_elapsed = _reconciliation_grace_elapsed(order, reconciled_at_utc)
         requested = order.get("request_json") or {}
-        complete = "size" in requested and total_filled >= Decimal(str(requested["size"]))
+        complete = "size" in requested and accounted > Decimal(str(requested["size"])) - SHARE_DUST
+        if failed and not complete and not failed_is_all:
+            grace_elapsed = False
+        if (failed and not fill_rows and (complete or grace_elapsed)
+                and expected_shares - accounted < SHARE_DUST and not expected_trade_ids - observed_trade_ids):
+            return await _close_failed_order(database, sdk, order, reconciled_at_utc=reconciled_at_utc)
         if "size" in requested and fill_rows and (complete or grace_elapsed):
-            terminal = "filled" if complete else "cancelled"
+            terminal = "filled" if complete and not failed else "cancelled"
             database.record_live_order_fills(
                 order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
             )
@@ -237,10 +282,10 @@ async def reconcile_persisted_order(
             database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
             if expected_shares <= 0:
                 return {"status": "unresolved", "reason": "submitted_order_amount_missing"}
-            if total_filled > expected_shares:
+            if total_filled - expected_shares >= SHARE_DUST:
                 return {"status": "unresolved", "reason": "fills_exceed_submitted_order_amount"}
             missing_trade_ids = expected_trade_ids - observed_trade_ids
-            if total_filled < expected_shares or missing_trade_ids:
+            if expected_shares - accounted >= SHARE_DUST or missing_trade_ids:
                 if not grace_elapsed:
                     return {"status": "pending", "reason": "account_trades_not_yet_complete",
                             "expected_shares": str(expected_shares),
@@ -275,24 +320,35 @@ async def reconcile_persisted_order(
 
     matched = Decimal(str(getattr(exchange_order, "size_matched", "0")))
     original = Decimal(str(getattr(exchange_order, "original_size", "0")))
-    if matched < 0 or original < 0 or matched > original:
+    if matched < 0 or original < 0 or matched - original >= SHARE_DUST:
         return {"status": "unresolved", "reason": "exchange_order_amounts_invalid"}
-    if total_filled < matched:
+    # Polymarket may or may not count a failed trade as matched. A trade it names but does not list yet is waited for.
+    named = {str(item) for item in getattr(exchange_order, "associate_trades", None) or ()}
+    unseen = named - set(failed) - {item.trade_id for item in fills} if failed else set()
+    unclear = (failed and not failed_is_all and matched - total_filled >= SHARE_DUST
+               and original - total_filled - total_failed >= SHARE_DUST)
+    if matched - total_filled - total_failed >= SHARE_DUST or unseen or unclear:
         if fill_rows:
             database.record_live_order_fills(order["id"], fill_rows, reconciled_at_utc)
         return {"status": "pending", "reason": "account_trades_not_yet_complete",
                 "matched_shares": str(matched), "observed_fills": str(total_filled)}
-    if total_filled > matched:
+    if total_filled - matched >= SHARE_DUST:
         return {"status": "unresolved", "reason": "account_trades_exceed_order_matched_amount"}
-    if matched == 0:
+    if failed and not fill_rows and (matched >= SHARE_DUST or total_failed > original - SHARE_DUST):
+        return await _close_failed_order(database, sdk, order, reconciled_at_utc=reconciled_at_utc)
+    if not fill_rows:
         terminal_status = str(getattr(exchange_order, "status", "") or "").upper()
-        if not any(word in terminal_status for word in ("CANCEL", "EXPIRED", "REJECTED", "FAILED", "UNMATCHED")):
+        # MATCHED with nothing matched: what it traded has failed, and it is no longer in the market.
+        ended = ("CANCEL", "EXPIRED", "REJECTED", "FAILED", "UNMATCHED", *(("MATCHED",) if failed else ()))
+        if not any(word in terminal_status for word in ended):
             return {"status": "pending", "reason": "zero_fill_order_not_confirmed_terminal"}
+        if failed:
+            return await _close_failed_order(database, sdk, order, reconciled_at_utc=reconciled_at_utc)
         database.mark_live_order_reconciled_without_fill(
             order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
         )
         return {"status": "no_fill", "reason": terminal_status.lower()}
-    terminal = "filled" if original > 0 and matched >= original else "cancelled"
+    terminal = "filled" if original > 0 and total_filled > original - SHARE_DUST else "cancelled"
     database.record_live_order_fills(
         order["id"], fill_rows, reconciled_at_utc, terminal_status=terminal,
     )

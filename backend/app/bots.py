@@ -35,6 +35,8 @@ DUST = Decimal("0.02")
 LATE_LIST_SECONDS = 600
 # By then the reading of the wallet shows a withdrawal.
 WITHDRAWAL_SHOWS = timedelta(minutes=10)
+# A trade is confirmed or cancelled long before: later it no longer holds any money.
+UNSETTLED_FOR = timedelta(hours=24)
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS bots (
@@ -52,9 +54,10 @@ CREATE TABLE IF NOT EXISTS bot_money (
 """
 # Both need positions.bot_id, so they come after that column.
 SCHEMA_ON_POSITIONS = f"""
--- One bet or BUY order per bot, whatever the code does.
+-- One bet or BUY order per bot, whatever the code does. Only a bet that came back because its sale was
+-- cancelled by Polymarket may stand beside a newer one; the bot buys nothing until both are over.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_positions_one_per_bot
-    ON positions(bot_id) WHERE bot_id IS NOT NULL AND status IN {ACTIVE};
+    ON positions(bot_id) WHERE bot_id IS NOT NULL AND status IN {ACTIVE} AND returned_at_utc IS NULL;
 -- The register: every movement of every bot, with the bot, the amount and the reason.
 CREATE VIEW IF NOT EXISTS bot_ledger AS
     SELECT bot_id, amount, reason, NULL AS position_id, created_at_utc FROM bot_money
@@ -108,6 +111,11 @@ def prepare(conn: Any) -> None:
         conn.execute("ALTER TABLE positions ADD COLUMN bot_id TEXT REFERENCES bots(id)")
     if "bought_at_utc" not in columns:  # when the first fill was recorded
         conn.execute("ALTER TABLE positions ADD COLUMN bought_at_utc TEXT")
+    if "returned_at_utc" not in columns:  # when its sale was cancelled after the bet had ended
+        conn.execute("ALTER TABLE positions ADD COLUMN returned_at_utc TEXT")
+    index = conn.execute("SELECT sql FROM sqlite_master WHERE name='idx_positions_one_per_bot'").fetchone()
+    if index is not None and "returned_at_utc" not in index["sql"]:
+        conn.execute("DROP INDEX idx_positions_one_per_bot")
     conn.executescript(SCHEMA_ON_POSITIONS)
     have = {row["name"] for row in conn.execute("PRAGMA table_info(bots)").fetchall()}
     for name, kind in PROGRAM_COLUMNS.items():
@@ -162,22 +170,24 @@ def total_free(conn: Any) -> Decimal:
 
 
 def listing(conn: Any) -> list[dict[str, Any]]:
-    """Every bot in order, with its money and its bet (position) if it has one."""
+    """Every bot in order, with its money, its bet (position) if it has one, and a second one that came back."""
     amounts = money(conn)
-    bets = {str(row["bot_id"]): dict(row) for row in conn.execute(
+    bets: dict[str, list[dict[str, Any]]] = {}
+    for row in conn.execute(
         f"""SELECT p.bot_id,p.id,p.match_name,p.source_match_id,p.status,p.filled_shares,p.average_entry_price,
                    p.created_at_utc,p.bought_at_utc,pm.asset_id,pm.condition_id,pm.redeem_status
             FROM positions p LEFT JOIN live_position_metadata pm ON pm.position_id=p.id
-            WHERE p.bot_id IS NOT NULL AND p.status IN {ACTIVE}""").fetchall()}
+            WHERE p.bot_id IS NOT NULL AND p.status IN {ACTIVE} ORDER BY p.created_at_utc DESC""").fetchall():
+        bets.setdefault(str(row["bot_id"]), []).append(dict(row))
     last = {str(row[0]): row[1] for row in conn.execute(
         "SELECT bot_id,MAX(bought_at_utc) FROM positions WHERE bot_id IS NOT NULL GROUP BY bot_id").fetchall()}
     result = []
     for row in conn.execute("SELECT * FROM bots ORDER BY place").fetchall():
-        bot, bet = {**dict(row), **amounts[str(row["id"])]}, bets.get(str(row["id"]))
+        bot, mine = {**dict(row), **amounts[str(row["id"])]}, bets.get(str(row["id"]), [])
         bot["enabled"] = bool(row["enabled"])
         bot["last_buy_at_utc"] = last.get(str(row["id"]))
         bot["wins"] = _wins(conn, bot)
-        if bet is not None:
+        for bet in mine:
             # What is still in the bet, at what it cost: the shares already sold took their part with them.
             fills = conn.execute(
                 """SELECT f.shares,f.price,f.fee FROM order_fills f JOIN orders o ON o.id=f.order_id
@@ -186,7 +196,7 @@ def listing(conn: Any) -> list[dict[str, Any]]:
             paid = sum((Decimal(item["shares"]) * Decimal(item["price"]) + Decimal(item["fee"]) for item in fills),
                        Decimal("0"))
             bet["cost"] = paid * Decimal(str(bet["filled_shares"] or 0)) / bought if bought else Decimal("0")
-        bot["bet"] = bet
+        bot["bet"], bot["returned_bets"] = mine[0] if mine else None, mine[1:]
         result.append(bot)
     return result
 
@@ -483,6 +493,33 @@ def on_the_way(conn: Any, open_orders: list[Any] | None) -> dict[str, Decimal]:
     return reserved(conn, (str(item["id"]) for item in possibly_filled(ours, open_orders or [])))
 
 
+def unsettled(conn: Any, now: datetime, read: datetime | None = None) -> list[dict[str, Any]]:
+    """Booked trades that the chain has not confirmed: until then what they moved may not show, or may come back.
+
+    With ``read``, the time of a reading of the account, also those confirmed or cancelled (``cancelled``) since:
+    that reading may be from before.
+    """
+    rows = [dict(row) for row in conn.execute(
+        """SELECT o.position_id,p.bot_id,f.side,f.shares,f.price,f.fee,f.filled_at_utc,f.confirmed_at_utc AS ended_at_utc,
+                  0 AS cancelled FROM order_fills f
+           JOIN orders o ON o.id=f.order_id JOIN positions p ON p.id=o.position_id
+           WHERE f.status IS NOT NULL AND (f.status<>'CONFIRMED' OR f.confirmed_at_utc IS NOT NULL)
+           ORDER BY f.rowid DESC LIMIT 100""").fetchall()]
+    rows += [dict(row) for row in conn.execute(
+        """SELECT o.position_id,p.bot_id,f.side,f.shares,f.price,f.fee,NULL AS filled_at_utc,
+                  f.failed_at_utc AS ended_at_utc,1 AS cancelled FROM failed_trades f
+           JOIN orders o ON o.id=f.order_id JOIN positions p ON p.id=o.position_id
+           WHERE f.side IS NOT NULL ORDER BY f.rowid DESC LIMIT 100""").fetchall()] if read else []
+
+    def open_still(row: dict[str, Any]) -> bool:
+        ended = _time(row["ended_at_utc"])
+        if ended is not None:
+            return read is not None and (read - ended).total_seconds() < SETTLE_SECONDS
+        filled = _time(row["filled_at_utc"])
+        return filled is None or now - filled < UNSETTLED_FOR
+    return [row for row in rows if open_still(row)]
+
+
 @dataclass(frozen=True)
 class Reading:
     """One look at the account. The orders are read right after the cash; the shares come from a source that may be late."""
@@ -550,6 +587,7 @@ class Account:
       - its SELL still waits on Polymarket, in the reading of the cash; or
       - the list of positions has shown its shares for ten minutes since the base changed (that list may be late); or
       - the base is, to the cent, the one from when everything was confirmed: nothing has been paid.
+    None of them counts while the chain has not confirmed its purchase: that one may still be cancelled and paid back.
     A bet that ends is booked, so nothing is held for ever.
     """
 
@@ -558,6 +596,7 @@ class Account:
         self._other: tuple[Decimal, datetime | None] | None = None  # a different base, seen in one reading so far
         self._least: Decimal | None = None       # the last reading, if it is from before the newest BUY
         self._read: datetime | None = None       # when that reading was made
+        self._agreed: datetime | None = None     # the last reading that gave ``base``
         self._since: datetime | None = None      # the reading in which ``base`` appeared
         self._clean: Decimal | None = None       # the base when every open bet was confirmed
         self._listed: dict[str, datetime] = {}   # bet -> since when the list of positions shows its shares
@@ -578,13 +617,13 @@ class Account:
             if (booked := _time(row["created_at_utc"])) and (checked - booked).total_seconds() < SETTLE_SECONDS]
         self._least, self._read = value + sum((amount for amount in recent if amount < 0), Decimal("0")), checked
         if self.base is not None and (_same(value, self.base) or (recent and _same(value + sum(recent), self.base))):
-            self._other = None
+            self._other, self._agreed = None, checked
         elif recent:
             self._other = (value, None)
         elif self.base is None or (self._other is not None and _same(self._other[0], value)
                                    and self._other[1] not in (None, checked)):
             self._since = self._other[1] if self._other and self._other[1] else checked
-            self.base, self._other = value, None
+            self.base, self._other, self._agreed = value, None, checked
             self._listed.clear()
         elif self._other is None or self._other[1] != checked or self._other[0] != value:
             self._other = (value, checked)
@@ -599,31 +638,50 @@ class Account:
                 f"""SELECT p.id,p.filled_shares,pm.asset_id,pm.redeem_status,b.name FROM positions p
                     JOIN bots b ON b.id=p.bot_id LEFT JOIN live_position_metadata pm ON pm.position_id=p.id
                     WHERE p.status IN {ACTIVE} ORDER BY b.place""").fetchall()]
+            # The price of a BUY may still come back; the money of a sale may not be here yet, or never come.
+            coming: dict[str, Decimal] = {}
+            back: dict[str, Decimal] = {}  # the same for a cancelled BUY: the reading may have its price twice
+            on_chain = unsettled(conn, now, self._agreed or self._read)
+            for trade in on_chain:
+                gross, fee, bot = Decimal(trade["shares"]) * Decimal(trade["price"]), Decimal(trade["fee"]), trade["bot_id"]
+                if bot is not None and trade["side"] == "SELL":
+                    coming[bot] = coming.get(bot, Decimal("0")) + gross - fee
+                elif bot is not None and trade["cancelled"]:
+                    back[bot] = back.get(bot, Decimal("0")) + gross + fee
+            new = {trade["position_id"] for trade in on_chain if trade["side"] == "BUY"}
+            for bet in bets:
+                bet["unsettled"] = bet["id"] in new
             self._list(bets, seen)
             buying, leaving = on_the_way(conn, seen.orders), _leaving(conn, self._since, now)
-            if not self.settling and not buying and not leaving and not self._unconfirmed(bets, seen, self.base):
+            if not self.settling and not buying and not coming and not back and not leaving and not self._unconfirmed(bets, seen, self.base):
                 self._clean = self.base
 
-            bought = sum(buying.values(), Decimal("0"))
-            if not self.settling and self.base + bought - given < -TOLERANCE:
-                return Split(self.base + bought - given, Decimal("0"), None, True, True, given)
+            expected = sum(buying.values(), Decimal("0")) + sum(coming.values(), Decimal("0"))
+            if not self.settling and self.base + expected - given < -TOLERANCE:
+                return Split(self.base + expected - given, Decimal("0"), None, True, True, given)
             # Each figure the account may really have -> what may not be ours to give of it. The smallest rest is sure.
             figures = {} if self.base is None else {self.base: leaving}
             if self.settling:
                 figures[self._least] = max(figures.get(self._least, Decimal("0")), _leaving(conn, self._read, now))
             unconfirmed = {value: self._unconfirmed(bets, seen, value) for value in figures}
+            twice = {value: Decimal("0") if self._clean is not None and _same(value, self._clean)
+                     else sum(back.values(), Decimal("0")) for value in figures}
             least = min(value - gone - min(
-                sum(unconfirmed[value].values(), Decimal("0")),
+                sum(unconfirmed[value].values(), Decimal("0")) + twice[value],
                 # The account covered the bots, so a payment is never more than what was left beside their money.
                 max(Decimal("0"), value - _most_given(conn, self._since if value == self.base else self._read)),
             ) for value, gone in figures.items())
             most, low = max(figures), min(figures)
             names = [item["name"] for item in bets if any(item["id"] in part for part in unconfirmed.values())]
             reasons = ["se confirmă pariul " + _names(names)] if names else []
-            if bought and self._clean is not None and min(self._clean, low + bought) > low:
-                most = max(most, min(self._clean, low + bought))
+            if expected and self._clean is not None and min(self._clean, low + expected) > low:
+                most = max(most, min(self._clean, low + expected))
                 bots = {str(row["id"]): row["name"] for row in conn.execute("SELECT id,name FROM bots ORDER BY place")}
-                reasons.append("se confirmă cumpărarea " + _names(name for key, name in bots.items() if buying.get(key)))
+                reasons += [text + _names(name for key, name in bots.items() if part.get(key)) for text, part in (
+                    ("se confirmă cumpărarea ", buying), ("se confirmă vânzarea ", coming)) if any(part.values())]
+            if any(twice.values()):
+                reasons.append("se întorc banii " + _names(str(row["name"]) for row in conn.execute(
+                    "SELECT id,name FROM bots ORDER BY place").fetchall() if back.get(str(row["id"]))))
             if leaving:
                 reasons.append("o retragere tocmai a plecat")
             held = max(Decimal("0"), most - given) - max(Decimal("0"), least - given)
@@ -656,7 +714,7 @@ class Account:
         result = {}
         for bet in bets:
             shares, asset, still = Decimal(str(bet["filled_shares"] or 0)), str(bet["asset_id"]), Decimal("0")
-            if str(bet["redeem_status"]) in ("None", "not_started"):
+            if str(bet["redeem_status"]) in ("None", "not_started") and not bet["unsettled"]:
                 still = waiting.get(asset, Decimal("0"))
                 since = self._listed.get(bet["id"])
                 if (since and seen.at and seen.shares is not None and self.base is not None and _same(value, self.base)

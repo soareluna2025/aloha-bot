@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS order_fills (
     fee TEXT NOT NULL DEFAULT '0', filled_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_order_fills_order ON order_fills(order_id, filled_at_utc);
+-- Trades that Polymarket cancelled (FAILED): out of the books, once, and never booked again.
+CREATE TABLE IF NOT EXISTS failed_trades (
+    trade_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), failed_at_utc TEXT NOT NULL,
+    side TEXT, shares TEXT, price TEXT, fee TEXT
+);
 CREATE TABLE IF NOT EXISTS capital_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_type TEXT NOT NULL CHECK (event_type IN ('deposit','withdrawal','buy_fill','sell_proceeds','fee','settlement','adjustment')),
@@ -291,6 +296,12 @@ class Database:
             if "adjusted_shares" not in position_columns:
                 # Shares that left the wallet without a trade the bot could read.
                 conn.execute("ALTER TABLE live_position_metadata ADD COLUMN adjusted_shares TEXT NOT NULL DEFAULT '0'")
+            fill_columns = {row["name"] for row in conn.execute("PRAGMA table_info(order_fills)").fetchall()}
+            if "status" not in fill_columns:
+                # Where the trade is on its way to the chain; empty for those of the version before.
+                conn.execute("ALTER TABLE order_fills ADD COLUMN status TEXT")
+            if "confirmed_at_utc" not in fill_columns:  # when the bot saw it confirmed, if it was booked before that
+                conn.execute("ALTER TABLE order_fills ADD COLUMN confirmed_at_utc TEXT")
             bots.prepare(conn)
             conn.execute("PRAGMA user_version = 11")
             checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -630,6 +641,46 @@ class Database:
                 (f"{prefix}{len(rows) + 1}", message, due_text, at_utc),
             )
 
+    def _recount_position(self, conn: sqlite3.Connection, position_id: str, at_utc: str) -> dict[str, Any]:
+        """Shares, cost and state of a bet, from the trades in the books."""
+        position_fill_rows = conn.execute(
+            """SELECT f.side,f.shares,f.price,f.fee
+               FROM order_fills f JOIN orders o ON o.id=f.order_id
+               WHERE o.position_id=? ORDER BY f.filled_at_utc,f.exchange_fill_id""",
+            (position_id,),
+        ).fetchall()
+        buy_rows = [row for row in position_fill_rows if row["side"] == "BUY"]
+        sell_rows = [row for row in position_fill_rows if row["side"] == "SELL"]
+        bought = sum((Decimal(row["shares"]) for row in buy_rows), Decimal("0"))
+        sold = sum((Decimal(row["shares"]) for row in sell_rows), Decimal("0"))
+        buy_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in buy_rows), Decimal("0"))
+        sell_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in sell_rows), Decimal("0"))
+        buy_fees = sum((Decimal(row["fee"]) for row in buy_rows), Decimal("0"))
+        sell_fees = sum((Decimal(row["fee"]) for row in sell_rows), Decimal("0"))
+        adjusted = self._adjusted_shares(conn, position_id)
+        remaining = max(Decimal("0"), bought - sold - adjusted)
+        avg_entry = buy_gross / bought if bought else Decimal("0")
+        invested = buy_gross + buy_fees
+        pos_status = "closed" if bought > 0 and remaining <= Decimal("0.0000001") else (
+            "open" if bought > 0 else "pending_entry"
+        )
+        conn.execute(
+            """UPDATE positions SET status=?,average_entry_price=?,filled_shares=?,
+               invested=?,updated_at_utc=?,closed_at_utc=CASE WHEN ?='closed' THEN ? END,
+               bought_at_utc=CASE WHEN ? THEN COALESCE(bought_at_utc,?) END
+               WHERE id=?""",
+            (pos_status, str(avg_entry), str(remaining), str(invested),
+             at_utc, pos_status, at_utc, bought > 0, at_utc, position_id),
+        )
+        conn.execute(
+            """UPDATE live_position_metadata SET original_invested=?,sold_shares=?,
+               sell_proceeds=?,sell_fees=?,updated_at_utc=? WHERE position_id=?""",
+            (str(invested), str(sold), str(sell_gross), str(sell_fees),
+             at_utc, position_id),
+        )
+        return {"bought": bought, "sold": sold, "buy_gross": buy_gross, "sell_gross": sell_gross, "sell_fees": sell_fees,
+                "invested": invested, "remaining": remaining, "status": pos_status}
+
     def record_live_order_fills(
         self, order_id: str, fills: list[dict[str, Any]], recorded_at_utc: str,
         *, terminal_status: str | None = None,
@@ -657,7 +708,7 @@ class Database:
                 not fee.is_finite() or fee < 0):
                 raise ValueError("LIVE fill fields are outside allowed bounds")
             normalized.append((fill_id, side, shares, price, fee,
-                               str(item.get("filled_at_utc") or recorded_at_utc)))
+                               str(item.get("filled_at_utc") or recorded_at_utc), item.get("status")))
         inserted = 0
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -673,14 +724,17 @@ class Database:
             position_name = str(position_name_row["match_name"]) if position_name_row else "Meci"
             if any(item[1] != order_side for item in normalized):
                 raise ValueError("fill side does not match persisted order side")
-            for fill_id, side, shares, price, fee, filled_at in normalized:
+            for fill_id, side, shares, price, fee, filled_at, trade_status in normalized:
+                if conn.execute("SELECT 1 FROM failed_trades WHERE trade_id=?", (fill_id,)).fetchone():
+                    raise ValueError("a trade that Polymarket cancelled cannot be booked")
                 cursor = conn.execute(
                     """INSERT OR IGNORE INTO order_fills
-                       (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc)
-                       VALUES (?,?,?,?,?,?,?,?)""",
+                       (id,order_id,exchange_fill_id,side,shares,price,fee,filled_at_utc,status)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
                     (str(uuid.uuid4()), order_id, fill_id, side, str(shares),
-                     str(price), str(fee), filled_at),
+                     str(price), str(fee), filled_at, trade_status),
                 )
+                self._note_trade_status(conn, fill_id, trade_status, recorded_at_utc)
                 if cursor.rowcount:
                     inserted += 1
                     gross = shares * price
@@ -741,56 +795,137 @@ class Database:
                      recorded_at_utc, order_id),
                 )
             position_id = str(order["position_id"])
-            position_fill_rows = conn.execute(
-                """SELECT f.side,f.shares,f.price,f.fee
-                   FROM order_fills f JOIN orders o ON o.id=f.order_id
-                   WHERE o.position_id=? ORDER BY f.filled_at_utc,f.exchange_fill_id""",
-                (position_id,),
-            ).fetchall()
-            buy_rows = [row for row in position_fill_rows if row["side"] == "BUY"]
-            sell_rows = [row for row in position_fill_rows if row["side"] == "SELL"]
-            bought = sum((Decimal(row["shares"]) for row in buy_rows), Decimal("0"))
-            sold = sum((Decimal(row["shares"]) for row in sell_rows), Decimal("0"))
-            buy_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in buy_rows), Decimal("0"))
-            sell_gross = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in sell_rows), Decimal("0"))
-            buy_fees = sum((Decimal(row["fee"]) for row in buy_rows), Decimal("0"))
-            sell_fees = sum((Decimal(row["fee"]) for row in sell_rows), Decimal("0"))
-            adjusted = self._adjusted_shares(conn, position_id)
-            remaining = max(Decimal("0"), bought - sold - adjusted)
-            avg_entry = buy_gross / bought if bought else Decimal("0")
-            invested = buy_gross + buy_fees
-            pos_status = "closed" if bought > 0 and remaining <= Decimal("0.0000001") else (
-                "open" if bought > 0 else "pending_entry"
-            )
-            conn.execute(
-                """UPDATE positions SET status=?,average_entry_price=?,filled_shares=?,
-                   invested=?,updated_at_utc=?,closed_at_utc=CASE WHEN ?='closed' THEN ? ELSE closed_at_utc END,
-                   bought_at_utc=CASE WHEN ? THEN COALESCE(bought_at_utc,?) END
-                   WHERE id=?""",
-                (pos_status, str(avg_entry), str(remaining), str(invested),
-                 recorded_at_utc, pos_status, recorded_at_utc, bought > 0, recorded_at_utc, position_id),
-            )
-            conn.execute(
-                """UPDATE live_position_metadata SET original_invested=?,sold_shares=?,
-                   sell_proceeds=?,sell_fees=?,updated_at_utc=? WHERE position_id=?""",
-                (str(invested), str(sold), str(sell_gross), str(sell_fees),
-                 recorded_at_utc, position_id),
-            )
+            count = self._recount_position(conn, position_id, recorded_at_utc)
             if inserted:
                 self._queue_fill_message(
                     conn, position_id, order_side, name=position_name, at_utc=recorded_at_utc,
-                    bought=bought, buy_gross=buy_gross, invested=invested, sold=sold,
-                    received=sell_gross - sell_fees, sell_gross=sell_gross, remaining=remaining,
-                    finished=(terminal_status is not None if order_side == "BUY" else pos_status == "closed"),
+                    bought=count["bought"], buy_gross=count["buy_gross"], invested=count["invested"], sold=count["sold"],
+                    received=count["sell_gross"] - count["sell_fees"], sell_gross=count["sell_gross"],
+                    remaining=count["remaining"],
+                    finished=(terminal_status is not None if order_side == "BUY" else count["status"] == "closed"),
                 )
 
         def exact_amount(value: Decimal) -> str:
             return format(value.normalize(), "f") if value else "0"
 
         return {"inserted_fills": inserted, "order_side": order_side,
-                "position_id": position_id, "buy_shares": exact_amount(bought),
-                "sold_shares": exact_amount(sold), "remaining_shares": exact_amount(remaining),
-                "position_status": pos_status}
+                "position_id": position_id, "buy_shares": exact_amount(count["bought"]),
+                "sold_shares": exact_amount(count["sold"]), "remaining_shares": exact_amount(count["remaining"]),
+                "position_status": count["status"]}
+
+    @staticmethod
+    def _note_trade_status(conn: sqlite3.Connection, trade_id: str, status: str | None, at_utc: str) -> None:
+        if status:  # CONFIRMED is the end: an older answer does not change it
+            conn.execute("""UPDATE order_fills SET status=?,confirmed_at_utc=? WHERE exchange_fill_id=? AND status IS NOT ?
+                            AND status IS NOT 'CONFIRMED'""",
+                         (status, at_utc if status == "CONFIRMED" else None, trade_id, status))
+
+    def note_trade_status(self, trade_id: str, status: str, at_utc: str) -> None:
+        with self.connection() as conn:
+            self._note_trade_status(conn, trade_id, status, at_utc)
+
+    def latest_fills(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self.connection() as conn:
+            return [dict(row) for row in conn.execute(
+                """SELECT f.exchange_fill_id AS trade_id,f.order_id,f.status,f.filled_at_utc FROM order_fills f
+                   JOIN live_order_metadata m ON m.order_id=f.order_id ORDER BY f.rowid DESC LIMIT ?""", (limit,))]
+
+    def failed_trades(self) -> dict[str, str]:
+        """Trade -> when the bot saw that it was cancelled."""
+        with self.connection() as conn:
+            return {str(row[0]): str(row[1]) for row in conn.execute("SELECT trade_id,failed_at_utc FROM failed_trades").fetchall()}
+
+    def drop_failed_trade(self, order_id: str, trade_id: str, at_utc: str) -> bool:
+        """Polymarket cancelled this trade: nothing moved. Its money and its shares go back, once.
+
+        The entries of the ledger stay and get their opposite, so a reading taken meanwhile is recognised.
+        True when the trade was in the books.
+        """
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            fill = conn.execute("SELECT * FROM order_fills WHERE exchange_fill_id=?", (trade_id,)).fetchone()
+            if fill is not None:
+                order_id = str(fill["order_id"])
+            details = tuple(fill[key] if fill else None for key in ("side", "shares", "price", "fee"))
+            new = conn.execute("INSERT OR IGNORE INTO failed_trades VALUES (?,?,?,?,?,?,?)",
+                               (trade_id, order_id, at_utc, *details)).rowcount
+            if not new or fill is None:
+                return False
+            side, shares, price, fee = str(fill["side"]), *(Decimal(fill[key]) for key in ("shares", "price", "fee"))
+            gross = shares * price
+
+            def book(kind: str, amount: Decimal, reference: str) -> None:
+                conn.execute(
+                    """INSERT INTO capital_ledger(event_type,amount,currency,order_id,external_ref,created_at_utc)
+                       VALUES (?,?,'USDC',?,?,?)""", (kind, str(amount), order_id, f"live-failed-{reference}:{trade_id}", at_utc))
+            book(*(("buy_fill", gross, "buy") if side == "BUY" else ("sell_proceeds", -gross, "sell")))
+            if fee:
+                book("fee", fee, "fee")
+            conn.execute("DELETE FROM order_fills WHERE exchange_fill_id=?", (trade_id,))
+            conn.execute("DELETE FROM operations WHERE external_id=?", ("live-fill:" + trade_id,))
+
+            left = conn.execute("SELECT exchange_fill_id,shares,price,fee FROM order_fills WHERE order_id=?",
+                                (order_id,)).fetchall()
+            filled = sum((Decimal(row["shares"]) for row in left), Decimal("0"))
+            average = sum((Decimal(row["shares"]) * Decimal(row["price"]) for row in left), Decimal("0")) / (filled or 1)
+            order = conn.execute("""SELECT o.position_id,o.status,m.reconcile_status FROM orders o
+                                    JOIN live_order_metadata m ON m.order_id=o.id WHERE o.id=?""", (order_id,)).fetchone()
+            finished = order["reconcile_status"] in ("complete", "no_fill")
+            conn.execute(
+                "UPDATE orders SET status=?,filled_shares=?,average_price=?,fees=?,updated_at_utc=? WHERE id=?",
+                (("cancelled" if left else "no_fill") if finished else order["status"], str(filled), str(average),
+                 str(sum((Decimal(row["fee"]) for row in left), Decimal("0"))), at_utc, order_id))
+            conn.execute("UPDATE live_order_metadata SET trade_ids_json=?,updated_at_utc=? WHERE order_id=?",
+                         (json.dumps([row["exchange_fill_id"] for row in left], separators=(",", ":")), at_utc, order_id))
+
+            position_id = str(order["position_id"])
+            before = conn.execute(
+                """SELECT p.status,p.filled_shares,p.closed_at_utc,p.match_name,pm.redeem_status,pm.adjusted_shares
+                   FROM positions p JOIN live_position_metadata pm ON pm.position_id=p.id WHERE p.id=?""",
+                (position_id,)).fetchone()
+            if before["status"] == "closed":  # it may open again beside a newer bet of the same bot
+                conn.execute("UPDATE positions SET returned_at_utc=? WHERE id=?", (at_utc, position_id))
+            if side == "BUY":  # shares that never came may have been written off as missing from the wallet
+                conn.execute("UPDATE live_position_metadata SET adjusted_shares=? WHERE position_id=?", (
+                    format(max(Decimal("0"), Decimal(before["adjusted_shares"]) - shares), "f"), position_id))
+            count = self._recount_position(conn, position_id, at_utc)
+            paid_out = before["redeem_status"] in ("redeemed", "lost")
+            if paid_out:
+                self._correct_payout(conn, position_id, order_id, trade_id, count["remaining"],
+                                     Decimal(before["filled_shares"] or "0"), at_utc)
+            waiting = conn.execute(f"""SELECT 1 FROM orders o JOIN live_order_metadata m ON m.order_id=o.id
+                                       WHERE o.position_id=? AND o.side='BUY' AND {bots.PENDING}""", (position_id,)).fetchone()
+            if paid_out or (not count["bought"] and not waiting):
+                conn.execute("UPDATE positions SET status='closed',closed_at_utc=? WHERE id=?",
+                             (before["closed_at_utc"] or at_utc, position_id))
+            conn.execute("INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)", (
+                "live_trade_failed", json.dumps(
+                    {"position_id": position_id, "trade_id": trade_id, "side": side, "shares": str(shares),
+                     "price": str(price), "fee": str(fee)}, separators=(",", ":")), at_utc))
+            conn.execute(
+                """INSERT OR IGNORE INTO telegram_outbox
+                   (event_id,message,status,attempts,next_attempt_at_utc,created_at_utc) VALUES (?,?,'pending',0,?,?)""",
+                ("live-sync:v1:failed-trade:" + trade_id, telegram_texts.trade_failed(
+                    side, str(before["match_name"]), shares, price, gross + fee if side == "BUY" else gross - fee,
+                    bought=count["bought"] > 0, over=paid_out, bot=self._bot_name(conn, position_id)), at_utc, at_utc))
+        return True
+
+    @staticmethod
+    def _correct_payout(
+        conn: sqlite3.Connection, position_id: str, order_id: str, trade_id: str, shares: Decimal, before: Decimal, at_utc: str,
+    ) -> None:
+        """The bet was paid out while the books still had the failed trade: the payout was for ``shares``, not ``before``."""
+        settled = conn.execute("SELECT amount FROM capital_ledger WHERE external_ref=?",
+                               ("live-redeem:" + position_id,)).fetchone()
+        if settled is None or before <= 0 or shares == before:
+            return
+        more = Decimal(settled["amount"]) / before * (shares - before)
+        conn.execute(
+            """INSERT INTO capital_ledger(event_type,amount,currency,order_id,external_ref,created_at_utc)
+               VALUES ('settlement',?,'USDC',?,?,?)""", (str(more), order_id, "live-failed-payout:" + trade_id, at_utc))
+        line = conn.execute("SELECT id,amount FROM operations WHERE external_id=?", ("live-redeem:" + position_id,)).fetchone()
+        if line is not None:
+            conn.execute("UPDATE operations SET amount=? WHERE id=?", (str(Decimal(line["amount"]) + more), line["id"]))
 
     def prepare_live_external_sell_intent(
         self, *, position_id: str, asset_id: str, fill: dict[str, Any],
@@ -886,8 +1021,10 @@ class Database:
                    WHERE p.status='closed' AND p.closed_at_utc>=?""", (since_utc,)).fetchall()}
 
     def recorded_fill_ids(self) -> set[str]:
+        """Trades that are, or were until Polymarket cancelled them, in the books."""
         with self.connection() as conn:
-            rows = conn.execute("SELECT exchange_fill_id FROM order_fills").fetchall()
+            rows = conn.execute(
+                "SELECT exchange_fill_id FROM order_fills UNION SELECT trade_id FROM failed_trades").fetchall()
         return {str(row["exchange_fill_id"]) for row in rows}
 
     def adopt_live_exchange_order_id(self, order_id: str, exchange_order_id: str, at_utc: str) -> None:
@@ -976,7 +1113,10 @@ class Database:
                           m.request_json,m.response_json,m.trade_ids_json,
                           m.reconcile_status,m.last_error,m.submitted_at_utc,
                           p.status AS position_status,p.match_name,pm.market_id,pm.condition_id,pm.asset_id,
-                          p.bot_id,(SELECT b.name FROM bots b WHERE b.id=p.bot_id) AS bot_name
+                          p.bot_id,(SELECT b.name FROM bots b WHERE b.id=p.bot_id) AS bot_name,
+                          p.filled_shares AS position_shares,
+                          EXISTS (SELECT 1 FROM failed_trades t JOIN orders x ON x.id=t.order_id
+                                  WHERE x.position_id=o.position_id) AS trade_failed
                    FROM orders o
                    JOIN live_order_metadata m ON m.order_id=o.id
                    LEFT JOIN positions p ON p.id=o.position_id
@@ -1004,15 +1144,20 @@ class Database:
 
     @staticmethod
     def _release_unfilled_match(conn: sqlite3.Connection, position_id: str) -> None:
-        """Let a match be tried again when its BUY ended with no fill at all."""
+        """Let a match be tried again when its BUY ended with no fill at all.
+
+        A BUY whose trades failed after they were matched is not that: its match is never bought again.
+        """
         conn.execute(
             """UPDATE live_position_metadata
                SET source_match_id=source_match_id || '#unfilled:' || position_id
                WHERE position_id=? AND instr(source_match_id,'#unfilled:')=0
                  AND EXISTS (SELECT 1 FROM positions p WHERE p.id=position_id AND p.status='closed')
                  AND NOT EXISTS (SELECT 1 FROM order_fills f JOIN orders o ON o.id=f.order_id
+                                 WHERE o.position_id=?)
+                 AND NOT EXISTS (SELECT 1 FROM failed_trades t JOIN orders o ON o.id=t.order_id
                                  WHERE o.position_id=?)""",
-            (position_id, position_id),
+            (position_id, position_id, position_id),
         )
 
     def mark_live_order_reconciled_without_fill(

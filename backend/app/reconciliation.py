@@ -11,11 +11,10 @@ from typing import Any
 
 from polymarket.errors import RequestRejectedError
 
-from .live_trading import LiveFill, parse_account_trade, parse_order_fill
+from .live_trading import SHARE_DUST, LiveFill, parse_account_trade, parse_order_fill, trade_status
 
 # Time given to Polymarket to show an order or its trades before absence counts as proof.
 UNKNOWN_ORDER_GRACE_SECONDS = 120
-SHARE_DUST = Decimal("0.01")
 _CLOCK_SKEW_SECONDS = 5
 # Trade prices are derived from amounts: 0.99 can arrive as 0.98999999.
 _PRICE_TOLERANCE = Decimal("0.0001")
@@ -75,9 +74,6 @@ def is_definite_refusal(exc: BaseException) -> bool:
 def our_legs(trade: Any, wallet: str, fee_rule: Any = None) -> list[tuple[str, str, LiveFill]]:
     """``(order_id, asset_id, fill)`` for this account's side(s) of one account trade."""
     data = _plain(trade)
-    status = str(data.get("status") or "").upper()
-    if status.endswith(("FAILED", "RETRYING")):
-        return []
     role = str(data.get("trader_side") or "").upper()
     if role == "TAKER":
         order_id = str(data.get("taker_order_id") or "")
@@ -93,6 +89,15 @@ def our_legs(trade: Any, wallet: str, fee_rule: Any = None) -> list[tuple[str, s
             if order_id and fill is not None:
                 legs.append((order_id, _asset(maker), fill))
     return legs
+
+
+async def wallet_holds(sdk: Any, asset_id: str) -> bool:
+    for item in await sdk.list_positions_all():
+        data = _plain(item)
+        held = _number(data.get("current_size"))
+        if _asset(data) == asset_id and held is not None and held >= SHARE_DUST:
+            return True
+    return False
 
 
 async def resolve_unknown_order(
@@ -136,6 +141,7 @@ async def resolve_unknown_order(
     wallet = str(getattr(sdk, "wallet_address", "") or "")
     recorded = database.recorded_fill_ids()
     matched: set[str] = set()
+    unclear: list[str] = []  # cancelled trades that do not say whose they were
     for trade in await sdk.list_account_trades_all(market=condition_id):
         data = _plain(trade)
         when = _time(data.get("matched_at") or data.get("match_time"))
@@ -143,12 +149,20 @@ async def resolve_unknown_order(
             continue
         if when is not None and (when - submitted).total_seconds() < -_CLOCK_SKEW_SECONDS:
             continue
-        status = str(data.get("status") or "").upper()
-        if status.endswith("FAILED"):
-            continue
-        if status.endswith("RETRYING"):
+        if trade_status(data) == "RETRYING":
             return {"status": "pending", "reason": "trade_still_settling"}
-        legs = our_legs(data, wallet)
+        # A trade that failed also proves that the order was accepted; with its ID the order is then closed
+        # like any other, and its match is not bought a second time.
+        cancelled = trade_status(data) == "FAILED"
+        try:
+            legs = our_legs(data, wallet, request.get("fee"))
+        except ValueError:
+            if not cancelled:
+                raise
+            legs = []
+        if cancelled and not legs:
+            unclear.append(str(data.get("id") or ""))
+            continue
         if not legs and str(data.get("trader_side") or "").upper() == "MAKER":
             return {"status": "unresolved", "reason": "maker_trade_cannot_be_attributed"}
         for order_id, leg_asset, fill in legs:
@@ -161,12 +175,10 @@ async def resolve_unknown_order(
         return {"status": "pending", "reason": "found_in_account_trades"}
     if matched:
         return {"status": "unresolved", "reason": "several_matching_trades"}
-    if side == "BUY":
-        for item in await sdk.list_positions_all():
-            data = _plain(item)
-            held = _number(data.get("current_size"))
-            if _asset(data) == asset_id and held is not None and held >= SHARE_DUST:
-                return {"status": "unresolved", "reason": "wallet_holds_shares_without_a_trade"}
+    if side == "BUY" and await wallet_holds(sdk, asset_id):
+        return {"status": "unresolved", "reason": "wallet_holds_shares_without_a_trade"}
+    for trade_id in unclear if side == "BUY" else ():
+        database.drop_failed_trade(str(order["id"]), trade_id, reconciled_at_utc)
     database.mark_live_order_reconciled_without_fill(
         order["id"], final_status="no_fill", reconciled_at_utc=reconciled_at_utc,
     )
@@ -189,6 +201,8 @@ async def record_outside_sales(
     for trade in await sdk.list_account_trades_all(market=condition_id):
         data = _plain(trade)
         when = _time(data.get("matched_at") or data.get("match_time"))
+        if trade_status(data) in ("RETRYING", "FAILED"):
+            continue
         if when is None or (when - opened).total_seconds() < -_CLOCK_SKEW_SECONDS:
             continue
         for order_id, leg_asset, fill in our_legs(data, wallet, position.get("fee_rule")):
@@ -208,9 +222,9 @@ async def record_outside_sales(
         fee = sum((part.fee for part in parts), Decimal("0")) * shares / total
         when = _time(parts[0].filled_at)
         sold_at = when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if when else now_utc
-        fill = LiveFill(trade_id, "SELL", shares, price, fee, sold_at)
+        fill = LiveFill(trade_id, "SELL", shares, price, fee, sold_at, parts[0].status)
         row = {"trade_id": trade_id, "side": "SELL", "shares": str(shares), "price": str(price),
-               "fee": str(fee), "filled_at_utc": sold_at}
+               "fee": str(fee), "filled_at_utc": sold_at, "status": fill.status}
         intent = database.prepare_live_external_sell_intent(
             position_id=str(position["id"]), asset_id=asset_id, fill=row, now_utc=now_utc,
         )
@@ -220,6 +234,38 @@ async def record_outside_sales(
         remaining -= shares
         added.append(fill)
     return added
+
+
+# Every trade is asked about for an hour, one that the chain has not confirmed for a day.
+TRADE_WATCH = (3600, 86400)
+
+
+def trades_to_follow(database: Any, now: datetime) -> dict[str, dict[str, Any]]:
+    """Booked trades that Polymarket may still cancel."""
+    result = {}
+    for row in database.latest_fills():
+        when = _time(row["filled_at_utc"])
+        if when is not None and (now - when).total_seconds() < TRADE_WATCH[row["status"] not in (None, "CONFIRMED")]:
+            result[str(row["trade_id"])] = {**row, "when": when}
+    return result
+
+
+async def follow_trades(database: Any, sdk: Any, now: datetime, *, now_utc: str) -> list[str]:
+    """Also after its order is finished a trade may fail; what it moved then leaves the books. Returns those."""
+    wanted, dropped = trades_to_follow(database, now), []
+    if not wanted:
+        return []
+    first = min(row["when"] for row in wanted.values()).timestamp() - 60
+    for trade in await sdk.list_account_trades_all(after=str(int(first))):
+        data = _plain(trade)
+        row, status = wanted.get(str(data.get("id") or "")), trade_status(data)
+        if row is None or not status or status == row["status"]:
+            continue
+        if status != "FAILED":
+            database.note_trade_status(str(row["trade_id"]), status, now_utc)
+        elif database.drop_failed_trade(str(row["order_id"]), str(row["trade_id"]), now_utc):
+            dropped.append(str(row["trade_id"]))
+    return dropped
 
 
 async def find_redeem_transaction(sdk: Any, position: dict[str, Any]) -> str | None:

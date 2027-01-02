@@ -19,6 +19,8 @@ from .price_steps import limit_x100
 LIVE_MAX_QUOTE_AGE_SECONDS = 15
 LIVE_TAKE_PROFIT_PRICE = Decimal("0.99")
 USDC_BASE_UNITS = Decimal("1000000")
+# Shares are traded in steps of 0.01: a smaller difference is rounding, 0.01 or more is a real one.
+SHARE_DUST = Decimal("0.01")
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,13 @@ class LiveFill:
     price: Decimal
     fee: Decimal
     filled_at: str
+    status: str | None = None   # where the trade is on its way to the chain; only CONFIRMED is the end of it
+
+
+def trade_status(trade: Any) -> str:
+    """MATCHED, MINED, CONFIRMED, RETRYING (not moved yet, will be) or FAILED (never moved, never will)."""
+    value = trade.get("status") if isinstance(trade, dict) else getattr(trade, "status", None)
+    return str(getattr(value, "value", value) or "").upper().removeprefix("TRADE_STATUS_")
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -251,8 +260,6 @@ def parse_order_fill(
     party, so our side, price and amount come from the matching ``maker_orders`` entry.
     """
     data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
-    if str(data.get("status") or "").upper().endswith("FAILED"):
-        return None
     if str(data.get("taker_order_id") or "") == order_id:
         return parse_account_trade(trade, fee_rule, order)
     for maker in data.get("maker_orders") or ():
@@ -268,7 +275,7 @@ def parse_order_fill(
             raise ValueError("maker trade record is incomplete")
         matched_at = data.get("matched_at") or data.get("match_time")
         fee = trade_fee(fee_rule, shares, price, maker=True) or Decimal("0")
-        return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
+        return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""), trade_status(data) or None)
     return None
 
 
@@ -366,19 +373,22 @@ def parse_account_trade(
         fee = Decimal("0") if maker else (
             shares * (fee_bps / Decimal("10000")) * price * (Decimal("1") - price)
         ).quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
-    return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""))
+    return LiveFill(trade_id, side, shares, price, fee, str(matched_at or ""), trade_status(data) or None)
 
 
 def collect_fills_for_order(
     trades: list[Any], order_id: str, expected_side: Literal["BUY", "SELL"], fee_rule: Any = None,
     order: dict[str, Any] | None = None,
 ) -> list[LiveFill]:
-    """Select only authenticated account fills provably linked to one exchange order."""
+    """Select only authenticated account fills provably linked to one exchange order.
+
+    A trade that is retried has not moved anything yet and one that failed never will: neither is a fill.
+    """
     if not order_id or expected_side not in {"BUY", "SELL"}:
         raise ValueError("exchange order ID and expected side are required")
     selected: dict[str, LiveFill] = {}
     for trade in trades:
-        if not is_trade_for_order(trade, order_id):
+        if not is_trade_for_order(trade, order_id) or trade_status(trade) in ("RETRYING", "FAILED"):
             continue
         fill = parse_order_fill(trade, order_id, fee_rule, order)
         if fill is None:
@@ -390,6 +400,16 @@ def collect_fills_for_order(
             raise ValueError("conflicting duplicate account trade records")
         selected[fill.trade_id] = fill
     return sorted(selected.values(), key=lambda fill: (fill.filled_at, fill.trade_id))
+
+
+def shares_in_trade(trade: Any, order_id: str) -> Decimal:
+    """How many shares of one order are in this trade, whatever became of it."""
+    data = trade.model_dump(mode="json") if hasattr(trade, "model_dump") else dict(trade)
+    if str(data.get("taker_order_id") or "") == order_id:
+        return _decimal(data.get("size")) or Decimal("0")
+    makers = (item if isinstance(item, dict) else vars(item) for item in data.get("maker_orders") or ())
+    return sum((_decimal(item.get("matched_amount")) or Decimal("0") for item in makers
+                if str(item.get("order_id") or "") == order_id), Decimal("0"))
 
 
 def is_trade_for_order(trade: Any, order_id: str) -> bool:

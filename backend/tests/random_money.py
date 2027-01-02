@@ -2,7 +2,10 @@
 
 The truth is kept apart, from what happened on the exchange, and compared with the screen and the books at every step.
 
-    python -m backend.tests.random_money FIRST_SEED HOW_MANY good|late
+    python -m backend.tests.random_money FIRST_SEED HOW_MANY good|late|chain
+
+"chain" is "late" and more: trades that are retried, cancelled or confirmed later, amounts that differ by rounding,
+trades without the fee field.
 """
 from __future__ import annotations
 
@@ -34,7 +37,8 @@ class RandomStory(money_world.MoneyWorld):
     def assert_sum(self):
         pass
 
-    async def play(self, seed, late, steps=45):
+    async def play(self, seed, late, chain=False, steps=45):
+        self.ink = random.Random(f"chain-{seed}") if chain else None   # its own dice: the older stories stay the same
         self.chance, self.more, self.late = random.Random(seed), random.Random(f"more-{seed}"), late
         chance = self.chance
         mode = {bot: chance.choice(["fixed", "unlimited"]) for bot in "ABC"}
@@ -42,6 +46,7 @@ class RandomStory(money_world.MoneyWorld):
         engine = self.account(cash)
         self.api()
         self.truth, self.nobody = {bot: Decimal(0) for bot in "ABC"}, Decimal(cash)   # what each one really has
+        self.uncounted = collections.Counter()
         self.owner, self.waiting_owner, self.released_until = {}, [], 0
         self.problems, self.log, self.seen, self.late_list = [], [], collections.Counter(), []
         self.asks = {match: chance.choice(["0.55", "0.70", "0.80", "0.85", "0.90"]) for match in MATCHES}
@@ -58,6 +63,8 @@ class RandomStory(money_world.MoneyWorld):
                 event = chance.choices(list(EVENTS), list(EVENTS.values()))[0]
                 self.log.append(event)
                 engine = await self.happens(event, engine, mode) or engine
+                if self.ink and self.ink.random() < .45:
+                    self.the_chain_moves()
                 self.compare()
                 if self.problems:
                     break
@@ -79,6 +86,8 @@ class RandomStory(money_world.MoneyWorld):
 
         async def redeem(*, condition_id):
             asset = condition_id[1:]
+            if any(sdk.moved[item["id"]][0] == asset and item["status"] in ("MATCHED", "RETRYING") for item in sdk.account_trades):
+                self.problem("paid out while a trade was not settled", asset)
             paid = sdk.held.pop(asset) * (Decimal("0.5") if sdk.results.get(asset) == "half" else 1)
             sdk.cash += paid
             self.flow("held" + asset, paid)
@@ -115,7 +124,7 @@ class RandomStory(money_world.MoneyWorld):
             self.nobody += amount
         elif event == "hand_out":
             amount = min(Decimal(chance.randint(1, 10)), self.nobody)
-            if amount > 1:
+            if amount > 1 and (not self.ink or amount <= sdk.cash):
                 sdk.cash -= amount
                 self.nobody -= amount
                 self.read()
@@ -171,11 +180,19 @@ class RandomStory(money_world.MoneyWorld):
         price, before = Decimal(order["price"]), sdk.cash
         if shares <= 0 or (order["side"] == "BUY" and sdk.cash < shares * price):
             return
+        if self.ink:
+            if order["side"] == "SELL" and sdk.held.get(order["asset_id"], 0) < shares:
+                return   # Polymarket does not sell what is not there
+            if event == "fill" and self.ink.random() < .25:
+                shares -= Decimal("0.000001")
+                self.seen["rounded"] += 1
         self.owners()
         sdk.fill(order["id"], str(shares), fee_rate=chance.choice(
             [None, None, str((Decimal("0.03") * shares * price * (1 - price)).quantize(Decimal("0.00001")))]))
         trade = sdk.account_trades[-1]
         trade["matched_at"] = self.stamp()
+        if self.ink and event == "fill":
+            sdk.open_orders[:] = [item for item in sdk.open_orders if item is not order]
         if "fee" in trade:
             trade.update(trader_side="TAKER", asset_id=order["asset_id"], fee_rate_bps="0")
         else:
@@ -187,6 +204,48 @@ class RandomStory(money_world.MoneyWorld):
         self.seen["filled " + order["side"]] += 1
         sdk.finished[order["id"]] = SimpleNamespace(
             size_matched=order["size_matched"], original_size=order["size"], status="MATCHED")
+        if self.ink:
+            if event == "fill":
+                matched = Decimal(order["size"]) + self.ink.choice([0, 0, Decimal("0.000001"), Decimal("-0.000001")])
+                sdk.finished[order["id"]].size_matched = str(max(Decimal(0), matched - self.uncounted[order["id"]]))
+            if self.ink.random() < .6:
+                trade["status"] = "MATCHED"
+            if "fee" in trade and self.ink.random() < .5:
+                del trade["fee_rate_bps"]
+                self.seen["no fee field"] += 1
+
+    def the_chain_moves(self, end=False):
+        """One trade that is not confirmed goes on: confirmed, retried (nothing has moved yet) or cancelled."""
+        sdk = self.sdk
+        open_trades = [item for item in sdk.account_trades if item["status"] in ("MATCHED", "RETRYING")]
+        if not open_trades:
+            return False
+        trade = self.ink.choice(open_trades)
+        asset, cash, shares, moved = sdk.moved[trade["id"]]
+        status = self.ink.choice(["CONFIRMED", "FAILED"] if end else ["CONFIRMED", "RETRYING", "FAILED"])
+        if status == "CONFIRMED" and not moved and (sdk.cash + cash < 0 or sdk.held.get(asset, 0) + shares < 0):
+            status = "FAILED"
+        paid = "c" + asset in sdk.redeem_calls
+        if status != "CONFIRMED" and moved and (sdk.cash < cash or sdk.held.get(asset, 0) < shares or paid):
+            status = "CONFIRMED"   # what it moved is already spent: it has happened
+        if status == "CONFIRMED" and not moved and paid:
+            status = "FAILED"
+        self.owners()
+        before = sdk.cash
+        sdk.chain(trade["id"], status)
+        if sdk.results.get(asset) is False or sdk.held.get(asset) == 0:
+            sdk.held.pop(asset, None)
+        order_id = next(iter(item["order_id"] for item in trade.get("maker_orders", ())), trade["taker_order_id"])
+        self.flow(order_id, sdk.cash - before)
+        self.seen[status] += 1
+        if status == "FAILED" and self.ink.random() < .5:   # sometimes it is also taken out of what is matched
+            self.uncounted[order_id] += abs(shares)
+            for order in sdk.open_orders:
+                if order["id"] == order_id:
+                    order["size_matched"] = str(Decimal(order["size_matched"]) - abs(shares))
+            if order_id in sdk.finished:
+                sdk.finished[order_id].size_matched = str(max(Decimal(0), Decimal(sdk.finished[order_id].size_matched) - abs(shares)))
+        return True
 
     async def automatic_withdrawal(self):
         really = self.nobody
@@ -270,15 +329,26 @@ class RandomStory(money_world.MoneyWorld):
         if abs(total - self.sdk.cash) > CENTS:
             self.problem("the test itself lost money", f"{total} {self.sdk.cash}")
         for name, items in (("bet", list(self.bets().values())),
-                            ("BUY", [item["asset_id"] for item in self.sdk.open_orders if item["side"] == "BUY"])):
+                            ("BUY", [item["asset_id"] for item in self.sdk.open_orders if item["side"] == "BUY"]),
+                            ("SELL", [item["asset_id"] for item in self.sdk.open_orders if item["side"] == "SELL"]),
+                            ("purchase", self.purchases())):
             if len(items) != len(set(items)):
                 self.problem(f"two of a {name} on one match", str(items))
+
+    def purchases(self):
+        """The match of every BUY that ever traded, also one that was cancelled afterwards."""
+        traded = {order["order_id"] for item in self.sdk.account_trades for order in item.get("maker_orders", ())}
+        traded |= {item["taker_order_id"] for item in self.sdk.account_trades}
+        sent = [f"order-{count}" for count in range(1, len(self.sdk.post_calls) + 1)]
+        return [call["asset_id"] for order, call in zip(sent, self.sdk.post_calls) if call["side"] == "BUY" and order in traded]
 
     async def settle(self, engine):
         """Nothing new happens: the books and the screen must arrive at the truth by themselves, with nothing held."""
         for bot in "ABC":
             self.client.put(f"/api/v1/bots/{bot}", json={"enabled": False})
         self.log.append("SETTLE")
+        while self.ink and self.the_chain_moves(end=True):
+            pass
         for _ in range(8):
             await self.step(engine, 61)
             self.owners()
@@ -296,11 +366,11 @@ class RandomStory(money_world.MoneyWorld):
             self.problem("the screen stays wrong", f"{json.dumps(split, ensure_ascii=False)}, really {self.nobody:.2f}")
 
 
-async def one(seed, late):
+async def one(seed, late, chain=False):
     story = RandomStory()
     story.setUp()
     try:
-        problems = await story.play(seed, late)
+        problems = await story.play(seed, late, chain)
     except Exception as exc:
         problems = [("exception", f"{type(exc).__name__}: {exc} {traceback.format_exc()[-700:]}")]
     finally:
@@ -310,10 +380,10 @@ async def one(seed, late):
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
-    first, many, late = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3] == "late"
+    first, many, late, chain = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3] != "good", sys.argv[3] == "chain"
     seen, failed, steps = collections.Counter(), 0, 0
     for number in range(first, first + many):
-        told, wrong = asyncio.run(one(number, late))
+        told, wrong = asyncio.run(one(number, late, chain))
         seen += told.seen
         steps += len(told.log)
         if wrong:

@@ -94,6 +94,11 @@ def screen(
             view = {"match": match, "name": bet["match_name"], "shares": float(shares), "cost_usdc": _money(bet["cost"]),
                     "value_usdc": _money(in_bet), "now_cents": round(float(price * 100), 2) if price is not None else None,
                     "bought_cents": (match or {}).get("bought_cents"), "sell_cents": sell_cents}
+        for other in bot["returned_bets"]:  # its sale was cancelled: it counts in the balance until it is sold again
+            asset, shares = str(other["asset_id"]), Decimal(str(other["filled_shares"] or 0))
+            ours.add(asset)
+            seen = wallet.get(asset)
+            in_bet += shares * seen[1] / seen[0] if seen and seen[1] is not None else other["cost"]
         state, note = _state(bot, running=running, blocker=blocker, now=now)
         result.append({
             "id": bot["id"], "name": bot["name"], "enabled": bot["enabled"], "state": state, "note": note,

@@ -273,6 +273,18 @@ def position_aligned(name: str, before: Decimal, after: Decimal, commands: tuple
                  "Nu am găsit vânzarea, deci profitul nu este calculat.", commands=commands)
 
 
+def trade_failed(side: str, name: str, shares: Decimal, price: Decimal, amount: Decimal, *, bought: bool, over: bool,
+                 bot: str | None = None) -> str:
+    if over:
+        result = "Pariul este deja încheiat. Evidența este corectată."
+    elif side == "BUY":
+        result = f"{money(amount)} s-au întors la bot." + ("" if bought else " Meciul nu se mai cumpără.")
+    else:
+        result = "Acțiunile s-au întors în pariu. Botul le vinde din nou."
+    return alert("↩️", who(bot, f"TRANZACȚIE ANULATĂ · {side}"), _bold_match(name),
+                 f"Polymarket a anulat-o: {_order_size(shares, price)}", result)
+
+
 def redeem_retry(name: str, bot: str | None = None) -> str:
     return alert("🔁", who(bot, "ÎNCASARE RELUATĂ"), _bold_match(name),
                  "Prima încercare nu a trecut, iar shares sunt încă în portofel.",

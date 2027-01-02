@@ -30,6 +30,7 @@ class Exchange(RestingSDK):
     def __init__(self, cash):
         super().__init__()
         self.cash, self.held, self.results, self.lose_answer, self.sent = Decimal(cash), {}, {}, False, []
+        self.moved = {}   # trade id -> [asset, cash, shares, is it true now]
 
     @property
     def balance(self):
@@ -76,10 +77,22 @@ class Exchange(RestingSDK):
         self.cash -= sign * shares * price + fee
         asset = order["asset_id"]
         self.held[asset] = self.held.get(asset, Decimal("0")) + sign * shares
+        self.moved[trade["id"]] = [asset, -sign * shares * price - fee, sign * shares, True]
         order["left"] -= shares
         order["size_matched"] = str(Decimal(order["size"]) - order["left"])
         if order["left"] <= 0:
             self.open_orders.remove(order)
+
+    def chain(self, trade_id, status):
+        """What the chain says about a trade. RETRYING and FAILED: its money and its shares have not moved."""
+        next(item for item in self.account_trades if item["id"] == trade_id)["status"] = status
+        asset, cash, shares, moved = self.moved[trade_id]
+        happened = status not in ("RETRYING", "FAILED")
+        if happened != moved:
+            sign = 1 if happened else -1
+            self.cash += sign * cash
+            self.held[asset] = self.held.get(asset, Decimal("0")) + sign * shares
+            self.moved[trade_id][3] = happened
 
     async def get_market(self, *, id):
         won = self.results.get(id)
