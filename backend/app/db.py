@@ -474,6 +474,25 @@ class Database:
                 ("live_order_cancelled", json.dumps(detail, separators=(",", ":"), ensure_ascii=False), now_utc),
             )
 
+    def record_missed_match(self, detail: dict[str, Any], now_utc: str) -> None:
+        """One audit row per match that ended without a BUY: see missed_matches.py."""
+        with self.connection() as conn:
+            conn.execute(
+                "INSERT INTO audit_log(event_type,detail,created_at_utc) VALUES (?,?,?)",
+                ("match_missed", json.dumps(detail, separators=(",", ":"), ensure_ascii=False), now_utc),
+            )
+
+    def match_was_bought(self, source_match_id: str) -> bool:
+        with self.connection() as conn:
+            return conn.execute(
+                "SELECT 1 FROM positions WHERE source_match_id=? AND CAST(COALESCE(filled_shares,'0') AS REAL)>0 LIMIT 1",
+                (source_match_id,)).fetchone() is not None
+
+    def live_engine_running(self) -> bool:
+        with self.connection() as conn:
+            row = conn.execute("SELECT state FROM live_engine_control WHERE id=1").fetchone()
+            return row is not None and row["state"] == "running"
+
     def eligible_selected_matches(self) -> list[dict[str, Any]]:
         """Return only fixtures with an explicit eligible record; missing state is never tradable."""
         with self.connection() as conn:

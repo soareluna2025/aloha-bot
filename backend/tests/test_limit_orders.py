@@ -432,7 +432,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         engine = await self.cheaper()
         self.add_matches({"1001": 3.9, "2001": 3.0})
         engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80")
-        self.sdk.asks, self.ask = ["0.86"], "0.86"
+        self.sdk.asks, self.ask = ["0.87"], "0.87"
         await self.scan(engine)
         self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["market_above_step"]))
         self.cancelled()
@@ -602,9 +602,9 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(self.sdk.post_calls), 1)
 
     async def test_every_match_has_the_price_of_its_own_lambda(self):
-        for value, ask, bought in ((3.7, "0.96", True), (3.7, "0.97", False), (3.69, "0.94", True), (3.69, "0.95", False),
-                                   (3.0, "0.92", True), (3.0, "0.93", False), (2.99, "0.89", False), (2.62, "0.88", True),
-                                   (2.0, "0.84", True), (1.99, "0.84", False), (0.9, "0.80", True), (None, "0.50", False)):
+        for value, ask, bought in ((3.7, "0.96", True), (3.7, "0.98", False), (3.69, "0.94", True), (3.69, "0.96", False),
+                                   (3.0, "0.92", True), (3.0, "0.94", False), (2.99, "0.90", False), (2.62, "0.88", True),
+                                   (2.0, "0.84", True), (1.99, "0.82", False), (0.9, "0.80", True), (None, "0.50", False)):
             with self.subTest(value=value, ask=ask):
                 await self.asyncTearDown()
                 await self.asyncSetUp()
@@ -617,6 +617,55 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(Decimal(self.sdk.post_calls[0]["price"]), Decimal(ask))
                 elif value is None:
                     self.assertEqual(engine.last_entry_decisions["1001"]["reason"], "lambda_missing")
+
+    async def one_cent(self, **asks):
+        """Price 0.85, market 0.86."""
+        engine = self.start()
+        self.ask, self.sdk.asks = "0.86", ["0.86"]
+        engine.market_data_factory = lambda sdk: self.markets(**{"m1001": self.ask, **asks})
+        await self.cycle(engine)
+        return engine
+
+    async def test_one_cent_above_its_price_an_order_rests_at_its_price(self):
+        engine = await self.one_cent()
+        self.assertEqual([(c["price"], c["size"], c["post_only"]) for c in self.sdk.post_calls], [("0.85", "117.12", False)])
+        for _ in range(3):   # the market stays there: the same order waits
+            await self.scan(engine)
+        self.assertEqual((len(self.sdk.post_calls), self.sdk.cancel_calls), (1, []))
+        self.sdk.fill("order-1", "117.12")
+        await self.cycle(engine)
+        self.assertEqual([c["side"] for c in self.sdk.post_calls], ["BUY", "SELL"])
+
+    async def test_the_waiting_order_goes_out_at_a_goal_or_when_the_market_goes_up(self):
+        engine = await self.one_cent()
+        self.sdk.asks, self.ask = ["0.87"], "0.87"
+        await self.scan(engine)
+        self.assertEqual(self.cancel_reasons(), ["market_above_step"])
+        engine = None
+        await self.asyncTearDown()
+        await self.asyncSetUp()
+        engine = await self.one_cent()
+        self.set_match(score={"home": 1, "away": 0})
+        await self.scan(engine)
+        self.assertEqual(self.cancel_reasons(), ["goal"])
+
+    async def test_after_the_market_went_up_the_bot_takes_another_match(self):
+        engine = await self.one_cent()
+        self.add_matches({"1001": 3.9, "2001": 3.0})
+        self.sdk.asks, self.ask = ["0.88"], "0.88"
+        engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80")
+        await self.scan(engine)
+        self.cancelled()
+        await self.scan(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.post_calls], ["1001", "2001"])
+
+    async def test_a_match_that_can_be_bought_now_comes_before_one_cent_above(self):
+        engine = self.start()
+        self.add_matches({"1001": 3.9, "2001": 3.0})
+        engine.market_data_factory = lambda sdk: self.markets(m1001="0.86", m2001="0.85")
+        await self.cycle(engine)
+        self.assertEqual([c["asset_id"] for c in self.sdk.post_calls], ["2001"])
+        self.assertEqual(self.choices()["1001"]["reason"], "one_cent_above_its_price")
 
     async def test_fifty_matches_are_read_in_full_only_when_they_can_be_bought(self):
         """Every live match is in the list: one too dear by its live price is not read again at every pass."""
@@ -740,7 +789,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         engine.market_data_factory = lambda sdk: self.markets(m1001="0.80", m2001="0.97")
         await self.cycle(engine)
         self.assertEqual([c["asset_id"] for c in self.sdk.create_calls], ["1001"])
-        self.assertEqual(self.choices()["2001"]["reason"], "entry_price_above_85_cents")
+        self.assertEqual(self.choices()["2001"]["reason"], "entry_price_above_configured_limit")
 
     async def test_every_compared_match_is_saved_with_its_reason(self):
         engine = self.start()
@@ -873,7 +922,10 @@ class LimitPlanningTests(unittest.TestCase):
             datetime.fromisoformat("2026-12-21T10:00:01+00:00"))
 
     def test_nothing_is_bought_above_the_price_of_the_lambda(self):
-        self.assertFalse(self.plan("0.91").decision.eligible)
+        self.assertFalse(self.plan("0.92").decision.eligible)
+        waiting = self.plan("0.91")
+        self.assertEqual((waiting.price, waiting.waits, waiting.cost <= 10), (Decimal("0.90"), True, True))
+        self.assertFalse(self.plan("0.90").waits)
         self.assertEqual(self.plan("0.90").price, Decimal("0.90"))
         self.assertTrue(self.plan("0.90").decision.eligible)
 

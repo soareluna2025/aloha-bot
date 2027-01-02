@@ -18,6 +18,7 @@ from .live_trading import (
     best_entry_price,
     build_fak_sell_arguments,
     build_limit_arguments,
+    LIMIT_BUY_TRIGGER_OFFSET,
     limit_buy_price,
     plan_limit_entry,
     stake_setting,
@@ -1260,7 +1261,7 @@ class LiveTradingEngine:
             return False
         live = self._market_stream_state.snapshot(asset, _utc_now())
         ask = _market_ask(live)
-        return live.get("quote_valid") is True and ask is not None and ask * 10000 > limit
+        return live.get("quote_valid") is True and ask is not None and ask > Decimal(limit) / 10000 + LIMIT_BUY_TRIGGER_OFFSET
 
     async def _read_wallet(self, sdk: Any) -> tuple[Any, Any, Any]:
         async def money_then_orders() -> tuple[Any, Any]:
@@ -1353,6 +1354,8 @@ class LiveTradingEngine:
             return False  # its attempt is already spent above
         if held is not None:
             passed = [item for item in passed if str(item[0].get("source_match_id") or "") == held]
+        # A match that can be bought now comes before one that is only waited for; the lambda order stays within each.
+        passed.sort(key=lambda item: item[2].waits)
         for match, market, plan, used in passed:
             if self._bot_state() != "running":
                 return True
@@ -1423,6 +1426,8 @@ class LiveTradingEngine:
         try:
             chosen_id = str(chosen.get("source_match_id") or "")
             best = entry_rank(chosen)
+            chosen_ask = _market_ask(markets.get(chosen_id))
+            chosen_waits = chosen_ask is not None and chosen_ask * 10000 > (limit_x100(settings, chosen) or 0)
             details = []
             for match in matches:
                 source_id = str(match.get("source_match_id") or "")
@@ -1441,7 +1446,9 @@ class LiveTradingEngine:
                     except Exception as exc:
                         reason = "entry_plan_" + type(exc).__name__
                     if reason == "eligible":
-                        reason = ("lower_lambda" if rank[0] != best[0]
+                        reason = ("one_cent_above_its_price" if ask is not None and not chosen_waits
+                                  and ask * 10000 > (limit_x100(settings, match) or 0)
+                                  else "lower_lambda" if rank[0] != best[0]
                                   else "same_lambda_fewer_shots_on_target" if rank[1] != best[1]
                                   else "same_lambda_older_match" if rank[2] != best[2]
                                   else "same_lambda_not_first")
@@ -1467,7 +1474,7 @@ class LiveTradingEngine:
     ) -> bool:
         """True while the best match gets its few seconds to show a fresh price again."""
         ask = _market_ask(market)  # the last price read, even when the live one is missing
-        if ask is not None and limit is not None and ask > limit:
+        if ask is not None and limit is not None and ask > limit + LIMIT_BUY_TRIGGER_OFFSET:
             return False  # too expensive is not a missing price
         since = self._price_waits.get(source_id)
         if since is None or (now - since).total_seconds() >= PRICE_WAIT_AGAIN_SECONDS:
@@ -1528,7 +1535,7 @@ class LiveTradingEngine:
         """Why a resting BUY no longer fits the settings or the market; None keeps it.
 
         An unfilled order that the market left behind is moved up ("price_moved_up"), still at or under the
-        price of its lambda. Once the market is above that price the order goes out ("market_above_step"):
+        price of its lambda. Once the market is more than one cent above that price the order goes out ("market_above_step"):
         the bot must be free for the next match it can afford.
         """
         settings = self.database.get_bot_settings()

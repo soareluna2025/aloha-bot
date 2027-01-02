@@ -86,7 +86,10 @@ def resolve_stake_budget(settings: dict[str, Any], available_balance: Decimal) -
     raise ValueError("unknown stake mode")
 
 
-# A BUY is ordered one cent above the ask, never above the price of its lambda:
+# One cent above the price of its lambda a BUY already goes out: it rests at that price, without a fee, and is
+# in the queue when the market comes down (owner's rule; on 2 January 2027 goals came while the bot only watched).
+LIMIT_BUY_TRIGGER_OFFSET = Decimal("0.01")
+# A market at or under that price is taken at once. The order is one cent above the ask, never above the price of its lambda:
 # it fills at the ask, and a one-cent move while the order travels does not lose it.
 BETTER_PRICE_MARGIN = Decimal("0.01")
 SHARE_STEP = Decimal("0.01")
@@ -98,6 +101,7 @@ class LimitEntryPlan:
     price: Decimal
     size: Decimal
     asset_id: str
+    waits: bool = False  # True = the market is up to one cent above: the order rests at its price
     cost: Decimal = Decimal("0")  # the most this order can take, fee included
 
 
@@ -110,9 +114,11 @@ def limit_buy_price(settings: dict[str, Any], match: dict[str, Any], tick_size: 
 
 
 def best_entry_price(limit: Decimal, ask: Decimal, tick: Decimal) -> Decimal | None:
-    """Where a BUY goes when the best ask is ``ask``; None while the market is above ``limit``."""
-    if ask > limit:
+    """Where a BUY goes when the best ask is ``ask``; None while the market is more than one cent above ``limit``."""
+    if ask > limit + LIMIT_BUY_TRIGGER_OFFSET:
         return None
+    if ask > limit:
+        return limit
     return (min(limit, ask + BETTER_PRICE_MARGIN) / tick).to_integral_value(rounding=ROUND_DOWN) * tick
 
 
@@ -126,9 +132,11 @@ def plan_limit_entry(
     match: dict[str, Any], market: dict[str, Any] | None, settings: dict[str, Any],
     available_balance: Decimal, now: Any = None,
 ) -> LimitEntryPlan:
-    """The BUY for one match: taken at once at the market price, never above the price of its lambda.
+    """The BUY for one match, never above the price of its lambda.
 
-    The taker fee fits in the stake.
+    Market at or under that price: taken at once, the taker fee fits in the stake.
+    Market up to one cent above it: the same order rests at that price and pays no fee. It is not "post-only":
+    if the market comes down while it travels it must fill, not be refused. So its size leaves room for the fee too.
     """
     if not isinstance(market, dict):
         raise ValueError("matched market data is required")
@@ -140,7 +148,7 @@ def plan_limit_entry(
     decision = evaluate_entry_candidate(
         match, market, now, max_live_minute=int(settings["exclude_minute"]),
         min_live_minute=int(settings["min_minute"]),
-        max_entry_price=Decimal("1") if limit is None else limit,
+        max_entry_price=Decimal("1") if limit is None else limit + LIMIT_BUY_TRIGGER_OFFSET,
         max_quote_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
     )
     price = limit or Decimal("0")
@@ -168,7 +176,7 @@ def plan_limit_entry(
         return rejected("minimum_order_size_unknown")
     if size < minimum:
         return rejected("stake_below_polymarket_minimum")
-    return LimitEntryPlan(decision, price, size, asset_id, cost * size)
+    return LimitEntryPlan(decision, price, size, asset_id, decision.best_ask > limit, cost * size)
 
 
 def _cost_per_share(price: Decimal, fee_info: Any) -> Decimal | None:

@@ -40,11 +40,12 @@ from .polymarket_account import (
 from .polymarket_private_auth import read_wallet_total, run_private_account_sync, sync_private_account
 from .account_positions import run_account_positions_monitor
 from .market_prices import (
-    attach_quotes, connectivity_status as market_prices_connectivity_status,
+    attach_quotes, connectivity_status as market_prices_connectivity_status, quote_for_dashboard,
     market_prices_enabled, run_market_price_monitor, stream_connected,
 )
 from .bot_note import bot_note
 from .entry_choice import next_choice
+from .missed_matches import MissedMatches
 from . import price_steps
 from . import bots, bots_screen, control_messages, login_guard, notifications, team_links, withdrawal
 from .health_monitor import HealthMonitor, run_health_monitor, watchdog_status
@@ -590,6 +591,7 @@ TELEGRAM.set_update_callback(broadcast_market_update)
 TELEGRAM.balance_reader = read_wallet_total
 
 
+MISSED = MissedMatches(DB)  # only notes how close a lost match came to its price
 UPCOMING = UpcomingMatches()  # only for the "Cursa" page; nothing is bought from it
 
 
@@ -791,6 +793,12 @@ async def receive_aloha_matches(payload: dict, authorization: str | None = Heade
         previous_match_ids = await asyncio.to_thread(load_ingest_context)
         counts = await asyncio.to_thread(DB.ingest_aloha_matches, normalized, received_at)
         LIVE_ENGINE.note_scores(normalized)
+        try:
+            quotes = {str(item["source_match_id"]): quote_for_dashboard(str(item["source_match_id"])) or {}
+                      for item in normalized}
+            await asyncio.to_thread(MISSED.note, normalized, quotes, received_at)
+        except Exception:  # only a note: never worth refusing the live matches for
+            LOGGER.exception("Could not note the lowest prices")
 
         def record_ingest_heartbeat():
             with DB.connection() as conn:
@@ -850,6 +858,10 @@ async def remove_aloha_match(source_match_id: str, provisional: bool = False,
         raise HTTPException(status_code=409, detail="The bot holds this match; it stays.")
     if not removed:
         raise HTTPException(status_code=404, detail="Selected match not found.")
+    try:
+        await asyncio.to_thread(MISSED.removed, source_match_id, removed_at)
+    except Exception:  # only a note
+        LOGGER.exception("Could not note the missed match")
     if not provisional:  # AlohaScan swaps matches every minute: no message for each
         await asyncio.to_thread(
             TELEGRAM.enqueue,

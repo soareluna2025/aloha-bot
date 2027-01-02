@@ -576,7 +576,7 @@ class ThreeBotsTests(World):
     async def test_a_free_bot_takes_the_best_match_it_can_afford_now(self):
         engine = self.account(60, "A", "B", "C", amount="20")
         self.db.update_bot_settings(self.stamp(), buy_steps_x100=[8000, 8400, 8800, 9200, 9400, 9600])
-        self.asks = {"2001": "0.97", "2002": "0.96", "2003": "0.94", "2004": "0.99", "2005": "0.99", "2006": "0.99"}   # lambda 3.9, 3.8, 3.7, 3.6
+        self.asks = {"2001": "0.98", "2002": "0.96", "2003": "0.94", "2004": "0.99", "2005": "0.99", "2006": "0.99"}   # lambda 3.9, 3.8, 3.7, 3.6
         await self.step(engine, passes=3)
         self.assertEqual(self.bets(), {"A": "2002", "B": "2003"})   # the best one is too dear, C finds nothing
         self.asks["2001"] = "0.95"                                  # it came down: bought at once, alone and without a pause

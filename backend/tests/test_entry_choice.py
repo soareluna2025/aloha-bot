@@ -53,8 +53,9 @@ class NextChoiceTests(unittest.TestCase):
 
     def test_the_best_one_too_expensive_gives_way_to_the_next(self):
         both = [match(1, 3.8), match(2, 2.62)]
-        self.assertEqual(choose(both, m1={"best_ask": "0.97"}, m2={"best_ask": "0.88"}), "2")
-        self.assertIsNone(choose(both, m1={"best_ask": "0.97"}, m2={"best_ask": "0.90"}))
+        self.assertEqual(choose(both, m1={"best_ask": "0.97"}, m2={"best_ask": "0.88"}), "2")   # bought now comes before waiting at one cent
+        self.assertEqual(choose(both, m1={"best_ask": "0.97"}, m2={"best_ask": "0.89"}), "1")   # both wait: lambda
+        self.assertIsNone(choose(both, m1={"best_ask": "0.98"}, m2={"best_ask": "0.90"}))
         self.assertEqual(choose(both, m1={"best_ask": "0.96"}, m2={"best_ask": "0.70"}), "1")
 
     def test_the_best_one_is_skipped_when_it_breaks_a_rule(self):
