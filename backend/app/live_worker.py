@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 from . import bots, control_messages, notifications, telegram_texts
 from .alerts import BOT_COMMANDS
-from .entry_choice import _market_ask, entry_rank, shots_on_target
+from .entry_choice import _market_ask, entry_rank, next_choice, shots_on_target
 from .live_engine import reconcile_persisted_order, submit_persisted_order
 from .reconciliation import (
     SHARE_DUST, find_redeem_transaction, follow_trades, record_outside_sales, trades_to_follow,
@@ -28,7 +28,8 @@ from .live_trading import (
     is_trade_for_order,
 )
 from .match_eligibility import match_minute, within_selection_window
-from .paper import evaluate_entry_candidate, match_max_age
+from .market_prices import quote_for_dashboard
+from .paper import TEMPORARY_LIVE_SOURCE, evaluate_entry_candidate, match_max_age
 from .price_steps import limit_x100, match_lambda
 from .polymarket_deposit_wallet import (
     PolymarketDepositWalletSDK,
@@ -56,6 +57,9 @@ DRY_RUN_SCAN_SECONDS = 15
 LIVE_SCAN_SECONDS = 1
 # A resting BUY is pulled when AlohaScan has been silent for this long (placing needs 10 s).
 RESTING_BUY_MAX_DATA_AGE_SECONDS = 90
+# The temporary source speaks every one or two minutes (measured on 2 January 2027): at 90 s every waiting order was
+# pulled between two readings. Only while the Polymarket score channel is alive; a new BUY keeps its stricter limit.
+RESTING_BUY_TEMPORARY_AGE_SECONDS = 180
 # Pause before re-sending an order for the same match or position after an attempt.
 ORDER_RETRY_SECONDS = 30
 # A resting BUY is pulled for these before anything else in the pass.
@@ -1523,11 +1527,31 @@ class LiveTradingEngine:
             if match_minute(match) < int(settings["min_minute"]):  # the first minute was moved up meanwhile
                 return "minute_too_early"
             updated = datetime.fromisoformat(str(match["updated_at_utc"]).replace("Z", "+00:00"))
-            if (now - updated).total_seconds() > max(RESTING_BUY_MAX_DATA_AGE_SECONDS, match_max_age(match)):
+            if (now - updated).total_seconds() > self._resting_max_age(match):
                 return "match_data_stale"
         except (KeyError, TypeError, ValueError):
             return "match_data_invalid"
         return None
+
+    def _resting_max_age(self, match: dict[str, Any]) -> int:
+        """How old AlohaScan's reading may be for a BUY that already waits in the market."""
+        if match.get("live_source") == TEMPORARY_LIVE_SOURCE and self.score_blocker(match) is None:
+            return RESTING_BUY_TEMPORARY_AGE_SECONDS
+        return max(RESTING_BUY_MAX_DATA_AGE_SECONDS, match_max_age(match))
+
+    def _another_match_is_ready(self, settings: dict[str, Any], current_id: str, now: datetime) -> bool:
+        """True when a match without a bet or an order is at most one cent above its own price.
+
+        The prices are the live ones of the dashboard; the next scan reads its own before it buys.
+        """
+        matches = [item for item in self.database.eligible_selected_matches()
+                   if str(item.get("source_match_id") or "") != current_id
+                   and within_selection_window(item, now) and self._match_blocker(item, now) is None]
+        quotes = {}
+        for item in matches:
+            source_id = str(item.get("source_match_id") or "")
+            quotes[source_id] = quote_for_dashboard(source_id, now) or {}
+        return next_choice(matches, quotes, settings, now) is not None
 
     async def _buy_settings_mismatch(
         self, sdk: Any, order: dict[str, Any], now: datetime, bot: dict[str, Any] | None,
@@ -1535,8 +1559,8 @@ class LiveTradingEngine:
         """Why a resting BUY no longer fits the settings or the market; None keeps it.
 
         An unfilled order that the market left behind is moved up ("price_moved_up"), still at or under the
-        price of its lambda. Once the market is more than one cent above that price the order goes out ("market_above_step"):
-        the bot must be free for the next match it can afford.
+        price of its lambda. When the market is more than one cent above that price the order stays where it is, first in
+        line for when the market comes back; it goes out ("market_above_step") only if another match can be bought now.
         """
         settings = self.database.get_bot_settings()
         if bot is not None:
@@ -1564,7 +1588,7 @@ class LiveTradingEngine:
             LOGGER.exception("Could not compare the resting BUY with the market")
             return None
         if wanted is None:
-            return "market_above_step"
+            return "market_above_step" if self._another_match_is_ready(settings, str(order.get("match_id") or ""), now) else None
         return "price_moved_up" if ask > price and wanted > price else None
 
     def _note_cancel(self, order: dict[str, Any], reason: str) -> None:

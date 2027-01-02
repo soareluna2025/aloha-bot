@@ -433,6 +433,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.add_matches({"1001": 3.9, "2001": 3.0})
         engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80")
         self.sdk.asks, self.ask = ["0.87"], "0.87"
+        self.screen_prices(m2001="0.80")
         await self.scan(engine)
         self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["market_above_step"]))
         self.cancelled()
@@ -546,6 +547,42 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual((self.sdk.cancel_calls, self.cancel_reasons()), ([["order-1"]], ["stop"]))
 
+    def screen_prices(self, **asks):
+        """The live prices of the dashboard: m2001="0.80"."""
+        snapshot = {"status": "ok", "checked_at_utc": "2099-01-01T00:00:00Z", "interval_seconds": 30,
+                    "items": {key[1:]: {"quoted": True, "best_ask": ask, "source": "live"} for key, ask in asks.items()}}
+        patcher = patch("backend.app.market_prices.MARKET_PRICES_SNAPSHOT", snapshot)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_without_another_match_the_order_stays_first_in_line(self):
+        """2 January 2027: eight orders were pulled within minutes because the market jumped two cents and came back."""
+        engine = await self.one_cent()
+        self.add_matches({"1001": 3.9, "2001": 3.0})
+        self.screen_prices(m2001="0.90")   # the other one is too dear as well
+        self.sdk.asks, self.ask = ["0.87"], "0.87"
+        for _ in range(3):
+            await self.scan(engine)
+        self.assertEqual((self.sdk.cancel_calls, len(self.sdk.post_calls)), ([], 1))
+        self.set_match(score={"home": 1, "away": 0})   # a goal still pulls it at once
+        await self.scan(engine)
+        self.assertEqual(self.cancel_reasons(), ["goal"])
+
+    async def test_waiting_order_bears_the_pauses_of_the_temporary_source(self):
+        from datetime import datetime, timezone
+        for age, source, channel, reasons in ((120, "goal-api", None, []), (200, "goal-api", None, ["match_data_stale"]),
+                                              (120, "goal-api", "score_channel_down", ["match_data_stale"]),
+                                              (120, None, None, ["match_data_stale"])):
+            with self.subTest(age=age, source=source, channel=channel):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                engine = await self.one_cent()
+                old = (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat().replace("+00:00", "Z")
+                self.set_match(updated_at_utc=old, **({"live_source": source} if source else {}))
+                engine.score_blocker = lambda match: channel
+                await self.scan(engine)
+                self.assertEqual(self.cancel_reasons(), reasons)
+
     def add_matches(self, lambdas, shots=None, minutes=None):
         """Set lambda (and the shots on target, and the minute) on match 1001 and add copies of it, one per extra id."""
         import json
@@ -636,14 +673,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.cycle(engine)
         self.assertEqual([c["side"] for c in self.sdk.post_calls], ["BUY", "SELL"])
 
-    async def test_the_waiting_order_goes_out_at_a_goal_or_when_the_market_goes_up(self):
-        engine = await self.one_cent()
-        self.sdk.asks, self.ask = ["0.87"], "0.87"
-        await self.scan(engine)
-        self.assertEqual(self.cancel_reasons(), ["market_above_step"])
-        engine = None
-        await self.asyncTearDown()
-        await self.asyncSetUp()
+    async def test_the_waiting_order_goes_out_at_a_goal(self):
         engine = await self.one_cent()
         self.set_match(score={"home": 1, "away": 0})
         await self.scan(engine)
@@ -653,6 +683,7 @@ class LimitFlowTests(unittest.IsolatedAsyncioTestCase):
         engine = await self.one_cent()
         self.add_matches({"1001": 3.9, "2001": 3.0})
         self.sdk.asks, self.ask = ["0.88"], "0.88"
+        self.screen_prices(m2001="0.80")
         engine.market_data_factory = lambda sdk: self.markets(m1001=self.ask, m2001="0.80")
         await self.scan(engine)
         self.cancelled()
