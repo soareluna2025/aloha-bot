@@ -1,10 +1,22 @@
 import unittest
 from unittest.mock import patch
 
+from backend.app import bots, polymarket_account
 from backend.app.polymarket_account import account_status
 
 
 class PrivateDepositWalletAccountTests(unittest.TestCase):
+    def test_every_position_counts_and_the_page_gets_a_few(self):
+        positions = [{"asset_id": f"a{item}", "current_size": "1"} for item in range(30)]
+        orders = [{"id": f"o{item}"} for item in range(30)]
+        with patch.dict(polymarket_account.PRIVATE_ACCOUNT_SNAPSHOT, {"positions": positions, "open_orders": orders}):
+            status = account_status()
+            page = polymarket_account.get_polymarket_account_status()["account_data"]
+        seen = bots.reading(status)
+        self.assertEqual((len(seen.shares), len(seen.orders)), (30, 30))
+        self.assertEqual((len(page["positions"]["items"]), page["positions"]["count"]), (20, 30))
+        self.assertEqual((len(page["open_orders"]["items"]), page["open_orders"]["count"]), (25, 30))
+
     def test_authenticated_private_snapshot_drives_account_status(self):
         private_snapshot = {
             "status": "connected",
