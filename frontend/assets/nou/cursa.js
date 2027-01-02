@@ -248,7 +248,7 @@
 
   function draw() {
     const racing = live.length > 0;
-    $("race").classList.toggle("is-racing", racing);
+    $("race").classList.toggle("is-racing", racing); $("race").parentNode.classList.toggle("has-live", racing);
     show($("raceLive"), racing);
     if (racing) { show($("raceClock"), false); drawNext(true); drawLive(); } else { lanes.forEach(view => view.root.remove()); lanes.clear(); openId = ""; drawNext(false); }
   }
