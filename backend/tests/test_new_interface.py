@@ -187,6 +187,13 @@ class NewInterfaceTests(unittest.TestCase):
         self.assertLess(self.new.index("pupitru.js"), self.new.index("boti.js"))
         self.assertLess(self.new.index("reguli.js"), self.new.index("/assets/js/app.js"))
 
+    def test_before_the_first_match_the_page_tells_what_comes_and_when_the_bots_begin(self):
+        script = read("assets/nou/cursa.js")
+        for node in ("clockMatch", "waitBots", "waitStop", "dayHours", "daySays"):
+            self.assertIn(f'id="{node}"', self.new)
+            self.assertIn(f'$("{node}")', script)
+        self.assertIn("window.AlohaTrepte.limit(item.lambda_total)", script)   # the same steps as for a live match
+
     def test_the_race_only_shows_what_was_read(self):
         script = read("assets/nou/cursa.js")
         for word in ("fetch(", "/api/", "WebSocket", ".click()"):

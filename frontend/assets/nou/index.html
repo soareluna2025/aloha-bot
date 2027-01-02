@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" href="/assets/icons/aloha-bot-auriu-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/aloha-bot-auriu-180.png">
   <title>Aloha-Bot</title>
-  <link rel="stylesheet" href="/assets/nou/nou.css?v=32">
+  <link rel="stylesheet" href="/assets/nou/nou.css?v=33">
   <!-- Wide screens only; a phone never applies it. -->
   <link rel="stylesheet" href="/assets/nou/laptop.css?v=17" media="(min-width:1024px)">
   <link rel="stylesheet" href="/assets/nou/inel.css?v=13">
@@ -24,7 +24,7 @@
   <script src="/assets/nou/boti.js?v=11" defer></script>
   <script src="/assets/nou/trepte.js?v=1" defer></script>
   <script src="/assets/nou/reguli.js?v=2" defer></script>
-  <script src="/assets/nou/cursa.js?v=6" defer></script>
+  <script src="/assets/nou/cursa.js?v=7" defer></script>
   <script src="/assets/nou/pariuri.js?v=2" defer></script>
   <script src="/assets/js/app.js?v=trepte-v1" defer></script>
   <script src="/assets/js/pull-refresh.js?v=2" defer></script>
@@ -98,7 +98,12 @@
           <button class="race-more" id="raceMore" type="button" hidden></button>
           <p class="race-hint" id="raceHint" hidden>Firul e mai lung cu cât λ e mai mare</p>
         </div>
-        <div class="clock" id="raceClock" hidden><div class="clock-ring" id="clockRing"><small id="clockTop"></small><b id="clockTime"></b><span id="clockUnder"></span></div></div>
+        <div class="clock" id="raceClock" hidden>
+          <div class="clock-top" id="clockBox"><div class="clock-ring" id="clockRing"><small id="clockTop"></small><b id="clockTime"></b><span id="clockUnder"></span></div><div class="clock-match" id="clockMatch" hidden></div></div>
+          <div class="wait-bots" id="waitBots" hidden></div><p class="wait-stop" id="waitStop" hidden>Botul e pe STOP. Nu cumpără nimic până apeși START pe Acasă.</p>
+          <p class="day-says" id="daySays" hidden>Câte meciuri încep în fiecare oră. Apasă pe una ca să le vezi.</p>
+          <div class="day-hours" id="dayHours" role="group" aria-label="Meciurile pe ore" hidden></div>
+        </div>
         <div class="soon-list" id="raceNext" hidden></div>
       </div>
       <!-- The full cards, for wide screens; on a phone the race takes their place. app.js fills them, the first tab reads them. -->

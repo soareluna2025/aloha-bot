@@ -40,7 +40,7 @@
 
   window.AlohaTeam = { crest, setCrest, name };  // for pariuri.js
 
-  let rules = { first: 15, last: 75 }, everything = false, choice = "", live = [], next = null, openId = "", drawn = "";
+  let rules = { first: 15, last: 75 }, everything = false, choice = "", live = [], next = null, crew = [], stopped = false, openId = "", drawn = "";
   const lanes = new Map();
   const RUNNING = ["1H", "HT", "2H", "LIVE", "ET", "BT", "P", "INT", "SUSP"];
 
@@ -135,6 +135,64 @@
     const minutes = Math.max(1, Math.ceil(time / MINUTE)), hours = Math.floor(minutes / 60);
     return hours >= 24 ? count(Math.floor(hours / 24), "zi", "zile") + (hours % 24 ? " " + hours % 24 + " h" : "") : hours ? hours + " h " + String(minutes % 60).padStart(2, "0") : minutes + " min";
   }
+  // What is known of a match before its start: lambda, the most the bot pays for it, the competition.
+  const most = item => window.AlohaTrepte.limit(item.lambda_total);
+  const lambdaOf = item => known(item.lambda_total) && Number(item.lambda_total) > 0 ? "λ " + Number(item.lambda_total).toLocaleString("ro-RO", { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : "fără λ";
+  const strongest = (a, b) => (Number(b.lambda_total) || 0) - (Number(a.lambda_total) || 0) || Number(a.id) - Number(b.id);
+  function facts1(item, league) {
+    const node = element("p", "duel-facts"), limit = most(item);
+    node.append(element("b", "", lambdaOf(item)));
+    if (limit !== null) node.append(" · cel mult ", element("em", "", cents(limit)));
+    if (league && item.competition) node.append(" · " + item.competition);
+    return node;
+  }
+  // Next to the clock: the match that begins first; of several at the same hour, the one with the highest lambda.
+  let shownFirst = "", shownBots = "", shownHours = "";
+  function drawFirst(list, item) {
+    const same = item ? list.filter(other => other.kickoff_utc === item.kickoff_utc).sort(strongest) : [], best = same[0];
+    show($("clockMatch"), Boolean(best)); $("clockBox").classList.toggle("is-alone", !best);
+    const key = JSON.stringify(best ? [best.id, best.home, best.away, best.lambda_total, most(best), best.competition, same.length] : null);
+    if (key === shownFirst) return;
+    shownFirst = key;
+    if (!best) { $("clockMatch").replaceChildren(); return; }
+    const sides = [best.home, best.away].map(side => { const row = element("span", "clock-side"), sign = crest("is-mid"); setCrest(sign, side); row.append(sign, name(side)); return row; });
+    $("clockMatch").replaceChildren(...sides, facts1(best, false), element("small", "", [best.competition, same.length > 1 ? "încă " + (same.length - 1) + " la aceeași oră" : ""].filter(Boolean).join(" · ")));
+  }
+  // When each bot begins. On STOP no program begins by itself, so the page says it.
+  function drawBots() {
+    const begins = bot => bot.bet ? "are pariu" : !bot.enabled ? "oprit" : bot.problem ? bot.note : bot.program && bot.program.from ? bot.program.from + "–" + (bot.program.to || "…") : stopped ? "pregătit" : "pornit";
+    const key = JSON.stringify([stopped, crew.map(bot => [bot.name, begins(bot)])]);
+    show($("waitBots"), crew.length > 0); show($("waitStop"), stopped && crew.some(bot => bot.enabled));
+    if (key === shownBots) return;
+    shownBots = key;
+    $("waitBots").replaceChildren(...crew.map(bot => { const node = element("span", bot.enabled ? "" : "is-off"); node.append(element("small", "", bot.name), element("b", "", begins(bot))); return node; }));
+  }
+  // How many matches begin in each hour of the first day; a tap goes to that hour in the list.
+  function drawHours(own) {
+    const byHour = new Map();
+    own.forEach(item => { const at = Number(hour(Date.parse(item.kickoff_utc)).slice(0, 2)); byHour.set(at, (byHour.get(at) || 0) + 1); });
+    const hours = Array.from(byHour.keys()), from = Math.min(...hours), to = Math.max(...hours), top = Math.max(...byHour.values());
+    show($("dayHours"), hours.length > 1); show($("daySays"), hours.length > 1);
+    const key = JSON.stringify([...byHour]);
+    if (key === shownHours) return;
+    shownHours = key;
+    const nodes = [];
+    for (let at = from; hours.length > 1 && at <= to; at++) {
+      const n = byHour.get(at) || 0, node = element("button", n ? "" : "is-empty"), bar = element("i");
+      node.type = "button"; node.disabled = !n; node.setAttribute("aria-label", "ora " + at + ": " + count(n, "meci", "meciuri"));
+      bar.style.height = (n ? 6 + Math.round(46 * n / top) : 2) + "px";
+      node.append(element("b", "", n ? String(n) : ""), bar, element("span", "", String(at).padStart(2, "0")));
+      node.addEventListener("click", () => {
+        const slot = $("raceNext").querySelector('[data-hour="' + at + '"]');
+        if (!slot) return;
+        const main = document.querySelector("main"), own = main.scrollHeight > main.clientHeight + 1 && getComputedStyle(main).position === "fixed";
+        const by = slot.getBoundingClientRect().top - (own ? main.getBoundingClientRect().top : 57) - 12, behavior = calm.matches ? "auto" : "smooth";
+        (own ? main : window).scrollBy({ top: by, behavior });
+      });
+      nodes.push(node);
+    }
+    $("dayHours").replaceChildren(...nodes);
+  }
   let shownNext = "";
   function drawNext(racing) {
     const now = Date.now(), list = (next || []).filter(item => Date.parse(item.kickoff_utc) > now - 30 * MINUTE), ahead1 = list.find(item => Date.parse(item.kickoff_utc) > now);
@@ -147,17 +205,18 @@
     if (!racing) {
       const began = !ahead1 && list[0], time = ahead1 ? Date.parse(ahead1.kickoff_utc) - now : 0;
       put($("raceCount"), "niciun meci live");
-      put($("clockTop"), next === null ? "" : ahead1 ? "următorul meci peste" : began ? "a început" : "");
+      put($("clockTop"), next === null ? "" : ahead1 ? "începe peste" : began ? "a început" : "");
       put($("clockTime"), next === null ? "Se citește" : ahead1 ? left(time) : began ? hour(Date.parse(began.kickoff_utc)) : "Liber");
       put($("clockUnder"), next === null ? "lista de la AlohaScan" : ahead1 ? (dayOf(Date.parse(ahead1.kickoff_utc)) === today ? "" : title(dayOf(Date.parse(ahead1.kickoff_utc))).toLowerCase() + " ") + "la " + hour(Date.parse(ahead1.kickoff_utc)) :
         began ? "intră în cursă la minutul " + rules.first : "niciun meci în Alese");
+      drawFirst(list, ahead1 || began); drawBots(); drawHours(days.get(order[0]) || []);
       // The ring fills as the match comes closer, over the last 12 hours.
-      paint({ rings: [{ node: $("clockRing"), part: ahead1 ? Math.max(0, 1 - time / (DAY / 2)) : began ? 1 : 0, rgb: list.length ? GOLD : DIM, marks: 72, size: 13, key: 5 }], threads: [] }, 0);
+      paint({ rings: [{ node: $("clockRing"), part: ahead1 ? Math.max(0, 1 - time / (DAY / 2)) : began ? 1 : 0, rgb: list.length ? GOLD : DIM, marks: 60, size: 13, key: 5 }], threads: [] }, 0);
       drawn = "";
     }
     // While the race is on only the next three; otherwise every match of every day, with both teams.
     const first = order[0], shown = racing ? order.slice(0, 1) : order;
-    const key = JSON.stringify([racing, rules, today, shown.map(day => days.get(day).map(item => [item.id, item.kickoff_utc, nameOf(item.home), nameOf(item.away), item.home.logo, item.away.logo, Date.parse(item.kickoff_utc) <= now]))]);
+    const key = JSON.stringify([racing, rules, today, shown.map(day => days.get(day).map(item => [item.id, item.kickoff_utc, nameOf(item.home), nameOf(item.away), item.home.logo, item.away.logo, item.lambda_total, most(item), item.competition, Date.parse(item.kickoff_utc) <= now]))]);
     show($("raceNext"), list.length > 0);
     if (key === shownNext) return;
     shownNext = key;
@@ -170,14 +229,16 @@
       const hours = new Map();
       (racing ? own.slice(0, 3) : own).forEach(item => { const at = Date.parse(item.kickoff_utc); hours.set(at, (hours.get(at) || []).concat(item)); });
       hours.forEach((group, at) => {
+        group.sort(strongest);
         const panel = element("div", "slot"), top = element("div", "slot-top");
-        top.append(element("b", "", hour(at)), element("span", "", at <= now ? "a început, intră la minutul " + rules.first : ""));
+        top.append(element("b", "", hour(at)), element("span", "", at <= now ? "a început, intră la minutul " + rules.first : group.length > 1 ? count(group.length, "meci", "meciuri") : ""));
+        if (day === first) panel.dataset.hour = String(Number(hour(at).slice(0, 2)));
         panel.append(top);
         group.forEach(item => {
           const row = element("div", "duel"), home = element("span", "duel-side is-home"), away = element("span", "duel-side"), homeCrest = crest("is-mid"), awayCrest = crest("is-mid");
           setCrest(homeCrest, item.home); setCrest(awayCrest, item.away);
           home.append(name(item.home), homeCrest); away.append(awayCrest, name(item.away));
-          row.append(home, element("i", "", "–"), away); panel.append(row);
+          row.append(home, element("i", "", "–"), away, facts1(item, true)); panel.append(row);
         });
         nodes.push(panel);
       });
@@ -196,9 +257,10 @@
     const data = event.detail || {}, settings = data.bot_settings || {}, all = Array.isArray(data.selected_matches) ? data.selected_matches : [];
     if (Number(settings.exclude_minute) > 0) rules = { first: Number(settings.min_minute) || 0, last: Number(settings.exclude_minute) || 90 };
     const runs = match => RUNNING.includes(String(match.status_short || "").toUpperCase());
+    crew = Array.isArray(data.bots) ? data.bots : []; stopped = Boolean(data.bot) && data.bot.state !== "running";
     live = all.filter(runs); choice = String(data.next_choice || "");
     // A match sent to the bot before its start is still to come.
-    const early = all.filter(match => !runs(match) && match.kickoff_utc).map(match => ({ id: String(match.source_match_id), home: match.home || {}, away: match.away || {}, kickoff_utc: match.kickoff_utc }));
+    const early = all.filter(match => !runs(match) && match.kickoff_utc).map(match => ({ id: String(match.source_match_id), home: match.home || {}, away: match.away || {}, kickoff_utc: match.kickoff_utc, lambda_total: match.lambda_total, competition: match.competition }));
     const sent = Array.isArray(data.upcoming) ? data.upcoming : null, ids = new Set(live.map(match => String(match.source_match_id)));
     next = sent === null && !early.length ? null : (sent || []).concat(early.filter(item => !(sent || []).some(other => other.id === item.id))).filter(item => !ids.has(item.id))
       .sort((a, b) => Date.parse(a.kickoff_utc) - Date.parse(b.kickoff_utc));
